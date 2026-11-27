@@ -7,10 +7,10 @@
 //     Editing it to add an entry is exactly what this gate exists to prevent.
 //   - scripts/verify/scale-allowlist.json — the *active* exception list. It may
 //     shrink as files are split, but every entry must still be in the baseline.
-// Keeping the two separate means the exception list and the frozen ceiling are
-// not two copies of the same data: the comparison below is the single source
-// of truth for "did the allowlist grow?".
+// Pull-request CI also compares both lists with the target commit, so an
+// edit to the ceiling cannot authorize a new exception in the same patch.
 
+import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,7 +35,28 @@ function walk(dir) {
   return out;
 }
 
-function sorted(value) { return [...value].sort(); }
+function addedEntries(current, ceiling) {
+  return ["files", "traits"].flatMap((key) =>
+    current[key].filter((entry) => !ceiling[key].includes(entry)),
+  ).sort();
+}
+
+function verifyShrinkOnly(baseRef, path, current) {
+  const name = relative(DEFAULT_ROOT, path).replaceAll("\\", "/");
+  const result = spawnSync("git", ["show", `${baseRef}:${name}`], {
+    cwd: DEFAULT_ROOT,
+    encoding: "utf8",
+  });
+  if (result.status !== 0) {
+    errors.push(`could not read ${name} at the target commit ${baseRef}`);
+    return;
+  }
+  const previous = JSON.parse(result.stdout);
+  const additions = addedEntries(current, previous);
+  if (additions.length) {
+    errors.push(`${name} grew relative to target commit: ${additions.join(", ")}`);
+  }
+}
 
 const allowlist = JSON.parse(readFileSync(ALLOWLIST_PATH, "utf8"));
 const baseline = JSON.parse(readFileSync(BASELINE_PATH, "utf8"));
@@ -51,15 +72,29 @@ if (!listsAreWellFormed) {
   // it keeps must have been recorded in the baseline. Running the comparison
   // this direction (subset, not equality) is what makes "shrink-only" mean
   // something — an allowlist entry with no baseline counterpart is an expansion.
-  const outsideBaseline = [
-    ...sorted(allowlist.files).filter((v) => !baseline.files.includes(v)),
-    ...sorted(allowlist.traits).filter((v) => !baseline.traits.includes(v)),
-  ];
+  const outsideBaseline = addedEntries(allowlist, baseline);
   if (outsideBaseline.length) {
     errors.push(
       "scale allowlist was expanded or changed; only removing baseline entries is allowed" +
         ` (not in scale-baseline.json: ${outsideBaseline.join(", ")})`,
     );
+  }
+  let baseRef = process.env.ECHO_SCALE_BASE_SHA;
+  if (process.env.GITHUB_EVENT_NAME === "pull_request") {
+    const parent = spawnSync("git", ["rev-parse", "--verify", "HEAD^1"], {
+      cwd: DEFAULT_ROOT,
+      encoding: "utf8",
+    });
+    baseRef = parent.status === 0 ? parent.stdout.trim() : undefined;
+    if (!baseRef) errors.push("could not resolve the pull request merge commit's target parent");
+  }
+  if (baseRef) {
+    if (!/^[a-f0-9]{40}$/.test(baseRef)) {
+      errors.push("ECHO_SCALE_BASE_SHA must be a full Git commit SHA");
+    } else {
+      verifyShrinkOnly(baseRef, BASELINE_PATH, baseline);
+      verifyShrinkOnly(baseRef, ALLOWLIST_PATH, allowlist);
+    }
   }
 }
 const allowedFiles = new Set(allowlist.files || []);

@@ -56,6 +56,7 @@ export const ENTRY_SHARDS = {
   "scale/oversized-source-file": 1,
   "scale/public-trait-width": 1,
   "scale/allowlist-expansion": 1,
+  "scale/simultaneous-expansion": 1,
   "toolchain/channel-mismatch": 1,
   "scenario-registry/command-drift": 1,
   "verification-validity/no-op-check": 1,

@@ -16,7 +16,7 @@
 //              is touched at all.
 //   argument — drive the gate with an argument that names a violation (a
 //              binary path, a scenario id).
-//   mutate   — rewrite exactly one repository file, run the gate, then restore
+//   mutate   — rewrite repository files, run the gate, then restore
 //              the original bytes. Every target is snapshotted in memory *and*
 //              on disk before the write, and the restore is verified by hash.
 //
@@ -479,21 +479,6 @@ const ENTRIES = [
       return { env: { ECHO_SCALE_ROOT: dir } };
     },
   },
-  {
-    id: "scale/allowlist-expansion",
-    guard: "growing the scale allowlist instead of shrinking it",
-    check: ["node", ["scripts/verify/check-scale.mjs"]],
-    expect: /allowlist was expanded or changed/,
-    baseline: true,
-    inject() {
-      const path = join(ROOT, "scripts", "verify", "scale-allowlist.json");
-      const parsed = JSON.parse(readFileSync(path, "utf8"));
-      parsed.files.push("crates/echo-core/src/application/probe.rs");
-      writeTarget(path, `${JSON.stringify(parsed, null, 2)}\n`);
-      return {};
-    },
-  },
-
   // ---- 14.3 toolchain pin ----------------------------------------------
   {
     id: "toolchain/channel-mismatch",
@@ -682,7 +667,7 @@ const ENTRIES = [
   // ---- normalize-os-file-open-paths + scenario-command governance --------
   // Entries live in their own module (scale ceiling); they mutate exactly one
   // repository file each and are restored by hash like every other entry.
-  ...governanceEntries({ replaceIn, createProbe, ROOT }),
+  ...governanceEntries({ replaceIn, createProbe, writeTarget, ROOT }),
 
   // ---- wire-desktop-system-dialogs (a pure-node assertion cluster) ------
   {
