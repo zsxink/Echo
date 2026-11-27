@@ -1,10 +1,12 @@
-/** Public library-feature contract. Cross-feature consumers import only here. */
+/**
+ * Shared library capabilities for sibling features.
+ * App alone composes LibraryWorkspace, whose UI also consumes playlist capabilities.
+ */
 import { resetLibraryCounts as resetCounts } from "./libraryCounts";
 import { resetSongUpdates as resetUpdates } from "./songUpdates";
 import { resetLibraryInvalidations as resetInvalidations } from "./libraryInvalidation";
 import { resetFavoriteMutations } from "./favoriteMutation";
 
-export { LibraryWorkspace } from "./LibraryWorkspace";
 export { CollectionNavigationProvider } from "./collectionNavigation";
 export { useOptionalCollectionNavigation } from "./collectionNavigationContext";
 export type { CollectionNavigation } from "./collectionNavigationContext";
