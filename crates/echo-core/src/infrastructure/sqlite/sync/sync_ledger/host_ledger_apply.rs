@@ -410,15 +410,10 @@ pub(super) fn encode_commit(
             .collect(),
     };
     let body = serde_json::to_vec(&commit_body).map_err(storage)?;
-    let body_len = u32::try_from(body.len()).map_err(storage)?;
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(b"echo.lan.commit.v1\0");
-    hasher.update(&crate::domain::sync::PROTOCOL_VERSION.to_be_bytes());
-    hasher.update(&sequence.as_u64().to_be_bytes());
-    hasher.update(&previous_digest);
-    hasher.update(&body_len.to_be_bytes());
-    hasher.update(&body);
-    let commit_digest = hasher.finalize().as_bytes().to_vec();
+    let commit_digest =
+        crate::domain::sync::lan_commit_digest(sequence.as_u64(), &previous_digest, &body)
+            .map_err(storage)?
+            .to_vec();
     let canonical_json = String::from_utf8(body).map_err(storage)?;
     Ok((canonical_json, commit_digest))
 }

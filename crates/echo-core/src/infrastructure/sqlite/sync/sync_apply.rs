@@ -540,15 +540,13 @@ pub(crate) fn verify_remote_commit(
             "remote commit body does not match its typed projection",
         ));
     }
-    let body_len = u32::try_from(commit.canonical_json.len()).map_err(storage)?;
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(b"echo.lan.commit.v1\0");
-    hasher.update(&crate::domain::sync::PROTOCOL_VERSION.to_be_bytes());
-    hasher.update(&commit.sequence.as_u64().to_be_bytes());
-    hasher.update(&commit.previous_digest);
-    hasher.update(&body_len.to_be_bytes());
-    hasher.update(commit.canonical_json.as_bytes());
-    if hasher.finalize().as_bytes() != &commit.digest {
+    let digest = crate::domain::sync::lan_commit_digest(
+        commit.sequence.as_u64(),
+        &commit.previous_digest,
+        commit.canonical_json.as_bytes(),
+    )
+    .map_err(storage)?;
+    if digest != commit.digest {
         return Err(Error::conflict("remote commit digest verification failed"));
     }
     Ok(())

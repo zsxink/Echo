@@ -8,14 +8,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use echo_core::domain::sync::{
-    CommitSeq, DeviceId, Epoch, LibraryId, MutationId, ObjectKey, ObjectVersion, ResourceDigest,
-    SharedResourceKind, SharedResourceManifest, SyncBinding,
+    lan_commit_digest, CommitSeq, DeviceId, Epoch, LibraryId, MutationId, ObjectKey, ObjectVersion,
+    ResourceDigest, SharedResourceKind, SharedResourceManifest, SyncBinding,
 };
 
-/// Wire protocol version. Version 2 binds the pairing code to the bootstrap
-/// TLS channel with SPAKE2 (see `pairing_pake`); a version 1 peer never shares
-/// a library with a version 2 peer.
-pub const PROTOCOL_VERSION: u16 = 2;
+pub use echo_core::domain::sync::PROTOCOL_VERSION;
+
 pub const MAX_MUTATION_BYTES: usize = 1_048_576;
 /// Reserve space for the confirmation envelope around a maximum-size mutation.
 pub const MAX_COMMIT_BYTES: usize = MAX_MUTATION_BYTES + 64 * 1024;
@@ -27,7 +25,6 @@ pub const MAX_JSON_DEPTH: usize = 64;
 /// Longest hold a peer may ask `/v1/commits` to keep an empty page open while
 /// waiting for the host to publish. One held request costs one rate-limit slot.
 pub const MAX_COMMIT_WAIT_MS: u32 = 30_000;
-const DIGEST_DOMAIN: &[u8] = b"echo.lan.commit.v1\0";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -415,15 +412,8 @@ pub fn commit_digest(commit: &CommitDto) -> Result<[u8; 32], ProtocolError> {
     }
     let body =
         serde_json::to_vec(commit).map_err(|_| ProtocolError::PayloadTooLarge(usize::MAX))?;
-    let len = u32::try_from(body.len()).map_err(|_| ProtocolError::PayloadTooLarge(body.len()))?;
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(DIGEST_DOMAIN);
-    hasher.update(&commit.protocol_version.to_be_bytes());
-    hasher.update(&commit.commit_seq.as_u64().to_be_bytes());
-    hasher.update(&commit.previous_digest);
-    hasher.update(&len.to_be_bytes());
-    hasher.update(&body);
-    Ok(*hasher.finalize().as_bytes())
+    lan_commit_digest(commit.commit_seq.as_u64(), &commit.previous_digest, &body)
+        .map_err(|_| ProtocolError::PayloadTooLarge(body.len()))
 }
 
 fn json_depth(value: &Value) -> usize {
@@ -443,13 +433,6 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::fmt::Write as _;
-
-    #[test]
-    fn protocol_version_matches_the_persistence_layer() {
-        // echo-core stamps and verifies persisted commit bodies with its own
-        // copy of the version; the two must never drift apart.
-        assert_eq!(PROTOCOL_VERSION, echo_core::domain::sync::PROTOCOL_VERSION);
-    }
 
     fn mutation() -> MutationDto {
         MutationDto {
