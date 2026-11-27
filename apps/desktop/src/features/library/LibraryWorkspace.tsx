@@ -40,7 +40,7 @@ import { useSongSelection } from "./useSongSelection";
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import { AddToPlaylistDialog } from "../playlists";
 import { SongSortControl } from "./SongSortControl";
-import { useStoredSongSort } from "./useStoredSongSort";
+import { useStoredSongSort } from "./sortPreferences";
 import { useLocateSong } from "./useLocateSong";
 import { LocateButton } from "./LocateButton";
 import { Icon } from "../../app/Icon";

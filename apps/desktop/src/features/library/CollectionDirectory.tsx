@@ -43,7 +43,7 @@ import { useSongSelection } from "./useSongSelection";
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import { AddToPlaylistDialog } from "../playlists";
 import { SortMenu } from "./SortMenu";
-import { useStoredDirectorySort } from "./useStoredDirectorySort";
+import { useStoredDirectorySort } from "./sortPreferences";
 import { useLocateSong } from "./useLocateSong";
 import { LocateButton } from "./LocateButton";
 import { subscribeSearchFocus } from "../../app/searchFocus";
