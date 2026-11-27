@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { App } from "./app/App";
 import { applyPlatform } from "./app/platform";
 import { bridge } from "./bridge";
+import { error as logError } from "./logging/log";
 import { startPlayerEvents } from "./player/playerStore";
 import { startLibraryEvents } from "./features/library";
 // Visual layer: the extracted prototype stylesheet (see scripts/extract-prototype-css.mjs).
@@ -29,6 +30,8 @@ if (!root) {
 void (async () => {
   try {
     await startPlayerEvents();
+  } catch {
+    logError("Playback event registration failed", "player-startup");
   } finally {
     await bridge.call("restore_playback_session", {}).catch(() => undefined);
   }

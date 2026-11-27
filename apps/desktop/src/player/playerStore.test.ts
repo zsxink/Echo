@@ -104,6 +104,7 @@ describe("playerStore task 11.1", () => {
 describe("split playback streams (issue #112)", () => {
   beforeEach(() => {
     listenOrder.length = 0;
+    listeners.clear();
     playerStore.stateForRender().update((state) => ({
       ...state,
       queue: { revision: 0, entries: [] },
@@ -116,6 +117,30 @@ describe("split playback streams (issue #112)", () => {
     // state that is already current (DP-R22).
     await startPlayerEvents();
     expect(listenOrder).toEqual([PLAYER_QUEUE_EVENT, PLAYER_EFFECTS_EVENT, PLAYER_SNAPSHOT_EVENT]);
+  });
+
+  it("cleans up a partial registration and allows a fresh startup", async () => {
+    const { listen } = await import("@tauri-apps/api/event");
+    const { invoke } = await import("@tauri-apps/api/core");
+    const register = vi.mocked(listen);
+    const failure = new Error("effects registration failed");
+    const existingRegistration = register.getMockImplementation()!;
+    register.mockImplementationOnce(existingRegistration).mockRejectedValueOnce(failure);
+    vi.mocked(invoke).mockClear();
+
+    await expect(startPlayerEvents()).rejects.toBe(failure);
+    expect(listeners.size).toBe(0);
+    expect(invoke).not.toHaveBeenCalledWith("player_sync", {});
+
+    const stop = await startPlayerEvents();
+    expect([...listeners.keys()]).toEqual([
+      PLAYER_QUEUE_EVENT,
+      PLAYER_EFFECTS_EVENT,
+      PLAYER_SNAPSHOT_EVENT,
+    ]);
+    expect(invoke).toHaveBeenCalledWith("player_sync", {});
+    stop();
+    expect(listeners.size).toBe(0);
   });
 
   it("asks the desktop to re-publish the queue and effects on startup", async () => {

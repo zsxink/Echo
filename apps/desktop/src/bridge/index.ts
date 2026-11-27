@@ -274,7 +274,27 @@ export async function subscribe<T>(
   event: string,
   handler: (payload: T) => void,
 ): Promise<UnlistenFn> {
-  return listen<T>(event, (eventPayload) => handler(eventPayload.payload));
+  let active = true;
+  try {
+    const unlisten = await listen<T>(event, (eventPayload) => {
+      if (active) handler(eventPayload.payload);
+    });
+    return () => {
+      if (!active) return;
+      active = false;
+      // Tauri's disposer can reject asynchronously despite its void signature.
+      void (async () => {
+        try {
+          await unlisten();
+        } catch {
+          logError("Native event unsubscription failed", event);
+        }
+      })();
+    };
+  } catch (error) {
+    active = false;
+    throw error;
+  }
 }
 
 /**
@@ -288,19 +308,11 @@ export function subscribeScoped<T>(
 ): UnlistenFn {
   let disposed = false;
   let stop: UnlistenFn | undefined;
-  async function stopNative(unlisten: UnlistenFn): Promise<void> {
-    try {
-      // Tauri's disposer can reject asynchronously despite its void signature.
-      await unlisten();
-    } catch {
-      logError("Native event unsubscription failed", event);
-    }
-  }
   void subscribe<T>(event, (payload) => {
     if (!disposed) handler(payload);
   }).then(
     (unlisten) => {
-      if (disposed) void stopNative(unlisten);
+      if (disposed) unlisten();
       else stop = unlisten;
     },
     (error: unknown) => {
@@ -310,7 +322,7 @@ export function subscribeScoped<T>(
   return () => {
     if (disposed) return;
     disposed = true;
-    if (stop) void stopNative(stop);
+    stop?.();
   };
 }
 
