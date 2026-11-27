@@ -12,13 +12,14 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
-import { bridge, subscribeScoped } from "../bridge";
+import { bridge } from "../bridge";
 import { refreshCovers } from "./coverArt";
 import { useLibraryPlaylists } from "../features/playlists/useLibraryPlaylists";
 import { useLibraryStatus } from "../features/workspace/useLibraryStatus";
 import type { LibraryViewKind } from "../features/library/types";
 import { setLibraryCounts, useLibraryCountSync } from "../features/library/libraryCounts";
 import { invalidateLibrary } from "../features/library/libraryInvalidation";
+import { lanSyncAdapter } from "../features/sync/lanSyncAdapter";
 import type { SyncStatus } from "../ipc/ipc-types.generated";
 import { useTheme } from "../features/settings/useTheme";
 import { useGlobalPlayerHotkeys } from "../player/useGlobalPlayerHotkeys";
@@ -226,9 +227,9 @@ function useSyncCatalogRefresh(): void {
       }
     };
 
-    const stop = subscribeScoped("sync://status", onSyncStatus);
-    void bridge
-      .call("sync_status")
+    const stop = lanSyncAdapter.subscribeStatus(onSyncStatus);
+    void lanSyncAdapter
+      .status()
       .then((current) => {
         if (current.eventSequence < latestSequence) return;
         latestSequence = current.eventSequence;

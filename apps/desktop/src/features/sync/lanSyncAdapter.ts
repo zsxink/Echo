@@ -1,4 +1,4 @@
-import { bridge } from "../../bridge";
+import { bridge, subscribeScoped } from "../../bridge";
 import type {
   DiscoveredHost,
   HostRecoveryArchive,
@@ -23,7 +23,10 @@ export interface LanSyncAdapter {
   ): Promise<SyncConflictResolution>;
   recoverRestoredHost(): Promise<HostRecoveryArchive>;
   authorizedPeers(): Promise<readonly SyncPeer[]>;
-  subscribeStatus(handler: (status: SyncStatus) => void): Promise<() => void>;
+  subscribeStatus(
+    handler: (status: SyncStatus) => void,
+    onError?: (error: unknown) => void,
+  ): () => void;
   localLanAddresses(): Promise<readonly string[]>;
   hostStart(address: string): Promise<SyncStatus>;
   hostStop(): Promise<SyncStatus>;
@@ -47,7 +50,7 @@ export const lanSyncAdapter: LanSyncAdapter = {
     bridge.call("resolve_sync_conflict", { libraryRoot, conflictId, recoverReplaced }),
   recoverRestoredHost: () => bridge.call("recover_restored_host"),
   authorizedPeers: () => bridge.call("sync_authorized_peers"),
-  subscribeStatus: (handler) => bridge.subscribe("sync://status", handler),
+  subscribeStatus: (handler, onError) => subscribeScoped("sync://status", handler, onError),
   localLanAddresses: () => bridge.call("local_lan_addresses"),
   hostStart: (address) => bridge.call("host_start", { address }),
   hostStop: () => bridge.call("host_stop"),

@@ -78,20 +78,13 @@ export function LanSyncSettings({
     let current = true;
     setStatus(null);
     setLoading(true);
-    let unlisten: (() => void) | undefined;
-    void lanSyncAdapter
-      .subscribeStatus((next) => {
-        if (!current) return;
+    const stop = lanSyncAdapter.subscribeStatus(
+      (next) => {
         acceptStatus(next);
         setLoading(false);
-      })
-      .then((stop) => {
-        if (current) unlisten = stop;
-        else stop();
-      })
-      .catch((cause: unknown) => {
-        if (current) setError(errorMessage(cause));
-      });
+      },
+      (cause) => setError(errorMessage(cause)),
+    );
     void lanSyncAdapter
       .status()
       .then((next) => {
@@ -107,7 +100,7 @@ export function LanSyncSettings({
       });
     return () => {
       current = false;
-      unlisten?.();
+      stop();
     };
   }, [libraryRoot, acceptStatus]);
 
