@@ -167,7 +167,7 @@ Infrastructure（通过 Port 接入）
 | §3.1 分层与依赖方向 | 每个 workspace crate 的 `tests/arch.rs` 与全 crate 覆盖检查 |
 | §3.2 抽象边界 | 端口方法数检查、跨 feature 公开入口检查、残留引用检查 |
 | §4.1 Rust 静态检查与 unsafe 隔离 | `check-lint-inheritance.mjs`、`cargo fmt --all --check`、Clippy 门禁 |
-| §6 类型化 IPC 与失败处理 | IPC 生成物漂移检查、未知返回值检查、裸丢弃 ESLint 规则 |
+| §6 类型化 IPC 与失败处理 | IPC 生成物漂移检查、未知返回值检查、ESLint 桥接边界和裸丢弃规则 |
 | §8 交付门槛与可追溯性 | 场景三方对账、场景命令有效性、覆盖率与 CI 接入检查 |
 | §9 规格复核与残留清理 | `openspec validate --strict`、引用检查、重构后的静态检查与测试 |
 
