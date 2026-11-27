@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { SORT_FIELDS, type SongSort, type SongSortField } from "./types";
+import {
+  directorySortFields,
+  SORT_FIELDS,
+  type DirectorySortField,
+  type DirectorySortScope,
+  type SongSort,
+  type SongSortField,
+  type SortValue,
+} from "./types";
 
-export type DirectorySortField = "name" | "songCount";
-export type DirectorySortScope = "artist" | "album";
-export type DirectorySort = Sort<DirectorySortField>;
-
-interface Sort<Field extends string> {
-  readonly field: Field;
-  readonly direction: "asc" | "desc";
-}
+type DirectorySort = SortValue<DirectorySortField>;
 
 interface SortPreference<Field extends string> {
-  readonly fallback: Sort<Field>;
+  readonly fallback: SortValue<Field>;
   readonly fields: readonly Field[];
 }
 
@@ -23,24 +24,24 @@ const songPreference: SortPreference<SongSortField> = {
 
 const directoryPreference: SortPreference<DirectorySortField> = {
   fallback: { field: "name", direction: "asc" },
-  fields: ["name", "songCount"],
+  fields: directorySortFields,
 };
 
 function load<Field extends string>(
   key: string,
   { fallback, fields }: SortPreference<Field>,
-): Sort<Field> {
+): SortValue<Field> {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
     if (!value || typeof value !== "object") return fallback;
 
-    const sort = value as Partial<Sort<Field>>;
+    const sort = value as Partial<SortValue<Field>>;
     if (
       sort.field !== undefined &&
       fields.includes(sort.field) &&
       (sort.direction === "asc" || sort.direction === "desc")
     ) {
-      return sort as Sort<Field>;
+      return sort as SortValue<Field>;
     }
   } catch {
     // Sorting remains usable when storage is unavailable or corrupt.
@@ -51,7 +52,7 @@ function load<Field extends string>(
 function useSortPreference<Field extends string>(
   key: string,
   preference: SortPreference<Field>,
-): readonly [Sort<Field>, (next: Sort<Field>) => void] {
+): readonly [SortValue<Field>, (next: SortValue<Field>) => void] {
   const [entry, setEntry] = useState(() => ({ key, sort: load(key, preference) }));
   // A workspace can change views without unmounting. Read the new key during
   // render so each view immediately receives its own preference.
@@ -61,7 +62,7 @@ function useSortPreference<Field extends string>(
   }, [entry.key, key, sort]);
 
   const update = useCallback(
-    (next: Sort<Field>) => {
+    (next: SortValue<Field>) => {
       setEntry({ key, sort: next });
       try {
         localStorage.setItem(key, JSON.stringify(next));

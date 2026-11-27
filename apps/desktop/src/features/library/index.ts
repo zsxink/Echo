@@ -20,7 +20,7 @@ export { ScanReportDialog } from "./ScanReportDialog";
 export type { MenuAnchor, SongMenuProps } from "./SongMenu";
 export { useMenuTrigger } from "./menuTrigger";
 export { SongSortControl } from "./SongSortControl";
-export { SORT_FIELDS } from "./types";
+export { formatSongSort, SORT_FIELDS } from "./types";
 export { useStoredSongSort } from "./sortPreferences";
 export { useSongSelection } from "./useSongSelection";
 export type { SongSelection } from "./useSongSelection";

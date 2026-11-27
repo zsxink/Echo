@@ -16,7 +16,7 @@ import { bridge } from "../../bridge";
 import { subscribeSearchFocus } from "../../app/searchFocus";
 import { usePlayerSnapshot } from "../../player/playerStore";
 import type { SongView } from "../../ipc/ipc-types.generated";
-import { LibraryViewKind } from "./types";
+import { formatSongSort, type LibraryViewKind } from "./types";
 import { bumpLibraryCount, invalidateLibraryCounts } from "./libraryCounts";
 import { SongList } from "./SongList";
 import { useSongs } from "./useSongs";
@@ -185,7 +185,7 @@ export function LibraryWorkspace({
       bridge.fireAndForget("play_library_context", {
         view: view as "all" | "recent" | "favorites",
         query: search,
-        sort: `${query.sort.field}:${query.sort.direction}`,
+        sort: formatSongSort(query.sort),
         selectedSong: song.id,
       });
     },

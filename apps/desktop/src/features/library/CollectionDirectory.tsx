@@ -43,6 +43,7 @@ import { useSongSelection } from "./useSongSelection";
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import { AddToPlaylistDialog } from "../playlists";
 import { SortMenu } from "./SortMenu";
+import { directorySortOptions, type DirectorySortField } from "./types";
 import { useStoredDirectorySort } from "./sortPreferences";
 import { useLocateSong } from "./useLocateSong";
 import { LocateButton } from "./LocateButton";
@@ -110,28 +111,26 @@ export function CollectionDirectory({
   onTargetConsumedRef.current = onTargetConsumed;
   const title = kind === "artist" ? "歌手" : "专辑";
   const [sort, setSort] = useStoredDirectorySort(kind);
-  const sortOptions =
-    kind === "artist"
-      ? [
-          { value: "name" as const, label: "歌手名称" },
-          { value: "songCount" as const, label: "歌曲数量" },
-        ]
-      : [
-          { value: "name" as const, label: "专辑名称" },
-          { value: "songCount" as const, label: "歌曲数量" },
-        ];
+  const sortOptions = directorySortOptions(kind);
   const orderedEntries = useMemo(() => {
     const compareText = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
     const nameKey = (entry: CatalogCollectionView) =>
       kind === "artist" ? entry.artistKey : (entry.albumKey ?? "");
+    const compareName = (left: CatalogCollectionView, right: CatalogCollectionView) =>
+      compareText(nameKey(left), nameKey(right));
+    const compareByField: Record<
+      DirectorySortField,
+      (left: CatalogCollectionView, right: CatalogCollectionView) => number
+    > = {
+      name: compareName,
+      songCount: (left, right) => left.songCount - right.songCount,
+    };
+    const compare = compareByField[sort.field];
     return [...entries].sort((left, right) => {
-      const primary =
-        sort.field === "name"
-          ? compareText(nameKey(left), nameKey(right))
-          : left.songCount - right.songCount;
+      const primary = compare(left, right);
       const directed = sort.direction === "asc" ? primary : -primary;
       if (directed !== 0) return directed;
-      const byName = compareText(nameKey(left), nameKey(right));
+      const byName = compareName(left, right);
       if (byName !== 0) return byName;
       return compareText(
         `${left.artistKey}:${left.albumKey ?? ""}`,

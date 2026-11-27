@@ -21,6 +21,7 @@ import {
   BatchSongMenu,
   SelectionModeButton,
   formatBatchResult,
+  formatSongSort,
   notifyBatchOutcome,
   runDeleteBatch,
   runFavoriteBatch,
@@ -234,7 +235,7 @@ export function PlaylistsView({
           inFavorites: false,
           // IPC key is `playlist` (Tauri's camelCase of Rust's `playlist` param).
           playlist: playlistId,
-          sort: `${sort.field}:${sort.direction}`,
+          sort: formatSongSort(sort),
           cursor: cursor ?? null,
           limit: 200,
         })
