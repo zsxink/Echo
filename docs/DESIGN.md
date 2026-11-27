@@ -88,6 +88,35 @@ apps/desktop/
 `apps/desktop/src-tauri` 属于桌面平台壳层：它负责 Tauri 装配、权限与原生资源，
 不得承载 Core 领域规则；这些规则仍由 `crates/echo-core` 提供。
 
+#### 当前桌面运行时的依赖与所有权
+
+```text
+React 主窗口 / 刘海窗口
+  │ Tauri commands / events / asset protocols
+  ▼
+echo-app (apps/desktop/src-tauri，平台组合根)
+  ├─► echo-desktop (桌面运行时、IPC DTO、播放器与平台适配)
+  │      └─► echo-core
+  ├─► echo-sync (配对、发现、传输，可按 feature 装配)
+  │      └─► echo-core (同步应用端口)
+  └─► echo-core (组合根装配)
+
+echo-core：application → domain；infrastructure 实现 application ports
+```
+
+| 概念 | 持有者 / 权威来源 | 跨边界方式 |
+| --- | --- | --- |
+| 导航、应用弹层 | React `app/useAppShell.ts` | `App.tsx` 组装页面与交互 |
+| 播放会话、队列、音频输出 | `echo-desktop` 的播放器协调器与 actor，libmpv 负责音频输出 | IPC 命令和事件，React `player/playerStore.ts` 保存渲染快照 |
+| 曲库身份、扫描、编辑与查询 | `echo-core` 的 domain / application，SQLite adapter 持有 schema、迁移及写入协调 | application ports，桌面桥接与同步适配器通过各自契约调用 |
+| 曲库计数及前端查询刷新 | React library 模块读取后端投影，`libraryCounts.ts` 持有计数快照 | 曲库变更事件触发读模型更新 |
+| 持久化协议与历史兼容 | `echo-core` 的 library commit / recovery 与 SQLite projection | 以 `library-durability-protocol.md` 及对应 OpenSpec 为准，逐写入路径核对 |
+| IPC 类型 | `echo-desktop/src/ipc` 的 Rust DTO 与生成器 | `apps/desktop/src/ipc/ipc-types.generated.ts` 是生成产物 |
+| 局域网信任与同步 | `echo-sync` 定义协议、配对和传输，Tauri 壳层持有同步运行时和重试并装配平台凭据，Core 持有业务同步持久化 | 版本化协议、配对及 Core 应用端口 |
+| 界面样式与术语 | 运行时 CSS token 位于 `apps/desktop/src/styles/tokens.css`，术语和交互基准位于本目录 | CSS 自定义属性、界面原型与 OpenSpec |
+| 配置、日志和错误 | Cargo / pnpm / Tauri 的各自组合边界，Core 的分层错误，`LOGGING.md` 的诊断与隐私规则 | 平台与语言边界各自转换错误 |
+| 构建与约束 | Cargo、前端工具配置和 `scripts/verify` 登记表 | `.github/workflows` 按平台与检查段运行 |
+
 ### 2.4 封面资产协议
 
 封面通过 `cover://` 自定义协议读取，URL 形如 `cover://<key>?s=list|detail|original`：
