@@ -16,6 +16,11 @@
  * unchanged (authoritative rollback lives in the Rust actor, task 8.8).
  */
 
+import {
+  PLAYER_EFFECTS_EVENT,
+  PLAYER_QUEUE_EVENT,
+  PLAYER_SNAPSHOT_EVENT,
+} from "../ipc/ipc-types.generated";
 import { useEffect, useState } from "react";
 
 import { fireAndForget, subscribe } from "../bridge";
@@ -274,13 +279,6 @@ export function useAudioEffects(): EffectsSnapshotDto | null {
 export function usePlayerQueue(): UiQueueProjection {
   return useExternalStore(playerStore.stateForRender(), (state) => state.queue);
 }
-
-/** The event the Rust runtime publishes each snapshot (matches `PLAYER_SNAPSHOT_EVENT`). */
-export const PLAYER_SNAPSHOT_EVENT = "player://snapshot";
-/** The event the Rust runtime publishes the queue projection on (matches `PLAYER_QUEUE_EVENT`). */
-export const PLAYER_QUEUE_EVENT = "player://queue";
-/** The event the Rust runtime publishes the effects snapshot on (matches `PLAYER_EFFECTS_EVENT`). */
-export const PLAYER_EFFECTS_EVENT = "player://effects";
 
 /**
  * A per-frame estimate of the playback position.

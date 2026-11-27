@@ -30,13 +30,6 @@ export const PLAYER_COMMANDS: ReadonlySet<string> = new Set([
   "seek",
 ]);
 
-/** The event the runtime publishes each player snapshot (matches the app). */
-export const PLAYER_SNAPSHOT_EVENT = "player://snapshot";
-/** The event the runtime publishes the queue projection on (matches the app). */
-export const PLAYER_QUEUE_EVENT = "player://queue";
-/** The event the runtime publishes the effects snapshot on (matches the app). */
-export const PLAYER_EFFECTS_EVENT = "player://effects";
-
 /**
  * Derive the UI player snapshot from the mock's playback state.
  *

@@ -9,17 +9,15 @@
  * position frame must not rebuild the queue array.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { EffectsSnapshotDto, UiQueueProjection } from "../ipc/ipc-types.generated";
-
 import {
   PLAYER_EFFECTS_EVENT,
   PLAYER_QUEUE_EVENT,
   PLAYER_SNAPSHOT_EVENT,
-  playerStore,
-  startPlayerEvents,
-  type UiPlayerSnapshot,
-} from "./playerStore";
+} from "../ipc/ipc-types.generated";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { EffectsSnapshotDto, UiQueueProjection } from "../ipc/ipc-types.generated";
+
+import { playerStore, startPlayerEvents, type UiPlayerSnapshot } from "./playerStore";
 
 // Override the test setup's inert `listen` with one that captures the handler
 // per event, so the test can drive the subscription like the real desktop.

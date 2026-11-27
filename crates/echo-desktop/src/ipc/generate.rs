@@ -34,6 +34,18 @@ pub fn generated_typescript() -> String {
     out.push_str(super::playback_retry::typescript());
     out.push_str(super::sync::typescript());
 
+    for (name, event) in [
+        (
+            "PLAYER_SNAPSHOT_EVENT",
+            super::events::PLAYER_SNAPSHOT_EVENT,
+        ),
+        ("PLAYER_QUEUE_EVENT", super::events::PLAYER_QUEUE_EVENT),
+        ("PLAYER_EFFECTS_EVENT", super::events::PLAYER_EFFECTS_EVENT),
+    ] {
+        writeln!(out, "export const {name} = {event:?};").expect("write event name to String");
+    }
+    out.push('\n');
+
     // Player snapshots travel on the typed `player://snapshot` event rather
     // than a command response, but they are still a cross-process IPC DTO.
     // Keep this canonical definition generated alongside command DTOs so UI

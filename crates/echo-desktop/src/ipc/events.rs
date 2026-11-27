@@ -25,6 +25,15 @@
 
 use serde::Serialize;
 
+/// The event carrying the 10 Hz transport snapshot to the frontend.
+pub const PLAYER_SNAPSHOT_EVENT: &str = "player://snapshot";
+
+/// The event carrying the queue projection to the frontend.
+pub const PLAYER_QUEUE_EVENT: &str = "player://queue";
+
+/// The event carrying the effects snapshot to the frontend.
+pub const PLAYER_EFFECTS_EVENT: &str = "player://effects";
+
 /// A per-stream, monotonic event sequence. Never reused; a gap (skipped number)
 /// is legal and carries no "stale" meaning by itself.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]

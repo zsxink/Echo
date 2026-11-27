@@ -189,6 +189,10 @@ export interface SyncCommandArguments {
   readonly sync_restore_retry: [args?: Record<string, never>];
 }
 
+export const PLAYER_SNAPSHOT_EVENT = "player://snapshot";
+export const PLAYER_QUEUE_EVENT = "player://queue";
+export const PLAYER_EFFECTS_EVENT = "player://effects";
+
 export interface UiQueueEntry {
   readonly entryId: string;
   readonly songId: string | null;

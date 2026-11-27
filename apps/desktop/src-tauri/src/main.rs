@@ -31,6 +31,7 @@ use echo_core::application::ports::CoverCache;
 use echo_core::application::ports::SystemTrashPort;
 #[cfg(not(target_os = "macos"))]
 use echo_core::domain::state::PlaybackState;
+use echo_desktop::ipc::events;
 use echo_desktop::platform::local_state::{CloseBehavior, DesktopStateStore};
 use echo_desktop::platform::status_menu::StatusMenuSink;
 #[cfg(not(target_os = "macos"))]
@@ -626,13 +627,13 @@ fn wire_composition(
     let effects_handle = handle;
     let emitters = player::PlayerEmitters {
         snapshot: Box::new(move |ui| {
-            let _ = snapshot_handle.emit(player::PLAYER_SNAPSHOT_EVENT, ui);
+            let _ = snapshot_handle.emit(events::PLAYER_SNAPSHOT_EVENT, ui);
         }),
         queue: Box::new(move |ui| {
-            let _ = queue_handle.emit(player::PLAYER_QUEUE_EVENT, ui);
+            let _ = queue_handle.emit(events::PLAYER_QUEUE_EVENT, ui);
         }),
         effects: Box::new(move |dto| {
-            let _ = effects_handle.emit(player::PLAYER_EFFECTS_EVENT, dto);
+            let _ = effects_handle.emit(events::PLAYER_EFFECTS_EVENT, dto);
         }),
     };
     let effects_provider: player::EffectsSnapshotProvider =

@@ -22,6 +22,7 @@
 use std::sync::Arc;
 
 use echo_desktop::effects_service::EffectsService;
+use echo_desktop::ipc::events;
 use echo_desktop::ipc::IpcErrorDto;
 use echo_desktop::runtime::player::{self, QueueMetadataResolver};
 use tauri::{AppHandle, Emitter, State};
@@ -45,11 +46,11 @@ pub fn player_sync(
     // its entries always belong together.
     let projection = player::queue_projection(&state.coordinator);
     let _ = app.emit(
-        player::PLAYER_QUEUE_EVENT,
+        events::PLAYER_QUEUE_EVENT,
         player::ui_queue_projection(&projection, &metadata),
     );
     let _ = app.emit(
-        player::PLAYER_EFFECTS_EVENT,
+        events::PLAYER_EFFECTS_EVENT,
         echo_desktop::ipc::effects::EffectsSnapshotDto::from(effects.snapshot().snapshot()),
     );
     Ok(())
