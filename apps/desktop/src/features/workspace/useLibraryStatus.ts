@@ -9,18 +9,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { bridge } from "../../bridge";
-import { subscribe } from "../../bridge";
-
-/** The UI-facing library status (mirrors `LibraryStatus` DTO). */
-export interface LibraryStatus {
-  readonly configured: boolean;
-  readonly readOnly: boolean;
-  readonly unavailable: boolean;
-  readonly scanning: boolean;
-  readonly activeRoot?: string;
-  readonly activeRootPath?: string;
-}
+import { bridge, subscribeScoped } from "../../bridge";
+import type { LibraryStatus } from "../../ipc/ipc-types.generated";
 
 const INITIAL: LibraryStatus = {
   configured: false,
@@ -43,13 +33,13 @@ export function useLibraryStatus(): LibraryStatus & { refresh: () => Promise<voi
   useEffect(() => {
     // A failed startup read keeps the choose/retry entry available.
     void refresh().catch(() => {});
-    const unlisten = subscribe("library://status", (payload: unknown) => {
+    const stop = subscribeScoped<LibraryStatus>("library://status", (payload) => {
       invalidate();
-      setStatus(payload as LibraryStatus);
+      setStatus(payload);
     });
     return () => {
       invalidate();
-      unlisten.then((fn) => fn());
+      stop();
     };
   }, [refresh, invalidate]);
 

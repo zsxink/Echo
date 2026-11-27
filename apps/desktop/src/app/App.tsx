@@ -35,7 +35,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { bridge, reportBridgeFailure } from "../bridge";
+import { bridge, reportBridgeFailure, subscribeScoped } from "../bridge";
 import { useImport } from "../features/import";
 import { ChooseRootView } from "../features/workspace/ChooseRootView";
 import { LibraryStatusView } from "../features/workspace/LibraryStatusView";
@@ -194,7 +194,6 @@ export function App() {
   // 菜单命令由壳层直接进入播放权威通道（与托盘/状态项同一条），不经这里；
   // 这里只承接需要 React 状态或既有流程的动作，全部转调既有入口。
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
     // 选择资料库目录…：与设置页同一"已配置后切换目录"语义，另加封面失效——
     // 新根可能把相同 SongId 指向不同文件，缓存封面不得跨根存活。
     const runChooseRoot = async () => {
@@ -220,8 +219,9 @@ export function App() {
         reportBridgeFailure("start_scan", error);
       }
     };
-    void bridge
-      .subscribe<{ action: string }>("menu://action", ({ action }) => {
+    return subscribeScoped<{ action: string }>(
+      "menu://action",
+      ({ action }) => {
         if (action.startsWith("view:")) {
           const view = action.slice("view:".length);
           if (isLibraryViewKind(view)) selectView(view);
@@ -247,16 +247,9 @@ export function App() {
           default:
             break;
         }
-      })
-      .then((dispose) => {
-        unlisten = dispose;
-      })
-      .catch(() => {
-        // 事件通道名不是命令名，无法走 `reportBridgeFailure`；按渲染端日志
-        // 约定保底记录（不含载荷）。
-        logError("菜单事件订阅失败", "menu-action");
-      });
-    return () => unlisten?.();
+      },
+      () => logError("菜单事件订阅失败", "menu-action"),
+    );
   }, [selectView, runImport, setSettingsOpen, settingsOpen, activeRoot, scanning, statusRefresh]);
 
   const activePlaylist = playlists.find((playlist) => playlist.id === activePlaylistId) ?? null;

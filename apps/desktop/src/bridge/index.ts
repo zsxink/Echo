@@ -7,15 +7,15 @@
  * DTOs in `../ipc/ipc-types.generated.ts`) and every result is unwrapped from
  * the `IpcResult<T>` envelope into `T | IpcErrorDto`.
  *
- * The bridge also carries the **Core query cache / player external store**
- * responsibilities off the components: commands go through here, events are
- * de-duplicated by sequence watermark, and stale responses never overwrite a
- * newer revision. Components render from typed state, never from raw IPC.
+ * The bridge owns native transport and listener registration. Library query
+ * caches and playback watermarks belong to their feature stores.
  */
 
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+
+import { error as logError } from "../logging/log";
 
 import { libraryPersistenceMessage } from "./libraryPersistence";
 
@@ -275,6 +275,43 @@ export async function subscribe<T>(
   handler: (payload: T) => void,
 ): Promise<UnlistenFn> {
   return listen<T>(event, (eventPayload) => handler(eventPayload.payload));
+}
+
+/**
+ * Own a native event for the lifetime of a view. Disposal takes effect
+ * immediately, even when native registration has not resolved yet.
+ */
+export function subscribeScoped<T>(
+  event: string,
+  handler: (payload: T) => void,
+  onError: (error: unknown) => void = () => logError("Native event subscription failed", event),
+): UnlistenFn {
+  let disposed = false;
+  let stop: UnlistenFn | undefined;
+  async function stopNative(unlisten: UnlistenFn): Promise<void> {
+    try {
+      // Tauri's disposer can reject asynchronously despite its void signature.
+      await unlisten();
+    } catch {
+      logError("Native event unsubscription failed", event);
+    }
+  }
+  void subscribe<T>(event, (payload) => {
+    if (!disposed) handler(payload);
+  }).then(
+    (unlisten) => {
+      if (disposed) void stopNative(unlisten);
+      else stop = unlisten;
+    },
+    (error: unknown) => {
+      if (!disposed) onError(error);
+    },
+  );
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    if (stop) void stopNative(stop);
+  };
 }
 
 // Window-control facade (issue #76). Windows runs the main window with

@@ -6,10 +6,10 @@ import { toastStore } from "../app/toast";
 // Mock the Tauri runtime so component tests can run in jsdom without a real
 // backend. `invoke` returns a controllable value that tests can set via
 // `setInvoke`; registering an `Error` makes that command reject.
-// `listen` registers no-ops so event subscriptions are inert.
+// Each `listen` call creates an independent registration, as in Tauri.
 const invokeHandlers = new Map<string, unknown>();
 
-const eventListeners = new Map<string, (payload: unknown) => void>();
+const eventListeners = new Map<string, Set<(payload: unknown) => void>>();
 
 // @ts-expect-error - we attach a test hook to the mock object itself
 globalThis.__echoTest = {
@@ -17,7 +17,7 @@ globalThis.__echoTest = {
     invokeHandlers.set(command, value);
   },
   emit(event: string, payload: unknown) {
-    eventListeners.get(event)?.({ payload });
+    eventListeners.get(event)?.forEach((listener) => listener({ payload }));
   },
   reset() {
     invokeHandlers.clear();
@@ -57,8 +57,12 @@ const tauriCore = {
 
 const tauriEvent = {
   listen: vi.fn(async (event: string, handler: (payload: unknown) => void) => {
-    eventListeners.set(event, handler);
-    return () => eventListeners.delete(event);
+    const listeners = eventListeners.get(event) ?? new Set();
+    listeners.add(handler);
+    eventListeners.set(event, listeners);
+    return () => {
+      listeners.delete(handler);
+    };
   }),
 };
 

@@ -11,7 +11,7 @@
 
 import { bridge } from "../../bridge";
 import { invalidateCovers } from "../../app/coverArt";
-import type { LibraryStatus } from "./useLibraryStatus";
+import type { LibraryStatus } from "../../ipc/ipc-types.generated";
 
 export function LibraryStatusView({ status }: { status: LibraryStatus }) {
   const reason = status.unavailable

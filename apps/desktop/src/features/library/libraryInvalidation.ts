@@ -1,5 +1,5 @@
 import { ExternalStore } from "../../app/externalStore";
-import { subscribe } from "../../bridge";
+import { subscribeScoped } from "../../bridge";
 import { publishSongUpdate, type SongUpdate } from "./songUpdates";
 
 /**
@@ -36,27 +36,13 @@ export function resetLibraryInvalidations(): void {
  * Returns a disposer; call once per window at boot.
  */
 export function startLibraryEvents(): () => void {
-  let dispose: (() => void) | undefined;
-  let cancelled = false;
-  void subscribe<{ reason?: string; song?: SongUpdate }>("library://invalidated", (payload) => {
-    // Adopt the committed row first: the other window's heart updates in the
-    // same tick as the click instead of one round trip later.
-    if (payload?.song) publishSongUpdate(payload.song);
-    invalidateLibrary();
-  })
-    .then((unlisten) => {
-      if (cancelled) {
-        unlisten();
-        return;
-      }
-      dispose = unlisten;
-    })
-    .catch(() => {
-      // A subscription failure only costs live cross-window refresh; every
-      // surface still re-reads on mount, so this is not a fatal path.
-    });
-  return () => {
-    cancelled = true;
-    dispose?.();
-  };
+  return subscribeScoped<{ reason?: string; song?: SongUpdate }>(
+    "library://invalidated",
+    (payload) => {
+      // Adopt the committed row before refetching so the other window's heart
+      // updates immediately.
+      if (payload?.song) publishSongUpdate(payload.song);
+      invalidateLibrary();
+    },
+  );
 }

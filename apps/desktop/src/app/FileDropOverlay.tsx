@@ -14,7 +14,7 @@
 
 import { useEffect, useState } from "react";
 
-import { bridge } from "../bridge";
+import { subscribeScoped } from "../bridge";
 import { error as logError } from "../logging/log";
 import { notify } from "./toast";
 
@@ -33,27 +33,19 @@ export function FileDropOverlay() {
   const [active, setActive] = useState(false);
 
   useEffect(() => {
-    let disposeState: (() => void) | undefined;
-    let disposeRejection: (() => void) | undefined;
-    void bridge
-      .subscribe<FileDropStatePayload>(DROP_STATE_EVENT, (state) => {
-        setActive(state.active === true);
-      })
-      .then((dispose) => {
-        disposeState = dispose;
-      })
-      .catch(() => logError("failed to subscribe to file-drop state", "file-drop"));
-    void bridge
-      .subscribe<FileDropRejectionPayload>(DROP_REJECTION_EVENT, (rejection) => {
-        notify({ message: rejection.message, error: true });
-      })
-      .then((dispose) => {
-        disposeRejection = dispose;
-      })
-      .catch(() => logError("failed to subscribe to file-drop rejection", "file-drop"));
+    const stopState = subscribeScoped<FileDropStatePayload>(
+      DROP_STATE_EVENT,
+      (state) => setActive(state.active === true),
+      () => logError("failed to subscribe to file-drop state", "file-drop"),
+    );
+    const stopRejection = subscribeScoped<FileDropRejectionPayload>(
+      DROP_REJECTION_EVENT,
+      (rejection) => notify({ message: rejection.message, error: true }),
+      () => logError("failed to subscribe to file-drop rejection", "file-drop"),
+    );
     return () => {
-      disposeState?.();
-      disposeRejection?.();
+      stopState();
+      stopRejection();
     };
   }, []);
 

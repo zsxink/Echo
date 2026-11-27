@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
-import { bridge, subscribe } from "../bridge";
+import { bridge, subscribeScoped } from "../bridge";
 import { refreshCovers } from "./coverArt";
 import { useLibraryPlaylists } from "../features/playlists/useLibraryPlaylists";
 import { useLibraryStatus } from "../features/workspace/useLibraryStatus";
@@ -192,7 +192,6 @@ function useSyncCatalogRefresh(): void {
   useEffect(() => {
     let disposed = false;
     let latestSequence = -1;
-    let unlisten: (() => void) | undefined;
     let refreshes = Promise.resolve();
 
     const refreshAfterSync = () => {
@@ -227,10 +226,7 @@ function useSyncCatalogRefresh(): void {
       }
     };
 
-    void subscribe("sync://status", onSyncStatus).then((stop) => {
-      if (disposed) stop();
-      else unlisten = stop;
-    });
+    const stop = subscribeScoped("sync://status", onSyncStatus);
     void bridge
       .call("sync_status")
       .then((current) => {
@@ -249,7 +245,7 @@ function useSyncCatalogRefresh(): void {
 
     return () => {
       disposed = true;
-      unlisten?.();
+      stop();
     };
   }, []);
 }
