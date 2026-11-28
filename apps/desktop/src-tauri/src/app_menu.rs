@@ -12,7 +12,7 @@
 //!   `PlaybackCoordinator`), including the relative seek/volume items which
 //!   are resolved to absolute `PlayerCommand`s from the coordinator snapshot.
 //! - 导航/导入/搜索/设置 are emitted as `menu://action` payloads and handled
-//!   by the frontend through the same `bridge.subscribe` channel as every
+//!   by the frontend through the same IPC bridge as every
 //!   other shell → UI event.
 //! - 退出/帮助链接 are shell lifecycle concerns handled here directly.
 //!

@@ -305,6 +305,7 @@ export function subscribeScoped<T>(
   event: string,
   handler: (payload: T) => void,
   onError: (error: unknown) => void = () => logError("Native event subscription failed", event),
+  onRegistered?: () => void,
 ): UnlistenFn {
   let disposed = false;
   let stop: UnlistenFn | undefined;
@@ -312,8 +313,12 @@ export function subscribeScoped<T>(
     if (!disposed) handler(payload);
   }).then(
     (unlisten) => {
-      if (disposed) unlisten();
-      else stop = unlisten;
+      if (disposed) {
+        unlisten();
+        return;
+      }
+      stop = unlisten;
+      onRegistered?.();
     },
     (error: unknown) => {
       if (!disposed) onError(error);
@@ -367,7 +372,6 @@ export function onWindowResized(handler: () => void): Promise<UnlistenFn> {
 export const bridge = {
   call: bridgeCall,
   fireAndForget,
-  subscribe,
   assetUrl,
   minimizeWindow,
   toggleMaximizeWindow,
