@@ -22,5 +22,18 @@
 
 ## 4. 规格追溯与验收
 
-- [ ] 4.1 登记三项治理门禁的场景编号、拒绝证据和 CI 路径，验证渲染端桥接旁路、静态值依赖环以及两份豁免同时扩张均能触发各自门禁。
+- [x] 4.1 登记三项治理门禁的场景编号、拒绝证据和 CI 路径，验证渲染端桥接旁路、静态值依赖环以及两份豁免同时扩张均能触发各自门禁。
 - [ ] 4.2 关联 GitHub Issue，同步规格与场景登记，运行 `pnpm exec openspec validate --all --strict` 和 `pnpm verify:governance`。逐项核验全库目标并按仓库规则归档后准备 PR。
+
+
+### 变更级场景登记
+
+以下编号与本变更规格增量对应。现行产品场景注册表按 `scripts/verify/spec-scenarios.mjs` 的能力前缀范围对账，工程治理场景在变更级记录。实测基线为 `503b0407`。
+
+| 场景 | CI 路径 | 可复跑失败证据 |
+| --- | --- | --- |
+| CWA-R01-S01 渲染模块绕过桥接加载 Tauri | `frontend → Lint → pnpm --filter @echo/desktop lint` | 用 ESLint 的 `lintText` 在 `src/app/boundaryProbe.ts` 分别注入静态导入、再导出、字符串和无插值模板动态导入，四种均报定位错误。桥接入口的同样输入通过。 |
+| CWA-R02-S01 库与歌单公共入口形成依赖环 | `frontend → Test → src/test/moduleDependencies.test.ts` | 在生产 src 临时加入 a、b 两模块，单向再导出通过；互相再导出使同一测试失败并输出 a → b → a。 |
+| CWA-R03-S01 同一次 PR 同时扩张两份规模清单 | `governance-static → registry,static → check-scale.mjs` | `node scripts/verify/injection-suite.mjs --only scale/simultaneous-expansion` 正向对照通过，注入两表扩张时命中相对于目标提交的新增条目拒绝。 |
+
+现行 647 个产品场景对账一致，CI 结构检查通过，注入后工作树还原。
