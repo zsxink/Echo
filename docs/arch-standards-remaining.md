@@ -38,6 +38,19 @@
 
 本轮验证覆盖 Rust 工作区 32 个测试目标（1943 passed、9 ignored）、前端 63 个测试文件（607 passed）、Rust clippy、前端 lint／格式／类型／构建、OpenSpec 29 项与 647 条场景对账、规模门禁四条违规注入。发布签名、人工原生交互与跨设备恢复验收按各自计划运行。
 
+### 已落地批次追溯
+
+对应 [OpenSpec 任务 1.2](../openspec/changes/consolidate-workspace-architecture/tasks.md#1-基线与已有批次复核)。下表记录调用链及可重跑的证据。仍需全量验收的事项保留在上表和 OpenSpec 后续任务中。
+
+| 批次与提交 | 实际入口及调用方 | 回归证据与范围 |
+| --- | --- | --- |
+| 规模棘轮 `086de72c`、`c254803d` | PR 的 `governance-static` 调用 `ci-governance.mjs`，再运行 `check-scale.mjs`。门禁从合并提交的第一父提交读取两份基线。 | `node scripts/verify/injection-suite.mjs --only scale/`，覆盖超长、过宽、单表扩张和双表扩张。四个宽 trait 的责任边界仍待复核。 |
+| 曲库去环 `7a2167c2` | 应用壳直接组装 `LibraryWorkspace`。曲库页面调用歌单弹窗，歌单使用曲库公共能力，曲库公共入口已移除页面再导出。 | `src/test/moduleDependencies.test.ts` 检查相对路径静态值导入及再导出，覆盖生产前端图。 |
+| 排序偏好 `8b764fa1`、`06d2fbdf` | `LibraryWorkspace`、`CollectionDirectory`、`PlaylistsView` 使用共用偏好读取和更新机制。列表查询、播放上下文与歌单搜索使用同一曲目排序编码。 | `songSortControl.test.tsx` 和 `CollectionDirectory.test.tsx` 覆盖持久化、非法值回退、标签与作用域切换。 |
+| LAN 提交摘要 `a62a8b86` | 传输 DTO、Core 确认记录、SQLite 远端应用、快照、主机生成和重读账本均调用 `lan_commit_digest`。 | `echo-sync` 的 `checked_in` fixture 测试固定 v2 摘要及 v1 拒绝，`ledger_protocol` 对比 SQLite 与传输摘要。跨设备恢复另有验收计划。 |
+| 同步状态 `0a676625`、`87955e20` | `useAppShell`、`SyncToolbar`、`LanSyncSettings` 经 `lanSyncAdapter` 读取和订阅状态，共用 `compareSyncStatus`。 | `syncStatusOrder.test.ts` 覆盖旧会话、关闭态切库及同版本，`useAppShell.test.tsx` 验证重复通知只刷新一次。 |
+| 桌面监听 `c834f29c`、`6779bfe9`、`41fbbf91`、`c981369a` | Tauri 桥接拥有注销。主窗口及刘海窗口共享播放器启动，文件打开握手由 `App` 在活跃监听注册后发出。播放事件名由 Rust 生成。 | `scopedSubscription.test.ts`、`playerStore.test.ts`、`App.test.tsx` 覆盖晚到注销、部分注册失败及过期握手。`task-9.1.mjs --static-only` 检查原生接线。其他 IPC 载荷仍待核对。 |
+
 ## 0. 历史实测基线（基于 `c21af22` 的阶段 1 分支上重跑）
 
 | 项 | 实测值 | 命令 |
