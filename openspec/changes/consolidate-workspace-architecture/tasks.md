@@ -16,7 +16,9 @@
 
 - [ ] 3.1 追踪曲库、播放及同步的写入入口到事务、投影、重试和恢复，列出每条路径的权威数据、兼容契约和失败语义，核查四个宽 trait 的真实调用方。
 - [ ] 3.2 对照配置、日志及隐私、授权、缓存、测试与工具链的实际入口，分批合并同语义权威。涉及数据迁移或产品契约的事项登记到对应议题。
-- [ ] 3.3 执行 `cargo fmt --all --check`、`cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` 与 `cargo test --locked --workspace --all-targets --all-features`，按影响补充兼容与平台证据。
+- [x] 3.3 执行 `cargo fmt --all --check`、`cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` 与 `cargo test --locked --workspace --all-targets --all-features`，按影响补充兼容与平台证据。
+  - 在 `991368cf` 基线使用 Rust 1.98.1、Apple Silicon macOS 通过格式检查和零警告 Clippy。工作区全量测试 32 个目标，1943 项通过，9 项按配置忽略。
+  - 实测包含 IPC 生成物一致性、LAN v2 固定摘要、v1 拒绝、SQLite 与传输摘要一致、关闭或暂停资料库切换、原生播放烟测。Linux／Windows、真实分发包和跨设备恢复的验收证据另按对应平台及发布门禁记录。
 
 ## 4. 规格追溯与验收
 
