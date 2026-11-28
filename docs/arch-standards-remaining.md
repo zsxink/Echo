@@ -38,6 +38,25 @@
 
 本轮验证覆盖 Rust 工作区 32 个测试目标（1943 passed、9 ignored）、前端 63 个测试文件（607 passed）、Rust clippy、前端 lint／格式／类型／构建、OpenSpec 29 项与 647 条场景对账、规模门禁四条违规注入。发布签名、人工原生交互与跨设备恢复验收按各自计划运行。
 
+### 现状盘点与验收基线
+
+隔离分支从 `629b514c` 分出，盘点时 HEAD 为 `33278116`。以 `cargo metadata --locked --no-deps --format-version 1` 核对内部依赖，`echo-app` 依赖 `echo-desktop`、`echo-sync` 与 `echo-core`，桌面和同步适配 crate 均依赖 Core，Core 无反向工作区依赖。运行时职责与数据所有权集中维护在 [系统设计 §2.3](DESIGN.md#当前桌面运行时的依赖与所有权)。
+
+| 治理域 | 技术方案与权威入口 | 重复、偏离和待查项 |
+| --- | --- | --- |
+| UI 与设计 | React / Vite。主窗口与刘海窗口独立装配；样式通过现有原型抽取和漂移门禁维护。 | 排序字段原有多个定义已收敛；继续核对主题 token、组件及弹层边界（2.2）。 |
+| 领域和用例 | `echo-core/src/domain` 持有领域规则，`application` 编排扫描、导入、编辑、恢复与播放上下文。平台侧 Tauri 和 mpv 从端口接线。 | 规模清单仍有 `OperationJournalRepository`、`PlaylistRepository`、`SongRepository`、`ControlPlanePort` 四项豁免，实际能力与调用方待逐项分析（3.1）。 |
+| 桌面协议 | `echo-app` 装配命令与原生事件，`echo-desktop/src/ipc` 生成 TS 回包及部分事件契约，渲染端由 `bridge` 统一调用。 | 普通命令参数仍有 JS 手写定义，部分事件仍有多处声明。播放事件已经迁移（2.1）。 |
+| 状态与数据流 | 播放运行时、目录提交、SQLite 读模型与 LAN 会话各自拥有写入入口。React 存储渲染快照和用户界面状态。 | 同步状态排序、刷新去重和监听注销已共用；继续核对读写事务及跨窗口失效（2.2、3.1）。 |
+| 数据与缓存 | Core 的 filesystem/sqlite/metadata 适配器分别处理目录、读模型及媒体读取。封面原件与生成缩略图遵循设计中的资源保留边界。 | 目录提交与查询投影的差异属于明确边界。每库 SQLite 和容量治理分别列在 #115、#114；其余缓存与写入恢复待核查（3.1、3.2）。 |
+| 配置与工具链 | `Cargo.toml`／`rust-toolchain.toml`，`package.json`／`pnpm-lock.yaml`／`.nvmrc`，Tauri 主配置及 Windows 覆盖各自约束对应运行层。 | CI 重复声明部分工具链版本，现有版本门禁验证一致性。环境变量和平台覆盖的同语义来源待盘点（3.2）。 |
+| 错误、重试、日志 | Core 错误及恢复协议、桌面平台本机状态与重试、Tauri 同步运行时各负责本层；诊断与隐私边界见 [LOGGING.md](LOGGING.md)。 | 已消除监听注销和启动失败的重复处理。生产写入错误和读模型重试仍需逐入口核对（3.1、3.2）。 |
+| 权限与信任 | Tauri `capabilities/main.json`、`notch.json` 定义窗口权限；LAN 协议、平台凭据与 Core 本机同步持久化分工明确。 | 保留无账号、本地优先、受信设备同步的产品边界。权限、日志隐私和配置审阅列入 3.2。 |
+| 目录、命名与公共设施 | Rust workspace 与前端 feature/bridge/player/app 按职责分层。前端 ESLint 与静态依赖测试守护已定的边界。 | 曲库与歌单静态值依赖环已移除；动态依赖与其他共享设施的边界按实际调用复核（2.2、3.2）。 |
+| 测试、CI 与交付 | `.github/workflows/ci.yml` 中 Linux `rust` 跑工作区，`rust-desktop` 覆盖主分支 macOS/Windows，`frontend` 跑类型、Lint、Vitest 与浏览器 E2E，`governance-static` 跑登记和结构门禁，平台及 release job 各自验证交付。独立工作流承担依赖审计、性能和发布。 | 近期修复 DMG fixture、移除七条文件豁免并收紧 PR 比较。实际平台签名和跨设备恢复仍需各自证据。 |
+
+兼容基线以主规格为准。目录备份包含 `media/` 和 `echo/`，历史目录与记录格式见 [目录提交协议](library-durability-protocol.md)。当前批次保留 LAN v2、现有 IPC 命令参数名和窗口事件值、以及前端排序存储键。对应已复跑证据见下节和 [OpenSpec 验收清单](../openspec/changes/consolidate-workspace-architecture/tasks.md)。
+
 ### 已落地批次追溯
 
 对应 [OpenSpec 任务 1.2](../openspec/changes/consolidate-workspace-architecture/tasks.md#1-基线与已有批次复核)。下表记录调用链及可重跑的证据。仍需全量验收的事项保留在上表和 OpenSpec 后续任务中。
