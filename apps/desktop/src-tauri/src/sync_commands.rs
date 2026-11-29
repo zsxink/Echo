@@ -10,6 +10,7 @@ use echo_core::application::ports::{
 };
 use echo_core::domain::ids::LibraryRootId;
 use echo_core::infrastructure::sqlite::SqliteDatabase;
+use echo_desktop::ipc::events;
 use echo_desktop::ipc::{
     sync::{SyncConflictResolution as IpcSyncConflictResolution, SyncPairingCode},
     IpcErrorDto,
@@ -56,11 +57,11 @@ async fn transition(
     let status = match outcome {
         Ok(status) => status,
         Err(failure) => {
-            let _ = app.emit("sync://status", runtime.report_error(failure));
+            let _ = app.emit(events::SYNC_STATUS_EVENT, runtime.report_error(failure));
             return Err(error(failure));
         }
     };
-    let _ = app.emit("sync://status", &status);
+    let _ = app.emit(events::SYNC_STATUS_EVENT, &status);
     Ok(status)
 }
 
@@ -146,11 +147,11 @@ pub async fn recover_restored_host(
             .unwrap_or(Err(SyncRuntimeError::WorkerFailed));
     match outcome {
         Ok(archive) => {
-            let _ = app.emit("sync://status", runtime.status());
+            let _ = app.emit(events::SYNC_STATUS_EVENT, runtime.status());
             Ok(archive)
         }
         Err(failure) => {
-            let _ = app.emit("sync://status", runtime.report_error(failure));
+            let _ = app.emit(events::SYNC_STATUS_EVENT, runtime.report_error(failure));
             Err(error(failure))
         }
     }
@@ -242,16 +243,16 @@ pub async fn sync_restore_retry(
     let status = match outcome {
         Ok(status) => status,
         Err(failure) => {
-            let _ = app.emit("sync://status", runtime.report_error(failure));
+            let _ = app.emit(events::SYNC_STATUS_EVENT, runtime.report_error(failure));
             return Err(error(failure));
         }
     };
-    let _ = app.emit("sync://status", &status);
+    let _ = app.emit(events::SYNC_STATUS_EVENT, &status);
     // Restart the bounded worker only while the persisted intent still allows
     // it; a stopped or paused library stays stopped.
     if let Err(failure) = runtime.start_restore_retry() {
         if failure != SyncRuntimeError::Unconfigured {
-            let _ = app.emit("sync://status", runtime.report_error(failure));
+            let _ = app.emit(events::SYNC_STATUS_EVENT, runtime.report_error(failure));
             return Err(error(failure));
         }
     }
@@ -368,11 +369,11 @@ pub async fn request_sync_pairing(
     .map_err(|_| error(SyncRuntimeError::WorkerFailed))?;
     match result {
         Ok(status) => {
-            let _ = app.emit("sync://status", &status);
+            let _ = app.emit(events::SYNC_STATUS_EVENT, &status);
             Ok(status)
         }
         Err(failure) => {
-            let _ = app.emit("sync://status", runtime.report_error(failure));
+            let _ = app.emit(events::SYNC_STATUS_EVENT, runtime.report_error(failure));
             Err(error(failure))
         }
     }

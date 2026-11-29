@@ -1,4 +1,5 @@
 import { bridge, subscribeScoped } from "../../bridge";
+import { SYNC_STATUS_EVENT } from "../../ipc/ipc-types.generated";
 import type {
   DiscoveredHost,
   HostRecoveryArchive,
@@ -50,7 +51,7 @@ export const lanSyncAdapter: LanSyncAdapter = {
     bridge.call("resolve_sync_conflict", { libraryRoot, conflictId, recoverReplaced }),
   recoverRestoredHost: () => bridge.call("recover_restored_host"),
   authorizedPeers: () => bridge.call("sync_authorized_peers"),
-  subscribeStatus: (handler, onError) => subscribeScoped("sync://status", handler, onError),
+  subscribeStatus: (handler, onError) => subscribeScoped(SYNC_STATUS_EVENT, handler, onError),
   localLanAddresses: () => bridge.call("local_lan_addresses"),
   hostStart: (address) => bridge.call("host_start", { address }),
   hostStop: () => bridge.call("host_stop"),

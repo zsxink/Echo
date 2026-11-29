@@ -41,6 +41,7 @@ pub fn generated_typescript() -> String {
         ),
         ("PLAYER_QUEUE_EVENT", super::events::PLAYER_QUEUE_EVENT),
         ("PLAYER_EFFECTS_EVENT", super::events::PLAYER_EFFECTS_EVENT),
+        ("SYNC_STATUS_EVENT", super::events::SYNC_STATUS_EVENT),
     ] {
         writeln!(out, "export const {name} = {event:?};").expect("write event name to String");
     }

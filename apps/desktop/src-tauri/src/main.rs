@@ -461,7 +461,7 @@ fn wire_composition(
     ));
     let sync_app = app.handle().clone();
     sync_runtime.set_status_notifier(Arc::new(move |status| {
-        let _ = sync_app.emit("sync://status", status);
+        let _ = sync_app.emit(events::SYNC_STATUS_EVENT, status);
     }));
     if let Err(error) = sync_runtime.restore_saved_session() {
         tracing::warn!(
@@ -469,7 +469,7 @@ fn wire_composition(
             "failed to restore saved LAN sync session"
         );
         let status = sync_runtime.report_error(error);
-        let _ = app.emit("sync://status", &status);
+        let _ = app.emit(events::SYNC_STATUS_EVENT, &status);
         retry_saved_sync_restore(&sync_runtime);
     }
     app.manage(Arc::clone(&sync_runtime));

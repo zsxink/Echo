@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use echo_desktop::ipc::dto::LibraryRootStatusDto;
+use echo_desktop::ipc::events;
 use echo_desktop::ipc::IpcErrorDto;
 use echo_desktop::runtime::services::AppServices;
 use tauri::{Emitter, Manager, State};
@@ -88,5 +89,5 @@ pub async fn choose_library_root(
 /// prevents the UI from keeping the previous root's session while the new root
 /// reports stopped, paused or active.
 fn publish_status(app: &tauri::AppHandle, status: crate::sync_runtime::SyncStatus) {
-    let _ = app.emit("sync://status", status);
+    let _ = app.emit(events::SYNC_STATUS_EVENT, status);
 }

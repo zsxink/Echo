@@ -1,3 +1,4 @@
+import { SYNC_STATUS_EVENT } from "../../ipc/ipc-types.generated";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -185,7 +186,7 @@ describe("SettingsView LAN sync preferences", () => {
     });
     await screen.findByText("已连接");
     act(() =>
-      mocks.emit("sync://status", {
+      mocks.emit(SYNC_STATUS_EVENT, {
         ...connected,
         sessionId: 1,
         eventSequence: 100,
@@ -193,7 +194,7 @@ describe("SettingsView LAN sync preferences", () => {
       }),
     );
     act(() =>
-      mocks.emit("sync://status", {
+      mocks.emit(SYNC_STATUS_EVENT, {
         ...connected,
         sessionId: 3,
         eventSequence: 100,
@@ -202,7 +203,7 @@ describe("SettingsView LAN sync preferences", () => {
       }),
     );
     act(() =>
-      mocks.emit("sync://status", {
+      mocks.emit(SYNC_STATUS_EVENT, {
         ...connected,
         eventSequence: 6,
         libraryId: "library-other",
@@ -210,7 +211,7 @@ describe("SettingsView LAN sync preferences", () => {
       }),
     );
     expect(screen.getByTestId("lan-sync-state")).toHaveTextContent("已连接");
-    act(() => mocks.emit("sync://status", { ...connected, eventSequence: 6, state: "paused" }));
+    act(() => mocks.emit(SYNC_STATUS_EVENT, { ...connected, eventSequence: 6, state: "paused" }));
     expect(screen.getByTestId("lan-sync-state")).toHaveTextContent("已暂停");
   });
 
@@ -297,7 +298,7 @@ describe("SettingsView LAN sync preferences", () => {
     expect(screen.getByTestId("lan-sync-state")).toHaveTextContent("已停止（配对关系保留）");
     expect(screen.getByTestId("lan-sync-stopped-hint")).toHaveTextContent("重新启动即可继续");
     act(() =>
-      mocks.emit("sync://status", {
+      mocks.emit(SYNC_STATUS_EVENT, {
         ...syncStatus(),
         sessionIntent: "paused",
         state: "paused",

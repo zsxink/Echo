@@ -192,6 +192,7 @@ export interface SyncCommandArguments {
 export const PLAYER_SNAPSHOT_EVENT = "player://snapshot";
 export const PLAYER_QUEUE_EVENT = "player://queue";
 export const PLAYER_EFFECTS_EVENT = "player://effects";
+export const SYNC_STATUS_EVENT = "sync://status";
 
 export interface UiQueueEntry {
   readonly entryId: string;

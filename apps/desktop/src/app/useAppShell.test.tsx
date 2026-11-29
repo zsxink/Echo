@@ -1,3 +1,4 @@
+import { SYNC_STATUS_EVENT } from "../ipc/ipc-types.generated";
 import { invoke } from "@tauri-apps/api/core";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -98,12 +99,12 @@ it("refreshes the catalog once when the startup read and events repeat one sync 
   renderHook(() => useAppShell());
   await waitFor(() => expect(countReads()).toBe(before + 1));
   await act(async () => {
-    echo.emit("sync://status", changed);
-    echo.emit("sync://status", { ...changed, sessionId: 1, eventSequence: 90 });
+    echo.emit(SYNC_STATUS_EVENT, changed);
+    echo.emit(SYNC_STATUS_EVENT, { ...changed, sessionId: 1, eventSequence: 90 });
   });
   expect(countReads()).toBe(before + 1);
   await act(async () => {
-    echo.emit("sync://status", { ...changed, eventSequence: 6 });
+    echo.emit(SYNC_STATUS_EVENT, { ...changed, eventSequence: 6 });
   });
   expect(countReads()).toBe(before + 2);
 });

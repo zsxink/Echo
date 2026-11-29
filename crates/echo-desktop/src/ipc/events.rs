@@ -34,6 +34,9 @@ pub const PLAYER_QUEUE_EVENT: &str = "player://queue";
 /// The event carrying the effects snapshot to the frontend.
 pub const PLAYER_EFFECTS_EVENT: &str = "player://effects";
 
+/// The event carrying the current LAN sync status to the frontend.
+pub const SYNC_STATUS_EVENT: &str = "sync://status";
+
 /// A per-stream, monotonic event sequence. Never reused; a gap (skipped number)
 /// is legal and carries no "stale" meaning by itself.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
