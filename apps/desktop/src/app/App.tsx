@@ -65,7 +65,11 @@ import { useAppShell } from "./useAppShell";
 import { invalidateCovers } from "./coverArt";
 import { requestSearchFocus } from "./searchFocus";
 import { error as logError } from "../logging/log";
-import type { ScanIssueDto } from "../ipc/ipc-types.generated";
+import {
+  FILE_OPEN_REQUEST,
+  type FileOpenRequest,
+  type ScanIssueDto,
+} from "../ipc/ipc-types.generated";
 
 /** The view kinds the shell's `selectView` accepts (kept in sync with
  * `features/library/types.ts`); menu `view:*` payloads are filtered by it. */
@@ -154,8 +158,8 @@ export function App() {
   useEffect(() => {
     // Native queues startup requests until the live listener can consume them.
     const signalReady = () => bridge.fireAndForget("file_open_frontend_ready");
-    return subscribeScoped<readonly string[]>(
-      "app://file-open-request",
+    return subscribeScoped<FileOpenRequest>(
+      FILE_OPEN_REQUEST,
       (paths) => {
         // Each element is a DECODED absolute filesystem path: the shell's
         // `open_targets` already converted the OS `file://` URL and decoded

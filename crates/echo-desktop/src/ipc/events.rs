@@ -37,6 +37,9 @@ pub const PLAYER_EFFECTS_EVENT: &str = "player://effects";
 /// The event carrying the current LAN sync status to the frontend.
 pub const SYNC_STATUS_EVENT: &str = "sync://status";
 
+/// The event carrying a batch of decoded file-open paths to the main window.
+pub const FILE_OPEN_REQUEST: &str = "app://file-open-request";
+
 /// A per-stream, monotonic event sequence. Never reused; a gap (skipped number)
 /// is legal and carries no "stale" meaning by itself.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]

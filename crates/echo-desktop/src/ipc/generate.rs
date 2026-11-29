@@ -42,10 +42,13 @@ pub fn generated_typescript() -> String {
         ("PLAYER_QUEUE_EVENT", super::events::PLAYER_QUEUE_EVENT),
         ("PLAYER_EFFECTS_EVENT", super::events::PLAYER_EFFECTS_EVENT),
         ("SYNC_STATUS_EVENT", super::events::SYNC_STATUS_EVENT),
+        ("FILE_OPEN_REQUEST", super::events::FILE_OPEN_REQUEST),
     ] {
         writeln!(out, "export const {name} = {event:?};").expect("write event name to String");
     }
     out.push('\n');
+
+    out.push_str("export type FileOpenRequest = readonly string[];\n\n");
 
     // Player snapshots travel on the typed `player://snapshot` event rather
     // than a command response, but they are still a cross-process IPC DTO.

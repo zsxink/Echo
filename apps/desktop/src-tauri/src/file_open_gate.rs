@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports, unused_imports)]
 use super::*;
+use echo_desktop::ipc::events::FILE_OPEN_REQUEST;
 
 #[allow(clippy::redundant_pub_crate)]
 pub(super) fn schedule_gate_exit(app: tauri::AppHandle) {
@@ -32,12 +33,6 @@ pub(super) fn record_gate_open(paths: &[PathBuf]) {
         let _ = writeln!(log, "{}", path.to_string_lossy());
     }
 }
-
-/// The shell→frontend event carrying one accepted file-open path (task 9.1).
-/// The frontend bridge subscribes to this; the payload is a single absolute
-/// path that was either delivered immediately or drained from the startup FIFO.
-/// The event name also appears in `echo-desktop::ipc::events`.
-const FILE_OPEN_REQUEST: &str = "app://file-open-request";
 
 /// Deliver a batch of accepted file-open paths to the frontend.
 ///

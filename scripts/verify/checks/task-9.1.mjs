@@ -108,7 +108,7 @@ for (const token of required) {
     fail(`desktop shell no longer routes through '${token}'`);
   }
 }
-for (const token of ["receive_file_open", "app://file-open-request"]) {
+for (const token of ["receive_file_open", "FILE_OPEN_REQUEST"]) {
   if (!fileOpenGate.includes(token)) {
     fail(`file_open_gate.rs no longer routes through '${token}'`);
   }
@@ -116,9 +116,9 @@ for (const token of ["receive_file_open", "app://file-open-request"]) {
 // A regression where the single-instance callback bypasses the FIFO and emits
 // directly would leave an unguarded `app.emit(FILE_OPEN_REQUEST, ...)` on the
 // argv path. Both open paths must go through `deliver_file_opens`, so the only
-// direct emits to that event live in `emit_file_opens`/`drain_pending_opens`.
-const directEmits = (fileOpenGate.match(/app\.emit\(FILE_OPEN_REQUEST/g) || []).length;
-if (directEmits > 2) {
+// direct emit to that event lives in `emit_file_opens`.
+const directEmits = (fileOpenGate.match(/app\.emit\(\s*FILE_OPEN_REQUEST\s*,/g) || []).length;
+if (directEmits !== 1) {
   fail(`unexpected direct file-open emits in gate helper: ${directEmits}`);
 }
 
@@ -195,7 +195,7 @@ if (drainBody.includes("on_ready")) {
 // The frontend detonates the gate from the effect that registers the listener:
 // no listener, no flush — the queued paths wait, they are not lost.
 const appTsx = readFileSync(resolve(ROOT, "apps", "desktop", "src", "app", "App.tsx"), "utf8");
-if (!appTsx.includes("file_open_frontend_ready")) {
+if (!appTsx.includes("file_open_frontend_ready") || !/subscribeScoped<FileOpenRequest>\(\s*FILE_OPEN_REQUEST\s*,/.test(appTsx)) {
   fail("App.tsx no longer signals frontend readiness after subscribing to app://file-open-request");
 }
 
