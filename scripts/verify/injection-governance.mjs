@@ -632,6 +632,19 @@ export function governanceEntries({ replaceIn, createProbe, ROOT }) {
       },
     },
     {
+      id: "ci-structure/macos-frontend-prebuilt",
+      guard: "the macOS platform Gate re-adding a duplicate frontend build that Tauri's beforeBuildCommand already performs",
+      check: ["node", ["scripts/verify/checks/task-1.5.mjs"]],
+      expect: /FAIL 1\.5: macOS packaging must rely on Tauri's beforeBuildCommand/,
+      baseline: true,
+      inject() {
+        replaceIn(join(ROOT, ".github", "workflows", "ci.yml"),
+          "      # 9.7 additionally asserts the macOS bundle carries no foreign-platform\n",
+          "      - name: Build frontend for Tauri context\n        if: github.event_name != 'pull_request' || steps.macos-package-paths.outcome != 'success' || steps.macos-package-paths.outputs.skip != 'true'\n        run: pnpm --dir apps/desktop build\n\n      # 9.7 additionally asserts the macOS bundle carries no foreign-platform\n");
+        return {};
+      },
+    },
+    {
       id: "ci-structure/macos-package-no-main",
       guard: "accidentally make a full macOS package PR-only or make main skip",
       check: ["node", ["scripts/verify/checks/task-1.5.mjs"]],

@@ -351,11 +351,10 @@ jobs:
         if: github.event_name != 'pull_request' || steps.macos-package-paths.outcome != 'success' || steps.macos-package-paths.outputs.skip != 'true'
         run: pnpm install --frozen-lockfile
 
-      # task-1.9 runs `tauri build --bundles app`, whose generate_context!
-      # macro requires the built frontend at apps/desktop/dist.
-      - name: Build frontend for Tauri context
-        if: github.event_name != 'pull_request' || steps.macos-package-paths.outcome != 'success' || steps.macos-package-paths.outputs.skip != 'true'
-        run: pnpm --dir apps/desktop build
+      # `tauri build` runs tauri.conf.json's beforeBuildCommand (`pnpm build`)
+      # itself. A clean-dist macOS build proved the hook recreates
+      # apps/desktop/dist before generate_context! runs, so there is no
+      # separate frontend pre-build here; the structure lock rejects one.
 
       # 9.7 additionally asserts the macOS bundle carries no foreign-platform
       # playback binaries and that the Windows DLL mappings stay in the
