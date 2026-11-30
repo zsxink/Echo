@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -35,7 +35,9 @@ function fixture(t, mode) {
       },
       inspect(app, { distIndex: matchedDist }) {
         calls.push({ command: "inspect", args: [app, matchedDist] });
-        assert.equal(matchedDist, distIndex);
+        // The verifier canonicalizes the dist before handing it over; macOS
+        // tmpdirs live behind the /var -> /private/var symlink.
+        assert.equal(matchedDist, realpathSync(distIndex));
         if (mode === "stale") throw new Error("strict embedded resources mismatch");
         if (mode === "mutated") writeFileSync(dmg, "tampered product");
       },

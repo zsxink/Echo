@@ -33,14 +33,18 @@ export function assertMacosPackaging(ci, release) {
     named("Cache Rust build artifacts"),
     named("Install pnpm"),
     named("Install dependencies"),
-    // The duplicate frontend prep may only be removed with a real clean-dist proof.
-    ...steps.filter((s) => s.name === "Build frontend for Tauri context"),
     named("Build and verify macOS platform Gate"),
     named("Verify embedded frontend freshness"),
     named("Upload libmpv Gate report"),
   ];
   verify(order.every((s) => s?.if === fullIf && s["continue-on-error"] === undefined),
     "macOS full package steps must run unless the successful PR classifier says to skip");
+  // Tauri's beforeBuildCommand (`pnpm build`) builds the frontend from a clean
+  // dist; this was proven on macOS before the duplicate pre-build was removed.
+  // Re-adding that step would spend the same time twice and hide which build
+  // the embedded check compares against.
+  verify(named("Build frontend for Tauri context") === undefined,
+    "macOS packaging must rely on Tauri's beforeBuildCommand, not a duplicate frontend pre-build");
   // The Gate builds the release profile, so it MUST restore the release-profile
   // cache key. The debug-profile `macos-desktop` key holds a different target
   // directory and shortens nothing — restoring it left every release build
