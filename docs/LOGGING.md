@@ -81,6 +81,7 @@ pub fn to_log(&self, diagnostic: DiagnosticMode) -> String
 - 渲染层使用 `apps/desktop/src/logging/log.ts` 提供的小助手（`log.info/warn/error`），结构化输出 `level=… operation=… msg=…`，不可打印原生 `console.log` 散落调用。
 - 前端**同样不得**记录 IPC 载荷内容（command 参数/返回值、字节块、base64）、完整绝对路径、歌词或标签文本。
 - `log.ts` 中的 `redactMessage` 会把类绝对路径的 token 替换为 `文件.ext (短hash)`；结构化字段中也不要塞入原始路径，交给调用方先做 `hash` 化。
+- **跨端摘要一致**：渲染端与 Rust Core 使用同一套摘要规则——FNV-1a **64 位**，输入先按同一规则归一化（路径：去尾部分隔符、`\` 归一为 `/`；自由文本：ASCII 空白折叠为单个空格并去首空白），输出 16 位十六进制。同一路径或同一敏感值在两端得到**同一个 tag**，跨端日志可以直接关联；两端各以固定摘要断言（`crates/echo-core/src/logging.rs` 与 `apps/desktop/src/logging/privacy.test.ts`）。渲染端入口为 `hashPath()` / `hashValue()`，不得再引入其它位宽或算法的摘要。
 - 后续任务（7.2/7.4）再接 Tauri event，把前端事件转发为 Rust 侧结构化日志；当前约定保持不变。
 
 ## 6. 测试必须断言的隐私属性
