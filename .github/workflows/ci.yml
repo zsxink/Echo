@@ -457,6 +457,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # The pull request merge commit and its target parent.
 
       - name: Isolate Linux Rustup home
         run: bash scripts/verify/isolate-linux-rustup-home.sh
