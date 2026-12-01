@@ -1,8 +1,8 @@
 //! Root-constrained file-system adapter (task 4.2).
 //!
-//! Everything the use cases see crosses the boundary as a [`LibraryRootId`]
-//! plus a [`RelativeMediaPath`]; the absolute path is resolved here, inside
-//! the adapter, from the [`RootRegistry`] the desktop runtime keeps current.
+//! Everything the use cases see crosses the boundary as a `LibraryRootId`
+//! plus a `RelativeMediaPath`; the absolute path is resolved here, inside
+//! the adapter, from the `RootRegistry` the desktop runtime keeps current.
 //!
 //! Submodules:
 //!

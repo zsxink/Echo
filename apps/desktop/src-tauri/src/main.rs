@@ -475,7 +475,7 @@ fn wire_composition(
     // The `cover://` protocol resolves bytes by opaque asset key (docs/DESIGN.md §2.4).
     // It looks the store up as the *dynamic* `CoverCache` type, so the cache has
     // to be registered under exactly that type — the same instance the scan
-    // persists embedded artwork into (design §115 内置优先). Without this the
+    // persists embedded artwork into (内置优先). Without this the
     // protocol answers 404 for every request and no artwork ever renders.
     app.manage(routed.deps.cover_cache.clone());
 
@@ -678,7 +678,6 @@ mod bootstrap;
 mod file_drop;
 mod file_open_gate;
 
-#[allow(unused_imports)]
 pub(crate) use file_open_gate::drain_pending_opens;
 
 fn main() {

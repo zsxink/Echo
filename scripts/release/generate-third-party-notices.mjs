@@ -46,10 +46,6 @@ const NPM_LICENSE_METADATA = {
     license: "Apache-2.0",
     repository: "https://github.com/material-foundation/material-color-utilities",
   },
-  "lucide-react": {
-    license: "ISC",
-    repository: "https://github.com/lucide-icons/lucide",
-  },
   react: {
     license: "MIT",
     repository: "https://github.com/facebook/react",

@@ -1,9 +1,7 @@
-// -----------------------------------------------------------------------
 // Task 3.1: the portable `media/` layout. Every imported song (and its
 // `.lrc`) is published under `media/<artist>/<artist> - <title>`; the
 // safe-naming, BLAKE3 dedup and ` (n)` conflict-numbering behaviours are
 // preserved under the new tree.
-// -----------------------------------------------------------------------
 
 #[test]
 fn batch_import_lands_under_media_and_keeps_dedup_and_numbering() {

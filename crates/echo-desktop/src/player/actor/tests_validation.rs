@@ -3,9 +3,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
-// ------------------------------------------------------------------
 // 8.3: audio-only config + "only Rust-validated local paths load"
-// ------------------------------------------------------------------
 
 #[test]
 fn hardened_options_are_audio_only_and_least_privilege() {

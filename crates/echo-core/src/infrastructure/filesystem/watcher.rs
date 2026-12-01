@@ -1,7 +1,7 @@
-//! The `notify`-backed [`FileEventSource`](crate::application::ports::FileEventSource)
+//! The `notify`-backed [`FileEventSource`]
 //! with per-path debounce and file-stability double sampling (task 4.9).
 //!
-//! Raw watcher events are normalized by a [`Coalescer`], then:
+//! Raw watcher events are normalized by a `Coalescer`, then:
 //!
 //! - **Debounced per identity path**: further events for the same path inside
 //!   the debounce window replace the pending one (a duplicate or a quick
@@ -13,7 +13,7 @@
 //!   unclassifiable one-sided rename emits [`FileEventKind::RescanNeeded`]
 //!   instead of pretending the stream is complete.
 //!
-//! The coalescing rules live in [`Coalescer`] (unit-testable without threads);
+//! The coalescing rules live in `Coalescer` (unit-testable without threads);
 //! the notify wiring is a thin loop around it.
 
 use std::collections::HashMap;

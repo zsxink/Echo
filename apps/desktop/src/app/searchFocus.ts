@@ -23,8 +23,3 @@ export function requestSearchFocus(): void {
 export function subscribeSearchFocus(onFocus: () => void): () => void {
   return searchFocusStore.subscribe(onFocus);
 }
-
-/** Test/teardown seam for the app-owned focus signal. */
-export function resetSearchFocus(): void {
-  searchFocusStore.setSnapshot(0);
-}

@@ -138,7 +138,6 @@ body.player-mode-open .now-playing-popover .lyrics-empty,
 body.player-mode-open .now-playing-empty,
 body.player-mode-open .now-playing-empty-state,
 body.player-mode-open .now-playing-meta-warn,
-body.player-mode-open .now-playing-import-result,
 body.player-mode-open .lyric-line {
   color: color-mix(in oklab, var(--player-on), transparent 20%);
 }
@@ -147,15 +146,6 @@ body.player-mode-open .mode-dismiss {
 }
 body.player-mode-open .mode-dismiss:hover {
   background: color-mix(in oklab, var(--player-on), transparent 76%);
-}
-body.player-mode-open .now-playing-import .btn {
-  min-height: 28px;
-  padding-inline: var(--space-3);
-  border-color: color-mix(in oklab, var(--player-on), transparent 70%);
-  color: var(--player-on);
-}
-body.player-mode-open .now-playing-import .btn:hover {
-  background: color-mix(in oklab, var(--player-on), transparent 88%);
 }
 
 /* 回到当前行 floats over scrolling lyrics, so it stays a solid accent pill:

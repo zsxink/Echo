@@ -1,5 +1,5 @@
 /**
- * Embedded cover art for the UI (design §115 内置优先).
+ * Embedded cover art for the UI (内置优先).
  *
  * The scan persists the artwork **embedded in the audio file** as an opaque
  * `cv1-…` asset key, and the desktop's `cover://` protocol resolves that key to

@@ -4,26 +4,26 @@
 //! Everything here is pure and Tauri-free so it can be proven by unit tests
 //! without launching a window or a WebView:
 //!
-//! - [`csp`] — the production Content-Security-Policy. It rejects remote
+//! - `csp` — the production Content-Security-Policy. It rejects remote
 //!   scripts and connections outright (no `*`, no `http:`/`https:`, no
 //!   websockets), restricts every fetch/source directive to `'self'` plus the
-//!   whitelisted [`COVER_SCHEME`] and `data:`, disables `object`/embed and
+//!   whitelisted `COVER_SCHEME` and `data:`, disables `object`/embed and
 //!   frames. `style-src` keeps `'unsafe-inline'` only because the React
 //!   frontend inlines animation-keyframe rules that browsers reject otherwise.
-//! - [`CoverProtocol`] — the `cover://` URI boundary. A URI is parsed into an
-//!   *opaque* [`CoverCache`] asset key that passes a strict shape whitelist;
+//! - `CoverProtocol` — the `cover://` URI boundary. A URI is parsed into an
+//!   *opaque* `CoverCache` asset key that passes a strict shape whitelist;
 //!   anything that could be interpreted as a path (`.`, `..`, `/`, `\`,
 //!   multi-segment, non-whitelisted bytes, overlong) is rejected. The bytes
 //!   themselves are then fetched by key only — never by a client-supplied
 //!   path — so the protocol cannot be turned into an arbitrary-file reader.
-//! - [`CapabilityPolicy`] — the minimal-viable main-window capability. It
+//! - `CapabilityPolicy` — the minimal-viable main-window capability. It
 //!   asserts the granted permission set contains no privileged families
 //!   (`shell`, `fs`, `sql`, `opener`, `dialog` arbitrary paths, `process`,
 //!   `http`), so the WebView can never ask for a general OS capability.
 //!
 //! The Tauri shell (in `apps/desktop/src-tauri`) only *registers* these
-//! decisions: it injects [`csp`] into the window config and routes `cover://`
-//! through [`CoverProtocol`] + `echo-core`'s [`CoverCache`]. No security
+//! decisions: it injects `csp` into the window config and routes `cover://`
+//! through `CoverProtocol` + `echo-core`'s `CoverCache`. No security
 //! check lives in the shell where it could not be reviewed in isolation.
 
 /// The custom asset scheme the cover protocol responds on. The CSP grants
@@ -35,7 +35,7 @@ pub const COVER_SCHEME: &str = "cover";
 /// never this prefix's content.
 ///
 /// Maximum length of an asset key. Bounds every lookup; a longer candidate is
-/// rejected before it ever reaches the [`CoverCache`].
+/// rejected before it ever reaches the `CoverCache`.
 const MAX_ASSET_KEY_LEN: usize = 128;
 
 /// The production Content-Security-Policy.
@@ -49,7 +49,7 @@ const MAX_ASSET_KEY_LEN: usize = 128;
 /// - `img-src` also permits the exact `http://cover.localhost` Tauri Windows
 ///   protocol origin (intercepted by `WebView2`, not a remote server).
 /// - `img-src`/`media-src` additionally allow `cover:` (cover art served by
-///   [`CoverProtocol`]) and `data:` (inline placeholders).
+///   `CoverProtocol`) and `data:` (inline placeholders).
 /// - `object-src 'none'` (no plugin/embed), `frame-ancestors 'none'` (no
 ///   embedding Echo), `base-uri 'self'`, `form-action 'self'`.
 /// - `script-src 'self'` only — no eval, no remote.
@@ -68,7 +68,7 @@ pub const fn csp() -> &'static str {
 
 /// Error from the cover-protocol boundary. Kept tiny: every failure is an
 /// *invalid request* (a `400`-equivalent), never a storage error — storage
-/// errors belong to the [`CoverCache`], which the handler surfaces separately.
+/// errors belong to the `CoverCache`, which the handler surfaces separately.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum CoverError {
     #[error("cover URI does not use the cover:// scheme")]
@@ -177,7 +177,7 @@ impl CoverProtocol {
 
     /// The asset-key shape whitelist. A key may contain only ASCII letters,
     /// digits, `-` and `_`, start with a letter or digit, and be at most
-    /// [`MAX_ASSET_KEY_LEN`] bytes. This deliberately excludes `/`, `\`, `.`,
+    /// `MAX_ASSET_KEY_LEN` bytes. This deliberately excludes `/`, `\`, `.`,
     /// `..` and every control byte, so a key can never be (or resolve to) a
     /// filesystem path.
     #[must_use]
@@ -292,9 +292,7 @@ impl CapabilityPolicy {
 mod tests {
     use super::*;
 
-    // ------------------------------------------------------------------
     // CSP
-    // ------------------------------------------------------------------
 
     #[test]
     fn csp_never_opens_a_remote_or_network_source() {
@@ -331,9 +329,7 @@ mod tests {
         assert!(CSP.contains("frame-ancestors 'none'"));
     }
 
-    // ------------------------------------------------------------------
     // Cover protocol
-    // ------------------------------------------------------------------
 
     fn request(asset_key: &str, size: CoverSize) -> CoverRequest {
         CoverRequest {
@@ -490,9 +486,7 @@ mod tests {
         ));
     }
 
-    // ------------------------------------------------------------------
     // Capability
-    // ------------------------------------------------------------------
 
     #[test]
     fn minimal_capability_has_no_privileged_family() {
@@ -535,9 +529,7 @@ mod tests {
         }
     }
 
-    // ------------------------------------------------------------------
     // Drift detection: the live Tauri shell must not drift from these rules
-    // ------------------------------------------------------------------
 
     /// Path to `apps/desktop/src-tauri/tauri.conf.json` relative to the
     /// workspace root (two levels up from this crate).

@@ -4,7 +4,7 @@
 use super::*;
 use std::time::Duration;
 
-use echo_core::domain::ids::{LibraryRootId, RelativeMediaPath, Revision};
+use echo_core::domain::ids::{LibraryRootId, RelativeMediaPath, Revision, SongId};
 
 fn song() -> Song {
     let mut song = Song::new(

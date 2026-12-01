@@ -254,10 +254,8 @@ fn subscription_end_to_end_emits_a_stable_event() {
     }
 }
 
-// -----------------------------------------------------------------------
 // Absorb rules the happy-path tests do not reach: staging filtering, the
 // rename variants, unknown event kinds and one-sided rename degradation.
-// -----------------------------------------------------------------------
 
 /// A staging-relative helper mirroring the portable layout: writes under
 /// `echo/tmp` are Echo's own and never surface.

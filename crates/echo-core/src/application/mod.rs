@@ -11,7 +11,7 @@
 //! - [`relink`] — the pure identity-resolution rules (path/hash/music-key).
 //! - [`root_switch`] — the active-root candidate barrier
 //!   (`PrepareLibraryCandidate`/`ActivateLibrary`).
-//! - [`watch`] — file-event reconciliation (`ReconcileFsChanges`).
+//! - [`watch`] — file-event reconciliation (`WatchCoordinator`).
 //! - [`import`] — per-input multi-select import planning (`PlanImport`,
 //!   reserved OperationId/SongId, isolated per-input results).
 //! - [`recover`] — import crash recovery (`RecoverOperations`, the

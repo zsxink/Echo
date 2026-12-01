@@ -1,7 +1,7 @@
 //! Production system-trash boundary (task 9.5).
 //!
 //! The OS call that moves `trash/<operation-id>` into the recycle bin is
-//! injected as a [`TrashBackend`] — the composition root wires the real
+//! injected as a `TrashBackend` — the composition root wires the real
 //! `trash`-crate call per platform. This module owns the platform policies
 //! around that call that are proven without an OS:
 //!
@@ -14,7 +14,7 @@
 //!     journal keeps the operation pending (`TrashPending`/unknown) — a
 //!     fabricated success would silently drop a delete.
 //!
-//! Every entry takes [`LibraryRootId`] + [`OperationId`] — never a raw path —
+//! Every entry takes `LibraryRootId` + `OperationId` — never a raw path —
 //! so the caller cannot reach arbitrary filesystem targets through it.
 
 use std::time::Duration;
@@ -134,7 +134,7 @@ impl TrashBackend for TrashCrateBackend {
     }
 }
 
-/// A [`SystemTrashPort`] over an injected [`TrashBackend`], applying the
+/// A [`SystemTrashPort`] over an injected `TrashBackend`, applying the
 /// Windows file-lock retry policy and the irreversibility contract.
 #[derive(Clone, Debug)]
 pub struct DesktopTrash {

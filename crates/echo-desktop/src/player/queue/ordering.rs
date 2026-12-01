@@ -15,13 +15,6 @@ use crate::player::port::PlayMode;
 use super::{history_expired, now_ms, HistoryRecord, Queue, QueueAdvance, QueueEntry};
 
 impl Queue {
-    /// The pending entries ignoring shuffle (append order) — used to compute
-    /// shuffle round candidates and for non-shuffle display.
-    #[must_use]
-    pub fn pending_in_order(&self) -> Vec<&QueueEntry> {
-        self.pending()
-    }
-
     /// The user-facing queue projection: current first, then only entries
     /// still pending in the active playback order. Storage remains append
     /// ordered so history and duplicate entry identities are never rewritten.

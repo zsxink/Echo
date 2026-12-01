@@ -254,7 +254,7 @@ import { scenarioCommands } from "./scripts/verify/scenario-commands.mjs";
 const rows = Object.entries(scenarioCommands()).filter(([,c]) => /check-native-attestation\.mjs/.test(c));
 console.log("attestation:", rows.length);'   # → 59
 node scripts/verify/run-scenario.mjs --all          # 非零即仍有红
-node scripts/verify/run-scenario.mjs LE-R05-S04     # 单条：修后 ok
+node scripts/verify/run-scenario.mjs LE-R05-S01     # 单条：修后 ok
 node scripts/verify/run-scenario.mjs LE-R07-S01     # 单条：修后 ok
 ```
 另注：运行器的失败行前缀是 **`error:`**，不是 `FAIL`。用 `grep '^FAIL'` 统计会得到 0，
@@ -394,7 +394,7 @@ PR CI 从约 21 分钟压到 10 分钟以内的改造后，`ci.yml` 曾有 **18 
 Frontend 三平台、4 个 task 分片、2 个注入分片、独立 Perf 等）。那一版的分层规则是
 `Test` 的 `if` 为 `github.event_name != 'pull_request' || matrix.platform == 'Linux'`，
 关键路径是 `Release gate`（实测 888s）与 `Rust (Linux)`（685s），实测数据见
-`docs/ci-pipeline-review-2026-10-28.md` 的「PR CI 实测（2026-11-02，run 41393026889）」。
+`openspec/changes/archive/2026-11-02-ci-pr-under-10-min/evidence/ci-pipeline-review-2026-10-28.md` 的「PR CI 实测（2026-11-02，run 41393026889）」。
 后续两轮压缩（issue #156/#158，以及 #159 的减半）已把该拓扑替换为 §11 的形态。
 
 ### 10.1 governance 的 7 个 section 与执行位置

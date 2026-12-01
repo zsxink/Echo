@@ -7,9 +7,7 @@ use super::tests::{complete, environment, halfway};
 use super::*;
 use crate::effects::EqCurve;
 
-// ---------------------------------------------------------------------------
 // Loudness normalization gain stage (issue #101)
-// ---------------------------------------------------------------------------
 
 fn neutral_analysis() -> EffectsAnalysis {
     let payload = Payload::Eq(EqCurve::default());

@@ -229,8 +229,8 @@ measured windows with the composed RBJ response. These reports cover static
 low-level response only; they do not verify limiter high-pressure behavior,
 runtime transitions, listening quality or cross-platform release acceptance.
 
-The 2026-10-09 macOS capture set is under
-`openspec/changes/introduce-audio-effects-equalizer/evidence/macos-stepped-sine-20261009/`.
+The 2026-10-09 macOS capture set is archived inside
+`openspec/changes/archive/2026-10-13-introduce-audio-effects-equalizer/evidence/evidence-archive.tar.gz`.
 It contains 52 rate/curve reports (9 built-in curves and 4 stress curves at four
 rates), 7,774 frequency comparisons, and records each command/hash. The maximum
 measured-versus-RBJ response difference was 0.000006809483 dB; the conservative

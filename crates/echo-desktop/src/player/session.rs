@@ -70,7 +70,7 @@ pub struct PlaybackSession {
     /// Playback settings.
     pub mode: PlayMode,
     /// The view the queue was built from ("allSongs" / "favorites" / "recent"
-    /// / "search" / "playlist:<id>") — 记住当前播放的是哪个歌单的哪首歌. `None`
+    /// / "search" / `playlist:<id>`) — 记住当前播放的是哪个歌单的哪首歌. `None`
     /// for sessions started before sources existed (or a temporary play).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
@@ -405,9 +405,7 @@ impl SessionPersistence for StateStoreSession {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

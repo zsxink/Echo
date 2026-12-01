@@ -1,4 +1,4 @@
-//! The root-constrained [`LibraryFileSystem`] adapter (task 4.2) with the
+//! The root-constrained `LibraryFileSystem` adapter (task 4.2) with the
 //! task-5.3 ingestion mechanics: streaming copies into the marker-verified
 //! staging directory, fsync before a staged copy counts, exclusive target
 //! reservation and per-file atomic publish.
@@ -87,8 +87,8 @@ impl RootConstrainedFileSystem {
     }
 
     /// Write bytes into a fresh file under the root's staging directory and
-    /// register the handle. Shared helper behind the port's [`Self::stage`]
-    /// (test setup entry); the streaming [`Self::stage_stream`] is the
+    /// register the handle. Shared helper behind the port's `Self::stage`
+    /// (test setup entry); the streaming `Self::stage_stream` is the
     /// ingestion path the import drives.
     ///
     /// # Errors

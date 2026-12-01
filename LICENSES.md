@@ -686,12 +686,11 @@ Complete lockfile graph, 622 third-party packages (conservative superset, see ab
 
 ## Frontend production dependencies (from `pnpm-lock.yaml`, `apps/desktop`)
 
-4 packages; dev dependencies are not part of the shipped artifact.
+3 packages; dev dependencies are not part of the shipped artifact.
 
 | Package | Version | License | Source |
 | --- | --- | --- | --- |
 | @material/material-color-utilities | 0.3.0 | Apache-2.0 | https://github.com/material-foundation/material-color-utilities |
-| lucide-react | 1.47.0 | ISC | https://github.com/lucide-icons/lucide |
 | react | 18.3.1 | MIT | https://github.com/facebook/react |
 | react-dom | 18.3.1 | MIT | https://github.com/facebook/react |
 

@@ -138,8 +138,6 @@ pub mod event_id {
     pub const NONE: i32 = 0;
     pub const SHUTDOWN: i32 = 1;
     pub const LOG_MESSAGE: i32 = 2;
-    /// `MPV_EVENT_START_FILE = 6`.
-    pub const START_FILE: i32 = 6;
     pub const END_FILE: i32 = 7;
     pub const FILE_LOADED: i32 = 8;
     pub const SEEK: i32 = 20;
@@ -152,9 +150,7 @@ pub mod event_id {
 pub mod format_ {
     pub const NONE: i32 = 0;
     pub const STRING: i32 = 1;
-    pub const OSD_STRING: i32 = 2;
     pub const FLAG: i32 = 3;
-    pub const INT64: i32 = 4;
     pub const DOUBLE: i32 = 5;
 }
 
@@ -168,18 +164,9 @@ pub mod format_ {
 /// options that a capability-reduced build compiled out.
 pub mod err_ {
     pub const SUCCESS: i32 = 0;
-    pub const NOMEM: i32 = -3;
-    pub const PROPERTY_NOT_FOUND: i32 = -4;
-    /// `-5` is both `MPV_ERROR_OPTION_NOT_FOUND` (for `set_option_string`) and
-    /// `MPV_ERROR_PROPERTY_FORMAT` (for property reads); kept under the role it
-    /// plays in this module.
-    pub const PROPERTY_FORMAT: i32 = -5;
     /// `MPV_ERROR_OPTION_NOT_FOUND = -5`: the option does not exist in this
     /// build (a capability compiled out), as opposed to a rejected value.
     pub const OPTION_NOT_FOUND: i32 = -5;
-    pub const PROPERTY_UNAVAILABLE: i32 = -6;
-    pub const COMMAND: i32 = -9;
-    pub const LOADING_FAILED: i32 = -17;
 }
 
 /// `MPV_END_FILE_REASON` values.
@@ -364,9 +351,9 @@ impl Handle {
     /// # Errors
     ///
     /// [`HandleError::Create`] if `mpv_create` returns null;
-    /// [`HandleError::Option{name}`] if a *required* option (or an `optional`
+    /// `HandleError::Option { name }` if a *required* option (or an `optional`
     /// one with a non-`-5` error) cannot be set;
-    /// [`HandleError::Initialize(code)`] if `mpv_initialize` fails. The newly
+    /// `HandleError::Initialize(code)` if `mpv_initialize` fails. The newly
     /// created handle is released before returning on any failure.
     ///
     /// # Panics
@@ -526,7 +513,7 @@ impl Handle {
     ///
     /// # Errors
     ///
-    /// [`HandleError::Command(code)`] when mpv rejects the command.
+    /// `HandleError::Command(code)` when mpv rejects the command.
     ///
     /// # Safety
     ///

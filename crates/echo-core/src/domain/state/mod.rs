@@ -17,7 +17,7 @@
 //!   `Pending/Applied` sequence.
 //! - [`playback`] — [`PlaybackState`]: player domain states (stopped → loading →
 //!   playing/paused → ended/failed).
-//! - [`property_tests`] — the shared invariants asserted over all machines.
+//! - `property_tests` — the shared invariants asserted over all machines.
 //!
 //! Common contract: every machine implements `transition(next) -> Result<(),
 //! TransitionError>` and `can_transition_to(next) -> bool`, and exposes a
@@ -38,9 +38,7 @@ pub use scan::ScanState;
 
 use crate::error::Error;
 
-// ---------------------------------------------------------------------------
 // TransitionError
-// ---------------------------------------------------------------------------
 
 /// Why a state transition was rejected.
 #[derive(Clone, Debug, Eq, PartialEq)]

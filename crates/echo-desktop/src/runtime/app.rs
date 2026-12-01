@@ -8,7 +8,7 @@
 //!
 //! It deliberately does **not** own the Tauri runtime, libmpv, or OS dialog
 //! boundaries (those remain the app-shell/platform-gate responsibilities): it
-//! hands the caller a shared [`RootRegistry`] and a ready [`Arc<ScanDeps>`] so
+//! hands the caller a shared `RootRegistry` and a ready `Arc<ScanDeps>` so
 //! [`crate::runtime::services::AppServices::with_runtime`] can be built and the
 //! Tauri command layer spawned on top.
 //!
@@ -33,10 +33,10 @@ use echo_core::infrastructure::sqlite::SqliteDatabase;
 
 /// The DB backing directory and the shared root registry for one installation.
 ///
-/// The composition root owns a single [`RootRegistry`] and passes it by `Clone`
+/// The composition root owns a single `RootRegistry` and passes it by `Clone`
 /// to every file-system-bound adapter (fs/probe/metadata/hasher) so all of them
 /// resolve a root id to the same directory, and hands it to
-/// [`AppServices::with_runtime`] by value afterwards.
+/// `AppServices::with_runtime` by value afterwards.
 pub struct RoutedRuntime {
     /// Shared root-id → directory binding.
     pub registry: RootRegistry,

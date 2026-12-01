@@ -81,7 +81,7 @@
   margin: 0;
 }
 
-/* 内置封面 (design §115 内置优先): a real cover fills the same round slot the
+/* 内置封面 (内置优先): a real cover fills the same round slot the
  * vinyl placeholder draws; the placeholder's centre-hole ring is dropped
  * because it would read as a stray circle on top of artwork. */
 .mini-cover.has-image {
@@ -231,7 +231,7 @@
 
 /* --- immersive player: embedded artwork as the record label ---------------
  *
- * 内置优先 (design §115): the artwork embedded in the playing file fills the
+ * 内置优先 (内置优先): the artwork embedded in the playing file fills the
  * vinyl's label area. The label is a circle inset 15.5% inside the record, so
  * the image is clipped to it; the drawn label and its light streak stay in the
  * cascade for a song with no embedded artwork.
@@ -348,28 +348,6 @@ button.lyric-line {
   margin: var(--space-2) 0 0;
   color: color-mix(in oklab, var(--accent-on), transparent 34%);
   font-size: var(--text-sm);
-}
-.now-playing-import {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-  flex-wrap: wrap;
-}
-.now-playing-import .btn {
-  min-height: 32px;
-  padding: 0 var(--space-3);
-  border-color: color-mix(in oklab, var(--accent-on), transparent 70%);
-  background: transparent;
-  color: var(--accent-on);
-  font-size: var(--text-xs);
-}
-.now-playing-import .btn:hover {
-  background: color-mix(in oklab, var(--accent-on), transparent 88%);
-}
-.now-playing-import-result {
-  color: color-mix(in oklab, var(--accent-on), transparent 20%);
-  font-size: var(--text-xs);
 }
 
 /* --- queue popover: failed / blocked entries ------------------------------ */

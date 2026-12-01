@@ -18,7 +18,7 @@
  * on; only the volume and the queue toggle (both independent of the current
  * track) stay live.
  *
- * 内置封面: the artwork embedded in the playing file (design §115 内置优先) is
+ * 内置封面: the artwork embedded in the playing file (内置优先) is
  * resolved through the same `song_cover_keys` batch lookup the song list uses;
  * a song with no embedded artwork keeps the prototype's vinyl placeholder.
  *
@@ -83,7 +83,7 @@ export function PlayerBar({
     setImportResult(null);
   }, [snapshot.currentQueueEntryId]);
 
-  // 内置封面 (design §115 内置优先): one batched lookup per mounted bar, skipped
+  // 内置封面 (内置优先): one batched lookup per mounted bar, skipped
   // entirely while nothing is current (an empty id list is never requested).
   const coverKeys = useCoverKeys(songId ? [songId] : []);
   const coverKey = songId ? (coverKeys.get(songId) ?? null) : (snapshot.currentCoverKey ?? null);

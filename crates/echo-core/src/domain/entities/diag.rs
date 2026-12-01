@@ -2,9 +2,7 @@
 
 use crate::domain::ids::RelativeMediaPath;
 
-// ---------------------------------------------------------------------------
 // Media diagnostic
-// ---------------------------------------------------------------------------
 
 /// Per-file diagnostic produced by scan/import.
 #[derive(Clone, Debug, Eq, PartialEq)]

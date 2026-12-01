@@ -1,6 +1,6 @@
 //! Echo desktop adaptation layer.
 //!
-//! Sits between the Tauri shell and [`echo-core`]: it maps core domain data to
+//! Sits between the Tauri shell and `echo-core`: it maps core domain data to
 //! IPC DTOs, owns the libmpv player actor and platform adapters (tray, media
 //! keys, file association, system trash, reveal), and orchestrates the
 //! application runtime lifecycle.

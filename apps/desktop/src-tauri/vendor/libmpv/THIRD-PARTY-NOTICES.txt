@@ -670,10 +670,9 @@ Rust dependencies (622 packages, conservative superset)
   zvariant_utils 3.2.1 | MIT | https://github.com/dbus2/zbus/
 
 -------------------------------------------------------------------------------
-Frontend production dependencies (4 packages)
+Frontend production dependencies (3 packages)
 -------------------------------------------------------------------------------
   @material/material-color-utilities 0.3.0 | Apache-2.0 | https://github.com/material-foundation/material-color-utilities
-  lucide-react 1.47.0 | ISC | https://github.com/lucide-icons/lucide
   react 18.3.1 | MIT | https://github.com/facebook/react
   react-dom 18.3.1 | MIT | https://github.com/facebook/react
 

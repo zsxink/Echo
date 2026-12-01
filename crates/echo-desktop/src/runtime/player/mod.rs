@@ -2,19 +2,19 @@
 //!
 //! This module owns the **non-Tauri** wiring of the playback subsystem: it
 //! builds the SongId→path resolver over the repository, spawns the libmpv
-//! actor, constructs the [`PlaybackCoordinator`], and maps a raw
-//! [`PlayerSnapshot`] into the UI-facing `UiPlayerSnapshot` (the shape the
+//! actor, constructs the `PlaybackCoordinator`, and maps a raw
+//! `PlayerSnapshot` into the UI-facing `UiPlayerSnapshot` (the shape the
 //! frontend `playerStore` renders). Keeping Tauri types out makes every piece
 //! headlessly unit-testable, mirroring `runtime::app::assemble` and
 //! `platform::status_menu`.
 //!
 //! The thin `#[tauri::command]` layer lives in the app shell (`commands.rs`);
-//! it calls into [`PlayerController`] and the snapshot mapping here.
+//! it calls into `PlayerController` and the snapshot mapping here.
 //!
-//! The command surface is split into capability submodules: [`metadata`] (the
-//! queue metadata resolver), [`snapshot`] (UI mapping + forwarder), [`recorder`]
-//! (stats recorder sink), [`coordinated_delete`] (player-aware delete),
-//! [`session`] (session saver + cold-start restore) and [`auto_advance`]
+//! The command surface is split into capability submodules: `metadata` (the
+//! queue metadata resolver), `snapshot` (UI mapping + forwarder), `recorder`
+//! (stats recorder sink), `coordinated_delete` (player-aware delete),
+//! `session` (session saver + cold-start restore) and `auto_advance`
 //! (auto-advance watcher).
 
 #![forbid(unsafe_code)]
@@ -106,7 +106,7 @@ pub struct QueueEntryMeta {
 }
 
 /// The UI-facing playback snapshot (mirrors the frontend `UiPlayerSnapshot`).
-/// Every value is derived from the authoritative [`PlayerSnapshot`] + the
+/// Every value is derived from the authoritative `PlayerSnapshot` + the
 /// coordinator's queue — never fabricated.
 ///
 /// The payload carries **transport state only**. The queue projection and the

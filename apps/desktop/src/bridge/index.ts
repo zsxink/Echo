@@ -212,16 +212,11 @@ const defaultFailureReporter: BridgeFailureReporter = ({ command, error }) => {
   console.error(`Echo bridge command failed: ${command}`, error);
 };
 
-let bridgeFailureReporter: BridgeFailureReporter = defaultFailureReporter;
+const bridgeFailureReporter: BridgeFailureReporter = defaultFailureReporter;
 
 /** Report an IPC failure from a call whose UI intentionally degrades in place. */
 export function reportBridgeFailure(command: keyof BridgeCommandMap, error: unknown): void {
   bridgeFailureReporter({ command, error });
-}
-
-/** Test seam for asserting that intentionally non-blocking calls remain observable. */
-export function setBridgeFailureReporter(reporter: BridgeFailureReporter | null): void {
-  bridgeFailureReporter = reporter ?? defaultFailureReporter;
 }
 
 /**

@@ -107,9 +107,7 @@ fn activation_commits_active_root_and_epoch_atomically() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // Task 6.1 — catalog view scenarios (全部歌曲 / 最近添加 / 喜欢的音乐 / 歌单)
-// ---------------------------------------------------------------------------
 
 /// Seed the active root with songs covering every view-relevant state.
 /// Returns `(available, missing, pending_delete, favorite)` so tests can assert
@@ -588,9 +586,7 @@ fn catalog_all_songs_keyset_pages_stably_and_rejects_stale_cursor() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // Task 6.2 — 资料库搜索：标题/艺人/专辑全体词包含、随视图叠加、清空恢复
-// ---------------------------------------------------------------------------
 
 /// Seed a deterministically-titled active root for search scenarios. Returns
 /// the songs in (title, artist, album) order so expectations are explicit.

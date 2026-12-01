@@ -128,9 +128,7 @@ pub fn path_identity_key(value: &str) -> String {
     folded.nfd().collect()
 }
 
-// ---------------------------------------------------------------------------
 // Safe filename components (import target naming)
-// ---------------------------------------------------------------------------
 
 /// Characters that must never appear in a single path component (they have
 /// meaning for the OS / separator / current-dir).
@@ -546,9 +544,7 @@ mod platform_golden_cases {
 
     use super::*;
 
-    // -----------------------------------------------------------------------
     // Windows golden cases
-    // -----------------------------------------------------------------------
 
     /// Windows forbids `< > : " / \ | ? *` in every path component.
     #[test]
@@ -606,9 +602,7 @@ mod platform_golden_cases {
         );
     }
 
-    // -----------------------------------------------------------------------
     // macOS golden cases
-    // -----------------------------------------------------------------------
 
     /// macOS forbids `/` and NUL (`:` was the classic HFS separator); lookups
     /// normalize canonically, so NFC and NFD spellings are the same file and
@@ -636,9 +630,7 @@ mod platform_golden_cases {
         );
     }
 
-    // -----------------------------------------------------------------------
     // Linux golden cases
-    // -----------------------------------------------------------------------
 
     /// Linux forbids `/` and NUL only; names are byte-exact and case-sensitive.
     /// Echo applies the union of all three platforms' restrictions (Windows is
@@ -663,9 +655,7 @@ mod platform_golden_cases {
         );
     }
 
-    // -----------------------------------------------------------------------
     // Truncation, short hash and fallback-label golden cases
-    // -----------------------------------------------------------------------
 
     /// Over-long components are bounded with the extension preserved and a
     /// stable short-hash suffix that keeps distinct inputs distinct (design §8:

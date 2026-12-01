@@ -197,9 +197,7 @@ pub trait ControlPlanePort: ControlPlaneInventoryPort {
     }
 }
 
-// ---------------------------------------------------------------------------
 // System trash
-// ---------------------------------------------------------------------------
 
 /// Outcome of moving a delete-operation's staging directory to the system
 /// trash. This is the "explicitly confirmable, cross-restart" contract the

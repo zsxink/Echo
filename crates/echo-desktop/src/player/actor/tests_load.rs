@@ -82,9 +82,7 @@ fn property_event_updates_shared_position() {
     actor.shutdown();
 }
 
-// ------------------------------------------------------------------
 // 音量的静音分叉 / 音频属性回读（用户报的"调大音量反而没声"）
-// ------------------------------------------------------------------
 
 /// Spawn an actor whose backend does the two things the real mpv backend
 /// does and a scripted event list cannot express: it emits a `FileLoaded`

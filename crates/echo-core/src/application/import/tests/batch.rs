@@ -348,13 +348,11 @@ fn real_fs_import_copies_the_source_lrc_without_moving_or_modifying_it() {
     );
 }
 
-// -----------------------------------------------------------------------
 // Task 5.6: dual BLAKE3 dedup and idempotent retry. A plan-time check sees
 // the snapshot; a pre-commit re-check (on the full-file hash of the just
 // published file) closes the concurrent-import/watcher race so identical
 // content never yields a second logical song; and retrying the same content
 // is recognized as a duplicate, not re-copied.
-// -----------------------------------------------------------------------
 
 /// A fs wrapper that, at the exact moment our import publishes its final
 /// audio, injects a concurrent song with the SAME content hash at a

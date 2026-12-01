@@ -77,9 +77,7 @@ const TIMEOUT_MS = 10 * 60 * 1000;
 const results = [];
 const failures = [];
 
-// ---------------------------------------------------------------------------
 // Reversible tree mutation
-// ---------------------------------------------------------------------------
 
 /** absPath -> { bytes, hash }; one entry per file, whatever the mutation. */
 const snapshots = new Map();
@@ -336,9 +334,7 @@ process.on("uncaughtException", (error) => {
   process.exit(1);
 });
 
-// ---------------------------------------------------------------------------
 // Running a gate
-// ---------------------------------------------------------------------------
 
 function run(command, args, options = {}) {
   return spawnSync(command, args, {
@@ -384,14 +380,12 @@ function failingBinary(name) {
 const ATT_DIR = join(ROOT, "artifacts", "native-attestations");
 const ATT_FIELDS = ["os", "versions", "desktop-env", "operator", "result", "evidence-path", "date"];
 
-// ---------------------------------------------------------------------------
 // The registry. Each entry: { id, guard, check, expect, baseline, inject }
 //   guard    what the gate claims to protect (the condition being violated)
 //   check    [command, args] that runs the gate
 //   expect   regex the gate's output must match when it fails
 //   baseline whether the gate must be green on the untouched tree
 //   inject   () => { env?, args? } — performs the violation
-// ---------------------------------------------------------------------------
 const ENTRIES = [
   // ---- 14.1 lint inheritance -------------------------------------------
   {
@@ -742,9 +736,7 @@ const ENTRIES = [
   ...objectKindEntries(fixture),
 ];
 
-// ---------------------------------------------------------------------------
 // Driver
-// ---------------------------------------------------------------------------
 
 const { swept, blocked: blockedSweep } = sweepStaleProbes();
 for (const path of swept) {
@@ -864,7 +856,6 @@ function currentStatus(abs) {
 const skipped = results.filter((record) => record.state === "skip");
 const proven = results.filter((record) => record.state === "pass");
 
-// ---------------------------------------------------------------------------
 // Completeness: this suite is the register of what has been *proven*, so it
 // also owns the gap. Two classes of check exist, and each needs a different
 // kind of evidence:
@@ -883,7 +874,6 @@ const proven = results.filter((record) => record.state === "pass");
 //
 // A new self-contained check therefore cannot land without its proof, and the
 // delegating remainder is printed rather than hidden.
-// ---------------------------------------------------------------------------
 
 function registeredChecks() {
   const manifest = JSON.parse(

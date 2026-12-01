@@ -3,7 +3,7 @@
 ## Context
 
 动机与基线见 `proposal.md — Why`。完整测量与推导记录在
-`docs/superpowers/specs/2026-11-02-ci-pr-under-10-min-design.md`，本文件给出实施所需的决策与契约。
+`openspec/changes/archive/2026-11-02-ci-pr-under-10-min/evidence/2026-11-02-ci-pr-under-10-min-design.md`，本文件给出实施所需的决策与契约。
 
 现状约束（全部在当前 HEAD 实测）：
 
@@ -305,4 +305,4 @@ Task gates (desktop) 的 350–390s。加 10–30s 的 job 启动与排队，PR 
 ## Open Questions
 
 （无。冷缓存验收口径、Release gate 估算、两个 injection shard 的依赖安装、section 覆盖守卫
-均已在设计阶段裁定，见 `docs/superpowers/specs/2026-11-02-ci-pr-under-10-min-design.md — §11`。）
+均已在设计阶段裁定，见 `openspec/changes/archive/2026-11-02-ci-pr-under-10-min/evidence/2026-11-02-ci-pr-under-10-min-design.md — §11`。）

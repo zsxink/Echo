@@ -3,13 +3,9 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
-// ------------------------------------------------------------------
 // 8.4: snapshot throttling (10 Hz foreground / 1 Hz background)
-// ------------------------------------------------------------------
 
-// ------------------------------------------------------------------
 // 8.4: snapshot subscription (the `player://snapshot` stream's source)
-// ------------------------------------------------------------------
 
 #[test]
 fn subscribe_snapshots_delivers_published_snapshots() {
@@ -137,7 +133,8 @@ fn throttled_property_updates_are_bounded_in_background() {
 
     // The throttle interval is enforced by the loop's `publish_throttled`.
     // We verify the property_interval matches the spec's rates above; the
-    // discrete-vs-throttled split is covered by `discrete_pause_immediate`.
+    // discrete-vs-throttled split is covered by
+    // `discrete_pause_is_immediate_even_while_property_is_throttled`.
     actor.shutdown();
 }
 

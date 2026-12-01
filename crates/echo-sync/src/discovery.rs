@@ -96,7 +96,7 @@ impl LanDiscovery {
     /// # Errors
     /// Propagates failures sending the shutdown request, and reports
     /// [`mdns_sd::Error::Again`] when the daemon thread does not exit within
-    /// [`SHUTDOWN_TIMEOUT`].
+    /// `SHUTDOWN_TIMEOUT`.
     pub fn shutdown(self) -> Result<(), mdns_sd::Error> {
         let status = self.daemon.shutdown()?;
         match status.recv_timeout(SHUTDOWN_TIMEOUT) {

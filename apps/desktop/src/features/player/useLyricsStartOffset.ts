@@ -17,7 +17,7 @@ const MAX_REDRIVE_PASSES = 3;
  * `.now-playing-info` and `.lyrics` the **same** grid area (`"record lyrics"`,
  * see `player.css`), so the lyrics only stop covering the song title because
  * the prototype measures the metadata block and writes `--lyrics-start-offset`
- * (`alignDesktopLyricsRegion`, echo-desktop-player.html:1758-1763). The offset
+ * (`alignDesktopLyricsRegion` in the prototype). The offset
  * cannot live in the stylesheet: it depends on the rendered height of the
  * metadata — title wrapping, artist/album line, 临时 import row.
  *

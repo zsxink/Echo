@@ -3,9 +3,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
-// ------------------------------------------------------------------
 // 8.8: seek / volume / mute through the actor (same path real mpv uses)
-// ------------------------------------------------------------------
 
 /// Spawn an actor whose `TestBackend` rejects *every* property write
 /// (command-failure rollback over a batch, task 8.8).

@@ -104,30 +104,16 @@ export function PlaylistsView({
   // 写入这里，滚动触底时作为 `cursor` 传回后端取下一页。
   const searchCursor = useRef<string | undefined>(undefined);
   const [menuFor, setMenuForRaw] = useState<{ song: SongView; anchor: MenuAnchor } | null>(null);
-  // Both menus are popovers rendered as siblings of the table, so they cannot
-  // see the row that opened them through their own container; the row reaches
-  // them as this ref, resolved live from the song id (fix-queue-trigger-toggle).
+  // Popover trigger refs: see the menu note in `LibraryWorkspace`.
   const menuTrigger = useMenuTrigger();
   const batchMenuTrigger = useMenuTrigger();
-  /**
-   * Opens the single-song menu, records which entry point triggered it, and
-   * toggles: a second press on the entry point that already opened the menu
-   * closes it. `control` distinguishes the two gestures — `.song-more` and the
-   * row's secondary button are different entry points, so switching between
-   * them on the same song is an open, not a close. The overlay stack treats the
-   * recorded entry point as interior (see `triggerRef`), so the press no longer
-   * dismisses the menu by itself — without this branch the same gesture would
-   * just re-open it, which is issue #33.
-   */
+  /** Same entry-point toggle as `LibraryWorkspace`'s menu (issue #33). */
   const setMenuFor = useCallback(
     (
       next: { song: SongView; anchor: MenuAnchor } | null,
       entry: { songId: string; control: boolean } | null = null,
     ) => {
       if (next && entry) {
-        // "Same entry point" is a fact about `entry` and the menu on screen —
-        // never about DOM nodes, which windowing can replace between the two
-        // presses (fix-queue-trigger-toggle).
         const open = menuFor;
         if (open && open.song.id === entry.songId && menuTrigger.isControl === entry.control) {
           setMenuForRaw(null);

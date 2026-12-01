@@ -5,9 +5,7 @@ use std::time::Duration;
 use crate::domain::ids::{LibraryRootId, PlayCount, RelativeMediaPath, Revision, SongId};
 use crate::domain::media::{AudioFormat, AudioParameters, LoudnessTags};
 
-// ---------------------------------------------------------------------------
 // Song
-// ---------------------------------------------------------------------------
 
 /// Availability of a song. Echo never drops a song identity on external
 /// deletion — it collapses to `Missing` and is restored by a later scan.

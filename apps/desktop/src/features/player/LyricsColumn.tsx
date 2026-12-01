@@ -26,7 +26,7 @@ import { IMMERSIVE_OPEN_MS, prefersReducedMotion } from "./useImmersiveTransitio
  *
  * 歌词专注阅读 (`focusOpen`) is a state of this same block, not a second
  * surface and not a button: the prototype makes the whole lyrics card the
- * toggle (`lyricsCard` → `setLyricsFocus`, echo-desktop-player.html:1792/1793),
+ * toggle (`lyricsCard` → `setLyricsFocus` in the prototype),
  * so activating the lyrics area — pointer or keyboard — flips it, and the 收起
  * entry in the immersive surface leaves it again.
  */

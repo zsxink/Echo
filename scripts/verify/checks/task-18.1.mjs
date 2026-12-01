@@ -319,8 +319,8 @@ check(
   "LICENSES.md must not claim every dependency is permissive (the graph contains MPL-2.0 and other non-permissive terms)",
 );
 check(
-  licensesMd.includes("@material/material-color-utilities") && licensesMd.includes("lucide-react"),
-  "LICENSES.md must list every production npm dependency (issue #144: two were missing)",
+  licensesMd.includes("@material/material-color-utilities"),
+  "LICENSES.md must list @material/material-color-utilities (the surviving production npm dependency)",
 );
 check(existsSync(FILES.generator), "scripts/release/generate-third-party-notices.mjs must exist");
 if (existsSync(FILES.generator)) {
@@ -411,7 +411,6 @@ check(
   "READMEs must not describe Echo's license as BUSL-1.1-based (issue #66: that description contradicts the no-redistribution grant)",
 );
 
-// ---------------------------------------------------------------------------
 if (violations.length > 0) {
   process.stderr.write(`FAIL 18.1: ${violations.length} violation(s)\n`);
   for (const v of violations) process.stderr.write(`  - ${v}\n`);

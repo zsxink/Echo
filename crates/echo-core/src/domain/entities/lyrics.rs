@@ -1,8 +1,6 @@
 //! Lyrics candidates and source priority.
 
-// ---------------------------------------------------------------------------
 // Lyrics
-// ---------------------------------------------------------------------------
 
 /// Priority of a lyrics source. Total order: `Override > Embedded > Sidecar`.
 ///

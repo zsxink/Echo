@@ -50,7 +50,7 @@ use crate::cover_payload::decode_cover_bytes;
 pub struct PlayerHandle {
     pub coordinator: Arc<Mutex<PlaybackCoordinator<Arc<dyn PlayerPort>>>>,
     /// The view the current playback context was built from ("allSongs" /
-    /// "favorites" / "recent" / "search" / "playlist:<id>") — the 记住当前播
+    /// "favorites" / "recent" / "search" / `playlist:<id>`) — the 记住当前播
     /// 放的是哪个歌单 half of local persistence. Written by the playback-context
     /// commands, read by the session-saver thread (same shared slot).
     pub source: Arc<std::sync::Mutex<Option<String>>>,
@@ -88,9 +88,7 @@ pub fn flush_player_session(state: &PlayerHandle) {
 mod parsing;
 use parsing::{parse_collection_kind, parse_cursor, parse_id, parse_sort};
 
-// ---------------------------------------------------------------------------
 // Library / query commands
-// ---------------------------------------------------------------------------
 
 #[tauri::command]
 pub fn get_bootstrap_state(
@@ -318,7 +316,7 @@ pub fn get_lyrics(
     services.get_lyrics(song).map_err(IpcErrorDto::from)
 }
 
-/// The opaque cover-asset keys of a batch of songs (design §115 内置优先).
+/// The opaque cover-asset keys of a batch of songs (内置优先).
 ///
 /// The library list asks once per rendered window rather than per row: a song
 /// whose audio file carries no embedded artwork is **absent** from the map and
@@ -641,10 +639,8 @@ pub fn get_close_behavior(
     })
 }
 
-// ---------------------------------------------------------------------------
 // Player commands (task 10.6 / 11.1). The snapshot event is the authority;
 // these return `Ok(())` and let the actor's authoritative rollback drive UI.
-// ---------------------------------------------------------------------------
 
 fn lib_entry(song: SongId) -> QueueEntry {
     QueueEntry {

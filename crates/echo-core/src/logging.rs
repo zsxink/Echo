@@ -138,9 +138,7 @@ pub const fn diagnostics_dir_name() -> &'static str {
     "echo/logs"
 }
 
-// ---------------------------------------------------------------------------
 // Test logger
-// ---------------------------------------------------------------------------
 
 /// Install a `tracing` subscriber that captures JSON lines.
 ///

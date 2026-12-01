@@ -128,7 +128,7 @@ fn seed_songs(fixture: &ScanFixture, n: usize) -> Vec<SongId> {
 
 /// `cover_keys` answers with the embedded artwork of the songs that have
 /// one, keyed by an opaque cache key — and stays silent about the rest
-/// (design §115: a file with no embedded cover keeps the palette
+/// (内置优先: a file with no embedded cover keeps the palette
 /// placeholder, it does not get a fabricated asset).
 #[test]
 fn cover_keys_returns_only_songs_with_embedded_artwork() {

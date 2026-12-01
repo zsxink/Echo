@@ -12,7 +12,7 @@
  *     control and the title were bound, so a click anywhere else in the row did
  *     nothing at all.
  *
- * Plus the artwork contract (design §115 内置优先): a resolved embedded-cover
+ * Plus the artwork contract (内置优先): a resolved embedded-cover
  * key renders the prototype's `.cover.has-image` + `<img>`, and a song whose
  * file carries none keeps the palette placeholder.
  */

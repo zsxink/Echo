@@ -202,10 +202,8 @@ fn path_exists_propagates_real_root_access_errors_but_not_not_found() {
     }
 }
 
-// -----------------------------------------------------------------------
 // Task 5.3: streaming staging + BLAKE3, fsync, exclusive publish and
 // staging-slot hygiene, verified against the real filesystem in temp dirs.
-// -----------------------------------------------------------------------
 
 #[test]
 fn staged_copy_streams_hashes_and_lands_in_the_owned_import_slot() {
@@ -372,10 +370,8 @@ fn user_directory_with_a_staging_name_is_never_written() {
     assert!(fs.write_capable(root).unwrap());
 }
 
-// -----------------------------------------------------------------------
 // Task 5.5/5.10 + design §9: the persisted staging-path publish/discard
 // surface and the `trash/<operation>` slot contract.
-// -----------------------------------------------------------------------
 
 #[test]
 fn publish_from_staging_path_resolves_the_journal_path_and_never_touches_foreign_paths() {

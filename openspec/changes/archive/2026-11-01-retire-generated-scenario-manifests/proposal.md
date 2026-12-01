@@ -51,7 +51,7 @@ Issue #110 阶段 2（P1-1/P1-2）：`tests/scenarios/*.yaml`（420 个，约 29
 - `docs/native-attestation-playbook.md`：写入退役后的完整契约——唯一权威源、
   人工/自动分类由命令决定、举证日志路径与 7 个必备字段、`_TEMPLATE.md` 用法、
   自检命令；删除指向 `validate-scenario-manifests.mjs` 与生成树的段落。
-- 同步其余文档引用：`docs/arch-standards-remaining.md`、`docs/legacy-compat-removal-plan.md`、
+- 同步其余文档引用：`docs/arch-standards-remaining.md`、`openspec/changes/archive/2026-10-31-enforce-library-first-durability/evidence/legacy-compat-removal-plan.md`、
   `docs/ROADMAP.md`、`docs/acceptance/platform-gate-handoff.md`，以及
   `scripts/verify/scenario-commands.mjs` 头注释里「会生成 tests/ 两棵树」的说明。
 
@@ -86,7 +86,7 @@ scenario-commands.mjs}`；删除 `scripts/verify/validate-scenario-manifests.mjs
 新增 `tests/native/_TEMPLATE.md`（1）。
 
 **受影响文档**：`docs/traceability.md`、`docs/native-attestation-playbook.md`、
-`docs/arch-standards-remaining.md`、`docs/legacy-compat-removal-plan.md`、
+`docs/arch-standards-remaining.md`、`openspec/changes/archive/2026-10-31-enforce-library-first-durability/evidence/legacy-compat-removal-plan.md`、
 `docs/ROADMAP.md`、`docs/acceptance/platform-gate-handoff.md`。
 
 **不变式（不得在本 change 中放宽）**：

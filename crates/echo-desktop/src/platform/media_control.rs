@@ -3,9 +3,9 @@
 //! command". The OS-specific adapters are platform-crate + composition-root
 //! work; this module owns the platform-agnostic contract, so the cores of 9.4
 //! are proven without any OS:
-//!   - the per-OS key-name decoder ([`MediaKey::from_name`]);
-//!   - the exactly-one mapping [`to_player_command`];
-//!   - and an explicit degrade path ([`MediaControlSink`] that defaults to a
+//!   - the per-OS key-name decoder (`MediaKey::from_name`);
+//!   - the exactly-one mapping `to_player_command`;
+//!   - and an explicit degrade path (`MediaControlSink` that defaults to a
 //!     no-op → the shell degrades to window/frontend control) so an unavailable
 //!     capability never silently drops a press.
 
@@ -77,10 +77,10 @@ pub const fn to_player_command(key: MediaKey) -> Option<PlayerCommand> {
 }
 
 /// The seam a platform adapter presses into. The composition root forwards
-/// every press to the [`PlaybackCoordinator`]; until composed the shell
+/// every press to the `PlaybackCoordinator`; until composed the shell
 /// manages a no-op sink and degrades to window/frontend control.
 ///
-/// [`PlaybackCoordinator`]: crate::player::coordinator::PlaybackCoordinator
+/// `PlaybackCoordinator`: `crate::player::coordinator::PlaybackCoordinator`
 pub trait MediaControlSink: Send + Sync {
     /// Deliver one media-key press as the corresponding coarse command.
     fn on_command(&self, command: PlayerCommand);

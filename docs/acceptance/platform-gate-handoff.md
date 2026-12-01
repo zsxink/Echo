@@ -39,9 +39,6 @@
 | `LE-R05-S01` | 打开歌曲操作菜单 | macOS / Windows / Ubuntu | 自动：`pnpm verify:scenario -- LE-R05-S01` |
 | `LE-R05-S02` | 查看歌曲详情 | macOS / Windows / Ubuntu | 自动：`pnpm verify:scenario -- LE-R05-S02` |
 | `LE-R05-S03` | 删除当前播放歌曲 | macOS / Windows / Ubuntu | 自动：`pnpm verify:scenario -- LE-R05-S03` |
-| `LE-R05-S04` | 打开本地目录 | macOS / Windows / Ubuntu | ⚠️ 不在现行 spec 中（历史遗留行，待复核） |
-| `LE-R05-S05` | 删除歌曲 | macOS / Windows / Ubuntu | ⚠️ 不在现行 spec 中（历史遗留行，待复核） |
-| `LE-R05-S06` | 回收站结果无法证明 | macOS / Windows / Ubuntu | ⚠️ 不在现行 spec 中（历史遗留行，待复核） |
 | `LL-R03-S01` | 解析内嵌数据 | macOS / Windows / Ubuntu | 自动：`pnpm verify:scenario -- LL-R03-S01` |
 | `LL-R03-S02` | 解析同名 LRC 侧车 | macOS / Windows / Ubuntu | 自动：`pnpm verify:scenario -- LL-R03-S02` |
 | `LL-R03-S03` | 文件损坏或标签异常 | macOS / Windows / Ubuntu | 自动：`pnpm verify:scenario -- LL-R03-S03` |
@@ -53,9 +50,6 @@
 | `LL-R08-S03` | 不泄露本机路径 | macOS / Windows / Ubuntu | 自动：`pnpm verify:scenario -- LL-R08-S03` |
 | `SFI-R06-S01` | 外部文件直接打开 | macOS / Windows / Ubuntu | 自动：`pnpm verify:scenario -- SFI-R06-S01` |
 | `SFI-R06-S02` | 活动资料库内文件直接打开 | macOS / Windows / Ubuntu | 自动：`pnpm verify:scenario -- SFI-R06-S02` |
-| `SFI-R06-S03` | 非活动旧资料库文件直接打开 | macOS / Windows / Ubuntu | ⚠️ 不在现行 spec 中（历史遗留行，待复核） |
-| `SFI-R06-S04` | 源文件保持不变 | macOS / Windows / Ubuntu | ⚠️ 不在现行 spec 中（历史遗留行，待复核） |
-| `SFI-R06-S05` | 暂存目录名称与用户内容冲突 | macOS / Windows / Ubuntu | ⚠️ 不在现行 spec 中（历史遗留行，待复核） |
 | `SFI-R07-S01` | 已运行实例接收文件关联 | macOS / Windows / Ubuntu | 自动：`pnpm verify:scenario -- SFI-R07-S01` |
 | `SFI-R07-S02` | 冷启动文件关联 | macOS / Windows / Ubuntu | 自动：`pnpm verify:scenario -- SFI-R07-S02` |
 | `SFI-R08-S01` | 跨平台安全命名 | macOS / Windows / Ubuntu | 自动：`pnpm verify:scenario -- SFI-R08-S01` |

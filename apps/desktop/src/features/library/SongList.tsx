@@ -117,7 +117,7 @@ export function SongList(props: SongListProps) {
   );
   const visible = songs.slice(first, first + visibleCount);
 
-  // Embedded artwork for the rendered window only (design §115). Windowing is
+  // Embedded artwork for the rendered window only (内置优先). Windowing is
   // what keeps this cheap: a 50k-song library asks about the rows on screen,
   // not the rows that exist.
   const coverKeys = useCoverKeys(visible.map((song) => song.id));

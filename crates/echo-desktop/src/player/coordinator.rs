@@ -878,9 +878,7 @@ pub struct TemporaryPlay {
     pub on_active_root: bool,
 }
 
-// ---------------------------------------------------------------------------
 // Tests
-// ---------------------------------------------------------------------------
 #[cfg(test)]
 #[path = "coordinator/tests_opened_files.rs"]
 mod tests_opened_files;

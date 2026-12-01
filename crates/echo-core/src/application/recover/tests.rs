@@ -19,11 +19,9 @@ use crate::domain::ids::SongId;
 use crate::domain::library::PortableRecord;
 use crate::domain::media::ParsedMetadata;
 
-// -----------------------------------------------------------------------
 // Crash-injection harness. Wrappers around the real fakes panic at a
 // scripted point, leaving the durable journal/fs state exactly as a real
 // crash would; the test then recovers twice and asserts the invariants.
-// -----------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Phase {
@@ -584,11 +582,9 @@ fn assert_unique_terminal(fixture: &ScanFixture, operation: OperationId, reserve
     );
 }
 
-// -----------------------------------------------------------------------
 // Recovery-matrix tests: crash at every journal-state / fs / DB-commit
 // point, recover TWICE, and assert the unique terminal state, same
 // reserved UUID, no orphan final file, no duplicate, no ghost record.
-// -----------------------------------------------------------------------
 
 #[path = "tests_delete_restore.rs"]
 mod delete_restore;

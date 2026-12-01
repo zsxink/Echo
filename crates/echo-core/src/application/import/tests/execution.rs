@@ -250,10 +250,8 @@ fn clean_target_is_not_reported_as_renamed() {
     );
 }
 
-// -----------------------------------------------------------------------
 // Task 5.2: default naming, fallbacks, platform cleanup, truncation,
 // minimal numbering and the never-overwrite guarantee.
-// -----------------------------------------------------------------------
 
 #[test]
 fn default_target_is_artist_folder_with_artist_minus_title() {

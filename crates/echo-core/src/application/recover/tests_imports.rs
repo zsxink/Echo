@@ -628,9 +628,7 @@ fn nothing_recoverable_rolls_back_and_releases_cleanly() {
     assert_eq!(fixture.database.released_claims(), vec![operation]);
 }
 
-// -----------------------------------------------------------------------
 // Recovery-matrix tests for Echo's own delete (task 5.7, design §9).
 // Crash during stage / hide / restore, then recover TWICE to the unique
 // hidden-or-restored terminal state; a mid-restore crash must still bring
 // the song back to Available keeping UUID/favorite/stats/playlist position.
-// -----------------------------------------------------------------------

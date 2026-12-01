@@ -2,7 +2,7 @@
 //!
 //! Echo classifies every failure through a small, matchable enum so use cases
 //! can branch on the *kind* of problem without parsing free-text messages. The
-//! classification follows `docs/DESIGN.md` §17 and the `openspec` change §2.5:
+//! table below is the authoritative classification:
 //!
 //! | Variant | Meaning | Example |
 //! |---|---|---|
@@ -24,7 +24,7 @@
 //!   logged at debug level; never dropped.
 //! - **Public errors never leak absolute paths.** Paths live in a private field
 //!   and are only exposed as a redacted `file-name (hash)` form through
-//!   [`Error::to_log`]. `Display` shows the redacted form; the raw path is only
+//!   `Error::to_log`. `Display` shows the redacted form; the raw path is only
 //!   reachable through the explicit, opt-in `diagnostic_origin()`.
 //! - **Errors are `Send + Sync`**, so they can cross the desktop runtime's
 //!   actor/channel boundaries.
@@ -155,7 +155,7 @@ pub enum Error {
 
     /// Underlying I/O failure carrying the absolute path that failed. The path
     /// is kept internally for the caller to act on but must never reach a log
-    /// line raw (see [`Error::to_log`]).
+    /// line raw (see `Error::to_log`).
     #[error("i/o error on {} ({operation})", redact_path(path))]
     Io {
         /// The operation that failed.

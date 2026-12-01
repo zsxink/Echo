@@ -332,7 +332,6 @@ impl PlaylistRepository for MemoryPlaylistRepository {
     }
 }
 
-/// In-memory operation journal.
 #[derive(Clone, Debug, Default)]
 pub struct MemoryOperationJournal {
     items: Shared<BTreeMap<(OperationId, String), OperationItem>>,

@@ -170,7 +170,7 @@ pub(super) fn bootstrap_main() {
                 // instead of a state lookup.
                 app.manage(Arc::clone(&startup));
 
-                // Structured tracing + panic hook (task 7.8, design §17):
+                // Structured tracing + panic hook (task 7.8):
                 // install the date-partitioned rolling-file logger (daily
                 // files, 7-day retention, byte caps — issue #38) and the local
                 // crash diagnostic before anything else so all startup work is
@@ -312,7 +312,6 @@ pub(super) fn bootstrap_main() {
                         .build(app)?;
                 }
 
-                // -----------------------------------------------------------------
                 wire_composition(app, &startup)?;
 
                 // macOS notch player: create the companion window only when a

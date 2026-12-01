@@ -42,7 +42,7 @@ PR CI 墙钟已涨到 **21m46s**（run `41323932057`），主要耗时不是断�
 
 **受影响脚本**：`scripts/verify/{ci-governance.mjs, run-scenario.mjs, validate-scenario-commands.mjs, check-scenario-evidence.mjs, scenario-commands.mjs, manifest.json, self-test.mjs, injection-suite.mjs}`、新增 `scripts/verify/injection-shard.mjs`、`scripts/verify/checks/{task-1.5.mjs, task-13.9.mjs}`、`package.json`。
 
-**受影响文档**：`docs/arch-standards-remaining.md`、`docs/ci-pipeline-review-2026-10-28.md`、`docs/native-attestation-playbook.md`（委托与性能场景说明）、`docs/superpowers/specs/2026-11-02-ci-pr-under-10-min-design.md`（设计依据）。
+**受影响文档**：`docs/arch-standards-remaining.md`、`openspec/changes/archive/2026-11-02-ci-pr-under-10-min/evidence/ci-pipeline-review-2026-10-28.md`、`docs/native-attestation-playbook.md`（委托与性能场景说明）、`openspec/changes/archive/2026-11-02-ci-pr-under-10-min/evidence/2026-11-02-ci-pr-under-10-min-design.md`（设计依据）。
 
 **不变式**：
 

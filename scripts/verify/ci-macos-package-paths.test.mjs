@@ -7,7 +7,9 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("./ci-macos-package-paths.mjs", import.meta.url));
-const doc = "docs/superpowers/plans/2026-11-17-ci-runtime-under-10-min.md";
+// Fixture only: exercises the HISTORICAL_DOC allowlist. The real plans were
+// archived under `openspec/changes/archive/*/evidence/`; this path is never read.
+const doc = "docs/superpowers/plans/2026-01-15-historical-fixture.md";
 const testOnly = "scripts/verify/checks/task-1.7.test.mjs";
 const css = "apps/desktop/src/styles/library.css";
 const tauri = "apps/desktop/src-tauri/tauri.conf.json";

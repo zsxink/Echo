@@ -41,5 +41,3 @@ pub use logging::{init_test_logger, redact_path, redact_sensitive};
 
 /// Convenience re-export for callers that own the diagnostics-mode switch.
 pub use logging::DiagnosticMode;
-
-pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

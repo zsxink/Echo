@@ -1,4 +1,4 @@
-//! Production-log privacy tests (task 7.8, design §17, docs/LOGGING.md).
+//! Production-log privacy tests (task 7.8, docs/LOGGING.md).
 //!
 //! These drive the *real* desktop observability channel — the structured
 //! `tracing` subscriber and the panic hook that `Diagnostics` installs for the

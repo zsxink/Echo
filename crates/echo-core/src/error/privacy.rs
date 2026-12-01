@@ -83,10 +83,8 @@ impl fmt::Display for PermKind {
 /// Convenience alias for use-site ergonomics.
 pub use super::ValidationSubject as Subject;
 
-// ---------------------------------------------------------------------------
 // Scrubbers feeding `to_log` (mirror of the task-1.8 helpers, reused here so
 // the classification and the logging policy stay in one place).
-// ---------------------------------------------------------------------------
 
 /// Field keys whose values are replaced by an opaque hash when they appear in
 /// a free-text operation description.

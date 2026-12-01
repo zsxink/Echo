@@ -342,9 +342,7 @@ pub(crate) fn incomplete_operation_items(
         .collect()
 }
 
-// ---------------------------------------------------------------------------
 // Phase 4: lyrics candidates, cover references, scan runs
-// ---------------------------------------------------------------------------
 
 /// All songs of one root (the scan identity snapshot). No LIMIT: scans need
 /// the whole picture; per-row conversion keeps the memory shape domain-side.

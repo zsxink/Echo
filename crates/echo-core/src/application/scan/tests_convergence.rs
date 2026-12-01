@@ -117,12 +117,10 @@ fn revision_and_added_at_survive_rescans() {
     assert!(updated.revision() >= Revision::INITIAL);
 }
 
-// ------------------------------------------------------------------
 // 13.4 — watcher/root matrix: every row converges after a manual rescan
 // and relationships stay stable. Each test simulates the fs-level fault
 // (unmount, permission revocation) with the fake's fault injection, then
 // proves a subsequent scan does not silently trust stale data.
-// ------------------------------------------------------------------
 
 #[test]
 fn root_unmount_then_remount_converges_after_manual_rescan() {

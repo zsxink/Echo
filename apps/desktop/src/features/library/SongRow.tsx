@@ -53,7 +53,7 @@ export interface SongRowProps {
   readonly selectionMode?: boolean;
   /**
    * The opaque cover-asset key of this song's **embedded** artwork, or `null`
-   * when the file carries none (design §115 内置优先). The prototype's palette
+   * when the file carries none (内置优先). The prototype's palette
    * placeholder is what a song without artwork renders — never an empty box.
    */
   readonly coverKey?: string | null;

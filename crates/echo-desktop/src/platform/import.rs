@@ -5,7 +5,7 @@
 //! `SongId`. To adopt it into the library the desktop imports its absolute path
 //! directly — without a picker dialog and **without ever passing that path to
 //! the WebView**. This module owns the absolute path on the desktop side and
-//! presents it to Core's `PlanImport` through the [`ImportSourceReader`]
+//! presents it to Core's `PlanImport` through the `ImportSourceReader`
 //! contract (design §10: sources are logical, content is streamed).
 //!
 //! `#![forbid(unsafe_code)]` is inherited from `platform/mod.rs`.

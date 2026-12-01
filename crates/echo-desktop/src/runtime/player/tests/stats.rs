@@ -81,7 +81,8 @@ fn library_durability_recorder_never_counts_before_directory_commit() {
 fn stats_recorder_records_a_qualified_library_listen_exactly_once() {
     // Regression: PlaybackStatsRecorder had no production caller, so
     // play_count never moved and 最近播放 stayed empty. The watcher must
-    // feed the real snapshot stream and fire the one RecordPlayback once
+    // feed the real snapshot stream and fire the one
+    // `record_qualified_playback` once
     // the real monotonic clock crosses the threshold (no force_accumulate).
     let spy = Arc::new(SpySink::default());
     let sink: Arc<dyn PlaybackRecorder> = spy.clone();

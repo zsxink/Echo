@@ -32,7 +32,6 @@ use super::registry::RootRegistry;
 pub const MARKER_FILE_NAME: &str = ".echo-ownership-marker";
 /// Application magic: the first field of every marker body.
 pub const MARKER_MAGIC: &str = "Echo controlled staging directory";
-/// Marker format version.
 pub const MARKER_FORMAT_VERSION: u32 = 1;
 /// Kept for historical references to the random-name scheme that the portable
 /// layout replaced (`echo/tmp` is now the single fixed staging root).

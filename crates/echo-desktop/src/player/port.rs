@@ -7,16 +7,14 @@
 //!
 //! [`PlayerCommand`] messages flow *to* the actor; [`PlayerSnapshot`] values
 //! flow *back* to the coordinator. The real implementation wraps a libmpv
-//! handle; [`crate::player::FakePlayer`] is the test double used by
+//! handle; `crate::player::FakePlayer` is the test double used by
 //! coordinator, queue, statistics and platform-control tests — none of which
 //! need to load libmpv.
 
 use echo_core::domain::ids::{PlaybackSessionId, SongId};
 use echo_core::domain::state::PlaybackState;
 
-// ---------------------------------------------------------------------------
 // PlayerCommand
-// ---------------------------------------------------------------------------
 
 /// Commands sent from the coordinator to the player actor.
 ///
@@ -105,9 +103,7 @@ pub enum PlayerCommand {
     Shutdown,
 }
 
-// ---------------------------------------------------------------------------
 // PlayerSnapshot
-// ---------------------------------------------------------------------------
 
 /// Tolerance for comparing two volume values.
 ///
@@ -185,16 +181,14 @@ pub enum PlayMode {
     RepeatOne,
 }
 
-// ---------------------------------------------------------------------------
 // PlayerPort
-// ---------------------------------------------------------------------------
 
 /// The adapter boundary between the playback coordinator and the platform
 /// player actor. All methods are synchronous to match the existing port
 /// convention (no async runtime in `echo-core` or `echo-desktop` today).
 ///
 /// The *real* implementation wraps a bounded channel to the libmpv actor
-/// thread. [`crate::player::FakePlayer`] is the in-process test double
+/// thread. `crate::player::FakePlayer` is the in-process test double
 /// that processes commands immediately — it proves the coordinator, queue,
 /// statistics and platform-control logic works without loading libmpv.
 /// Focused port for the independent normalization layer. Kept as a supertrait
@@ -325,9 +319,7 @@ impl PlayerPort for std::sync::Arc<dyn PlayerPort> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // PlayerError
-// ---------------------------------------------------------------------------
 
 /// Errors from the player adapter boundary. Distinguished from domain errors
 /// because they relate to the platform backend, not business rules.
