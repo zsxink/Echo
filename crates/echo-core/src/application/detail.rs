@@ -618,7 +618,7 @@ mod tests {
     }
 
     /// The renderer reads `plainText` / `parseError` (generated `SongLyricsDto`),
-    /// so the wire must carry the camelCase keys — the snake_case field names
+    /// so the wire must carry the camelCase keys — the `snake_case` field names
     /// silently left the plain text and the parse diagnostic unreadable.
     #[test]
     fn song_lyrics_serializes_with_camel_case_keys() {
