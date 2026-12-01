@@ -3,7 +3,7 @@
 //! The entities model the library's persistent state the way the business
 //! describes it, separately from any SQL row or DTO:
 //!
-//! - [`Song`]: a media record with a stable [`SongId`], its root, its relative
+//! - [`Song`]: a media record with a stable `SongId`, its root, its relative
 //!   path, availability (available / missing / pending-delete), and all the
 //!   derived presentation fields (title/artist/…, sort keys, favorite, play
 //!   count).

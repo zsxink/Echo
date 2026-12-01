@@ -244,7 +244,6 @@ impl ContentHasher for FakeHasher {
     }
 }
 
-/// In-memory cover cache.
 #[derive(Clone, Debug, Default)]
 pub struct MemoryCoverCache {
     keys: Arc<Mutex<BTreeMap<String, (Vec<u8>, String)>>>,

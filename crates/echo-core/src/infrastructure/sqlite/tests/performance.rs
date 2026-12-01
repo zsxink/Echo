@@ -120,11 +120,9 @@ fn bench_50k_search_and_first_screen_p95_meet_prd_budgets() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // Task 12.x — residual infrastructure branches: journal deadlines/claims,
 // root-state mutations, TxAccess isolation, scan-issue code mapping and the
 // query limit gate.
-// ---------------------------------------------------------------------------
 
 #[test]
 fn journal_deadlines_claims_and_item_state_round_trip() {

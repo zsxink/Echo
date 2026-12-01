@@ -3,7 +3,7 @@
 //! Playback counts must be based on **cumulative real listening time**, never on
 //! `time-pos` alone — a large seek to the end of the file must not fabricate
 //! listen time, and pausing must stop the clock. Each load (`LoadLibrarySong` /
-//! `LoadTemporary`) gets a fresh [`PlaybackSessionId`]; the accumulator counts
+//! `LoadTemporary`) gets a fresh `PlaybackSessionId`; the accumulator counts
 //! toward the threshold `min(30s, duration * 0.5)` and creates one qualified
 //! event per session. Failed persistence retries retain that session identity.
 //!
@@ -103,7 +103,7 @@ struct ListenState {
     duration_seconds: Option<f64>,
     /// Cumulative real listening seconds this session.
     accumulated: f64,
-    /// Whether the one allowed `RecordPlayback` has already fired.
+    /// Whether the one allowed `record_qualified_playback` has already fired.
     recorded: bool,
 }
 
@@ -115,7 +115,7 @@ struct PendingRecording {
 }
 
 /// The statistics accumulator: owns the current listen session and decides when
-/// to fire the idempotent `RecordPlayback`.
+/// to fire the idempotent `record_qualified_playback`.
 pub struct PlaybackStatsRecorder<R: PlaybackRecorder> {
     recorder: R,
     current: Option<ListenState>,
@@ -181,7 +181,7 @@ impl<R: PlaybackRecorder> PlaybackStatsRecorder<R> {
     ///
     /// - Entering `Playing` starts the monotonic clock.
     /// - Leaving `Playing` (pause/end/stop) stops it and, on a qualified
-    ///   library session, may fire the one `RecordPlayback`.
+    ///   library session, may fire the one `record_qualified_playback`.
     pub fn on_state(&mut self, state: echo_core::domain::state::PlaybackState) {
         if state == echo_core::domain::state::PlaybackState::Playing {
             if self.playing_since.is_none() {
@@ -227,7 +227,7 @@ impl<R: PlaybackRecorder> PlaybackStatsRecorder<R> {
         }
     }
 
-    /// Fire the one allowed `RecordPlayback` when qualified (library only, not
+    /// Fire the one allowed `record_qualified_playback` when qualified (library only, not
     /// already recorded, threshold reached). Sinks the error — it must not stop
     /// playback.
     ///
@@ -298,9 +298,7 @@ pub fn record_threshold(duration_seconds: f64) -> f64 {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

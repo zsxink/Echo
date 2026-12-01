@@ -15,7 +15,7 @@ pub trait LyricsRepository: Send + Sync {
     fn candidates(&self, song: SongId) -> Result<Vec<LyricsCandidate>, Error>;
 }
 
-/// Cover-asset references between songs and the [`CoverCache`] (task 4.6).
+/// Cover-asset references between songs and the `CoverCache` (task 4.6).
 pub trait CoverRepository: Send + Sync {
     /// The cover reference of one song, if any.
     fn cover_of(&self, song: SongId) -> Result<Option<CoverAssetRef>, Error>;
@@ -76,14 +76,12 @@ pub trait ScanRunRepository: Send + Sync {
 }
 
 /// Small key/value store for runtime-persisted state (the `root_epoch`
-/// counter today). Read side of [`TxAccess::set_runtime_state`].
+/// counter today). Read side of `TxAccess::set_runtime_state`.
 pub trait RuntimeStateStore: Send + Sync {
     fn load(&self, key: &str) -> Result<Option<String>, Error>;
 }
 
-// ---------------------------------------------------------------------------
 // Events, clock & identity
-// ---------------------------------------------------------------------------
 
 /// A normalized file-system change event.
 #[derive(Clone, Debug, Eq, PartialEq)]

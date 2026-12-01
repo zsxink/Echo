@@ -9,7 +9,7 @@
 //!
 //! The password scalar commits to `code` and the requesting `device_id`, so a
 //! captured first message cannot be replayed by another device. The host then
-//! proves its certificate under the derived session key ([`certificate_proof`]),
+//! proves its certificate under the derived session key (`certificate_proof`),
 //! which is what makes the pinned key the one this handshake authenticated: a
 //! relay can forward the SPAKE2 messages, but it cannot produce a proof for its
 //! own certificate without the code.

@@ -33,7 +33,7 @@
   `specs/audio-effects-presets/spec.md`
 - 实现：`crates/echo-desktop/src/**/effects*`、`.../native_effects.rs`（或同名模块）、
   `apps/desktop/src/**` 音效面板与 EQ 交互
-- 证据：`.../evidence/*.json`、`evidence/macos-pcm-matrix-20261003/summary.json`、
+- 证据：`.../evidence/*.json`、`evidence/evidence-archive.tar.gz` 内的 `summary.json`、
   探针与素材工具 `scripts/audio-effects/{probe.py,inspect-filter-runtime.py,generate_fixtures.py,README.md}`
 
 ## 2. DSP 正确性复核（核心，逐条给判据）

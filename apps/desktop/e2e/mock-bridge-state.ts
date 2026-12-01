@@ -73,7 +73,7 @@ export function makeSong(i: number, extra: Partial<MockSong> = {}): MockSong {
     relativePath: `歌曲 ${i}.mp3`,
     // Two out of three sample songs simulate embedded artwork so a scenario
     // covers both the `.cover.has-image` path and the palette placeholder
-    // (design §115: a file with no embedded cover keeps the placeholder).
+    // (内置优先: a file with no embedded cover keeps the placeholder).
     coverKey: i % 3 === 0 ? undefined : `cv1-mock${i}`,
     ...extra,
   };

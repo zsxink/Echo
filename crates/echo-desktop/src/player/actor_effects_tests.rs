@@ -332,9 +332,7 @@ fn synchronous_bypass_waits_for_the_actor_and_shutdown_wakes_waiters() {
     assert!(shared.submit(2, false, Payload::default()).is_err());
 }
 
-// ---------------------------------------------------------------------------
 // Loudness normalization (issue #101): independent gain layer
-// ---------------------------------------------------------------------------
 
 use crate::effects::loudness::{NormalizationMode, NormalizationPreference, NormalizationStatus};
 use echo_core::domain::media::{LoudnessSource, LoudnessTags};

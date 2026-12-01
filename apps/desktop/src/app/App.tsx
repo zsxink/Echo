@@ -25,10 +25,8 @@
  * stays in 设置, which is where the prototype puts it.
  *
  * There is deliberately **no** sync control in this shell. The prototype has no
- * `.sync-button` markup either (grep it), so reproducing one never was shell
- * fidelity — it was invention, and it violated task 10.4 / 13.8 and the
- * phase-one scope in `docs/ROADMAP.md` ("不包含：资料库同步与可操作的同步入口").
- * Sync arrives in phase two.
+ * `.sync-button` markup either, and sync's UI lives in 设置 → 同步
+ * (`LanSyncSettings`); a shell-level sync button would duplicate that entry.
  *
  * Navigation and overlay/focus behaviour are orchestrated by `useAppShell`
  * (task 6.6); the titlebar-strip import/settings entry (TitlebarActions) also

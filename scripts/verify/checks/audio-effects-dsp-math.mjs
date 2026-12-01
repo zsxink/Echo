@@ -223,7 +223,7 @@ for (const [m, shape, expectedDb] of [
 
 // 9. alimiter threshold: limit=0.891250938 is exactly -1 dBFS, and the measured
 //    output peak -0.99985 dBFS is its s16 rounding residue, i.e. the limiter WAS
-//    active (evidence/macos-pcm-limiter-stress-probe.json).
+//    active (see evidence-archive.tar.gz: macos-pcm-limiter-stress-probe.json).
 const LIMIT = 0.891250938;
 check(
   Math.abs(20 * Math.log10(LIMIT) + 1) < 1e-6,

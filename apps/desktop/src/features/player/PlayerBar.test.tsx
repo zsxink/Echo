@@ -197,7 +197,7 @@ describe("PlayerBar — empty queue", () => {
   });
 });
 
-describe("PlayerBar — 内置封面 (design §115 内置优先)", () => {
+describe("PlayerBar — 内置封面 (内置优先)", () => {
   /** renderWithSnapshot with a real library song id. */
   function renderLibrarySong() {
     return renderWithSnapshot({

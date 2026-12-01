@@ -101,7 +101,7 @@ function mockService(
         hasCover: meta.hasCover ?? true,
       };
     if (cmd === "get_lyrics") return lyricsData;
-    // 内置封面 (design §115 内置优先): a song without embedded artwork is simply
+    // 内置封面 (内置优先): a song without embedded artwork is simply
     // absent from the map.
     if (cmd === "song_cover_keys") return meta.coverKeys ?? {};
     return undefined;
@@ -509,8 +509,8 @@ describe("ImmersivePlayer (tasks 11.3–11.6)", () => {
     render(<ImmersivePlayer />);
     await screen.findAllByText("X");
 
-    // The prototype rewrites this button's label and makes it the way out of
-    // 歌词专注阅读 (echo-desktop-player.html:1787/1790).
+    // The prototype's `setLyricsFocus`/`modeDismiss` pair rewrites this
+    // button's label and makes it the way out of 歌词专注阅读.
     const exit = screen.getByTestId("close-player-mode");
     expect(exit).toHaveAccessibleName("退出歌词专注阅读");
 

@@ -7,7 +7,7 @@
 //! queue entry ID，不能折叠).
 //!
 //! [`Queue`] is a pure, testable container — current entry, pending entries,
-//! history — with no I/O. [`PlaybackCoordinator`] uses it and the player port
+//! history — with no I/O. `PlaybackCoordinator` uses it and the player port
 //! to drive actual playback.
 //!
 //! **Helpful invariants:**
@@ -339,8 +339,6 @@ impl ViewContext {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Tests
-// ---------------------------------------------------------------------------
 #[cfg(test)]
 mod tests;

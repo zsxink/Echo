@@ -28,10 +28,10 @@
  * opening or closing either never stops, resets or starts playback.
  *
  * Decomposition (task 6.6): the lyric data fetch (`useLyrics`), the auto-follow
- * timer (`useLyricsFollow`), the layout measurement (`useLyricsStartOffset`),
- * the lyrics column (`LyricsColumn`) and the temporary-item import
- * (`ImmersiveImport`) each live in their own module so this file keeps only the
- * overlay/body-effect orchestration and the surface layout (CODE_STANDARDS §6).
+ * timer (`useLyricsFollow`), the layout measurement (`useLyricsStartOffset`) and
+ * the lyrics column (`LyricsColumn`) each live in their own module so this file
+ * keeps only the overlay/body-effect orchestration and the surface layout
+ * (CODE_STANDARDS §6).
  */
 
 import {
@@ -70,9 +70,7 @@ import {
 } from "./useImmersiveTransition";
 import { useImmersiveCoverFlip } from "./useImmersiveCoverFlip";
 
-// ---------------------------------------------------------------------------
 // Component
-// ---------------------------------------------------------------------------
 
 export function ImmersivePlayer() {
   const snapshot = usePlayerSnapshot();
@@ -167,9 +165,7 @@ export function ImmersivePlayer() {
   );
 }
 
-// ---------------------------------------------------------------------------
 // Body
-// ---------------------------------------------------------------------------
 
 function ImmersiveBody(props: {
   snapshot: ReturnType<typeof usePlayerSnapshot>;
@@ -248,7 +244,7 @@ function ImmersiveBody(props: {
     detail?.title ?? snapshot.currentTitle ?? (snapshot.currentSongId ? "当前歌曲" : "未命名");
   const artist = detail?.artist ?? snapshot.currentArtist ?? null;
   const album = detail?.album ?? snapshot.currentAlbum ?? null;
-  // 内置封面 (design §115 内置优先): the artwork embedded in the file becomes the
+  // 内置封面 (内置优先): the artwork embedded in the file becomes the
   // record's label. A song with no embedded artwork keeps the drawn label, so
   // `hasCover` alone is not enough — the key has to resolve too.
   const songId = snapshot.currentSongId;
@@ -308,9 +304,8 @@ function ImmersiveBody(props: {
   useLyricsStartOffset(shellRef, infoSignature, focusLayout);
 
   // Leaving 歌词专注阅读 through 收起 returns focus to the lyrics area — the
-  // prototype does the same (`lyricsCard.focus()`,
-  // echo-desktop-player.html:1790), and the lyrics area is now the entry the
-  // user came back from.
+  // prototype does the same (`lyricsCard.focus()`), and the lyrics area is now
+  // the entry the user came back from.
   const exitFocus = () => {
     playerStore.setFocusOpen(false);
     shellRef.current?.querySelector<HTMLElement>(".lyrics")?.focus();
@@ -338,8 +333,8 @@ function ImmersiveBody(props: {
           type="button"
           className="mode-dismiss"
           // The prototype's 收起 button doubles as the way out of 歌词专注阅读
-          // (`setLyricsFocus` rewrites its label, `modeDismiss` closes the focus
-          // state first — echo-desktop-player.html:1787/1790).
+          // (`setLyricsFocus` rewrites its label, `modeDismiss` closes the
+          // focus state first).
           aria-label={ui.focusOpen ? "退出歌词专注阅读" : "收起播放器"}
           onClick={ui.focusOpen ? exitFocus : onClose}
           data-testid="close-player-mode"

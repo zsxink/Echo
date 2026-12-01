@@ -45,14 +45,12 @@ function fail(msg) {
   process.exit(1);
 }
 
-// ---------------------------------------------------------------------------
 // Deterministic PNG cover art.
 //
 // Minimal 256x256 8-bit RGB PNG (IHDR/IDAT/IEND) written by hand. The IDAT is
 // deflate of the raw scanlines via Node's zlib. No third-party code or media.
 // CRC32 via Node's built-in zlib.crc32 (Node >= 20.15; the project requires
 // Node >= 20). A stdlib-only fallback is provided for older runtimes.
-// ---------------------------------------------------------------------------
 let crcTableFallback = null;
 function crc32(buf) {
   const fn = zlibCrc32;
@@ -116,7 +114,6 @@ function makeCoverPng(size = 256) {
   ]);
 }
 
-// ---------------------------------------------------------------------------
 // Deterministic Ogg page re-stamping.
 //
 // FFmpeg's Ogg muxer randomizes the stream serial number on every run, which
@@ -125,7 +122,6 @@ function makeCoverPng(size = 256) {
 // number, sequential page counter (starting at 0), zeroed CRC, then recompute
 // the CRC exactly as FFmpeg's av_crc/oggenc does. The result is valid per the
 // Ogg spec and identical on every run.
-// ---------------------------------------------------------------------------
 function bswap32(x) {
   x >>>= 0;
   return (
@@ -207,9 +203,7 @@ function stampOgg(inputPath, outputPath, serialOffset = 0) {
   writeFileSync(outputPath, out);
 }
 
-// ---------------------------------------------------------------------------
 // ffmpeg invocation helper
-// ---------------------------------------------------------------------------
 function ffmpeg(args) {
   const r = spawnSync("ffmpeg", ["-y", "-hide_banner", "-loglevel", "error", ...args], {
     encoding: "utf8",
@@ -221,9 +215,7 @@ function ffmpeg(args) {
   }
 }
 
-// ---------------------------------------------------------------------------
 // Fixture definitions
-// ---------------------------------------------------------------------------
 // Shared fixed parameters. Every audio fixture is a 1s 440 Hz sine at 44100 Hz
 // mono, with fixed tags, so ffmpeg's output is reproducible.
 const SINE = "sine=frequency=440:sample_rate=44100:duration=1";

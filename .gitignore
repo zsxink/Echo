@@ -59,11 +59,13 @@ env/
 .impeccable/
 .od-skills/
 .codegraph/
+.superpowers/
 
 # Logs & temp
 *.log
 *.tmp
 *.temp
+/.tmp/
 .DS_Store
 # vitest writes a temp config next to the project and leaves it behind when a
 # run is interrupted; it is never a source file.

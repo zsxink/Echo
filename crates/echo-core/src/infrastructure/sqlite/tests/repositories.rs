@@ -104,9 +104,7 @@ fn import_target_claims_are_conditionally_unique_until_release() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // Phase 4: scan pipeline against the real SQLite adapter (tasks 4.6/4.7/4.10)
-// ---------------------------------------------------------------------------
 
 use crate::application::ports::{
     CoverRepository, LibraryFileSystem as LibraryFileSystemPort, LyricsRepository, OperationItem,

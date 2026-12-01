@@ -1,9 +1,7 @@
-// -----------------------------------------------------------------------
 // Task 5.3: streaming copy + BLAKE3, per-resource journal fields, the
 // exclusive publish boundary, staged-copy cleanup, DB visibility only
 // after the full audio publish, source invariance and staging isolation —
 // verified with injected temp directories, never the real user home.
-// -----------------------------------------------------------------------
 
 #[test]
 fn import_streams_the_copy_and_computes_blake3_during_it() {
@@ -383,13 +381,11 @@ fn source_files_stay_unchanged_and_foreign_staging_names_are_isolated() {
     );
 }
 
-// -----------------------------------------------------------------------
 // Task 5.4: same-named `.lrc` optional sub-resource with an independent
 // result — embedded lyrics win once the audio is committed, a successful
 // sidecar pairs with the audio's FINAL base name (including `(n)`), and a
 // sidecar failure is "audio succeeded / lyrics failed" with no half
 // sidecar left behind.
-// -----------------------------------------------------------------------
 
 /// Register embedded lyrics on the published audio path so the commit's
 /// scan parse produces an Embedded candidate.

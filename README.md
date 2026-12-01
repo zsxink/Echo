@@ -4,7 +4,7 @@
 
 本地优先的跨平台音乐播放器：扫描并管理自己的音乐资料库，展示封面与歌词，维护播放列表和歌单。不依赖账号或流媒体曲库；目前可在桌面设备间通过局域网同步资料库。
 
-> **最新发布**：[v0.3.0](https://github.com/zsxink/Echo/releases/tag/v0.3.0) — macOS · Windows · Linux 安装包（DMG / EXE / deb / AppImage）
+> **最新发布**：[v0.3.1](https://github.com/zsxink/Echo/releases/tag/v0.3.1) — macOS · Windows · Linux 安装包（DMG / EXE / deb / AppImage）
 
 ## 产品定位
 
@@ -34,13 +34,13 @@
 
 ## 现状与路线
 
-当前最新版本为 v0.3.0。GitHub Actions 提供 macOS、Windows、Linux 安装包与 `SHA256SUMS`（见 [Releases](https://github.com/zsxink/Echo/releases)）。macOS 单平台的运行、原生 E2E 与故障恢复矩阵已验证；Windows/Linux 的原生 E2E 与恢复矩阵仍在扩展。
+当前最新版本为 v0.3.1。GitHub Actions 提供 macOS、Windows、Linux 安装包与 `SHA256SUMS`（见 [Releases](https://github.com/zsxink/Echo/releases)）。macOS 单平台的运行、原生 E2E 与故障恢复矩阵已验证；Windows/Linux 的原生 E2E 与恢复矩阵仍在扩展。
 
 局域网同步功能已实现并归档；设备矩阵、真机传播时延和并发规模验收仍未完成。0.2.0 音效与均衡器 P0 已有实现，三平台原生音频发布验收仍是门槛。详见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
 
 | 阶段 | 主题 | 状态 |
 |---|---|---|
-| 一期 | 完整桌面版播放器 | v0.3.0 已发布；部分跨平台验收继续扩展 |
+| 一期 | 完整桌面版播放器 | v0.3.1 已发布；部分跨平台验收继续扩展 |
 | 二期 | 局域网同步 | 功能已实现；真机与规模验收待完成 |
 | 三期 | Android（局域网连接） | 规划中 |
 | 四期 | MinIO / S3 远端存储同步 | 规划中 |

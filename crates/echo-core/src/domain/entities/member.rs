@@ -4,9 +4,7 @@ use crate::domain::ids::{PlaylistId, PlaylistItemId, SongId};
 
 use super::song::SongAvailability;
 
-// ---------------------------------------------------------------------------
 // PlaylistMember
-// ---------------------------------------------------------------------------
 
 /// A playlist membership row.
 ///

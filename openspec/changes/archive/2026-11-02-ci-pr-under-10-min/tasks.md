@@ -21,7 +21,7 @@
 
 - [x] 3.1 改 `.github/workflows/ci.yml` 的 `Test` 步骤：`if: github.event_name != 'pull_request' || matrix.platform == 'Linux'`，`run: cargo test --workspace --all-targets --all-features`；Linux/macOS 的 checkout 去掉 `lfs: true`，Windows rust job 与 Windows platform Gate 保留；验证：`rg -n "github.event_name != 'pull_request' \\|\\| matrix.platform == 'Linux'" .github/workflows/ci.yml` 命中，`rg -n "lfs: true" .github/workflows/ci.yml` 只命中 Windows job，`node scripts/verify/checks/task-1.5.mjs` 退出 0。
 - [x] 3.2 在 Rust (Linux) 增加 `Rust static gates`（`pnpm verify:governance -- --sections=rust-static,purity`，`ECHO_PURITY_REQUIRE_BUILD: "1"`）、`Task 16.1`（`pnpm verify:task -- 16.1`）、`Task 9.7 9.8`（`pnpm verify:task -- 9.7 9.8`）三个 Linux 专属步骤；删除独立的 `linux-platform-gate` job；步骤顺序固定为 `fmt → clippy → Test → Rust static gates → Task 16.1 → Task 9.7 9.8`；验证：`rg -n "linux-platform-gate" .github/workflows/ci.yml` 无输出，`rg -n "Rust static gates|Task 16.1|Task 9.7 9.8" .github/workflows/ci.yml` 命中，`node scripts/verify/checks/task-1.5.mjs` 退出 0；Linux 专属任务的实际执行由 PR 的 Rust (Linux) job 验证。
-- [x] 3.3 在 `docs/arch-standards-remaining.md` 与 `docs/ci-pipeline-review-2026-10-28.md`（只追加「后续」小节，不改历史结论）记录 PR/main 覆盖分层与 Linux 步骤顺序；验证：`rg -n "PR.*main|Windows.*macOS.*main|Rust static gates" docs/arch-standards-remaining.md docs/ci-pipeline-review-2026-10-28.md` 命中。
+- [x] 3.3 在 `docs/arch-standards-remaining.md` 与 `openspec/changes/archive/2026-11-02-ci-pr-under-10-min/evidence/ci-pipeline-review-2026-10-28.md`（只追加「后续」小节，不改历史结论）记录 PR/main 覆盖分层与 Linux 步骤顺序；验证：`rg -n "PR.*main|Windows.*macOS.*main|Rust static gates" docs/arch-standards-remaining.md openspec/changes/archive/2026-11-02-ci-pr-under-10-min/evidence/ci-pipeline-review-2026-10-28.md` 命中。
 
 ## 4. Governance 分段、Release gate 与 Performance
 
@@ -47,5 +47,5 @@
 
 - [x] 7.1 同步 delta spec 到 `openspec/specs/engineering-governance/spec.md`，运行 `openspec validate ci-pr-under-10-min --strict` 与 `openspec validate --all --strict` 通过后归档 change；验证：`openspec list` 中不再有活动 change，`git status --porcelain` 为空。
 - [ ] 7.2 推送分支并创建中文 PR，正文关联 Issue #124，包含设计文档链接、基线 / 目标墙钟、覆盖映射与回滚项；验证：`gh pr view --json number,body,url` 显示 PR 已关联 #124，且 `gh pr checks` 已触发。
-- [ ] 7.3 PR CI 实测：记录 run 总墙钟与各 job / step 墙钟，重点记录 Rust (Linux) 的 `Test` / `rust-static` / 16.1 / purity、Governance static、Injection 1/2、Release gate 与 Performance；验收主口径为 rust-cache 命中的 run < 10 分钟，冷缓存 run 单独记录；把结果写入 `docs/arch-standards-remaining.md` 或 `docs/ci-pipeline-review-2026-10-28.md` 并提交。
+- [ ] 7.3 PR CI 实测：记录 run 总墙钟与各 job / step 墙钟，重点记录 Rust (Linux) 的 `Test` / `rust-static` / 16.1 / purity、Governance static、Injection 1/2、Release gate 与 Performance；验收主口径为 rust-cache 命中的 run < 10 分钟，冷缓存 run 单独记录；把结果写入 `docs/arch-standards-remaining.md` 或 `openspec/changes/archive/2026-11-02-ci-pr-under-10-min/evidence/ci-pipeline-review-2026-10-28.md` 并提交。
 - [ ] 7.4 PR 全绿后合并；在 `main` run 上确认 Windows / macOS 的 `Test` 步骤实际执行（非 skipped），并记录 main 墙钟；验证：`gh run view <id> --json jobs` 中 Windows / macOS 的 Test 为 success。

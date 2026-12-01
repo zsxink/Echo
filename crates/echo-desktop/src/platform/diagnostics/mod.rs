@@ -1,5 +1,5 @@
 //! Desktop observability: structured tracing, panic hook and safe error mapping
-//! (task 7.8, design §17; daily retention per issue #38).
+//! (task 7.8; daily retention per issue #38).
 //!
 //! `docs/LOGGING.md` is the authoritative convention: default log output must
 //! never contain full absolute paths, lyrics text, tag strings or file
@@ -12,7 +12,7 @@
 //!   platform/shell concern; this module takes the base path the way
 //!   [`DesktopStateStore`](crate::platform::local_state::DesktopStateStore)
 //!   takes its file path, keeping Core platform-independent.
-//! - **Structured tracing** — [`Diagnostics::install_logger`] installs the
+//! - **Structured tracing** — `Diagnostics::install_logger` installs the
 //!   *global* `tracing` subscriber that `echo-core` deliberately never owns
 //!   (core only provides the test logger). It writes JSON lines to one file
 //!   per **local date** (`echo-YYYY-MM-DD.log`, size-rotated within the day
@@ -21,11 +21,11 @@
 //!   older than 7 days (by name date, never mtime) and legacy `echo.log*`
 //!   residue are removed at startup and at each daily switch, with the
 //!   per-file and cumulative byte caps acting as the second gate (issue #38;
-//!   see [`retention`]). The writer makes **no structural change** to the
+//!   see `retention`). The writer makes **no structural change** to the
 //!   field values it emits: privacy is enforced upstream, where business code
 //!   must already pass redacted fields; this layer only guarantees the
 //!   *channel* is an opaque file that never reaches the network.
-//! - **Panic hook** — [`Diagnostics::install_panic_hook`] appends a local
+//! - **Panic hook** — `Diagnostics::install_panic_hook` appends a local
 //!   crash diagnostic (thread, panic message, panic location) to
 //!   `crash-YYYY-MM-DD.log`, then re-raises so the previous hook and the
 //!   default abort behaviour run. Crashes are recorded locally only — never
@@ -39,7 +39,7 @@
 //!
 //! The two installer functions mutate process-global state (the `tracing`
 //! subscriber and the panic hook), so they are thin wrappers over the testable
-//! [`RollingLog`] writer, the [`retention`] policy and the error-policy table.
+//! `RollingLog` writer, the `retention` policy and the error-policy table.
 
 mod retention;
 mod rolling;
@@ -204,9 +204,7 @@ fn env_filter() -> tracing_subscriber::EnvFilter {
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("echo=info,echo_desktop=info,warn"))
 }
 
-// ---------------------------------------------------------------------------
 // Panic hook crash diagnostics
-// ---------------------------------------------------------------------------
 
 /// Append a human-readable crash diagnostic for `info` to the current local
 /// date's `crash-YYYY-MM-DD.log`, rotating within the date when the file

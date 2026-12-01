@@ -6,12 +6,12 @@
 //!
 //! Submodules:
 //!
-//! - [`actor`] — the single-writer actor that serializes every mutation.
-//! - [`connection`] — connection lifecycle, migrations, backup, integrity.
-//! - [`support`] — shared error mapping / timestamp / ID parsing glue.
-//! - [`conversion`] — row mappers and enum ↔ db-string conversions.
-//! - [`statements`] — per-entity SQL statement functions.
-//! - [`query`] — keyset-paginated catalog queries.
+//! - `actor` — the single-writer actor that serializes every mutation.
+//! - `connection` — connection lifecycle, migrations, backup, integrity.
+//! - `support` — shared error mapping / timestamp / ID parsing glue.
+//! - `conversion` — row mappers and enum ↔ db-string conversions.
+//! - `statements` — per-entity SQL statement functions.
+//! - `query` — keyset-paginated catalog queries.
 
 // The public adapter methods share the application ports' uniform error
 // contract; repeating identical `# Errors` sections would obscure their

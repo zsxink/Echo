@@ -1,4 +1,4 @@
-//! The disk-backed [`CoverCache`](crate::application::ports::CoverCache)
+//! The disk-backed [`CoverCache`]
 //! (task 4.6 / design §7).
 //!
 //! - Assets live in the application cache directory keyed by **content hash**

@@ -14,7 +14,7 @@
 //! - [`port`] — `PlayerPort`, `PlayerCommand`, `PlayerSnapshot`, `PlayMode`
 //!   and `PlayerError`. The adapter boundary between the coordinator and the
 //!   platform player actor.
-//! - [`fake`] — `FakePlayer`, an in-process test double that processes
+//! - `fake` — `FakePlayer`, an in-process test double that processes
 //!   commands synchronously. It is compiled only for this crate's unit tests,
 //!   so production builds never contain a substitute for the mpv adapter.
 //! - [`ffi`] — the isolated `unsafe` libmpv binding (dynamic loading, minimal

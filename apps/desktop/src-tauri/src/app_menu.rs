@@ -163,7 +163,7 @@ impl FrontendAction {
 
 /// A playback action. Seek/volume stay relative here because their absolute
 /// resolution needs the live coordinator snapshot; the shell performs that
-/// resolution before handing a concrete [`PlayerCommand`] to the sink.
+/// resolution before handing a concrete `PlayerCommand` to the sink.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaybackAction {
     /// A directly sendable player command.
@@ -263,10 +263,8 @@ pub fn volume_step(volume: f64, delta: f64) -> f64 {
     (volume + delta).clamp(0.0, 1.0)
 }
 
-// -----------------------------------------------------------------------------
 // macOS installation, dispatch and live state. Everything below is gated: the
 // pure mapping above compiles (and is tested) on every platform.
-// -----------------------------------------------------------------------------
 #[cfg(target_os = "macos")]
 mod platform {
     use echo_core::domain::state::PlaybackState;

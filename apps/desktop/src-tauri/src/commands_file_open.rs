@@ -40,7 +40,7 @@ pub fn play_opened_files(
     //
     // This is a playback path, not an import: it deliberately does not go
     // through `guard_writes`, so a read-only or unavailable library root never
-    // blocks temporary playback (docs/PRODUCT.md:34).
+    // blocks temporary playback (`docs/PRODUCT.md` 的「临时播放项」).
     let coord = state.coordinator.clone();
     let mut items = Vec::with_capacity(paths.len());
     for path in paths {

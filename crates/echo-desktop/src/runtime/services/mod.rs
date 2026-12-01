@@ -16,8 +16,8 @@
 //!   until recovery resolves, and stay disabled on a read-only gate.
 //!
 //! The command surface is split into capability submodules
-//! ([`catalog`], [`favorites`], [`playlists`], [`delete`], [`library`],
-//! [`import`], [`reveal`]); every submodule's `impl AppServices` shares the
+//! (`catalog`, `favorites`, `playlists`, `delete`, `library`,
+//! `import`, `reveal`); every submodule's `impl AppServices` shares the
 //! single dependency value owned by this struct, so no dependency parameter is
 //! ever copied or threaded by hand.
 

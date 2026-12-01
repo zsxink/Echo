@@ -302,9 +302,7 @@ fn catalog_search_pages_deterministically_across_large_library() {
     assert_eq!(hits, repeat, "重复分页顺序必须确定性");
 }
 
-// ---------------------------------------------------------------------------
 // Task 6.7 — playlist missing/blocked member display + Echo-delete cascade
-// ---------------------------------------------------------------------------
 
 /// 外部失效成员保留展示：missing 成员（外部删除）仍显示在歌单中并标记
 /// 失效；同 UUID 恢复后重新可用且不产生重复成员。
@@ -467,9 +465,7 @@ fn playlist_songs_view(database: &SqliteDatabase, playlist: PlaylistId) -> Vec<S
         .expect("playlist view")
 }
 
-// ---------------------------------------------------------------------------
 // Task 6.8 — repository integration gates：正常/空/错误/只读/不可用状态
-// ---------------------------------------------------------------------------
 
 /// 空资料库：全部歌曲/喜欢/最近返回空页而非错误（`is_last = true`）。
 #[test]
@@ -590,9 +586,7 @@ fn playlists_repository_gate_covers_normal_empty_error_and_root_states() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // 歌单内搜索（playlist-search-locate-import）：当前歌单成员内包含搜索
-// ---------------------------------------------------------------------------
 
 fn playlists_search_sort() -> SongSort {
     SongSort {

@@ -24,9 +24,7 @@ use crate::domain::text::normalized_key;
 use crate::error::{Error, ValidationSubject};
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
-// ---------------------------------------------------------------------------
 // Sorting
-// ---------------------------------------------------------------------------
 
 /// The sortable fields of the "全部歌曲" view.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -55,7 +53,6 @@ impl SongSortField {
     ];
 }
 
-/// Sort direction.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum SortDirection {
     Asc,
@@ -230,9 +227,7 @@ fn album_key(song: &Song) -> String {
     normalized_key(effective_album(song))
 }
 
-// ---------------------------------------------------------------------------
 // Paging cursor
-// ---------------------------------------------------------------------------
 
 /// The server-side keyset cursor.
 ///
@@ -273,7 +268,6 @@ impl OpaqueCursor {
     }
 
     /// The opaque keyset payload. Only repository adapters may interpret it.
-    #[allow(dead_code)] // used by the SQLite adapter added in task 3.8
     #[must_use]
     pub(crate) fn keyset(&self) -> &str {
         &self.keyset
@@ -422,9 +416,7 @@ impl CatalogCounts {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Playback context
-// ---------------------------------------------------------------------------
 
 /// A request to start/resolve playback for a view.
 ///

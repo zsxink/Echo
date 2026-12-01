@@ -5,9 +5,7 @@ use crate::error::Error;
 
 use super::song::Song;
 
-// ---------------------------------------------------------------------------
 // LibraryRoot
-// ---------------------------------------------------------------------------
 
 /// A chosen library root directory.
 #[derive(Clone, Debug, Eq, PartialEq)]

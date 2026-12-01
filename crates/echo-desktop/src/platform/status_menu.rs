@@ -6,11 +6,11 @@
 //!
 //! The Tauri shell (main.rs) builds the real `Menu`/`TrayIcon` and delegates
 //! every *decision* here — the pinned semantic item ids, the summary lines, the
-//! play/pause label, and which [`PlayerCommand`] a clicked transport item maps
+//! play/pause label, and which `PlayerCommand` a clicked transport item maps
 //! to. Keeping that logic free of Tauri types lets the menu/tray contract be
 //! proven by unit tests while the binary stays thin and cannot drift.
 //!
-//! Transport items emit a coarse [`PlayerCommand`] to the coordinator; 显示 and
+//! Transport items emit a coarse `PlayerCommand` to the coordinator; 显示 and
 //! 退出 are the shell's window-lifecycle concern and return `None` here.
 
 use echo_core::domain::state::PlaybackState;
@@ -99,11 +99,11 @@ pub fn transport_command(id: &str) -> Option<PlayerCommand> {
 }
 
 /// The seam the shell's tray/menu uses to deliver a transport click. The
-/// composition root connects this to the [`PlaybackCoordinator`]; until the
+/// composition root connects this to the `PlaybackCoordinator`; until the
 /// runtime is composed the shell manages a [`NoopSink`] so the items exist but
 /// no coordinator is forced.
 ///
-/// [`PlaybackCoordinator`]: crate::player::coordinator::PlaybackCoordinator
+/// `PlaybackCoordinator`: `crate::player::coordinator::PlaybackCoordinator`
 pub trait StatusMenuSink: Send + Sync {
     /// Deliver one coarse playback command from a transport click.
     ///

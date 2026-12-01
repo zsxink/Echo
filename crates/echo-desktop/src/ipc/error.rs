@@ -140,7 +140,7 @@ impl IpcErrorDto {
     }
 }
 
-/// Which core error classes indicate a *user-safe retry* (design §17, task 7.8).
+/// Which core error classes indicate a *user-safe retry* (task 7.8).
 ///
 /// The single source of truth for `IpcErrorDto.retryable`. Keeping it as one
 /// explicit table means a newly introduced core error code cannot silently

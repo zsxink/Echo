@@ -60,12 +60,6 @@ impl CorePlaybackRecorder {
         }
     }
 
-    /// The app-private request store for the existing diagnostics surface.
-    #[must_use]
-    pub fn retry_store(&self) -> PlaybackRetryStore {
-        self.retries.clone()
-    }
-
     /// # Errors
     /// Reports protected or unreadable app-local intent bytes without discarding them.
     pub fn retry_status(&self, root: LibraryRootId) -> Result<Vec<PlaybackRetryStatus>, String> {

@@ -5,10 +5,10 @@
 //! actor loop processes them and pumps the backend for events, publishing a
 //! normalized [`PlayerSnapshot`] after each meaningful change.
 //!
-//! The actor depends only on a small [`Backend`] trait, so the loop machinery
+//! The actor depends only on a small `Backend` trait, so the loop machinery
 //! — **bounded command channel, generation discard, ordered destruction** — is
-//! testable with a [`TestBackend`] that needs no libmpv. The real
-//! [`MpvBackend`] wraps the isolated `unsafe` FFI module ([`super::ffi`]).
+//! testable with a `TestBackend` that needs no libmpv. The real
+//! `MpvBackend` wraps the isolated `unsafe` FFI module ([`super::ffi`]).
 //!
 //! **Generation discard:** every load increments `generation`. A load marked
 //! `Loading` supersedes any prior track's events; a late `FileLoaded` from an
@@ -16,18 +16,18 @@
 //! only ever publishes the *current* generation's snapshot (see `run`).
 //!
 //! **Ordered destruction:** `Shutdown` stops the loop and calls
-//! [`Backend::terminate`] on the actor thread before the thread joins. Because
+//! `Backend::terminate` on the actor thread before the thread joins. Because
 //! the handle never leaves the actor thread, destruction is single-owner and
 //! ordered — no concurrent free, exactly one `terminate_destroy`.
 //!
 //! ## Module map (split from the former single-file actor.rs)
 //!
-//! - [`backend`] — `Backend` trait, `BackendEvent`, `BackendProperty`,
+//! - `backend` — `Backend` trait, `BackendEvent`, `BackendProperty`,
 //!   `OBSERVED_PROPERTIES`.
-//! - [`harden_options`] — the audio-only mpv option set + `extra_options`.
-//! - [`mpv_backend`] — the real libmpv-backed implementation.
-//! - [`test_backend`] — the scripted backend used by `tests`.
-//! - [`tests`] — the unit tests.
+//! - `harden_options` — the audio-only mpv option set + `extra_options`.
+//! - `mpv_backend` — the real libmpv-backed implementation.
+//! - `test_backend` — the scripted backend used by `tests`.
+//! - `tests` — the unit tests.
 
 #![allow(unsafe_code)] // Calls into the documented, isolated libmpv FFI adapter.
 
@@ -86,9 +86,7 @@ pub type SongResolver = Arc<dyn Fn(SongId) -> Result<std::path::PathBuf, Error> 
 /// a missing/unknown song degrades to `None` (0 dB), never a playback failure.
 pub type LoudnessLookup = Arc<dyn Fn(SongId) -> Result<Option<LoudnessTags>, Error> + Send + Sync>;
 
-// ---------------------------------------------------------------------------
 // The actor
-// ---------------------------------------------------------------------------
 
 /// Handle to the background actor, held by the coordinator. Sends commands on
 /// the bounded channel; reads snapshots; awaits ordered teardown.
@@ -165,7 +163,7 @@ impl PlayerActor {
     }
 
     /// Spawn with a caller-supplied backend factory. Generic over the backend
-    /// so tests inject a [`TestBackend`]; the production path uses `MpvBackend`.
+    /// so tests inject a `TestBackend`; the production path uses `MpvBackend`.
     #[cfg(test)]
     fn spawn_with<F, B>(
         backend_factory: F,

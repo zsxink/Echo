@@ -1,9 +1,9 @@
 //! Real system dialog/reveal adapters for the desktop shell (task 7.5 wired).
 //!
-//! `echo-desktop`'s `SystemDialogs` contract keeps the [`WebView`] free of any
+//! `echo-desktop`'s `SystemDialogs` contract keeps the `WebView` free of any
 //! filesystem capability. The shell owns the real UI: native directory/file
 //! pickers via `tauri-plugin-dialog` (Rust-side `DialogExt`, which does not go
-//! through the [`WebView`] capability system) and reveal-in-folder via
+//! through the `WebView` capability system) and reveal-in-folder via
 //! `tauri-plugin-opener`. Nothing here returns an absolute path to the
 //! frontend — picked paths are converted to logical `ImportSource` handles and
 //! consumed desktop-side.

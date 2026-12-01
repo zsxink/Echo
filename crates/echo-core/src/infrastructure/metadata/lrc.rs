@@ -1,4 +1,4 @@
-//! The LRC [`LyricsParser`](crate::application::ports::LyricsParser) (task 4.5).
+//! The LRC [`LyricsParser`] (task 4.5).
 //!
 //! Grammar handled:
 //!
@@ -18,7 +18,6 @@
 use crate::application::ports::LyricsParser;
 use crate::domain::entities::{LyricsCandidate, LyricsLine, LyricsSource};
 
-/// The LRC parser.
 #[derive(Clone, Debug, Default)]
 pub struct LrcLyricsParser;
 

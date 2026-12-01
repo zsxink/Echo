@@ -4,7 +4,7 @@
 
 Echo is a local-first, cross-platform music player. Scan and manage your own music library, view cover art and lyrics, and organize playlists. Echo has no account system or streaming catalog. Desktop devices can currently sync libraries over a local network.
 
-> **Latest release:** [v0.3.0](https://github.com/zsxink/Echo/releases/tag/v0.3.0) — macOS, Windows, and Linux installers (DMG / EXE / deb / AppImage)
+> **Latest release:** [v0.3.1](https://github.com/zsxink/Echo/releases/tag/v0.3.1) — macOS, Windows, and Linux installers (DMG / EXE / deb / AppImage)
 
 ## Product
 
@@ -36,13 +36,13 @@ Echo is a local-first, cross-platform music player. Scan and manage your own mus
 
 ## Status and roadmap
 
-The latest desktop release is v0.3.0. GitHub Actions builds macOS, Windows, and Linux installers with `SHA256SUMS`; see [Releases](https://github.com/zsxink/Echo/releases). Runtime, native E2E, and recovery-matrix validation is complete on macOS. Native E2E and recovery coverage on Windows and Linux is still expanding.
+The latest desktop release is v0.3.1. GitHub Actions builds macOS, Windows, and Linux installers with `SHA256SUMS`; see [Releases](https://github.com/zsxink/Echo/releases). Runtime, native E2E, and recovery-matrix validation is complete on macOS. Native E2E and recovery coverage on Windows and Linux is still expanding.
 
 LAN sync has been implemented and archived. Device-matrix, real-device propagation-latency, and concurrency/scale acceptance tests remain outstanding. The 0.2.0 audio-effects P0 implementation is also in place, but native audio validation on all three desktop platforms remains a release gate.
 
 | Stage | Focus | Status |
 |---|---|---|
-| Phase 1 | Desktop music player | v0.3.0 released; some cross-platform native validation continues |
+| Phase 1 | Desktop music player | v0.3.1 released; some cross-platform native validation continues |
 | Phase 2 | LAN library sync | Implemented; real-device and scale acceptance tests remain |
 | Phase 3 | Android over LAN | Planned |
 | Phase 4 | Remote storage sync with MinIO / S3 | Planned |

@@ -213,7 +213,7 @@ impl RootSwitchBarrier {
 
 impl LibraryRootState {
     /// The transition relation, expressed as an explicit edge list (see
-    /// [`ScanState::can_transition_to`] for the style rationale).
+    /// `ScanState::can_transition_to` for the style rationale).
     #[allow(clippy::unnested_or_patterns)]
     #[must_use]
     pub const fn can_transition_to(self, next: Self) -> bool {

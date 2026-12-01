@@ -1,4 +1,4 @@
-//! The lofty [`MetadataReader`](crate::application::ports::MetadataReader) with
+//! The lofty [`MetadataReader`] with
 //! the phase-4 input limits (tasks 4.3/4.4).
 //!
 //! Responsibilities:
@@ -11,7 +11,7 @@
 //! - Stream-level audio parameters from the container properties — never from
 //!   tag text. Duration/format stay unset: the probe owns those.
 //! - Input limits (tag field 4 KiB, lyrics 2 MiB, cover 20 MiB): an over-limit
-//!   asset is dropped with a [`ParseWarning`](crate::domain::media::ParseWarning)
+//!   asset is dropped with a [`ParseWarning`]
 //!   and never blocks the song record. The original file is never modified.
 
 use std::fmt::Write as _;
@@ -40,7 +40,6 @@ pub struct InputLimits {
     pub cover: usize,
 }
 
-/// The lofty-backed metadata reader.
 #[derive(Clone, Debug)]
 pub struct LoftyMetadataReader {
     registry: RootRegistry,

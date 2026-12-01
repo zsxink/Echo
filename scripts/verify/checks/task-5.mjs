@@ -2,12 +2,8 @@
 // Phase 5 task verifier: safe import, deletion and crash recovery. Each task
 // names all of its tests; they are grouped by the first two module segments so
 // one cargo invocation proves a whole module.
-// Every declared name must appear in a `test <name> ... ok` line, and every
-// group must execute at least one test — a renamed or moved test can never
-// leave this gate green.
-//
-// The workspace format/lint gates live in the quality-core governance segment;
-// this check only makes the task's own targeted assertions.
+// The verifier contract (module grouping, pass-line matching, quality-core
+// delegation) is documented in `task-3.mjs`.
 
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -25,8 +21,6 @@ function fail(msg) {
   process.exit(1);
 }
 
-// First two module segments identify the module the tests live in; a bare test
-// name is its own group.
 function groupOf(name) {
   const segments = name.split("::");
   return segments.length >= 2 ? segments.slice(0, 2).join("::") : name;

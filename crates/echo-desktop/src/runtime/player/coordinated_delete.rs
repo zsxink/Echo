@@ -120,7 +120,7 @@ fn wait_unload(port: &Arc<dyn PlayerPort>, timeout: std::time::Duration) -> Unlo
 /// # Errors
 ///
 /// A rolled-back delete (unload timeout / Core refusal) surfaces as
-/// [`CoordinatedDeleteError`] — never a fabricated success. The Core error is
+/// `CoordinatedDeleteError` — never a fabricated success. The Core error is
 /// preserved rather than flattened to a string so the command layer can still
 /// distinguish "saved, waiting for the view" from "not saved".
 pub fn delete_song_coordinated(

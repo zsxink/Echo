@@ -52,9 +52,7 @@ function fail(msg) {
   process.exit(1);
 }
 
-// ---------------------------------------------------------------------------
 // 1. Scenario-backed check scripts.
-// ---------------------------------------------------------------------------
 const scriptToScenarios = new Map();
 const addScript = (script, id) => {
   if (!scriptToScenarios.has(script)) scriptToScenarios.set(script, []);
@@ -77,11 +75,9 @@ if (scriptToScenarios.size === 0) {
   fail("no scenario resolves to a node check script — the map is empty, which is itself suspicious");
 }
 
-// ---------------------------------------------------------------------------
 // 2. Injection-suite entries: id, targeted script, and mutation mechanism.
 //    Parsed from source (the suite executes at import time, so it cannot be
 //    imported). Same approach as design.md's script A.
-// ---------------------------------------------------------------------------
 const MUTATION_HELPERS = [
   "replaceIn(",
   "replaceAllIn(",
@@ -134,17 +130,13 @@ for (const script of new Set(entries.map((e) => e.script))) {
   }
 }
 
-// ---------------------------------------------------------------------------
 // 3. Declarations (the ratchet).
-// ---------------------------------------------------------------------------
 let declarations = {};
 if (existsSync(DECLARATIONS)) {
   declarations = JSON.parse(readFileSync(DECLARATIONS, "utf8")).declared || {};
 }
 
-// ---------------------------------------------------------------------------
 // 4. Classify every scenario-backed script.
-// ---------------------------------------------------------------------------
 const unproven = [];
 const summary = { proven: [], selfContained: [], pureDelegation: [], declared: [] };
 for (const [script, scenarios] of [...scriptToScenarios.entries()].sort()) {

@@ -60,7 +60,7 @@ pub enum BackendEvent {
 }
 
 /// A runtime write to a player property (task 8.8). The actor maps a
-/// [`PlayerCommand`] onto one of these and applies it to the backend; success
+/// `PlayerCommand` onto one of these and applies it to the backend; success
 /// publishes the new snapshot immediately, failure rolls back to the last
 /// authoritative snapshot so the UI never shows a state mpv did not reach.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -2,7 +2,7 @@
 
 ## Why
 
-Issue #156 指出：最近一次 `main` run（`43827801014`）墙钟 23m47s，最近 30 天 PR 平均约 17.5 分钟，且 159 次 run 中有 62 次至少一个 job 失败。直接根因是 Actions 缓存总量 10.13 GB 超过 GitHub Free 的 10 GB 上限，导致三平台 Rust job 在同一次 run 中全部未命中缓存，Test 步骤每次冷编译 318–413 个 crate；同一 job 内 clippy（check 形态）与 test（build 形态）互相作废，单 job 串行堆叠多条关键路径，脚本内还存在多种异形 cargo 调用。前序设计 `docs/superpowers/specs/2026-11-02-ci-pr-under-10-min-design.md` 只承诺 PR 且把 `main` 列为非目标，本次需要把 `main` 一并纳入 10 分钟目标。
+Issue #156 指出：最近一次 `main` run（`43827801014`）墙钟 23m47s，最近 30 天 PR 平均约 17.5 分钟，且 159 次 run 中有 62 次至少一个 job 失败。直接根因是 Actions 缓存总量 10.13 GB 超过 GitHub Free 的 10 GB 上限，导致三平台 Rust job 在同一次 run 中全部未命中缓存，Test 步骤每次冷编译 318–413 个 crate；同一 job 内 clippy（check 形态）与 test（build 形态）互相作废，单 job 串行堆叠多条关键路径，脚本内还存在多种异形 cargo 调用。前序设计 `openspec/changes/archive/2026-11-02-ci-pr-under-10-min/evidence/2026-11-02-ci-pr-under-10-min-design.md` 只承诺 PR 且把 `main` 列为非目标，本次需要把 `main` 一并纳入 10 分钟目标。
 
 ## What Changes
 
@@ -32,7 +32,7 @@ Issue #156 指出：最近一次 `main` run（`43827801014`）墙钟 23m47s，�
 
 ## Impact
 
-- 事实来源：`docs/superpowers/specs/2026-11-16-ci-runtime-compression-design.md`（已批准）、`docs/superpowers/plans/2026-11-17-ci-runtime-under-10-min.md`、`openspec/specs/engineering-governance/spec.md`、`openspec/CODE_STANDARDS.md`。
+- 事实来源：`openspec/changes/archive/2026-11-17-ci-runtime-under-10-min/evidence/2026-11-16-ci-runtime-compression-design.md`（已批准）、`openspec/changes/archive/2026-11-17-ci-runtime-under-10-min/evidence/2026-11-17-ci-runtime-under-10-min.md`、`openspec/specs/engineering-governance/spec.md`、`openspec/CODE_STANDARDS.md`。
 - CI：`.github/workflows/ci.yml`（矩阵、job 拆分、缓存、步骤顺序、分片映射）；新增 `.github/workflows/dependency-audit.yml`（仅 `schedule` + `workflow_dispatch`）。
 - 验证脚本：`scripts/verify/checks/task-1.5.mjs`、`scripts/verify/injection-governance.mjs`、`scripts/verify/injection-suite.mjs`（分片计划放新文件以满足 1000 行规模上限）、`scripts/verify/run-scenario.mjs`、`scripts/verify/checks/task-9.1.mjs`、`task-16.1.mjs`、`task-12.4.mjs`。
 - 治理约束：`ci.yml` 的结构由 `task-1.5` / `injection-governance` 反向锁定，workflow 与结构门禁 MUST 在同一次改动内同步；`check-scale.mjs` 的 `.yml` 不在扫描扩展名内，`ci.yml` 不受 1000 行门禁约束。

@@ -19,9 +19,7 @@ use uuid::Uuid;
 
 use crate::error::{Error, Subject};
 
-// ---------------------------------------------------------------------------
 // UUID identity newtypes
-// ---------------------------------------------------------------------------
 
 /// A macro to define a UUID-backed identity newtype.
 ///
@@ -131,8 +129,9 @@ uuid_id! {
     doc = "Stable identity of a long-running operation (import, delete, restore)."
 }
 uuid_id! {
-    /// Identity of one playback load session, used to make `RecordPlayback`
-    /// idempotent — one play count per load session.
+    /// Identity of one playback load session, used to make
+    /// `record_qualified_playback` idempotent — one play count per load
+    /// session.
     PlaybackSessionId,
     doc = "Identity of one playback load session; makes playback statistics idempotent."
 }
@@ -148,9 +147,7 @@ uuid_id! {
     doc = "Stable identity of one playlist member."
 }
 
-// ---------------------------------------------------------------------------
 // Queue entry identity
-// ---------------------------------------------------------------------------
 
 /// Identity of a single entry in a desktop playback queue.
 ///
@@ -191,7 +188,7 @@ impl QueueEntryId {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Validation`](crate::error::Error::Validation) when the
+    /// Returns [`Error::Validation`] when the
     /// input is not exactly 24 lowercase hex digits.
     ///
     /// # Panics
@@ -297,9 +294,7 @@ impl Default for QueueEntryId {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Revision and play count
-// ---------------------------------------------------------------------------
 
 /// Monotone version/sequence counter for optimistic concurrency (`revision`)
 /// and event ordering (`sequence`). Starts at zero, only increments.
@@ -361,9 +356,7 @@ impl fmt::Display for PlayCount {
     }
 }
 
-// ---------------------------------------------------------------------------
 // RelativeMediaPath
-// ---------------------------------------------------------------------------
 
 /// A validated, platform-relative path inside a library root.
 ///
@@ -575,9 +568,7 @@ impl<'de> Deserialize<'de> for RelativeMediaPath {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------------
 
 /// Split on `/` or `\` (both separators), keeping empty components so the
 /// caller can reject duplicate/trailing separators.

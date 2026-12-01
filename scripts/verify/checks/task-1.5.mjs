@@ -85,10 +85,8 @@ const DOC_ONLY_PATHS = [
   "docs/arch-standards-remaining.md",
 ];
 
-// ---------------------------------------------------------------------------
 // Structural check: parse the workflow and verify each platform-to-runner pair,
 // display-name expression, and exact quality commands CI runs.
-// ---------------------------------------------------------------------------
 const ciPath = resolve(ROOT, ".github", "workflows", "ci.yml");
 let ci;
 try {
@@ -130,12 +128,10 @@ try {
   fail(error.message);
 }
 
-// ---------------------------------------------------------------------------
 // Cache governance: every Rust build cache step must name its shared key, and
 // the writer/reader split must be exactly the pinned sets. Wrapped in a block
 // because Task 2's audit-trigger assertions below already declare `auditWorkflow`
 // in module scope.
-// ---------------------------------------------------------------------------
 {
   const CACHE_STEP = "Cache Rust build artifacts";
   const MAIN_ONLY = "${{ github.ref == 'refs/heads/main' }}";
@@ -298,10 +294,8 @@ for (const needle of REQUIRED) {
   }
 }
 
-// ---------------------------------------------------------------------------
 // Step-level structure: the exact commands and conditions that carry the PR/main
 // tiering and the workspace-shard static gates. A rename or move must fail here.
-// ---------------------------------------------------------------------------
 const format = step(workflow, "rust", "Format check");
 if (format.run !== "cargo fmt --all -- --check") fail("rust Format check run must be 'cargo fmt --all -- --check'");
 
@@ -580,14 +574,12 @@ if (String(step(workflow, "task-gates", "Cache Rust build artifacts").with?.["sa
   fail("task-gates cache step must remain a read-only cache consumer");
 }
 
-// ---------------------------------------------------------------------------
 // Duplicate-execution reverse locks. Every deletion in this change is pinned
 // here, so re-adding the duplicate fails instead of quietly re-spending quota.
 // Only platform-independent commands are pinned this way: a command that
 // genuinely differs per platform (or per job's downstream steps) is not a
 // duplicate, and a blanket scan would flag the frontend builds that each job
 // needs for its own Tauri context.
-// ---------------------------------------------------------------------------
 function jobsRunning(command) {
   return Object.entries(workflow.jobs)
     .filter(([, job]) => (job.steps || []).some((s) => String(s.run || "").trim() === command))
@@ -624,11 +616,9 @@ for (const jobId of ["rust", "frontend", "governance-static", "release-gate", "t
   assertAlwaysRuns(workflow, jobId);
 }
 
-// ---------------------------------------------------------------------------
 // Task shards: the union must cover the four unique gates exactly once. 13.1
 // runs in the Frontend job and 16.1 in governance-static, so neither may appear
 // in a shard.
-// ---------------------------------------------------------------------------
 const matrix = workflow.jobs["task-gates"]?.strategy?.matrix;
 if (!matrix || Object.keys(matrix).some((key) => key !== "include")) {
   fail("task-gates must use an include-only matrix");
@@ -743,10 +733,8 @@ for (const section of sections) {
   step(workflow, dedicated[0], dedicated[1]);
 }
 
-// ---------------------------------------------------------------------------
 // Doc-only skip whitelist. The list may only shrink or grow through an explicit
 // edit here, which is the reviewable proof that a new entry is not a gate input.
-// ---------------------------------------------------------------------------
 for (const event of ["push", "pull_request"]) {
   const actual = workflow.on?.[event]?.["paths-ignore"];
   if (JSON.stringify(actual) !== JSON.stringify(DOC_ONLY_PATHS)) {

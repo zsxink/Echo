@@ -231,7 +231,7 @@ pub struct OperationItem {
     /// Reserved `SongId` (import) / the subject `SongId` (delete/restore).
     pub song: Option<SongId>,
     /// The logical external source locator (design §8: 受桌面可信边界保护的
-    /// 外部源定位) — an [`ImportSource`] key, never a filesystem path.
+    /// 外部源定位) — an `ImportSource` key, never a filesystem path.
     pub source: Option<String>,
     /// Root-relative location of the staged resource while the operation runs
     /// (design §8: item 固定保存暂存/目标相对路径); recovery resolves it.
@@ -256,7 +256,7 @@ pub enum OperationResourceKind {
 }
 
 /// The cover-asset reference a song carries (task 4.6). `asset_key` is the
-/// opaque [`CoverCache`] key — never a filesystem path — and `content_hash`
+/// opaque `CoverCache` key — never a filesystem path — and `content_hash`
 /// is the deduplicated cache identity persisted in `cover_assets`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CoverAssetRef {

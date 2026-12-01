@@ -1,4 +1,4 @@
-//! The Symphonia [`MediaProbe`](crate::application::ports::MediaProbe) adapter
+//! The Symphonia [`MediaProbe`] adapter
 //! (task 4.3).
 //!
 //! Probing is deliberately independent of tag reading: the probe answers

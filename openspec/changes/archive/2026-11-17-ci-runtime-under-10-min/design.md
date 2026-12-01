@@ -2,7 +2,7 @@
 
 ## Context
 
-- 详见 `docs/superpowers/specs/2026-11-16-ci-runtime-compression-design.md`（已批准）与 `docs/superpowers/plans/2026-11-17-ci-runtime-under-10-min.md`。本文件记录落地该设计的技术决策与取舍，动机见 `proposal.md`。
+- 详见 `openspec/changes/archive/2026-11-17-ci-runtime-under-10-min/evidence/2026-11-16-ci-runtime-compression-design.md`（已批准）与 `openspec/changes/archive/2026-11-17-ci-runtime-under-10-min/evidence/2026-11-17-ci-runtime-under-10-min.md`。本文件记录落地该设计的技术决策与取舍，动机见 `proposal.md`。
 - 当前 `ci.yml` 的 18 个 job 各自保存 0.2–1.3 GB 的 Rust target 缓存，总量 10.13 GB 超过 GitHub Free 的 10 GB 上限，导致最需要缓存的 `rust` 三平台 job 拿不到缓存；`Test` 步骤在 `clippy` 之后仍冷编译 318–413 个 crate。
 - CI 形状被结构门禁反向锁定：`scripts/verify/checks/task-1.5.mjs` 断言 `ci.yml` 的矩阵、job 与步骤顺序，`scripts/verify/injection-governance.mjs` 对结构门禁做注入证明。workflow 与门禁 MUST 在同一次改动内同步，否则治理门禁先红。
 - 本 change 只改 CI workflow 与验证脚本，不触碰生产代码、Core/IPC 契约、数据库或同步载荷；分层与依赖方向保持 `scripts/verify/**` 依赖仓库文本、CI 依赖脚本的既有结构，不新增跨层依赖。

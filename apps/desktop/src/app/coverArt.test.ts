@@ -1,5 +1,5 @@
 /**
- * The embedded-artwork store (design §115 内置优先).
+ * The embedded-artwork store (内置优先).
  *
  * The list must ask the desktop once per rendered window — never per row — and
  * must not turn "this file has no embedded cover" into an endless retry or a

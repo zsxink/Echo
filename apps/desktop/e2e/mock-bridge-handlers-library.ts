@@ -169,7 +169,7 @@ export function buildLibraryHandlers(state: E2EState): Partial<Record<Command, H
       return toView(s);
     },
 
-    // Embedded artwork of a batch of songs (design §115). A song whose file
+    // Embedded artwork of a batch of songs (内置优先). A song whose file
     // carries none is absent from the map — the list keeps the placeholder.
     song_cover_keys: ({ songIds }) => {
       const ids = (songIds as string[] | undefined) ?? [];

@@ -450,7 +450,7 @@ impl super::AppServices {
 
     /// The opaque cover-asset keys of the given songs (docs/DESIGN.md §2.4).
     ///
-    /// Design §115 resolves artwork **内置优先**: the scan persists the artwork
+    /// Embedded artwork is resolved **内置优先**: the scan persists the artwork
     /// embedded in the audio file (and the `.lrc`-sidecar equivalent for
     /// lyrics), and that asset is what this returns. A song without embedded
     /// artwork is simply **absent** from the map — never a fabricated key — and

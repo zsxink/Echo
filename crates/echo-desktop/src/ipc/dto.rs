@@ -9,11 +9,9 @@
 use serde::{Deserialize, Serialize};
 
 use echo_core::application::scan::ScanSummary;
-use echo_core::domain::catalog::{
-    collection_keys, CatalogCollection, CatalogCounts, OpaqueCursor, Paged,
-};
+use echo_core::domain::catalog::{collection_keys, CatalogCollection, CatalogCounts, Paged};
 use echo_core::domain::entities::{MediaDiagnostic, Song, SongAvailability};
-use echo_core::domain::ids::{LibraryRootId, PlaylistId, SongId};
+use echo_core::domain::ids::{LibraryRootId, PlaylistId};
 use echo_core::domain::media::{AudioFormat, AudioParameters};
 
 /// The bootstrap snapshot every session starts from (task 7.3 `get_bootstrap_state`).
@@ -104,7 +102,7 @@ impl CatalogCollectionView {
 /// The badge tier shown after a song title in the library list.
 ///
 /// Derived from the scan facts (`format` + audio parameters) the moment the
-/// row is built; see [`derive_quality`]. Serialized as `"sq"` / `"hq"`.
+/// row is built; see `derive_quality`. Serialized as `"sq"` / `"hq"`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum QualityTierDto {
@@ -347,7 +345,7 @@ impl From<&ScanSummary> for ScanSnapshot {
     }
 }
 
-/// A song's read-only detail view (task 7.3 `get_song_detail`).
+/// A song's read-only detail view (task 7.3 `song_detail`).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SongDetailView {
@@ -624,42 +622,12 @@ pub struct RevealResultDto {
     pub revealed: bool,
 }
 
-/// Theme preference. The three themes are accent-color themes only — they
-/// never change the pure-white music workspace surface (coral/cobalt/turquoise
-/// per `docs/interface-terminology.md`; coral is the design default).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum ThemeDto {
-    Coral,
-    Cobalt,
-    Turquoise,
-}
-
-/// Close behavior preference (what the window does on close).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum CloseBehaviorDto {
-    Exit,
-    Background,
-}
-
 fn availability_label(availability: SongAvailability) -> String {
     match availability {
         SongAvailability::Available => "available".to_owned(),
         SongAvailability::Missing => "missing".to_owned(),
         SongAvailability::PendingDelete => "pending-delete".to_owned(),
     }
-}
-
-/// A cursor value as an opaque string; the repository re-validates it.
-#[must_use]
-pub fn cursor_string(cursor: &OpaqueCursor) -> String {
-    cursor.to_string()
-}
-
-/// A validated song id reference for commands.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SongIdRef {
-    pub id: SongId,
 }
 
 /// The macOS notch player's settings-row contract.

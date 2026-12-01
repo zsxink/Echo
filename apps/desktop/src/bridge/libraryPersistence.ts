@@ -68,18 +68,3 @@ export function savedLibraryOperation(error: unknown): SavedLibraryOperation | u
     message: stage === "recovery" ? RECOVERY_MESSAGE : PROJECTION_MESSAGE,
   };
 }
-
-/**
- * The short user-facing line for a failed mutation: "已保存，等待更新" when the
- * library committed, otherwise the caller's own unsaved wording.
- *
- * A committed operation is never reported as a failure — the directory is the
- * authority and the projection catches up, so the copy has to say so.
- */
-export function persistenceFailureMessage(error: unknown, unsavedMessage: string): string {
-  const saved = savedLibraryOperation(error);
-  if (!saved) return unsavedMessage;
-  return saved.stage === "recovery"
-    ? "已保存到音乐库，正在等待恢复。"
-    : "已保存到音乐库，正在等待更新视图。";
-}

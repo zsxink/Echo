@@ -134,7 +134,7 @@ pub fn queue_projection<P: PlayerPort>(
     }
 }
 
-/// Map the actor's [`PlayerSnapshot`] (transport state) plus the coordinator's
+/// Map the actor's `PlayerSnapshot` (transport state) plus the coordinator's
 /// current entry into the UI shape.
 ///
 /// The split matters. The actor knows *how* playback is going (state, position,

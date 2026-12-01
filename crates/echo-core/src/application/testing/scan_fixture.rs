@@ -175,7 +175,7 @@ impl ScanFixture {
 
     /// Like [`set_audio`](Self::set_audio), but the file also carries artwork
     /// embedded in its tags — the case the UI renders through `cover://`
-    /// (design §115 内置优先).
+    /// (内置优先).
     pub fn set_audio_with_cover(&self, path: &str, title: &str, duration_ms: u64, cover: &[u8]) {
         self.script_audio(path, title, duration_ms, Some(cover));
     }
