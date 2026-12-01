@@ -432,7 +432,7 @@ fn wire_composition(
                     },
                     None,
                 );
-            let _ = projection_app.emit("library://songs-invalidated", envelope);
+            let _ = projection_app.emit(events::LIBRARY_SONGS_INVALIDATED_EVENT, envelope);
         },
     ));
     app.manage(trash_worker);

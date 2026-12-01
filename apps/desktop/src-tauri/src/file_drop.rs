@@ -19,10 +19,10 @@ use tauri::{AppHandle, DragDropEvent, Emitter};
 use crate::file_open_gate::deliver_file_opens;
 
 /// Shell→frontend event carrying only the drop-hover state.
-pub const FILE_DROP_STATE: &str = "app://file-drop-state";
+pub use echo_desktop::ipc::events::FILE_DROP_STATE_EVENT as FILE_DROP_STATE;
 
 /// Shell→frontend event carrying a readable reason for a rejected drop.
-pub const FILE_DROP_REJECTION: &str = "app://file-drop-rejection";
+pub use echo_desktop::ipc::events::FILE_DROP_REJECTION_EVENT as FILE_DROP_REJECTION;
 
 #[derive(Clone, Serialize)]
 pub struct FileDropState {

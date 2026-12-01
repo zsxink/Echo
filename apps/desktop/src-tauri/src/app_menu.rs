@@ -24,7 +24,7 @@ use echo_desktop::player::port::{PlayMode, PlayerCommand};
 
 /// Event carrying a menu-driven frontend action (`App.tsx` subscribes via the
 /// bridge). Payload shape: `{ "action": "import" | "settings" | … }`.
-pub const MENU_ACTION_EVENT: &str = "menu://action";
+pub use echo_desktop::ipc::events::MENU_ACTION_EVENT;
 
 // --- 文件 ---------------------------------------------------------------------
 /// Semantic id of the 导入音乐文件… item — same flow as the brand-area import.

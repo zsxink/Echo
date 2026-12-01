@@ -1,5 +1,6 @@
 import { ExternalStore } from "../../app/externalStore";
 import { subscribeScoped } from "../../bridge";
+import { LIBRARY_INVALIDATED_EVENT } from "../../ipc/ipc-types.generated";
 import { publishSongUpdate, type SongUpdate } from "./songUpdates";
 
 /**
@@ -37,7 +38,7 @@ export function resetLibraryInvalidations(): void {
  */
 export function startLibraryEvents(): () => void {
   return subscribeScoped<{ reason?: string; song?: SongUpdate }>(
-    "library://invalidated",
+    LIBRARY_INVALIDATED_EVENT,
     (payload) => {
       // Adopt the committed row before refetching so the other window's heart
       // updates immediately.

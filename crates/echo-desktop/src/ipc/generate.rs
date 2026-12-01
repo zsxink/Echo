@@ -43,6 +43,24 @@ pub fn generated_typescript() -> String {
         ("PLAYER_EFFECTS_EVENT", super::events::PLAYER_EFFECTS_EVENT),
         ("SYNC_STATUS_EVENT", super::events::SYNC_STATUS_EVENT),
         ("FILE_OPEN_REQUEST", super::events::FILE_OPEN_REQUEST),
+        (
+            "LIBRARY_INVALIDATED_EVENT",
+            super::events::LIBRARY_INVALIDATED_EVENT,
+        ),
+        (
+            "LIBRARY_SONGS_INVALIDATED_EVENT",
+            super::events::LIBRARY_SONGS_INVALIDATED_EVENT,
+        ),
+        (
+            "FILE_DROP_STATE_EVENT",
+            super::events::FILE_DROP_STATE_EVENT,
+        ),
+        (
+            "FILE_DROP_REJECTION_EVENT",
+            super::events::FILE_DROP_REJECTION_EVENT,
+        ),
+        ("NOTCH_HOVER_EVENT", super::events::NOTCH_HOVER_EVENT),
+        ("MENU_ACTION_EVENT", super::events::MENU_ACTION_EVENT),
     ] {
         writeln!(out, "export const {name} = {event:?};").expect("write event name to String");
     }

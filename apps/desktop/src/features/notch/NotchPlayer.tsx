@@ -23,6 +23,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { assetUrl, bridge, subscribeScoped } from "../../bridge";
+import { NOTCH_HOVER_EVENT } from "../../ipc/ipc-types.generated";
 import { useCoverKeys } from "../../app/coverArt";
 import { Icon } from "../../app/Icon";
 import { usePlayerSnapshot, useSmoothPosition } from "../../player/playerStore";
@@ -143,7 +144,7 @@ export function NotchPlayer() {
   // activation; the DOM handlers stay as the browser/dev fallback.
   useEffect(
     () =>
-      subscribeScoped<boolean>("notch://hover", (inside) => {
+      subscribeScoped<boolean>(NOTCH_HOVER_EVENT, (inside) => {
         if (inside) void expand();
         else collapse();
       }),

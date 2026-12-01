@@ -33,7 +33,7 @@ pub const LABEL: &str = "notch";
 /// a hover from another app would do nothing until the user clicked first. This
 /// event comes from an `.activeAlways` tracking area on the window, which is
 /// independent of activation.
-pub const HOVER_EVENT: &str = "notch://hover";
+pub use echo_desktop::ipc::events::NOTCH_HOVER_EVENT as HOVER_EVENT;
 
 /// Create the window if it does not exist, then position it for `expanded`.
 ///

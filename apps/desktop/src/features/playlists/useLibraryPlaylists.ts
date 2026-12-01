@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { bridge, subscribeScoped } from "../../bridge";
+import { LIBRARY_SONGS_INVALIDATED_EVENT } from "../../ipc/ipc-types.generated";
 import type { PlaylistView } from "../../ipc/ipc-types.generated";
 import { subscribeLibraryInvalidations } from "../library";
 
@@ -38,7 +39,7 @@ export function useLibraryPlaylists(enabled = true, activeRoot?: string): Librar
   // directory mutation into the SQLite read model. This covers the case where
   // a playlist was created before the projector caught up — the local
   // library-invalidation signal alone would have read a stale catalog.
-  useEffect(() => subscribeScoped("library://songs-invalidated", reload), [reload]);
+  useEffect(() => subscribeScoped(LIBRARY_SONGS_INVALIDATED_EVENT, reload), [reload]);
 
   useEffect(() => {
     if (!enabled) {

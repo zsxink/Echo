@@ -36,6 +36,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { bridge, reportBridgeFailure, subscribeScoped } from "../bridge";
+import { MENU_ACTION_EVENT } from "../ipc/ipc-types.generated";
 import { useImport } from "../features/import";
 import { ChooseRootView } from "../features/workspace/ChooseRootView";
 import { LibraryStatusView } from "../features/workspace/LibraryStatusView";
@@ -213,7 +214,7 @@ export function App() {
       }
     };
     return subscribeScoped<{ action: string }>(
-      "menu://action",
+      MENU_ACTION_EVENT,
       ({ action }) => {
         if (action.startsWith("view:")) {
           const view = action.slice("view:".length);

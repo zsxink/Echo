@@ -15,11 +15,9 @@
 import { useEffect, useState } from "react";
 
 import { subscribeScoped } from "../bridge";
+import { FILE_DROP_REJECTION_EVENT, FILE_DROP_STATE_EVENT } from "../ipc/ipc-types.generated";
 import { error as logError } from "../logging/log";
 import { notify } from "./toast";
-
-const DROP_STATE_EVENT = "app://file-drop-state";
-const DROP_REJECTION_EVENT = "app://file-drop-rejection";
 
 interface FileDropStatePayload {
   readonly active: boolean;
@@ -34,12 +32,12 @@ export function FileDropOverlay() {
 
   useEffect(() => {
     const stopState = subscribeScoped<FileDropStatePayload>(
-      DROP_STATE_EVENT,
+      FILE_DROP_STATE_EVENT,
       (state) => setActive(state.active === true),
       () => logError("failed to subscribe to file-drop state", "file-drop"),
     );
     const stopRejection = subscribeScoped<FileDropRejectionPayload>(
-      DROP_REJECTION_EVENT,
+      FILE_DROP_REJECTION_EVENT,
       (rejection) => notify({ message: rejection.message, error: true }),
       () => logError("failed to subscribe to file-drop rejection", "file-drop"),
     );
