@@ -71,11 +71,15 @@
 
 #### 2.2 前端重复与所有权
 
-- 设计 token：`styles/tokens.css` 的 coral/turquoise 主题块各被复制两份；`styles/effects.css`
-  与 `styles/player.css` 引用了不存在的 `--font-sans`；`styles/player.css` 的
-  `.queue-cover-b/.queue-cover-c` 无任何引用（封面占位色板由 `coverClass()` 统一产出
-  `.cover-b..cover-e`）；`.settings-close` 在 `shell.css` 与 `effects.css` 各定义一次且尺寸不同；
-  `player.css` 与 `effects.css` 各自写了一套音效面板样式。
+- 设计 token：原型已含 coral/turquoise 别名主题块，抽取脚本又追加一份，`tokens.css` 里同一段声明
+  出现两次（已修：脚本不再追加，样式表按原型逐字生成）；`styles/effects.css` 与
+  `styles/player.css` 引用了不存在的 `--font-sans`（已修：改用 `--font-body`）；`.settings-close`
+  在 `shell.css` 与 `effects.css` 各定义一次且尺寸不同、互相覆盖（已修：文字 × 的音效关闭按钮
+  拆为 `.effects-close`，图标按钮仍由 `shell.css` 权威定义）；`styles/player.css` 的
+  `.queue-cover-b/.queue-cover-c` 在应用侧无引用（封面占位色板由 `coverClass()` 统一产出
+  `.cover-b..cover-e`），但原型演示 markup 仍在用，属原型与应用的语义分叉，登记在 #185；
+  `player.css`（原型抽取层）与 `effects.css`（应用自持层）各自写了一套音效面板样式且取值已漂移，
+  同样登记在 #185。
 - 组件：曲库工作区、歌单视图、目录页三处**逐字复制**了同一段菜单定位逻辑与同一段批量
   收藏逻辑（含批量菜单编排），已收敛为共享实现。
 - 状态与缓存：前端封面缓存（`app/coverArt.ts` 的 Map/Set）无上限，随歌曲数单调增长，

@@ -11,7 +11,10 @@
   - 文件打开事件名和前端只读路径数组类型由 IPC 生成器提供。原生发射和前端订阅均引用契约，9.1 静态门禁校验实际调用位置，路径批次、字面百分号和就绪握手由回归测试覆盖。
   - 本轮逐条核对 84 条注册命令的参数键名与序列化键：键名无拼写错误。修复三处真实偏差——`SongLyrics` 缺 camelCase 导致纯文本歌词与解析诊断从未到达界面（`crates/echo-core/src/application/detail.rs` 补 `rename_all` 并加断言）、封面命令 `bytes`/`mime` 与原生 `Option<String>` 对齐为可选、`set_theme`/`set_close_behavior` 改用生成的 `Theme`/`CloseBehavior`；删除原生侧无发射方的 `library://status` 两处死订阅。
   - 未迁移部分（普通命令参数生成化、DTO 的手写 TS 镜像、7 处事件名字面量、平行事件分类法、视图/排序/播放器动作词表）登记到 #185。
-- [ ] 2.2 核对 UI 组件、设计 token、路由、状态和缓存所有权，分批消除已证实的重复实现与依赖越界。
+- [x] 2.2 核对 UI 组件、设计 token、路由、状态和缓存所有权，分批消除已证实的重复实现与依赖越界。
+  - 三处逐字复制的单曲菜单状态机收敛为 `features/library/menuAnchor.ts`，三处复制的批量编排收敛为 `features/library/useBatchSongActions.ts`；宿主只保留视图相关的注入点（refresh / onLibraryChanged / onAddToPlaylist / 歌单移除）。既有集成用例（菜单同入口关闭与换入口切换、批量收藏部分失败、批量删除撤销、歌单与目录侧批量）全部通过。
+  - 样式：原型已含 coral/turquoise 别名主题块，抽取脚本又追加一份，`tokens.css` 里同一段声明出现两次——脚本不再追加，按原型逐字生成（`prototype-css-drift` 门禁通过）；音效页签引用了从未定义的 `--font-sans`，原型与 `effects.css` 改用 `--font-body`；音效面板（文字 ×）与设置面板（图标）此前共用 `.settings-close` 且两处定义互相覆盖，拆为 `.effects-close` 与 `.settings-close`。
+  - 未做（登记在 #185）：`player.css` 与 `effects.css` 之间整套音效面板样式的重复（原型抽取层与应用自持层各一份，取值已漂移）、`responsive.css` 与 `artwork.css` 的 `--player-*` 重复、`.queue-cover-b/.queue-cover-c`（应用侧无引用但原型演示 markup 在用）、wine/green 旧主题别名与 coral/turquoise 的手工同步、前端封面缓存无上限。
 - [x] 2.3 运行 `pnpm --dir apps/desktop typecheck`、`lint`、`format:check`、`test`、`build` 和 `pnpm verify:task -- 13.1`，验证既有桌面行为与门禁的正反例。
   - 在 `e676a5f5` 产品代码基线上通过类型检查、Lint、格式检查、63 个测试文件共 611 项测试及生产构建。浏览器任务 13.1 通过 PRD A1–A14 非平台流程。
   - ESLint 对静态导入、再导出、字符串及无插值模板动态导入进行了 16 次正反例验证。应用和 feature 的 8 个旁路用法被拒，桥接入口和测试夹具的 8 个用法获准。
