@@ -209,7 +209,7 @@ export function EffectsPanel() {
               启用
             </label>
             <button
-              className="settings-close"
+              className="effects-close"
               type="button"
               aria-label="关闭音效面板"
               onClick={() => playerStore.setEffectsOpen(false)}
