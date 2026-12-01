@@ -164,7 +164,7 @@ export function governanceEntries({ replaceIn, createProbe, writeTarget, ROOT })
       baseline: true,
       inject() {
         const isolation = "      - name: Isolate Linux Rustup home\n        run: bash scripts/verify/isolate-linux-rustup-home.sh\n\n";
-        const install = "      - name: Install Rust toolchain (pinned)\n        uses: dtolnay/rust-toolchain@master\n        with:\n          toolchain: 1.98.1\n\n";
+        const install = "      - name: Install Rust toolchain (pinned)\n        uses: dtolnay/rust-toolchain@master\n\n";
         replaceIn(join(ROOT, ".github", "workflows", "dependency-audit.yml"), isolation + install, install + isolation);
         return {};
       },

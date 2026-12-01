@@ -487,11 +487,12 @@ const ENTRIES = [
     expect: /FAIL toolchain: rust-toolchain\.toml=99\.0\.0/,
     baseline: true,
     inject() {
-      replaceIn(
-        join(ROOT, "rust-toolchain.toml"),
-        'channel = "1.98.1"',
-        'channel = "99.0.0"',
-      );
+      // The pinned channel is read from the toolchain file so the proof keeps
+      // working when the pin changes (single source of truth).
+      const toolchainFile = join(ROOT, "rust-toolchain.toml");
+      const pinned = readFileSync(toolchainFile, "utf8").match(/channel = "([^"]+)"/)?.[1];
+      if (!pinned) throw new Error("rust-toolchain.toml has no channel");
+      replaceIn(toolchainFile, `channel = "${pinned}"`, 'channel = "99.0.0"');
       return {};
     },
   },
