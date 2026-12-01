@@ -35,7 +35,7 @@
 | 已实施 | 阻止两份规模 JSON 同时扩张 | PR 门禁以目标提交中的两份清单为各自的上限。本地默认保留子集检查，也可用目标 SHA 运行相同断言。注入测试同时扩张两份清单并检查失败原因。 |
 | 已核查 | 逐项复核四个 trait 豁免 | 四个宽 trait 共 47 个方法，13 个在生产代码中零调用，但其中 11 个是测试夹具的唯一播种入口；按本变更的决策 5（只有拆出内聚能力且能完成迁移时才改接口）本轮不动接口，拆分方案列入 #185。 |
 | 待确认 | 每库独立 SQLite、容量治理、共享 DSP | 保留 #115、#114、#107 的问题边界。涉及迁移或音频生命周期变化的方案单独决策。 |
-| 已盘点 | 主题与样式、日志及隐私、环境配置、CI 和依赖规则 | 已修：跨端脱敏哈希对齐、fsync 日志绝对路径泄漏、桥接裸 console.error、诊断目录名常量、CI 工具链/pnpm 版本硬编码（24 处）。其余重复登记在 #185。 |
+| 已盘点 | 主题与样式、日志及隐私、环境配置、CI 和依赖规则 | 已修：跨端脱敏哈希对齐、fsync 日志绝对路径泄漏、桥接裸 console.error、诊断目录名常量、CI 的 pnpm 版本硬编码（12 处，改由 `packageManager` 单一驱动）与 Rust pin 漂移门禁。其余重复登记在 #185。 |
 
 本轮验证覆盖 Rust 工作区 32 个测试目标（1943 passed、9 ignored）、前端 63 个测试文件（607 passed）、Rust clippy、前端 lint／格式／类型／构建、OpenSpec 29 项与 647 条场景对账、规模门禁四条违规注入。发布签名、人工原生交互与跨设备恢复验收按各自计划运行。
 
@@ -125,10 +125,13 @@
   绕过日志助手，现改走统一助手并脱敏。
 - **诊断目录名**：`echo_core::logging::diagnostics_dir_name()` 此前无调用方且与实际路径语义不符，
   现由桌面 runtime 直接使用，文档同步。
-- **工具链版本**：CI 12 处硬编码 Rust 版本、12 处硬编码 pnpm 版本，现分别由
-  `rust-toolchain.toml` 与 `package.json` 的 `packageManager` 单一驱动；注入证明脚本不再硬编码
-  pin；`rust-toolchain.toml` 中「与 `Cargo.toml` `rust-version` 同步」的错误说明已修正
-  （pin 是开发版本，`rust-version` 是独立的 MSRV 下限）。
+- **工具链版本**：CI 里 12 处硬编码的 pnpm 版本已删除——`pnpm/action-setup@v4` 省略 `version`
+  时读取 `package.json` 的 `packageManager`，版本只有一处。Rust 侧的 pin 必须留在 workflow 里
+  （`dtolnay/rust-toolchain` 的 `toolchain` 输入是必填项，不会读取 `rust-toolchain.toml`），因此改为
+  **用门禁保证一致**：`check-toolchain` 现在同时校验每个 workflow 的 `toolchain` pin 与
+  `rust-toolchain.toml` 的 channel 相同，并配套注入证明（`toolchain/workflow-pin-drift`）；
+  注入证明脚本也不再硬编码 pin。`rust-toolchain.toml` 中「与 `Cargo.toml` `rust-version` 同步」
+  的错误说明已修正（pin 是开发版本，`rust-version` 是独立的 MSRV 下限）。
 
 未做（登记在 #185）：Tauri 权限表三份拷贝（`capabilities/main.json`、
 `crates/echo-desktop/src/platform/security.rs` 的 `MAIN_WINDOW_PERMISSIONS`、
