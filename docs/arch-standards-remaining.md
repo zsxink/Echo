@@ -29,15 +29,106 @@
 | 已实施 | 回滚播放器启动中的部分监听 | 播放启动保留顺序及错误传播，注册失败清理先前监听，后续可重新注册。桥接统一处理注销失败和晚到回调。 |
 | 已实施 | 文件打开就绪握手绑定活跃监听 | 卸载后完成注册只注销旧监听，禁止打开原生排空门；正常注册顺序、批次路径与活跃注册失败时的降级保持。 |
 | 已实施 | 同步状态事件名从 IPC 契约生成 | 壳层命令、切库、运行时通知和前端订阅使用同一事件值，生成物漂移测试与前端同步状态用例复跑通过。 |
-| 核查中 | 核对 IPC 参数及事件类型权威 | 响应来自生成结果映射，普通命令参数在 JS 桥接手写，同步命令有生成参数。按 Tauri 实际签名与序列化键评估生成边界。其他事件载荷仍需逐项核对。 |
-| 核查中 | 曲库、播放和同步的写入边界与错误/重试 | 按入口追到事务、投影以及恢复出口，记录失败路径与回归证据。 |
+| 已核查 | 核对 IPC 参数及事件类型权威 | 84 个注册命令逐条对照 Tauri 签名与 serde 键名：键名无拼写错误；确定性问题为歌词载荷键名（已修）、封面命令可选性、生成的 `Theme`/`CloseBehavior` 未被使用（已修）。参数生成化、事件名契约化与手写 DTO 镜像列入 #185。 |
+| 已核查 | 曲库、播放和同步的写入边界与错误/重试 | 三条主线已追到目录提交、SQLite 投影与恢复出口，权威数据与失败语义见下文「写入边界盘点」；四个宽 trait 的方法级调用矩阵见下文。 |
 | 已实施 | 统一曲目与目录排序偏好的持久化实现 | 沿用 library-experience 与 artist-album-browsing 规格。保留各自键、字段、默认值和调用接口，删除两个平行实现。路径切换、非法内容与既有偏好由前端测试覆盖。 |
 | 已实施 | 阻止两份规模 JSON 同时扩张 | PR 门禁以目标提交中的两份清单为各自的上限。本地默认保留子集检查，也可用目标 SHA 运行相同断言。注入测试同时扩张两份清单并检查失败原因。 |
-| 候选 | 逐项复核四个 trait 豁免 | 按调用方实际所需能力判断协作面。先验证有价值的边界，再更新豁免。 |
+| 已核查 | 逐项复核四个 trait 豁免 | 四个宽 trait 共 47 个方法，13 个在生产代码中零调用，但其中 11 个是测试夹具的唯一播种入口；按本变更的决策 5（只有拆出内聚能力且能完成迁移时才改接口）本轮不动接口，拆分方案列入 #185。 |
 | 待确认 | 每库独立 SQLite、容量治理、共享 DSP | 保留 #115、#114、#107 的问题边界。涉及迁移或音频生命周期变化的方案单独决策。 |
-| 待盘点 | 主题与样式、日志及隐私、环境配置、CI 和依赖规则 | 针对真实入口及生产约束确认候选项，优先复用现有门禁。 |
+| 已盘点 | 主题与样式、日志及隐私、环境配置、CI 和依赖规则 | 已修：跨端脱敏哈希对齐、fsync 日志绝对路径泄漏、桥接裸 console.error、诊断目录名常量、CI 工具链/pnpm 版本硬编码（24 处）。其余重复登记在 #185。 |
 
 本轮验证覆盖 Rust 工作区 32 个测试目标（1943 passed、9 ignored）、前端 63 个测试文件（607 passed）、Rust clippy、前端 lint／格式／类型／构建、OpenSpec 29 项与 647 条场景对账、规模门禁四条违规注入。发布签名、人工原生交互与跨设备恢复验收按各自计划运行。
+
+### 本轮审计结论（任务 2.1 / 2.2 / 3.1 / 3.2）
+
+审计方式：逐条对照原生注册表与生成器、逐入口追踪写入路径、逐文件比对同语义定义，
+结论均带文件位置。本节只写**已核对的事实**与**明确不做的事**。
+
+#### 2.1 IPC 契约
+
+- 注册表是唯一权威：`apps/desktop/src-tauri/src/bootstrap.rs` 的 `generate_handler!` 共 84 条命令，
+  `crates/echo-desktop/src/ipc/generate.rs` 产出 84 条结果映射与 5 个事件常量；
+  `apps/desktop/src-tauri/tests/ipc_registration.rs` 对账名称集合（不比对参数形状）。
+- 参数键名逐条核对**无拼写错误**：Tauri v2 的参数按 camelCase 传输，手写表与 Rust 签名的
+  `libraryRoot`／`conflictId`／`inFavorites`／`artistKey` 一致。
+- 本轮修复的三处真实偏差：
+  1. `SongLyrics`（`crates/echo-core/src/application/detail.rs`）缺 `rename_all = "camelCase"`，
+     线上是 `plain_text`／`parse_error`，而渲染端读 `plainText`／`parseError`——纯文本歌词与
+     解析诊断从未到达界面。
+  2. `set_artist_cover`／`set_playlist_cover` 的 `bytes` 在手写表里必填，原生侧是
+     `Option<String>`（省略即清封面）。
+  3. `set_theme`／`set_close_behavior` 手写 `string`，生成器已有 `Theme`／`CloseBehavior`。
+- 删除死订阅：原生侧**没有任何** `library://status` 发射方，`libraryCounts.ts` 与
+  `useLibraryStatus.ts` 的两处订阅从未触发，状态改由 `refresh()` 按需重读。
+- 未做（登记在 #185）：65 条普通命令的参数类型仍是 JS 手写；`dto.rs` 的 TS 形态是
+  `generate.rs` 里逐字手写的镜像文本；`library://invalidated`、`app://file-drop-*`、
+  `notch://hover`、`menu://action` 共 7 处事件名仍是跨语言字面量，且 4 个原生常量落在壳 crate，
+  `echo-desktop` 的契约覆盖不到。
+
+#### 2.2 前端重复与所有权
+
+- 设计 token：`styles/tokens.css` 的 coral/turquoise 主题块各被复制两份；`styles/effects.css`
+  与 `styles/player.css` 引用了不存在的 `--font-sans`；`styles/player.css` 的
+  `.queue-cover-b/.queue-cover-c` 无任何引用（封面占位色板由 `coverClass()` 统一产出
+  `.cover-b..cover-e`）；`.settings-close` 在 `shell.css` 与 `effects.css` 各定义一次且尺寸不同；
+  `player.css` 与 `effects.css` 各自写了一套音效面板样式。
+- 组件：曲库工作区、歌单视图、目录页三处**逐字复制**了同一段菜单定位逻辑与同一段批量
+  收藏逻辑（含批量菜单编排），已收敛为共享实现。
+- 状态与缓存：前端封面缓存（`app/coverArt.ts` 的 Map/Set）无上限，随歌曲数单调增长，
+  与 Rust 侧封面缓存的容量治理平行；前端调色板缓存另有 128 条目上限，与封面缓存不是同一件事
+  却没有声明区分。
+
+#### 3.1 Core 写入边界
+
+三条主线的共同形状：**目录（`echo/`）是权威事实，SQLite 是可重建读模型**；写入统一经
+`plan_library_change`（先目录提交、后 SQLite 投影），失败语义是「已保存，待恢复／待投影」
+（`Error::saved_pending_recovery` / `saved_pending_projection`），**不回滚目录**。
+
+| 主线 | 入口 | 权威数据 | 事务与恢复出口 |
+| --- | --- | --- | --- |
+| 导入／扫描／监听 | `application/import/batch.rs`、`application/scan/durable.rs`、`application/watch.rs` | `echo/records/songs/…` + 目录事务 | 目录提交 → `commit_then_project_with_optional_session` → `durability_projection.rs` 按水位投影；失败进 `application/recover/mod.rs` 与 `retry_library_operation` / `retry_library_projection` |
+| 收藏／歌单 | `application/playlist/durable.rs` | `echo/records/playlists…`、`playlist-items…` | 规划事务回滚 → 目录提交 → 投影；异步投影由 `library_projection_worker` 指数退避重试 |
+| 删除（10 秒撤销） | `application/delete.rs` | 可逆 `DeleteIntent` + `trash/<operation-id>` | 单事务隐藏行与 `undo_deadline`；`RestoreDeletedOperation` 撤销，过期转 `application/trash.rs` 回收 |
+| 切库 | `application/root_switch.rs` | `library_roots` + 目录 manifest | 单事务翻 active root，失败保留旧库 |
+
+四个宽 trait 的方法级核查（`crates/echo-core/src/application/ports/repository.rs`）：
+
+| trait | 方法数 | 零生产调用 | 结论 |
+| --- | --- | --- | --- |
+| `SongRepository` | 11 | `upsert`（仅投影测试链路）、`increment_play_count` | 保留：`increment_play_count` 只被测试替身自测引用；`upsert` 的生产链路只在 `#[cfg(test)]` 下可达 |
+| `PlaylistRepository` | 14 | `set_cover_key`（原生写路径走目录记录 + 投影）、`add_member`（仅测试播种） | 保留：`add_member` 是测试夹具播种入口 |
+| `OperationJournalRepository` | 8 | `item_state`、`set_undo_deadline`（后者是 `UnitOfWork` 的同名方法，不是本 trait） | 保留：`item_state` 被 SQLite 性能用例使用 |
+| `ControlPlanePort` | 14 | `write_record`、`write_record_envelope`、`read_record_document`、`read_tombstone_document`、`delete_tombstone` | 保留：均被控制面与迁移测试直接调用，是可写边界的测试入口 |
+
+结论：本轮**不**删除这些方法，也**不**拆分 trait——按本变更决策 5，只有拆出内聚且能完成
+迁移的能力时才调整接口。四个豁免保持不变，拆分方案登记在 #185。
+
+#### 3.2 配置、日志与隐私、授权、缓存、工具链
+
+本轮已修：
+
+- **跨端脱敏哈希**：渲染端原为 FNV-1a **32** 位、Rust 为 **64** 位且归一化不同，同一路径两端
+  算出不同 tag，跨端日志无法关联。现统一为同一 64 位摘要与同一归一化（路径分隔符、尾部分隔符、
+  自由文本空白），两端各以固定摘要断言（`crates/echo-core/src/logging.rs` 与
+  `apps/desktop/src/logging/privacy.test.ts`）。
+- **绝对路径泄漏**：`infrastructure/filesystem/adapter.rs` 的 fsync 诊断日志打印完整绝对路径，
+  直接违反 LOGGING.md §1，现改用 `redact_path`。
+- **未脱敏的裸日志**：`apps/desktop/src/bridge/index.ts` 用 `console.error` 直出错误对象，
+  绕过日志助手，现改走统一助手并脱敏。
+- **诊断目录名**：`echo_core::logging::diagnostics_dir_name()` 此前无调用方且与实际路径语义不符，
+  现由桌面 runtime 直接使用，文档同步。
+- **工具链版本**：CI 12 处硬编码 Rust 版本、12 处硬编码 pnpm 版本，现分别由
+  `rust-toolchain.toml` 与 `package.json` 的 `packageManager` 单一驱动；注入证明脚本不再硬编码
+  pin；`rust-toolchain.toml` 中「与 `Cargo.toml` `rust-version` 同步」的错误说明已修正
+  （pin 是开发版本，`rust-version` 是独立的 MSRV 下限）。
+
+未做（登记在 #185）：Tauri 权限表三份拷贝（`capabilities/main.json`、
+`crates/echo-desktop/src/platform/security.rs` 的 `MAIN_WINDOW_PERMISSIONS`、
+`scripts/verify/checks/file-drop-config.mjs` 的 `expectedPermissions`）与 notch 窗口缺少 Rust 侧
+守卫；诊断模式描述的 `diagnostics/paths.json` 路径映射从未实现；前端封面缓存无上限；同步缓存
+淘汰语义横跨 `echo-core`（标记）／`src-tauri`（调度）／`echo-sync`（分区）三层且未写明权威；
+`ECHO_IMPORT_TRACE` / `ECHO_EDIT_TRACE` / `ECHO_GATE_OPEN_LOG` 三个平行诊断出口未纳入日志管线。
+
 
 ### 现状盘点与验收基线
 
