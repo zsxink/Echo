@@ -60,10 +60,14 @@
   3. `set_theme`／`set_close_behavior` 手写 `string`，生成器已有 `Theme`／`CloseBehavior`。
 - 删除死订阅：原生侧**没有任何** `library://status` 发射方，`libraryCounts.ts` 与
   `useLibraryStatus.ts` 的两处订阅从未触发，状态改由 `refresh()` 按需重读。
+- 本轮另把六个事件名纳入契约：`library://invalidated`、`library://songs-invalidated`、
+  `app://file-drop-state`、`app://file-drop-rejection`、`notch://hover`、`menu://action`
+  此前是 Rust 与 TS 两侧各自维护的字面量（`library://songs-invalidated` 连原生侧都是裸字符串），
+  现统一收敛到 `echo-desktop` 的 `ipc::events` 并由生成器导出；壳层常量改为对契约常量的再导出，
+  渲染端改用生成常量。
 - 未做（登记在 #185）：65 条普通命令的参数类型仍是 JS 手写；`dto.rs` 的 TS 形态是
-  `generate.rs` 里逐字手写的镜像文本；`library://invalidated`、`app://file-drop-*`、
-  `notch://hover`、`menu://action` 共 7 处事件名仍是跨语言字面量，且 4 个原生常量落在壳 crate，
-  `echo-desktop` 的契约覆盖不到。
+  `generate.rs` 里逐字手写的镜像文本；`ipc::events` 里与事件常量并存的 `IpcEvent` 平行分类法
+  （`operation://progress`、`app://file-open-result` 从未发射）仍在。
 
 #### 2.2 前端重复与所有权
 
