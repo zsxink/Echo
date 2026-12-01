@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { ExternalStore, useExternalStore } from "../../app/externalStore";
-import { bridge, reportBridgeFailure, subscribeScoped } from "../../bridge";
+import { bridge, reportBridgeFailure } from "../../bridge";
 import { subscribeSongUpdates } from "./songUpdates";
 import { subscribeLibraryInvalidations } from "./libraryInvalidation";
 
@@ -104,9 +104,6 @@ export function useLibraryCountSync(enabled = true): void {
 
   useEffect(() => {
     if (!enabled) return;
-    const stop = subscribeScoped("library://status", invalidate, (error) =>
-      reportBridgeFailure("library_status", error),
-    );
     // A favorite's exact +/-1 is already applied by its mutation handler.
     // Reading counts for the optimistic broadcast races the write and can
     // overwrite that count with the pre-commit value while contending for
@@ -117,7 +114,6 @@ export function useLibraryCountSync(enabled = true): void {
     const unsubscribeLibrary = subscribeLibraryInvalidations(invalidate);
     setInvalidateHandler(invalidate);
     return () => {
-      stop();
       unsubscribe();
       unsubscribeLibrary();
       if (invalidateHandler === invalidate) invalidateHandler = null;

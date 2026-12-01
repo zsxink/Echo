@@ -20,11 +20,13 @@ import { error as logError } from "../logging/log";
 import { libraryPersistenceMessage } from "./libraryPersistence";
 
 import type {
+  CloseBehavior,
   EqCurve,
   IpcCommandResultMap,
   IpcErrorDto,
   NormalizationPreference,
   SyncCommandArguments,
+  Theme,
 } from "../ipc/ipc-types.generated";
 
 type EmptyArgs = [args?: Record<string, never>];
@@ -73,7 +75,9 @@ interface BridgeCommandArguments extends SyncCommandArguments {
   catalog_collection_songs: [
     args: { kind: "artist" | "album"; artistKey: string; albumKey?: string | null; search: string },
   ];
-  set_artist_cover: [args: { artistKey: string; bytes: string | null; mime?: string | null }];
+  /** `bytes`/`mime` are optional on the native side (`Option<String>`): omitting
+   *  them clears the cover. */
+  set_artist_cover: [args: { artistKey: string; bytes?: string | null; mime?: string | null }];
   library_counts: EmptyArgs;
   playlists: EmptyArgs;
   playlist_members: [args: { playlistId: string }];
@@ -86,8 +90,9 @@ interface BridgeCommandArguments extends SyncCommandArguments {
   set_playlist_cover: [
     args: {
       id: string;
-      /** Base64 of the original image; the Tauri command decodes it. */
-      bytes: string | null;
+      /** Base64 of the original image; the Tauri command decodes it. Omitting
+       *  it clears the cover — the native side takes `Option<String>`. */
+      bytes?: string | null;
       mime?: string | null;
     },
   ];
@@ -105,8 +110,8 @@ interface BridgeCommandArguments extends SyncCommandArguments {
   cancel_scan: [args: { root: string }];
   /** Shell bookkeeping: the macOS app menu mirrors the active view's check state. */
   report_library_view: [args: { view: string }];
-  set_theme: [args: { theme: string }];
-  set_close_behavior: [args: { behavior: string }];
+  set_theme: [args: { theme: Theme }];
+  set_close_behavior: [args: { behavior: CloseBehavior }];
   /** The macOS notch player: hardware availability + persisted preference. */
   get_notch_player_state: EmptyArgs;
   set_notch_player_enabled: [args: { enabled: boolean }];
