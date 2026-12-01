@@ -687,11 +687,21 @@ fn fsync_dir(path: &Path) {
     match std::fs::File::open(path) {
         Ok(handle) => {
             if let Err(source) = handle.sync_all() {
-                tracing::debug!(directory = %path.display(), %source, "directory fsync unavailable");
+                // LOGGING.md §1: the default log never contains a full absolute
+                // path — the location is reduced to file name + stable hash.
+                tracing::debug!(
+                    directory = %crate::logging::redact_path(path),
+                    %source,
+                    "directory fsync unavailable"
+                );
             }
         }
         Err(source) => {
-            tracing::debug!(directory = %path.display(), %source, "directory open for fsync failed");
+            tracing::debug!(
+                directory = %crate::logging::redact_path(path),
+                %source,
+                "directory open for fsync failed"
+            );
         }
     }
 }

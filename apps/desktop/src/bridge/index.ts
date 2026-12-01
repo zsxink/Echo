@@ -205,11 +205,23 @@ export interface BridgeFailure {
 
 type BridgeFailureReporter = (failure: BridgeFailure) => void;
 
+/** Reduce an unknown rejection value to a short, loggable description. */
+function describeError(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  return JSON.stringify(error) ?? "unknown error";
+}
+
 const defaultFailureReporter: BridgeFailureReporter = ({ command, error }) => {
   // The desktop WebView console is collected by the Tauri devtools/runtime
   // logs. Non-blocking UI work has no component-local error surface, so this
   // is the observability boundary instead of a silent rejected promise.
-  console.error(`Echo bridge command failed: ${command}`, error);
+  // The shared logger redacts absolute paths and keeps the structured shape
+  // `docs/LOGGING.md` requires — a raw `console.error` bypassed both.
+  logError("bridge command failed", "bridge_command_failed", {
+    command,
+    error: describeError(error),
+  });
 };
 
 const bridgeFailureReporter: BridgeFailureReporter = defaultFailureReporter;

@@ -59,8 +59,8 @@ pub fn to_log(&self, diagnostic: DiagnosticMode) -> String
 
 ## 3. 本地诊断目录约定
 
-- Rust 层保持**平台无关**：不得自行解析 app-data 目录。`echo-core` 只提供目录名常量 `echolog::diagnostics_dir_name()` → `"echo/logs"`。
-- **桌面 runtime（`echo-desktop`）拥有解析权限**：把 `echo/logs` 解析到平台 app-data 目录下的实际位置（macOS `~/Library/Application Support/com.zsxink.echo/logs`、Windows `%APPDATA%\com.zsxink.echo\logs`、Linux `$XDG_DATA_HOME/com.zsxink.echo/logs`），由 task 7.x runtime 落地。
+- Rust 层保持**平台无关**：不得自行解析 app-data 目录。`echo-core` 只提供目录名常量 `echo_core::logging::diagnostics_dir_name()` → `"logs"`，桌面 runtime 直接使用该常量（唯一来源）。
+- **桌面 runtime（`echo-desktop`）拥有解析权限**：把 `logs` 解析到平台 app-data 目录下的实际位置（macOS `~/Library/Application Support/com.zsxink.echo/logs`、Windows `%APPDATA%\com.zsxink.echo\logs`、Linux `$XDG_DATA_HOME/com.zsxink.echo/logs`），由 task 7.x runtime 落地。
 - 目录内容（issue #38：按日切分 + 时间维度保留）：
   - 应用结构化日志（`tracing`）：按**机器本地日期**切分为 `echo-YYYY-MM-DD.log`，跨零点写入自动切换到新日期文件（无需重启）；同日内超过单文件上限（10 MiB）时按 `.N` 后缀日内轮转（保留 4 份轮转）；**保留最近 7 天**（按文件名日期判定，不依赖 mtime），累计字节上限（50 MiB）作为第二道闸、按最旧优先删除；
   - **panic hook 与崩溃转储**：写入 `crash-YYYY-MM-DD.log`，同样按本地日期切分、受 7 天窗口与字节上限约束（日内保留 3 份轮转）。
