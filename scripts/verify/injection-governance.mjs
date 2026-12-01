@@ -164,7 +164,11 @@ export function governanceEntries({ replaceIn, createProbe, writeTarget, ROOT })
       baseline: true,
       inject() {
         const isolation = "      - name: Isolate Linux Rustup home\n        run: bash scripts/verify/isolate-linux-rustup-home.sh\n\n";
-        const install = "      - name: Install Rust toolchain (pinned)\n        uses: dtolnay/rust-toolchain@master\n\n";
+        // The workflow pins the toolchain literally (the action cannot read
+        // rust-toolchain.toml), so the fixture mirrors the pinned step.
+        const pinned = readFileSync(join(ROOT, "rust-toolchain.toml"), "utf8").match(/channel = "([^"]+)"/)?.[1];
+        if (!pinned) throw new Error("rust-toolchain.toml has no channel");
+        const install = `      - name: Install Rust toolchain (pinned)\n        uses: dtolnay/rust-toolchain@master\n        with:\n          toolchain: ${pinned}\n\n`;
         replaceIn(join(ROOT, ".github", "workflows", "dependency-audit.yml"), isolation + install, install + isolation);
         return {};
       },
