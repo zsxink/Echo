@@ -35,7 +35,10 @@
 ## 4. 规格追溯与验收
 
 - [x] 4.1 登记三项治理门禁的场景编号、拒绝证据和 CI 路径，验证渲染端桥接旁路、静态值依赖环以及两份豁免同时扩张均能触发各自门禁。
-- [ ] 4.2 关联 GitHub Issue，同步规格与场景登记，运行 `pnpm exec openspec validate --all --strict` 和 `pnpm verify:governance`。逐项核验全库目标并按仓库规则归档后准备 PR。
+- [x] 4.2 关联 GitHub Issue，同步规格与场景登记，运行 `pnpm exec openspec validate --all --strict` 和 `pnpm verify:governance`。逐项核验全库目标并按仓库规则归档后准备 PR。
+  - 关联主议题 #184（本变更）与遗留项 #185（参数生成化、DTO 手写镜像、事件契约剩余部分、词汇表统一、权限表三份拷贝、诊断模式路径映射、缓存权威等）。
+  - 规格同步：主规格 `openspec/specs/engineering-governance/spec.md` 在归档时接收本变更的三条 Requirement（渲染端 IPC 桥接边界、静态值依赖无环、PR 规模豁免只减不增）；`engineering-governance` 不在场景注册表的前缀表内（`scripts/verify/spec-scenarios.mjs` 的 `AREA_PREFIX`），因此三条场景按变更级登记在本文件，产品场景三方对账保持 `spec 647 = trace 647 = manifest 647`。
+  - 门禁：`pnpm exec openspec validate --all --strict` 28 项全过；`pnpm verify:governance` 全绿（含 quality-core 的 fmt/clippy/测试、registry/static 段、注入证明、构建纯净性、覆盖率 ≥90%、嵌入前端新鲜度）。
 
 
 ### 变更级场景登记
