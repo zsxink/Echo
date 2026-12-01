@@ -19,6 +19,8 @@ jobs:
 
       - name: Install Rust toolchain (pinned)
         uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2

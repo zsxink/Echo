@@ -45,6 +45,7 @@ jobs:
       - name: Install Rust toolchain (pinned, rustfmt + clippy)
         uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.98.1
           components: rustfmt, clippy
 
       - name: Cache Rust build artifacts
@@ -135,6 +136,7 @@ jobs:
       - name: Install Rust toolchain (pinned, rustfmt + clippy)
         uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.98.1
           components: rustfmt, clippy
 
       - name: Cache Rust build artifacts
@@ -249,6 +251,7 @@ jobs:
       - name: Install Rust toolchain (pinned, rustfmt + clippy)
         uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.98.1
           components: rustfmt, clippy
 
       - name: Cache Rust build artifacts
@@ -310,6 +313,9 @@ jobs:
       - name: Install Rust toolchain (pinned)
         if: github.event_name != 'pull_request' || steps.macos-package-paths.outcome != 'success' || steps.macos-package-paths.outputs.skip != 'true'
         uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+
       # This job builds the *release* profile (`tauri build --target
       # aarch64-apple-darwin`), so the `macos-desktop` key — whose writer is
       # the debug-profile `cargo test` in `rust-desktop` — restores a tree this
@@ -372,6 +378,8 @@ jobs:
 
       - name: Install Rust toolchain (pinned)
         uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -411,6 +419,8 @@ jobs:
 
       - name: Install Rust toolchain (pinned)
         uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -447,8 +457,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2 # The pull request merge commit and its target parent.
 
       - name: Isolate Linux Rustup home
         run: bash scripts/verify/isolate-linux-rustup-home.sh
@@ -456,6 +464,7 @@ jobs:
       - name: Install Rust toolchain (pinned, rustfmt + clippy)
         uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.98.1
           components: rustfmt, clippy
 
       - name: Cache Rust build artifacts

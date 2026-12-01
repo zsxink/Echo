@@ -496,6 +496,23 @@ const ENTRIES = [
       return {};
     },
   },
+  {
+    id: "toolchain/workflow-pin-drift",
+    guard: "a CI workflow pinning a Rust toolchain that no longer matches rust-toolchain.toml",
+    check: ["node", ["scripts/verify/check-toolchain.mjs"]],
+    expect: /FAIL toolchain: workflow pin\(s\)/,
+    baseline: true,
+    inject() {
+      // The workflow copies the pin literally (the action cannot read the
+      // toolchain file), so the gate — not the workflow — keeps them in sync.
+      const toolchainFile = join(ROOT, "rust-toolchain.toml");
+      const pinned = readFileSync(toolchainFile, "utf8").match(/channel = "([^"]+)"/)?.[1];
+      if (!pinned) throw new Error("rust-toolchain.toml has no channel");
+      const workflow = join(ROOT, ".github", "workflows", "ci.yml");
+      replaceIn(workflow, `toolchain: ${pinned}`, "toolchain: 99.0.0");
+      return {};
+    },
+  },
 
   // ---- 14.4 scenario registry drift ------------------------------------
   {
