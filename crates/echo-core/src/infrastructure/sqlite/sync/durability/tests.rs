@@ -236,6 +236,7 @@ fn library_durability_sync_export_preserves_incomplete_replica_receipts() {
     receipt.validate().unwrap();
 }
 
+mod batch_confirmation;
 mod confirmations;
 mod publication;
 mod resources;

@@ -49,11 +49,58 @@ pub(super) fn capture(
     if saved.batch.library_id != library || saved.batch.origin != ChangeOrigin::HostConfirmation {
         return Ok(None);
     }
-    let mut matching = saved
-        .batch
-        .state
-        .iter()
-        .filter(|state| state.key == current.key);
+    saved_ledger(&saved.batch, &current)
+}
+
+/// Focused publication delta for one batch. Every checkpoint names the
+/// operation that staged its pending ledger; all of those operations are read
+/// once and each retained ledger must match its saved after-image exactly.
+pub(super) fn capture_batch(
+    directory: &dyn LibraryDurabilityPort,
+    connection: &Connection,
+    root: LibraryRootId,
+    library: LibraryId,
+    checkpoints: &[(CommitCheckpoint, Option<uuid::Uuid>)],
+) -> Result<Option<Vec<DurableStateChange>>, Error> {
+    let mut saved_operations = std::collections::HashMap::new();
+    let mut states = Vec::with_capacity(checkpoints.len());
+    for (checkpoint, operation) in checkpoints {
+        let Some(operation) = operation else {
+            return Ok(None);
+        };
+        if !saved_operations.contains_key(operation) {
+            if directory
+                .operation_status(root, *operation)?
+                .is_none_or(|outcome| outcome.status == CommitStatus::NotSaved)
+            {
+                return Ok(None);
+            }
+            let Some(saved) = directory.read_operation(root, *operation)? else {
+                return Ok(None);
+            };
+            saved_operations.insert(*operation, saved.batch);
+        }
+        let saved = &saved_operations[operation];
+        if saved.library_id != library || saved.origin != ChangeOrigin::HostConfirmation {
+            return Ok(None);
+        }
+        let current = current_ledger(connection, *checkpoint)?;
+        if verify_ledger(&current, *checkpoint).is_err() {
+            return Ok(None);
+        }
+        let Some(state) = saved_ledger(saved, &current)? else {
+            return Ok(None);
+        };
+        states.push(state);
+    }
+    Ok(Some(states))
+}
+
+fn saved_ledger(
+    saved: &LibraryBatch,
+    current: &DurableStateChange,
+) -> Result<Option<DurableStateChange>, Error> {
+    let mut matching = saved.state.iter().filter(|state| state.key == current.key);
     let Some(previous) = matching.next() else {
         return Ok(None);
     };
@@ -65,7 +112,7 @@ pub(super) fn capture(
     expected.payload["publication"] = current.payload["publication"].clone();
     // Exact equality covers original bytes/digest, sequence, author, resources,
     // predecessor and every other retained field, not SQL before/after equality.
-    Ok((expected == current).then_some(current))
+    Ok((expected == *current).then(|| current.clone()))
 }
 
 fn verify_ledger(state: &DurableStateChange, checkpoint: CommitCheckpoint) -> Result<(), Error> {
@@ -136,4 +183,24 @@ pub(super) fn matches_saved(
     verify_ledger(&current, checkpoint)?;
     let mut matching = batch.state.iter().filter(|state| state.key == current.key);
     Ok(matching.next() == Some(&current) && matching.next().is_none())
+}
+
+pub(super) fn matches_saved_batch(
+    connection: &Connection,
+    library: LibraryId,
+    checkpoints: &[(CommitCheckpoint, Option<uuid::Uuid>)],
+    batch: &LibraryBatch,
+) -> Result<bool, Error> {
+    if batch.library_id != library || batch.origin != ChangeOrigin::HostConfirmation {
+        return Ok(false);
+    }
+    for (checkpoint, _) in checkpoints {
+        let current = current_ledger(connection, *checkpoint)?;
+        verify_ledger(&current, *checkpoint)?;
+        let mut matching = batch.state.iter().filter(|state| state.key == current.key);
+        if matching.next() != Some(&current) || matching.next().is_some() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }

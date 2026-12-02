@@ -1,7 +1,8 @@
 //! Host confirmation orchestration and publication recovery.
 
 use crate::application::ports::{
-    HostCommitLedgerPort, PublicationCheckpointPort, StagedConfirmation,
+    BatchConfirmationEntry, HostBatchConfirmationPort, HostCommitLedgerPort,
+    PublicationCheckpointPort, StagedConfirmation,
 };
 use crate::domain::sync::{MutationCandidate, SyncBinding};
 use crate::error::Error;
@@ -75,6 +76,53 @@ impl<'a> ConfirmHostMutation<'a> {
             self.ledger.mark_published(checkpoint)?;
         }
         Ok(())
+    }
+}
+
+/// Batch counterpart used by the local baseline drain. The independent
+/// checkpoint is still advanced before SQL publication, but one call covers
+/// every staged checkpoint and one directory commit covers the whole batch.
+pub struct ConfirmHostMutationBatch<'a> {
+    ledger: &'a dyn HostBatchConfirmationPort,
+    checkpoint: &'a dyn PublicationCheckpointPort,
+}
+
+impl<'a> ConfirmHostMutationBatch<'a> {
+    #[must_use]
+    pub const fn new(
+        ledger: &'a dyn HostBatchConfirmationPort,
+        checkpoint: &'a dyn PublicationCheckpointPort,
+    ) -> Self {
+        Self { ledger, checkpoint }
+    }
+
+    /// Stage and publish one batch. An `OutOfOrderPredecessor` entry stops the
+    /// batch; callers re-anchor the local chain and retry the remainder.
+    ///
+    /// # Errors
+    /// Propagates ledger validation, storage, checkpoint, or publication
+    /// failures.
+    pub fn execute_batch(
+        &self,
+        binding: SyncBinding,
+        entries: &[BatchConfirmationEntry],
+    ) -> Result<Vec<StagedConfirmation>, Error> {
+        let staged = self.ledger.stage_confirmation_batch(binding, entries)?;
+        self.publish_staged(&staged)?;
+        Ok(staged)
+    }
+
+    /// Publish every accepted checkpoint in `staged` as one batch.
+    ///
+    /// # Errors
+    /// Propagates checkpoint or ledger publication failures.
+    pub fn publish_staged(&self, staged: &[StagedConfirmation]) -> Result<usize, Error> {
+        let checkpoints: Vec<_> = staged.iter().filter_map(|entry| entry.checkpoint).collect();
+        if let Some(last) = checkpoints.last() {
+            self.checkpoint.advance(*last)?;
+            self.ledger.mark_published_batch(&checkpoints)?;
+        }
+        Ok(checkpoints.len())
     }
 }
 

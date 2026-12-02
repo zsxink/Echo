@@ -1,0 +1,3 @@
+schema: spec-driven
+created: 2026-12-02
+goal: 首次局域网主机启动在秒级完成，提交链与恢复语义不变
