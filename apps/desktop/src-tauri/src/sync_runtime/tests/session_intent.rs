@@ -164,6 +164,39 @@ fn host_start_persists_enabled_intent_before_provisioning() {
     );
 }
 
+/// A library that has never joined or hosted has no `sync_binding` row yet —
+/// provisioning creates it. Persisting the intent first updated zero rows and
+/// surfaced as `LibraryUnavailable` ("当前音乐目录不可用"), so the very first
+/// host start never reached provisioning.
+#[test]
+fn host_start_reaches_provisioning_before_any_binding_exists() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(SqliteDatabase::open(directory.path().join("echo.sqlite")).unwrap());
+    let root = LibraryRootId::new();
+    LibraryRepository::upsert(
+        database.as_ref(),
+        &LibraryRoot::new(root, directory.path().join("library"), true, true),
+    )
+    .unwrap();
+    let provisioner = Arc::new(IntentProvisioner {
+        database: Arc::clone(&database),
+        binding: SyncBinding {
+            library_id: LibraryId::new(),
+            authority_id: AuthorityId::new(),
+            epoch: Epoch::INITIAL,
+        },
+        starts: AtomicUsize::new(0),
+        fail_on_start: true,
+    });
+    let runtime = SyncRuntime::new(Arc::clone(&database), Some(provisioner.clone()), None);
+
+    assert!(matches!(
+        runtime.host_start("192.168.1.5"),
+        Err(SyncRuntimeError::Unconfigured)
+    ));
+    assert_eq!(provisioner.starts.load(Ordering::Acquire), 1);
+}
+
 #[test]
 fn explicit_stop_persists_stopped_intent() {
     let (_directory, database, _provisioner) = runtime_fixture();
