@@ -76,8 +76,6 @@ jobs:
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 11.18.0
 
       - name: Install Linux webview dependencies
         if: runner.os == 'Linux'

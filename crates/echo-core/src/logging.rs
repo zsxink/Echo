@@ -128,14 +128,16 @@ pub fn redact_sensitive(value: &str) -> String {
     format!("{:08x}", fnv1a(&normalized_value(value)))
 }
 
-/// Returns the display name for the local diagnostics directory.
+/// Returns the directory name of the local diagnostics folder.
 ///
-/// Echo settles on `echo/logs` under the platform app-data directory; the
-/// desktop runtime owns resolving the actual absolute location (a platform
-/// concern, never canonicalized here). Panic hooks and crash dumps go there.
+/// Echo settles on a `logs` folder **inside** the platform app-data directory
+/// (`~/Library/Application Support/com.zsxink.echo/logs` on macOS); the
+/// desktop runtime owns resolving the app-data root (a platform concern, never
+/// canonicalized here) and appends this name. Panic hooks and crash dumps go
+/// there.
 #[must_use]
 pub const fn diagnostics_dir_name() -> &'static str {
-    "echo/logs"
+    "logs"
 }
 
 // Test logger
@@ -284,5 +286,28 @@ mod tests {
         assert_eq!(redact_sensitive(a).len(), 16);
         assert!(!redact_sensitive(a).contains("stars"));
         assert!(!redact_sensitive(a).contains("Someone"));
+    }
+
+    /// Cross-language contract with the renderer's logging helper
+    /// (`apps/desktop/src/logging/log.ts`): the same FNV-1a 64-bit digest over
+    /// the same normalization, so a path or sensitive value hashed on either
+    /// side correlates without either side revealing it. The frontend asserts
+    /// the very same fixed digests.
+    #[test]
+    fn digests_match_the_renderer_helper() {
+        let path = Path::new("/Users/someone/Music/Albums/Night Drive/song.mp3");
+        assert!(redact_path(path).ends_with("(06998ae16b234859)"));
+        assert!(redact_path(Path::new(
+            "\\Users\\someone\\Music\\Albums\\Night Drive\\song.mp3"
+        ))
+        .ends_with("(06998ae16b234859)"));
+        assert_eq!(
+            redact_sensitive("I don't know why you don't call me anymore"),
+            "5124604c22dc2097"
+        );
+        assert_eq!(
+            redact_sensitive("{\"chunk\":[\"base64\",\"AAAA\",\"bbbb\"]}"),
+            "9aa43408a8fc5a6d"
+        );
     }
 }

@@ -16,7 +16,7 @@
 //              is touched at all.
 //   argument — drive the gate with an argument that names a violation (a
 //              binary path, a scenario id).
-//   mutate   — rewrite exactly one repository file, run the gate, then restore
+//   mutate   — rewrite repository files, run the gate, then restore
 //              the original bytes. Every target is snapshotted in memory *and*
 //              on disk before the write, and the restore is verified by hash.
 //
@@ -479,21 +479,6 @@ const ENTRIES = [
       return { env: { ECHO_SCALE_ROOT: dir } };
     },
   },
-  {
-    id: "scale/allowlist-expansion",
-    guard: "growing the scale allowlist instead of shrinking it",
-    check: ["node", ["scripts/verify/check-scale.mjs"]],
-    expect: /allowlist was expanded or changed/,
-    baseline: true,
-    inject() {
-      const path = join(ROOT, "scripts", "verify", "scale-allowlist.json");
-      const parsed = JSON.parse(readFileSync(path, "utf8"));
-      parsed.files.push("crates/echo-core/src/application/probe.rs");
-      writeTarget(path, `${JSON.stringify(parsed, null, 2)}\n`);
-      return {};
-    },
-  },
-
   // ---- 14.3 toolchain pin ----------------------------------------------
   {
     id: "toolchain/channel-mismatch",
@@ -502,11 +487,29 @@ const ENTRIES = [
     expect: /FAIL toolchain: rust-toolchain\.toml=99\.0\.0/,
     baseline: true,
     inject() {
-      replaceIn(
-        join(ROOT, "rust-toolchain.toml"),
-        'channel = "1.98.1"',
-        'channel = "99.0.0"',
-      );
+      // The pinned channel is read from the toolchain file so the proof keeps
+      // working when the pin changes (single source of truth).
+      const toolchainFile = join(ROOT, "rust-toolchain.toml");
+      const pinned = readFileSync(toolchainFile, "utf8").match(/channel = "([^"]+)"/)?.[1];
+      if (!pinned) throw new Error("rust-toolchain.toml has no channel");
+      replaceIn(toolchainFile, `channel = "${pinned}"`, 'channel = "99.0.0"');
+      return {};
+    },
+  },
+  {
+    id: "toolchain/workflow-pin-drift",
+    guard: "a CI workflow pinning a Rust toolchain that no longer matches rust-toolchain.toml",
+    check: ["node", ["scripts/verify/check-toolchain.mjs"]],
+    expect: /FAIL toolchain: workflow pin\(s\)/,
+    baseline: true,
+    inject() {
+      // The workflow copies the pin literally (the action cannot read the
+      // toolchain file), so the gate — not the workflow — keeps them in sync.
+      const toolchainFile = join(ROOT, "rust-toolchain.toml");
+      const pinned = readFileSync(toolchainFile, "utf8").match(/channel = "([^"]+)"/)?.[1];
+      if (!pinned) throw new Error("rust-toolchain.toml has no channel");
+      const workflow = join(ROOT, ".github", "workflows", "ci.yml");
+      replaceIn(workflow, `toolchain: ${pinned}`, "toolchain: 99.0.0");
       return {};
     },
   },
@@ -682,7 +685,7 @@ const ENTRIES = [
   // ---- normalize-os-file-open-paths + scenario-command governance --------
   // Entries live in their own module (scale ceiling); they mutate exactly one
   // repository file each and are restored by hash like every other entry.
-  ...governanceEntries({ replaceIn, createProbe, ROOT }),
+  ...governanceEntries({ replaceIn, createProbe, writeTarget, ROOT }),
 
   // ---- wire-desktop-system-dialogs (a pure-node assertion cluster) ------
   {

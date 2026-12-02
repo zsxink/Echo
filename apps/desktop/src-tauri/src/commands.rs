@@ -367,7 +367,7 @@ pub fn set_favorite(
 /// The payload carries the committed view so other windows can adopt it
 /// immediately instead of waiting for their own re-read — a heart that lags a
 /// round trip behind the click reads as a slow control.
-pub const LIBRARY_INVALIDATED_EVENT: &str = "library://invalidated";
+pub use echo_desktop::ipc::events::LIBRARY_INVALIDATED_EVENT;
 
 #[derive(Clone, serde::Serialize)]
 pub struct LibraryInvalidated {

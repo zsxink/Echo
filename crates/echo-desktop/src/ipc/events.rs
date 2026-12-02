@@ -25,6 +25,39 @@
 
 use serde::Serialize;
 
+/// The event carrying the 10 Hz transport snapshot to the frontend.
+pub const PLAYER_SNAPSHOT_EVENT: &str = "player://snapshot";
+
+/// The event carrying the queue projection to the frontend.
+pub const PLAYER_QUEUE_EVENT: &str = "player://queue";
+
+/// The event carrying the effects snapshot to the frontend.
+pub const PLAYER_EFFECTS_EVENT: &str = "player://effects";
+
+/// The event carrying the current LAN sync status to the frontend.
+pub const SYNC_STATUS_EVENT: &str = "sync://status";
+
+/// The event carrying a batch of decoded file-open paths to the main window.
+pub const FILE_OPEN_REQUEST: &str = "app://file-open-request";
+
+/// The event carrying a catalog invalidation after a successful mutation.
+pub const LIBRARY_INVALIDATED_EVENT: &str = "library://invalidated";
+
+/// The event carrying a catalog revision envelope after a durable commit.
+pub const LIBRARY_SONGS_INVALIDATED_EVENT: &str = "library://songs-invalidated";
+
+/// The event carrying the window file-drop state (active / idle).
+pub const FILE_DROP_STATE_EVENT: &str = "app://file-drop-state";
+
+/// The event carrying a rejected window file drop.
+pub const FILE_DROP_REJECTION_EVENT: &str = "app://file-drop-rejection";
+
+/// The event carrying the notch window hover state.
+pub const NOTCH_HOVER_EVENT: &str = "notch://hover";
+
+/// The event carrying a native application-menu action to the renderer.
+pub const MENU_ACTION_EVENT: &str = "menu://action";
+
 /// A per-stream, monotonic event sequence. Never reused; a gap (skipped number)
 /// is legal and carries no "stale" meaning by itself.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]

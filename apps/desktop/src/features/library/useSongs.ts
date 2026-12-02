@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { bridge } from "../../bridge";
 import type { PagedSongs, SongView } from "../../ipc/ipc-types.generated";
-import type { LibraryViewKind, SongSort } from "./types";
+import { formatSongSort, type LibraryViewKind, type SongSort } from "./types";
 import { subscribeLibraryInvalidations } from "./libraryInvalidation";
 import { patchSongList, type SongUpdate, type SongUpdatePhase } from "./songUpdates";
 
@@ -55,7 +55,7 @@ async function fetchPage(query: SongQuery, cursor?: string | null): Promise<Page
     const items = await bridge.call("recent", { query: query.search.trim() });
     return { items, totalCount: items.length, isLast: true };
   }
-  const sort = `${query.sort.field}:${query.sort.direction}`;
+  const sort = formatSongSort(query.sort);
   // 歌单视图：搜索词（可为空）统一走带歌单范围的 search，让空词恢复歌单
   // 完整成员、有词限定在当前歌单，并复用既有的键集分页与后端排序。
   if (query.view === "playlist" && query.playlistId) {

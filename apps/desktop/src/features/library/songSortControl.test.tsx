@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { SongSortControl } from "./SongSortControl";
 import { SORT_FIELDS } from "./types";
-import { useStoredSongSort } from "./useStoredSongSort";
+import { useStoredDirectorySort, useStoredSongSort } from "./sortPreferences";
 
 describe("SongSortControl", () => {
   it("uses 歌手 terminology, offers 专辑, and updates the selected sort", () => {
@@ -51,5 +51,26 @@ describe("useStoredSongSort", () => {
     const restored = renderHook(() => useStoredSongSort("all"));
     expect(restored.result.current[0]).toEqual({ field: "album", direction: "desc" });
     restored.unmount();
+  });
+});
+
+describe("sort preference validation", () => {
+  it("falls back per view when stored values are malformed or belong to the other sort", () => {
+    localStorage.setItem("echo-song-sort:playlist:invalid", "{broken");
+    localStorage.setItem(
+      "echo-directory-sort:album",
+      JSON.stringify({ field: "addedAt", direction: "desc" }),
+    );
+    try {
+      const { result } = renderHook(() => ({
+        song: useStoredSongSort("playlist:invalid")[0],
+        directory: useStoredDirectorySort("album")[0],
+      }));
+      expect(result.current.song).toEqual({ field: "addedAt", direction: "desc" });
+      expect(result.current.directory).toEqual({ field: "name", direction: "asc" });
+    } finally {
+      localStorage.removeItem("echo-song-sort:playlist:invalid");
+      localStorage.removeItem("echo-directory-sort:album");
+    }
   });
 });

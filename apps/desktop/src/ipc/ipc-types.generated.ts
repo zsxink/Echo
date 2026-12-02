@@ -189,6 +189,20 @@ export interface SyncCommandArguments {
   readonly sync_restore_retry: [args?: Record<string, never>];
 }
 
+export const PLAYER_SNAPSHOT_EVENT = "player://snapshot";
+export const PLAYER_QUEUE_EVENT = "player://queue";
+export const PLAYER_EFFECTS_EVENT = "player://effects";
+export const SYNC_STATUS_EVENT = "sync://status";
+export const FILE_OPEN_REQUEST = "app://file-open-request";
+export const LIBRARY_INVALIDATED_EVENT = "library://invalidated";
+export const LIBRARY_SONGS_INVALIDATED_EVENT = "library://songs-invalidated";
+export const FILE_DROP_STATE_EVENT = "app://file-drop-state";
+export const FILE_DROP_REJECTION_EVENT = "app://file-drop-rejection";
+export const NOTCH_HOVER_EVENT = "notch://hover";
+export const MENU_ACTION_EVENT = "menu://action";
+
+export type FileOpenRequest = readonly string[];
+
 export interface UiQueueEntry {
   readonly entryId: string;
   readonly songId: string | null;

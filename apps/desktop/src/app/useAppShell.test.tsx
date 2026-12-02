@@ -1,5 +1,7 @@
-import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { SYNC_STATUS_EVENT } from "../ipc/ipc-types.generated";
+import { invoke } from "@tauri-apps/api/core";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import { useAppShell } from "./useAppShell";
 
@@ -75,4 +77,34 @@ describe("useAppShell collection navigation", () => {
     expect(result.current.collectionTarget).toBeNull();
     expect(result.current.collectionSource).toBeNull();
   });
+});
+
+it("refreshes the catalog once when the startup read and events repeat one sync result", async () => {
+  const changed = {
+    enabled: true,
+    state: "connected",
+    sessionId: 2,
+    eventSequence: 5,
+    localRoot: "root-a",
+    libraryId: "library-a",
+    catalogChanged: true,
+  };
+  // @ts-expect-error -- provided by the shared Tauri test fixture
+  const echo = globalThis.__echoTest;
+  echo.setInvoke("sync_status", changed);
+  echo.setInvoke("library_counts", { all: 3, favorites: 0, recent: 0, artists: 1, albums: 1 });
+  const countReads = () =>
+    vi.mocked(invoke).mock.calls.filter(([command]) => command === "library_counts").length;
+  const before = countReads();
+  renderHook(() => useAppShell());
+  await waitFor(() => expect(countReads()).toBe(before + 1));
+  await act(async () => {
+    echo.emit(SYNC_STATUS_EVENT, changed);
+    echo.emit(SYNC_STATUS_EVENT, { ...changed, sessionId: 1, eventSequence: 90 });
+  });
+  expect(countReads()).toBe(before + 1);
+  await act(async () => {
+    echo.emit(SYNC_STATUS_EVENT, { ...changed, eventSequence: 6 });
+  });
+  expect(countReads()).toBe(before + 2);
 });

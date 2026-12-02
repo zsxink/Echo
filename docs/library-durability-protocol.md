@@ -13,7 +13,7 @@ adapter 执行，Application 协调提交与投影。资料库备份同时保留
 | 对象文件 | 历史 v1 为带 `type` 的扁平记录；v2 为 `format_version: 2`、`record`、可选 `sync` | 读取支持的 v1/v2；v2 envelope 对未知版本拒绝，不回退为 v1。manifest 与 envelope 是独立版本轴 |
 | 目录提交 | `LibraryCommit` 的字段和规范摘要；marker、材料化 checkpoint、coverage wrapper 的 `version` 均为 1 | prepared 正文本身没有独立 `version` 字段；不能从 marker 的 1 推断 manifest 是 v1 |
 | 私有 state | 外层 `kind/id/payload` 及可选 `key`；正文用 `schema` 等标识版本 | 尚未覆盖所有历史正文的语义校验；未识别的历史证据不得自行授权恢复网络 |
-| LAN wire | `MutationDto` / `CommitDto` 使用独立 `protocol_version: 1`；资源声明受长度、数量、摘要、MIME 和相对路径校验 | LAN 版本与本地 manifest/envelope 无关。目录专属资源位置不进入 wire；wire 已定义字段按既有 resource-ref 校验。serde 忽略未知 JSON 字段，因此不能用新增 wire 字段承载必须被旧端理解的语义。改变 wire 语义时必须升协议版本并拒绝不支持版本 |
+| LAN wire | `MutationDto` / `CommitDto` 使用独立 LAN 协议版本，由 Core 的 `domain::sync::PROTOCOL_VERSION` 定义，当前是 v2；资源声明受长度、数量、摘要、MIME 和相对路径校验 | LAN 版本与本地 manifest/envelope 无关。目录专属资源位置不进入 wire；wire 已定义字段按既有 resource-ref 校验。serde 忽略未知 JSON 字段，因此不能用新增 wire 字段承载必须被旧端理解的语义。改变 wire 语义时必须升协议版本并拒绝不支持版本 |
 
 ### 独立兼容矩阵
 
@@ -22,7 +22,7 @@ adapter 执行，Application 协调提交与投影。资料库备份同时保留
 | manifest v1/v2 | 当前客户端识别并按旧布局读取 | 读取不会自动升级版本；新建目录使用 v3 | `manifest_v3_explicitly_reads_legacy_but_refuses_invalid_and_future_versions` |
 | manifest v3 | 当前客户端识别 | 旧客户端只接受 v1/v2，因而不能以旧写入器修改 v3 目录；不要求升级或回填既有库 | `library_durability_new_manifest_fences_legacy_writers_without_changing_record_envelopes` |
 | record flat v1 / envelope v2 | 按各自 decoder 读取；v2 保持自己的 envelope 版本 | 目录读取和兼容投影不重写旧对象；v2 未知版本拒绝且不降级解释为 v1 | `portable_v` 与 `library_durability` 序列化/未知版本测试 |
-| LAN wire v1 | 只有版本 1 被接受；mutation/commit 摘要由 wire DTO 计算 | 不从本地版本推断 LAN 能力。未知可选 JSON 字段被 serde 忽略；资源引用只能通过现有字段及校验规则交换。需要强制双方理解的新资源语义时必须升 wire 版本 | `echo-sync` protocol validation 与 server/client protocol tests |
+| LAN wire v2 | 当前网络对端必须使用版本 2；commit 摘要由 Core 的 `lan_commit_digest` 对原始规范 JSON 字节计算，传输和恢复共用 | 不从本地版本推断 LAN 能力。未知可选 JSON 字段被 serde 忽略；资源引用只能通过现有字段及校验规则交换。需要强制双方理解的新资源语义时必须升 wire 版本 | `echo-sync` protocol validation 与 server/client protocol tests |
 
 这些版本轴不能互相代替：本地目录资源的 owner/version/location 是恢复证据，不能塞入 LAN payload 后假定旧端会保留；LAN resource-ref 仅交换既有媒体声明及相对路径。当前协议没有引入新 wire resource 字段，因此没有额外的跨版本字段可被静默丢弃。未来新增必需语义应使用显式能力/版本协商，而不是依赖 serde 未知字段处理。
 

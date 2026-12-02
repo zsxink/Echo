@@ -1,7 +1,9 @@
 //! Complete confirmation evidence; validating it does not authorize a session.
 use super::{state::encode, valid_digest, StateKey, StateNamespace, StateTarget};
 use crate::domain::sync::ObjectKey;
-use crate::domain::sync::{DeviceId, MutationCandidate, MutationId, SyncBinding, PROTOCOL_VERSION};
+use crate::domain::sync::{
+    lan_commit_digest, DeviceId, MutationCandidate, MutationId, SyncBinding, PROTOCOL_VERSION,
+};
 use crate::error::Error;
 use serde::Deserialize;
 use serde_json::Value;
@@ -147,15 +149,12 @@ pub(super) fn validate(key: &StateKey, payload: &Value) -> Result<(), Error> {
     let previous = blake3::Hash::from_bytes(body.previous_digest)
         .to_hex()
         .to_string();
-    let length = u32::try_from(fact.original_body.len())
-        .map_err(|_| Error::conflict("confirmation body is too large"))?;
-    let mut hash = blake3::Hasher::new();
-    hash.update(b"echo.lan.commit.v1\0");
-    hash.update(&PROTOCOL_VERSION.to_be_bytes());
-    hash.update(&fact.sequence.to_be_bytes());
-    hash.update(&body.previous_digest);
-    hash.update(&length.to_be_bytes());
-    hash.update(fact.original_body.as_bytes());
+    let digest = lan_commit_digest(
+        fact.sequence,
+        &body.previous_digest,
+        fact.original_body.as_bytes(),
+    )
+    .map_err(|_| Error::conflict("confirmation body is too large"))?;
     if key.target
         != (StateTarget::Confirmed {
             object: mutation.object,
@@ -177,7 +176,7 @@ pub(super) fn validate(key: &StateKey, payload: &Value) -> Result<(), Error> {
         || !valid_digest(&fact.previous_digest)
         || fact.previous_digest != previous
         || !valid_digest(&fact.digest)
-        || hash.finalize().to_hex().as_str() != fact.digest
+        || blake3::Hash::from_bytes(digest).to_hex().as_str() != fact.digest
     {
         return Err(Error::conflict("invalid complete confirmation evidence"));
     }

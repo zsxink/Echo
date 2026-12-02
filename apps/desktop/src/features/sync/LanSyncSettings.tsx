@@ -8,7 +8,7 @@ import type {
 } from "../../ipc/ipc-types.generated";
 import { lanSyncAdapter, type LanSyncRole } from "./lanSyncAdapter";
 import { SyncConflictsPanel } from "./SyncConflictsPanel";
-import { acceptsSyncStatus } from "./syncStatusOrder";
+import { compareSyncStatus } from "./syncStatusOrder";
 
 /**
  * A closed session is not the same as a never-configured one: the persisted
@@ -69,7 +69,7 @@ export function LanSyncSettings({
 
   const acceptStatus = useCallback((next: SyncStatus) => {
     if (next.enabled && selectedRoot.current && next.localRoot !== selectedRoot.current) return;
-    if (!acceptsSyncStatus(latestStatus.current, next)) return;
+    if (compareSyncStatus(latestStatus.current, next) === "stale") return;
     latestStatus.current = next;
     setStatus(next);
   }, []);
@@ -78,20 +78,13 @@ export function LanSyncSettings({
     let current = true;
     setStatus(null);
     setLoading(true);
-    let unlisten: (() => void) | undefined;
-    void lanSyncAdapter
-      .subscribeStatus((next) => {
-        if (!current) return;
+    const stop = lanSyncAdapter.subscribeStatus(
+      (next) => {
         acceptStatus(next);
         setLoading(false);
-      })
-      .then((stop) => {
-        if (current) unlisten = stop;
-        else stop();
-      })
-      .catch((cause: unknown) => {
-        if (current) setError(errorMessage(cause));
-      });
+      },
+      (cause) => setError(errorMessage(cause)),
+    );
     void lanSyncAdapter
       .status()
       .then((next) => {
@@ -107,7 +100,7 @@ export function LanSyncSettings({
       });
     return () => {
       current = false;
-      unlisten?.();
+      stop();
     };
   }, [libraryRoot, acceptStatus]);
 

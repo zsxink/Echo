@@ -12,7 +12,7 @@
 //!   `PlaybackCoordinator`), including the relative seek/volume items which
 //!   are resolved to absolute `PlayerCommand`s from the coordinator snapshot.
 //! - 导航/导入/搜索/设置 are emitted as `menu://action` payloads and handled
-//!   by the frontend through the same `bridge.subscribe` channel as every
+//!   by the frontend through the same IPC bridge as every
 //!   other shell → UI event.
 //! - 退出/帮助链接 are shell lifecycle concerns handled here directly.
 //!
@@ -24,7 +24,7 @@ use echo_desktop::player::port::{PlayMode, PlayerCommand};
 
 /// Event carrying a menu-driven frontend action (`App.tsx` subscribes via the
 /// bridge). Payload shape: `{ "action": "import" | "settings" | … }`.
-pub const MENU_ACTION_EVENT: &str = "menu://action";
+pub use echo_desktop::ipc::events::MENU_ACTION_EVENT;
 
 // --- 文件 ---------------------------------------------------------------------
 /// Semantic id of the 导入音乐文件… item — same flow as the brand-area import.

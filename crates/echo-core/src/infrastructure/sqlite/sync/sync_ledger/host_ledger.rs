@@ -293,19 +293,14 @@ impl HostCommitLedgerPort for SqliteDatabase {
                 if sequence != expected_sequence || previous_digest != previous {
                     return Err(Error::conflict("published commit log contains a sequence gap or fork"));
                 }
-                let body = canonical_json.as_bytes();
-                let body_len = u32::try_from(body.len()).map_err(storage)?;
-                let mut hasher = blake3::Hasher::new();
-                hasher.update(b"echo.lan.commit.v1\0");
-                hasher.update(&crate::domain::sync::PROTOCOL_VERSION.to_be_bytes());
-                hasher.update(&u64::try_from(sequence).map_err(storage)?.to_be_bytes());
-                hasher.update(&previous_digest);
-                hasher.update(&body_len.to_be_bytes());
-                hasher.update(body);
-                if hasher.finalize().as_bytes() != &digest {
+                let numeric_sequence = u64::try_from(sequence).map_err(storage)?;
+                let verified = crate::domain::sync::lan_commit_digest(
+                    numeric_sequence, &previous_digest, canonical_json.as_bytes()
+                ).map_err(storage)?;
+                if verified != digest {
                     return Err(Error::conflict("published commit digest does not verify"));
                 }
-                commits.push(PublishedCommit { sequence: CommitSeq::from_u64(u64::try_from(sequence).map_err(storage)?), previous_digest, digest, canonical_json });
+                commits.push(PublishedCommit { sequence: CommitSeq::from_u64(numeric_sequence), previous_digest, digest, canonical_json });
                 previous = digest;
             }
             drop(statement);

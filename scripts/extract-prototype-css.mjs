@@ -77,25 +77,7 @@ const HEADER = (title, extra = "") =>
     .filter((l) => l !== null)
     .join("\n");
 
-const ALIASES = `
-/* --- App alias: the desktop IPC \`Theme\` keys are coral / cobalt / turquoise
- * (crates/echo-desktop/src/platform/local_state.rs). They map 1:1 onto the
- * prototype's wine / cobalt / green blocks above, so the rendered surface is
- * identical to the prototype — only the attribute spelling differs, because the
- * persisted preference predates this alignment. Keep these two declarations in
- * sync with the wine / green blocks. --- */
-:root[data-echo-theme="coral"] {
-  --accent: oklch(0.6528 0.2219 19.38);
-  --surface-warm: oklch(0.9460 0.0160 19.38);
-}
 
-:root[data-echo-theme="turquoise"] {
-  --accent: oklch(0.54 0.1330 159.56);
-  --accent-strong: oklch(0.44 0.1330 159.56);
-  --accent-strong-hover: color-mix(in oklab, var(--accent-strong), black 8%);
-  --surface-warm: oklch(0.9460 0.0180 159.56);
-}
-`;
 
 const files = {
   "tokens.css": HEADER(
@@ -170,7 +152,7 @@ function notchRegion() {
 }
 
 const counts = {
-  "tokens.css": write("tokens.css", tokens + ALIASES),
+  "tokens.css": write("tokens.css", tokens),
   "shell.css": write("shell.css", shell),
   "library.css": write("library.css", library),
   "player.css": write("player.css", player),

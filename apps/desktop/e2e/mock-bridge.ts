@@ -26,7 +26,11 @@
  *   projections, mirroring the runtime's split streams.
  */
 
-/** The subset of the generated DTOs the browser journey needs. */
+import {
+  PLAYER_EFFECTS_EVENT,
+  PLAYER_QUEUE_EVENT,
+  PLAYER_SNAPSHOT_EVENT,
+} from "../src/ipc/ipc-types.generated";
 import { applySeed, defaultState } from "./mock-bridge-state";
 import type { E2EState } from "./mock-bridge-state";
 export type { MockSong } from "./mock-bridge-state";
@@ -39,9 +43,6 @@ import { buildPlaybackHandlers } from "./mock-bridge-handlers-playback";
 import { buildSyncHandlers } from "./mock-bridge-handlers-sync";
 import {
   PLAYER_COMMANDS,
-  PLAYER_EFFECTS_EVENT,
-  PLAYER_QUEUE_EVENT,
-  PLAYER_SNAPSHOT_EVENT,
   queueProjectionOf,
   queueSignatureOf,
   snapshotOf,

@@ -12,13 +12,15 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
-import { bridge, subscribe } from "../bridge";
+import { bridge } from "../bridge";
 import { refreshCovers } from "./coverArt";
 import { useLibraryPlaylists } from "../features/playlists/useLibraryPlaylists";
 import { useLibraryStatus } from "../features/workspace/useLibraryStatus";
 import type { LibraryViewKind } from "../features/library/types";
 import { setLibraryCounts, useLibraryCountSync } from "../features/library/libraryCounts";
 import { invalidateLibrary } from "../features/library/libraryInvalidation";
+import { lanSyncAdapter } from "../features/sync/lanSyncAdapter";
+import { compareSyncStatus } from "../features/sync/syncStatusOrder";
 import type { SyncStatus } from "../ipc/ipc-types.generated";
 import { useTheme } from "../features/settings/useTheme";
 import { useGlobalPlayerHotkeys } from "../player/useGlobalPlayerHotkeys";
@@ -191,8 +193,7 @@ export function useAppShell(): AppShell {
 function useSyncCatalogRefresh(): void {
   useEffect(() => {
     let disposed = false;
-    let latestSequence = -1;
-    let unlisten: (() => void) | undefined;
+    let latest: SyncStatus | null = null;
     let refreshes = Promise.resolve();
 
     const refreshAfterSync = () => {
@@ -220,36 +221,23 @@ function useSyncCatalogRefresh(): void {
     };
 
     const onSyncStatus = (next: SyncStatus) => {
-      if (next.eventSequence < latestSequence) return;
-      latestSequence = next.eventSequence;
+      if (disposed || compareSyncStatus(latest, next) !== "advanced") return;
+      latest = next;
       if (next.catalogChanged && (next.state === "connected" || next.state === "hosting")) {
         refreshAfterSync();
       }
     };
 
-    void subscribe("sync://status", onSyncStatus).then((stop) => {
-      if (disposed) stop();
-      else unlisten = stop;
-    });
-    void bridge
-      .call("sync_status")
-      .then((current) => {
-        if (current.eventSequence < latestSequence) return;
-        latestSequence = current.eventSequence;
-        if (
-          (current.state === "connected" || current.state === "hosting") &&
-          current.catalogChanged
-        ) {
-          // The app may have mounted after a short, changed sync cycle and
-          // missed its event. Reconcile only when native reported real changes.
-          refreshAfterSync();
-        }
-      })
+    const stop = lanSyncAdapter.subscribeStatus(onSyncStatus);
+    // Catch up if a cycle completed before this view subscribed.
+    void lanSyncAdapter
+      .status()
+      .then(onSyncStatus)
       .catch(() => undefined);
 
     return () => {
       disposed = true;
-      unlisten?.();
+      stop();
     };
   }, []);
 }

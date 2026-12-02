@@ -86,10 +86,33 @@ uuid_identity!(AuthorityId);
 uuid_identity!(DeviceId);
 uuid_identity!(MutationId);
 
-/// Wire protocol version stamped into persisted commit bodies and checked when
-/// they are verified. Must equal `echo_sync::protocol::PROTOCOL_VERSION`; the
-/// sync crate asserts the two stay in lock-step.
+/// Version shared by LAN wire messages and the original commit bodies retained
+/// as persistence evidence. Version 2 requires TLS-bound SPAKE2 pairing in the
+/// transport adapter.
 pub const PROTOCOL_VERSION: u16 = 2;
+
+/// Hash the original canonical JSON bytes of a LAN commit in protocol order.
+///
+/// The caller owns JSON encoding and validation. Recovered evidence must use
+/// the retained bytes directly, since re-encoding can change the digest.
+///
+/// # Errors
+/// Returns an error if the body length cannot be represented in the envelope.
+pub fn lan_commit_digest(
+    sequence: u64,
+    previous: &[u8; 32],
+    canonical_body: &[u8],
+) -> Result<[u8; 32], std::num::TryFromIntError> {
+    let length = u32::try_from(canonical_body.len())?;
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"echo.lan.commit.v1\0");
+    hasher.update(&PROTOCOL_VERSION.to_be_bytes());
+    hasher.update(&sequence.to_be_bytes());
+    hasher.update(previous);
+    hasher.update(&length.to_be_bytes());
+    hasher.update(canonical_body);
+    Ok(*hasher.finalize().as_bytes())
+}
 
 /// Monotone generation of one library authority. A restored authority must
 /// receive a new epoch before serving peers.

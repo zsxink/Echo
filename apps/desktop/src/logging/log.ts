@@ -12,17 +12,53 @@
 // - Payload-like values (arg buffers, base64, raw DTOs) are never logged; a
 //   caller who must correlate them passes a precomputed `hash` field instead.
 
-// Stable FNV-1a 32-bit, shared with the frontend's redaction helper so the
-// hash tag is deterministic for a given path (documented as not
-// cryptographically secure — log redaction only).
-export function fnv1a32(input: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < input.length; i++) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
+// Stable FNV-1a 64-bit over the **UTF-8 bytes** of the normalized input.
+//
+// This mirrors `crates/echo-core/src/logging.rs` exactly (same offset basis,
+// same prime, same 64-bit width, same 16-hex output) so a path or a sensitive
+// value hashed by the renderer produces the same tag as the Rust core hashes
+// it — the two sides can correlate a log line without either side revealing
+// the value. Not cryptographically secure: log redaction only.
+export function fnv1a64(bytes: Uint8Array): string {
+  let hash = 0xcbf29ce484222325n;
+  const prime = 0x100000001b3n;
+  const mask = 0xffffffffffffffffn;
+  for (const byte of bytes) {
+    hash ^= BigInt(byte);
+    hash = (hash * prime) & mask;
   }
-  // Force unsigned 32-bit, then hex.
-  return (hash >>> 0).toString(16).padStart(8, "0");
+  return hash.toString(16).padStart(16, "0");
+}
+
+const encoder = new TextEncoder();
+
+/** Normalize a path the same way the Rust core does before hashing it: a
+ *  single trailing separator is stripped and every `\` becomes `/`, so the
+ *  same logical file hashes identically on macOS and Windows. */
+function normalizePath(path: string): Uint8Array {
+  let source = path;
+  while (source.length > 1 && (source.endsWith("/") || source.endsWith("\\"))) {
+    source = source.slice(0, -1);
+  }
+  return encoder.encode(source.replace(/\\/g, "/"));
+}
+
+/** Normalize free text the same way the Rust core does before hashing it:
+ *  ASCII whitespace runs collapse to one space and leading whitespace is
+ *  dropped, so line-ending differences do not change the tag. */
+function normalizeValue(value: string): Uint8Array {
+  const collapsed = value.replace(/[\t\n\v\f\r ]+/g, " ").trimStart();
+  return encoder.encode(collapsed);
+}
+
+/** Stable opaque tag for an absolute path — mirrors Rust `redact_path`. */
+export function hashPath(path: string): string {
+  return fnv1a64(normalizePath(path));
+}
+
+/** Stable opaque tag for sensitive free text — mirrors Rust `redact_sensitive`. */
+export function hashValue(value: string): string {
+  return fnv1a64(normalizeValue(value));
 }
 
 /** Absolute-path spans terminate at these characters (path-interior spaces are
@@ -61,7 +97,7 @@ function redactSpan(span: string): string {
   const clean = span.split(/[\\/]/).filter(Boolean);
   const name = clean.length ? clean[clean.length - 1] : span;
   const display = name.length > 120 ? "<redacted>" : name;
-  return `${display} (${fnv1a32(span)})`;
+  return `${display} (${hashPath(span)})`;
 }
 
 /** Privacy guard: replace every absolute path found in `message` (including

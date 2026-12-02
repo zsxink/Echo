@@ -331,15 +331,6 @@ pub type PlayerFrameProvider = Arc<dyn Fn(Option<QueueRevision>) -> PlayerFrame 
 pub type EffectsSnapshotProvider =
     Arc<dyn Fn() -> crate::ipc::effects::EffectsSnapshotDto + Send + Sync>;
 
-/// The event carrying the 10 Hz transport snapshot to the frontend.
-pub const PLAYER_SNAPSHOT_EVENT: &str = "player://snapshot";
-
-/// The event carrying the queue projection to the frontend.
-pub const PLAYER_QUEUE_EVENT: &str = "player://queue";
-
-/// The event carrying the effects snapshot to the frontend.
-pub const PLAYER_EFFECTS_EVENT: &str = "player://effects";
-
 mod auto_advance;
 mod coordinated_delete;
 mod metadata;

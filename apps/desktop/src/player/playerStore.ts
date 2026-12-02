@@ -16,6 +16,11 @@
  * unchanged (authoritative rollback lives in the Rust actor, task 8.8).
  */
 
+import {
+  PLAYER_EFFECTS_EVENT,
+  PLAYER_QUEUE_EVENT,
+  PLAYER_SNAPSHOT_EVENT,
+} from "../ipc/ipc-types.generated";
 import { useEffect, useState } from "react";
 
 import { fireAndForget, subscribe } from "../bridge";
@@ -275,13 +280,6 @@ export function usePlayerQueue(): UiQueueProjection {
   return useExternalStore(playerStore.stateForRender(), (state) => state.queue);
 }
 
-/** The event the Rust runtime publishes each snapshot (matches `PLAYER_SNAPSHOT_EVENT`). */
-export const PLAYER_SNAPSHOT_EVENT = "player://snapshot";
-/** The event the Rust runtime publishes the queue projection on (matches `PLAYER_QUEUE_EVENT`). */
-export const PLAYER_QUEUE_EVENT = "player://queue";
-/** The event the Rust runtime publishes the effects snapshot on (matches `PLAYER_EFFECTS_EVENT`). */
-export const PLAYER_EFFECTS_EVENT = "player://effects";
-
 /**
  * A per-frame estimate of the playback position.
  *
@@ -332,22 +330,31 @@ export function useSmoothPosition(): number | null {
  * would otherwise miss the state that is already current.
  */
 export async function startPlayerEvents(): Promise<UnlistenFn> {
-  const unlistenQueue = await subscribe<UiQueueProjection>(PLAYER_QUEUE_EVENT, (projection) => {
-    playerStore.publishQueue(projection);
-  });
-  const unlistenEffects = await subscribe<EffectsSnapshotDto>(PLAYER_EFFECTS_EVENT, (effects) => {
-    playerStore.publishEffects(effects);
-  });
-  const unlistenSnapshot = await subscribe<UiPlayerSnapshot>(PLAYER_SNAPSHOT_EVENT, (snapshot) => {
-    playerStore.publish(snapshot);
-  });
-  // The desktop re-publishes the current queue projection and effects
-  // snapshot; both are idempotent, so the order against the events does not
-  // matter.
-  fireAndForget("player_sync");
-  return () => {
-    unlistenQueue();
-    unlistenEffects();
-    unlistenSnapshot();
+  const listeners: UnlistenFn[] = [];
+  const stop = () => {
+    for (const unlisten of listeners.splice(0)) unlisten();
   };
+
+  try {
+    listeners.push(
+      await subscribe<UiQueueProjection>(PLAYER_QUEUE_EVENT, (projection) => {
+        playerStore.publishQueue(projection);
+      }),
+    );
+    listeners.push(
+      await subscribe<EffectsSnapshotDto>(PLAYER_EFFECTS_EVENT, (effects) => {
+        playerStore.publishEffects(effects);
+      }),
+    );
+    listeners.push(
+      await subscribe<UiPlayerSnapshot>(PLAYER_SNAPSHOT_EVENT, (snapshot) => {
+        playerStore.publish(snapshot);
+      }),
+    );
+    fireAndForget("player_sync");
+    return stop;
+  } catch (error) {
+    stop();
+    throw error;
+  }
 }

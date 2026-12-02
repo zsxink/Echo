@@ -87,7 +87,7 @@ impl Diagnostics {
     pub fn new(mut app_data_dir: PathBuf) -> Self {
         // Consume the caller's app-data path by pushing the diagnostics
         // sub-directory onto it, so the `echo/logs` convention lives here.
-        app_data_dir.push("logs");
+        app_data_dir.push(echo_core::logging::diagnostics_dir_name());
         Self {
             logs_dir: app_data_dir,
             max_file_bytes: DEFAULT_MAX_FILE_BYTES,

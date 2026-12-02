@@ -16,31 +16,21 @@ import { bridge } from "../../bridge";
 import { subscribeSearchFocus } from "../../app/searchFocus";
 import { usePlayerSnapshot } from "../../player/playerStore";
 import type { SongView } from "../../ipc/ipc-types.generated";
-import { LibraryViewKind } from "./types";
-import { bumpLibraryCount, invalidateLibraryCounts } from "./libraryCounts";
+import { formatSongSort, type LibraryViewKind } from "./types";
+import { invalidateLibraryCounts } from "./libraryCounts";
 import { SongList } from "./SongList";
 import { useSongs } from "./useSongs";
-import { subscribeSongUpdates, publishSongUpdate } from "./songUpdates";
+import { subscribeSongUpdates } from "./songUpdates";
 import { SongMenu } from "./SongMenu";
-import type { MenuAnchor } from "./SongMenu";
 import { BatchSongMenu, SelectionModeButton } from "./BatchSongActions";
-import { useMenuTrigger } from "./menuTrigger";
-import {
-  formatBatchResult,
-  pendingBatchItems,
-  runDeleteBatch,
-  runFavoriteBatch,
-  runQueueBatch,
-  undoDeleteBatch,
-} from "./batchOperations";
-import type { BatchResult } from "./batchOperations";
-import { notifyBatchOutcome } from "./savedPendingNotice";
+import { useSongMenuAnchor } from "./menuAnchor";
+import { useBatchSongActions } from "./useBatchSongActions";
 import { setSongFavorite } from "./favoriteMutation";
 import { useSongSelection } from "./useSongSelection";
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import { AddToPlaylistDialog } from "../playlists";
 import { SongSortControl } from "./SongSortControl";
-import { useStoredSongSort } from "./useStoredSongSort";
+import { useStoredSongSort } from "./sortPreferences";
 import { useLocateSong } from "./useLocateSong";
 import { LocateButton } from "./LocateButton";
 import { Icon } from "../../app/Icon";
@@ -70,53 +60,10 @@ export function LibraryWorkspace({
   useEffect(() => subscribeSearchFocus(() => searchInputRef.current?.focus()), []);
   const [sort, setSort] = useStoredSongSort(view);
   // The menu is anchored to the `.song-more` control that opened it, as the
-  // prototype does — never to a fixed corner.
-  const [menuFor, setMenuForRaw] = useState<{ song: SongView; anchor: MenuAnchor } | null>(null);
-  // Both menus are popovers rendered as siblings of the table, so they cannot
-  // see the row that opened them through their own container; the row reaches
-  // them as this ref, resolved live from the song id (fix-queue-trigger-toggle).
-  const menuTrigger = useMenuTrigger();
-  const batchMenuTrigger = useMenuTrigger();
-  /**
-   * Opens the single-song menu, records which entry point triggered it, and
-   * toggles: a second press on the entry point that already opened the menu
-   * closes it. `control` distinguishes the two gestures — `.song-more` and the
-   * row's secondary button are different entry points, so switching between
-   * them on the same song is an open, not a close. The overlay stack treats the
-   * recorded entry point as interior (see `triggerRef`), so the press no longer
-   * dismisses the menu by itself — without this branch the same gesture would
-   * just re-open it, which is issue #33.
-   */
-  const setMenuFor = useCallback(
-    (
-      next: { song: SongView; anchor: MenuAnchor } | null,
-      entry: { songId: string; control: boolean } | null = null,
-    ) => {
-      if (next && entry) {
-        // "Same entry point" is a fact about `entry` and the menu on screen —
-        // never about DOM nodes, which windowing can replace between the two
-        // presses (fix-queue-trigger-toggle).
-        const open = menuFor;
-        if (open && open.song.id === entry.songId && menuTrigger.isControl === entry.control) {
-          setMenuForRaw(null);
-          menuTrigger.clear();
-          return;
-        }
-        menuTrigger.record(entry.songId, entry.control);
-      } else {
-        menuTrigger.clear();
-      }
-      setMenuForRaw(next);
-    },
-    [menuFor, menuTrigger],
-  );
+  // prototype does — never to a fixed corner. The shared controller owns the
+  // anchor and the trigger attribution (fix-queue-trigger-toggle).
+  const { menuFor, trigger: menuTrigger, setMenuFor } = useSongMenuAnchor();
   const [addToPlaylistFor, setAddToPlaylistFor] = useState<readonly SongView[] | null>(null);
-  const [batchMenuFor, setBatchMenuFor] = useState<{
-    readonly song: SongView;
-    readonly anchor: MenuAnchor;
-  } | null>(null);
-  const [batchDeleteFor, setBatchDeleteFor] = useState<readonly SongView[] | null>(null);
-  const [batchBusy, setBatchBusy] = useState(false);
   const snapshot = usePlayerSnapshot();
   const query = useMemo(
     () => ({
@@ -140,31 +87,43 @@ export function LibraryWorkspace({
     [view, search, sort, root],
   );
   const selection = useSongSelection(selectionKey);
-  const clearSelection = selection.clear;
-  const [selectionMode, setSelectionMode] = useState(false);
-  const exitSelectionMode = useCallback(() => {
-    selection.clear();
-    setBatchMenuFor(null);
-    setBatchDeleteFor(null);
-    setSelectionMode(false);
-  }, [selection]);
-  useEffect(() => {
-    // Navigation between library views must not carry a prior view's bulk
-    // mode, selection, or search term into the newly opened list — the query
-    // belongs to the view being left, and `useSongs`' reqId drops the one
-    // transient old-term request the switch itself issues.
-    clearSelection();
-    setSearch("");
-    setBatchMenuFor(null);
-    setBatchDeleteFor(null);
-    setSelectionMode(false);
-  }, [clearSelection, view]);
   const selectedSongs = useMemo(
     () => page.songs.filter((song) => selection.selectedIds.has(song.id)),
     [page.songs, selection.selectedIds],
   );
   const allLoadedSelected =
     page.songs.length > 0 && page.songs.every((song) => selection.selectedIds.has(song.id));
+
+  // The bulk-mode state machine (enter/leave multi-select, the batch menu and
+  // every batch write) is shared with the playlist and directory views.
+  const batch = useBatchSongActions({
+    root,
+    selectedSongs,
+    selection,
+    refresh: reset,
+    onAddToPlaylist: setAddToPlaylistFor,
+  });
+  const {
+    selectionMode,
+    toggleSelectionMode,
+    exitSelectionMode,
+    batchMenuFor,
+    batchMenuSongs,
+    batchDeleteFor,
+    batchBusy,
+    openBatchMenu,
+    confirmBatchDelete,
+    batchHandlers,
+  } = batch;
+
+  useEffect(() => {
+    // Navigation between library views must not carry a prior view's bulk
+    // mode, selection, or search term into the newly opened list — the query
+    // belongs to the view being left, and `useSongs`' reqId drops the one
+    // transient old-term request the switch itself issues.
+    exitSelectionMode();
+    setSearch("");
+  }, [exitSelectionMode, view]);
 
   const onFavorite = useCallback(
     (song: SongView, favorite: boolean) => {
@@ -185,7 +144,7 @@ export function LibraryWorkspace({
       bridge.fireAndForget("play_library_context", {
         view: view as "all" | "recent" | "favorites",
         query: search,
-        sort: `${query.sort.field}:${query.sort.direction}`,
+        sort: formatSongSort(query.sort),
         selectedSong: song.id,
       });
     },
@@ -204,167 +163,6 @@ export function LibraryWorkspace({
       .then(() => notify(`已将 ${song.title ?? "歌曲"} 加入播放队列`))
       .catch(() => notify({ message: "加入播放队列失败，请重试", error: true }));
   }, []);
-
-  const notifyBatch = useCallback(
-    (result: BatchResult<SongView>) => {
-      // Per-item counts, with a same-operation 恢复 for committed-but-pending
-      // items: a saved like whose view lags is not a failure, and retrying it
-      // must reuse its identity rather than toggle it again.
-      notifyBatchOutcome(result, {
-        root,
-        label: (song) => song.title ?? "未命名歌曲",
-        onRecovered: reset,
-      });
-    },
-    [reset, root],
-  );
-
-  const applyBatchFavorite = useCallback(
-    async (favorite: boolean) => {
-      const targets = selectedSongs.filter(
-        (song) => song.availability === "available" && song.favorite !== favorite,
-      );
-      if (
-        targets.length === 0 &&
-        selectedSongs.every((song) => song.availability === "available")
-      ) {
-        notify("没有需要变更的歌曲");
-        return;
-      }
-      setBatchBusy(true);
-      try {
-        bumpLibraryCount("favorites", favorite ? targets.length : -targets.length);
-        const result = await runFavoriteBatch(selectedSongs, favorite);
-        // Success and 已保存待更新 both carry the committed truth: publish it so
-        // the row shows the like the directory already holds. Only a genuinely
-        // unsaved item rolls the optimistic count back.
-        for (const item of result.items) {
-          if ((item.status === "success" || item.status === "pending") && item.value)
-            publishSongUpdate(item.value);
-        }
-        if (result.failed > 0)
-          bumpLibraryCount("favorites", favorite ? -result.failed : result.failed);
-        // A pending item's projection still lags, so a re-query (and a count
-        // re-read) would return the pre-commit state and make a saved like look
-        // lost. Keep what the directory already confirmed.
-        if (pendingBatchItems(result).length === 0) {
-          reset();
-          invalidateLibraryCounts();
-        }
-        notifyBatch(result);
-        exitSelectionMode();
-      } catch {
-        notify({ message: "批量操作失败，请重试", error: true });
-      } finally {
-        setBatchBusy(false);
-      }
-    },
-    [exitSelectionMode, notifyBatch, reset, selectedSongs],
-  );
-
-  const applyBatchQueue = useCallback(
-    async (command: "enqueue" | "playNext") => {
-      setBatchBusy(true);
-      try {
-        const result = await runQueueBatch(selectedSongs, command);
-        notifyBatch(result);
-        exitSelectionMode();
-      } catch {
-        notify({ message: "批量操作失败，请重试", error: true });
-      } finally {
-        setBatchBusy(false);
-      }
-    },
-    [exitSelectionMode, notifyBatch, selectedSongs],
-  );
-
-  /**
-   * Opens the batch menu for the pressed row. Deliberately *not* a toggle: a
-   * second press on the same row re-opens it for the current selection, which
-   * is the contract the multi-select spec sets out (右键已选中歌曲保留选集) and
-   * what the batch suites assert. The row is still recorded so the overlay stack
-   * treats the press as interior rather than dismissing the menu out from under
-   * this very call.
-   */
-  const openBatchMenu = useCallback(
-    (song: SongView, anchor: MenuAnchor) => {
-      if (!selection.isSelected(song.id)) selection.replace(song.id);
-      batchMenuTrigger.record(song.id, false);
-      setBatchMenuFor({ song, anchor });
-    },
-    [batchMenuTrigger, selection],
-  );
-
-  const batchMenuSongs = useMemo(() => {
-    if (!batchMenuFor) return [];
-    if (selectedSongs.some((song) => song.id === batchMenuFor.song.id)) return selectedSongs;
-    return [batchMenuFor.song];
-  }, [batchMenuFor, selectedSongs]);
-
-  const batchHandlers = useMemo(
-    () => ({
-      onFavorite: (favorite: boolean) => {
-        setBatchMenuFor(null);
-        void applyBatchFavorite(favorite);
-      },
-      onAddToPlaylist: () => {
-        setBatchMenuFor(null);
-        setAddToPlaylistFor(batchMenuSongs);
-      },
-      onPlayNext: () => {
-        setBatchMenuFor(null);
-        void applyBatchQueue("playNext");
-      },
-      onEnqueue: () => {
-        setBatchMenuFor(null);
-        void applyBatchQueue("enqueue");
-      },
-      onDelete: () => {
-        setBatchMenuFor(null);
-        setBatchDeleteFor(batchMenuSongs);
-      },
-    }),
-    [applyBatchFavorite, applyBatchQueue, batchMenuSongs],
-  );
-
-  const confirmBatchDelete = useCallback(async () => {
-    if (!batchDeleteFor) return;
-    const songs = batchDeleteFor;
-    setBatchDeleteFor(null);
-    setBatchBusy(true);
-    const result = await runDeleteBatch(root, songs);
-    reset();
-    invalidateLibraryCounts();
-    exitSelectionMode();
-    setBatchBusy(false);
-    const operations = result.items.flatMap((item) =>
-      item.status === "success" && item.value ? [item.value] : [],
-    );
-    const details = result.items
-      .filter((item) => item.status !== "success")
-      .map((item) => `${item.item.title ?? "未命名歌曲"}：${item.message ?? "未完成"}`)
-      .join("；");
-    const baseMessage = `批量删除：${formatBatchResult(result)}`;
-    if (operations.length === 0) {
-      notify({ message: details ? `${baseMessage}。${details}` : baseMessage, error: true });
-      return;
-    }
-    notify({
-      message: `${baseMessage}，10 秒内可撤销${details ? `。${details}` : ""}`,
-      actionLabel: "撤销",
-      autoDismissMs: 10_000,
-      onAction: () => {
-        void undoDeleteBatch(root, operations).then((undo) => {
-          reset();
-          invalidateLibraryCounts();
-          notify({
-            message: `撤回删除：成功 ${undo.succeeded}，失败 ${undo.failed}`,
-            error: undo.failed > 0,
-          });
-        });
-      },
-    });
-  }, [batchDeleteFor, exitSelectionMode, reset, root]);
 
   // 最近添加 is intentionally a fixed chronological view. 全部歌曲 and 喜欢的
   // 音乐 each own a saved menu selection rather than sharing one global sort.
@@ -399,13 +197,7 @@ export function LibraryWorkspace({
             <div className="library-tools">
               {showSort ? <SongSortControl sort={sort} onChange={setSort} /> : null}
               <LocateButton onClick={onLocate} />
-              <SelectionModeButton
-                active={selectionMode}
-                onToggle={() => {
-                  if (selectionMode) exitSelectionMode();
-                  else setSelectionMode(true);
-                }}
-              />
+              <SelectionModeButton active={selectionMode} onToggle={toggleSelectionMode} />
             </div>
           </div>
 
@@ -481,8 +273,8 @@ export function LibraryWorkspace({
           readOnly={readOnly || batchBusy}
           inPlaylist={false}
           handlers={batchHandlers}
-          triggerRef={batchMenuTrigger.triggerRef}
-          onClose={() => setBatchMenuFor(null)}
+          triggerRef={batch.batchMenuTriggerRef}
+          onClose={batch.closeBatchMenu}
         />
       ) : null}
 
@@ -509,7 +301,7 @@ export function LibraryWorkspace({
           description="可删除歌曲会移至回收站；不可删除项会在结果中明确列出。整批成功项可在 10 秒内撤回。"
           confirmLabel="批量移至回收站"
           onConfirm={() => void confirmBatchDelete()}
-          onCancel={() => setBatchDeleteFor(null)}
+          onCancel={batch.cancelBatchDelete}
         />
       ) : null}
     </>

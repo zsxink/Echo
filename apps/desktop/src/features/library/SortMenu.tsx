@@ -3,10 +3,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../../app/Icon";
 import { OverlayTier, useFocusTrap, useOverlay } from "../../app/overlays";
 
-export interface SortValue<Field extends string> {
-  readonly field: Field;
-  readonly direction: "asc" | "desc";
-}
+import type { SortValue } from "./types";
 
 export interface SortOption<Field extends string> {
   readonly value: Field;

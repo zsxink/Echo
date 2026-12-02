@@ -421,6 +421,12 @@ assertEnv(e2e, "CHROME_NO_SANDBOX", "1", "frontend Task 13.1");
 assertRunIncludes(step(workflow, "frontend", "Test"), "pnpm --filter @echo/desktop test -- --run", "frontend Test");
 
 const governanceStatic = step(workflow, "governance-static", "Run governance static gates");
+const governanceCheckout = workflow.jobs["governance-static"].steps.find((s) =>
+  s.uses?.startsWith("actions/checkout@"),
+);
+if (governanceCheckout?.with?.["fetch-depth"] !== 2) {
+  fail("governance-static checkout must fetch the pull request target parent");
+}
 // Exact equality: a run that merely *mentions* the flags (`echo "--sections=..."`)
 // would keep the section strings present while executing nothing.
 if (governanceStatic.run !== "pnpm verify:governance -- --sections=registry,static") {

@@ -295,18 +295,10 @@ fn verify_commit(
             "snapshot published log contains a sequence gap or fork",
         ));
     }
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(b"echo.lan.commit.v1\0");
-    hasher.update(&crate::domain::sync::PROTOCOL_VERSION.to_be_bytes());
-    hasher.update(&sequence.as_u64().to_be_bytes());
-    hasher.update(&previous);
-    hasher.update(
-        &u32::try_from(canonical.len())
-            .map_err(storage)?
-            .to_be_bytes(),
-    );
-    hasher.update(canonical.as_bytes());
-    if hasher.finalize().as_bytes() != &digest {
+    let verified =
+        crate::domain::sync::lan_commit_digest(sequence.as_u64(), &previous, canonical.as_bytes())
+            .map_err(storage)?;
+    if verified != digest {
         return Err(Error::conflict(
             "snapshot published commit digest does not verify",
         ));

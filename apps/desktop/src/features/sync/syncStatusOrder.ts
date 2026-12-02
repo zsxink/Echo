@@ -1,27 +1,27 @@
 import type { SyncStatus } from "../../ipc/ipc-types.generated";
 
 /**
- * Commands and subscriptions may finish out of order across stop/rejoin and
- * across a library handoff, so ordering is checked per session *and* per root.
- *
- * Rules:
- * - an older session id is always stale;
- * - within one session an older event sequence is stale;
- * - a stopped session never revives into a running one;
- * - a running session never silently changes its library;
- * - a different root may only be adopted by a newer session, because the
- *   handoff that fences the old session opens a new one. Without that, a late
- *   event for the root the user just left would overwrite the new root's
- *   genuine stopped/paused/active state.
+ * Compare a command reply or event with the last accepted native snapshot.
+ * Starting a live session advances its id. Stopping or handing off to a
+ * stopped/paused root can keep that id while advancing the event sequence.
+ * Equal versions can carry a refreshed persisted intent from a status read,
+ * but should never repeat side effects associated with an advance.
  */
-export function acceptsSyncStatus(previous: SyncStatus | null, next: SyncStatus): boolean {
-  if (!previous) return true;
-  if (next.sessionId < previous.sessionId) return false;
-  if (next.sessionId === previous.sessionId) {
-    if (next.eventSequence < previous.eventSequence) return false;
-    if (!previous.enabled && next.enabled) return false;
-    if (previous.enabled && next.enabled && previous.libraryId !== next.libraryId) return false;
-    if (previous.localRoot !== next.localRoot) return false;
+export function compareSyncStatus(
+  previous: SyncStatus | null,
+  next: SyncStatus,
+): "stale" | "same" | "advanced" {
+  if (!previous || next.sessionId > previous.sessionId) return "advanced";
+  if (next.sessionId < previous.sessionId || next.eventSequence < previous.eventSequence) {
+    return "stale";
   }
-  return true;
+  const rootChanged = previous.localRoot !== next.localRoot;
+  if (next.enabled && (!previous.enabled || rootChanged || previous.libraryId !== next.libraryId)) {
+    return "stale";
+  }
+  if (next.eventSequence > previous.eventSequence) return "advanced";
+  if (rootChanged || previous.enabled !== next.enabled || previous.libraryId !== next.libraryId) {
+    return "stale";
+  }
+  return "same";
 }

@@ -88,6 +88,35 @@ apps/desktop/
 `apps/desktop/src-tauri` 属于桌面平台壳层：它负责 Tauri 装配、权限与原生资源，
 不得承载 Core 领域规则；这些规则仍由 `crates/echo-core` 提供。
 
+#### 当前桌面运行时的依赖与所有权
+
+```text
+React 主窗口 / 刘海窗口
+  │ Tauri commands / events / asset protocols
+  ▼
+echo-app (apps/desktop/src-tauri，平台组合根)
+  ├─► echo-desktop (桌面运行时、IPC DTO、播放器与平台适配)
+  │      └─► echo-core
+  ├─► echo-sync (配对、发现、传输，可按 feature 装配)
+  │      └─► echo-core (同步应用端口)
+  └─► echo-core (组合根装配)
+
+echo-core：application → domain；infrastructure 实现 application ports
+```
+
+| 概念 | 持有者 / 权威来源 | 跨边界方式 |
+| --- | --- | --- |
+| 导航、应用弹层 | React `app/useAppShell.ts` | `App.tsx` 组装页面与交互 |
+| 播放会话、队列、音频输出 | `echo-desktop` 的播放器协调器与 actor，libmpv 负责音频输出 | IPC 命令和事件，React `player/playerStore.ts` 保存渲染快照 |
+| 曲库身份、扫描、编辑与查询 | `echo-core` 的 domain / application，SQLite adapter 持有 schema、迁移及写入协调 | application ports，桌面桥接与同步适配器通过各自契约调用 |
+| 曲库计数及前端查询刷新 | React library 模块读取后端投影，`libraryCounts.ts` 持有计数快照 | 曲库变更事件触发读模型更新 |
+| 持久化协议与历史兼容 | `echo-core` 的 library commit / recovery 与 SQLite projection | 以 `library-durability-protocol.md` 及对应 OpenSpec 为准，逐写入路径核对 |
+| IPC 类型 | `echo-desktop/src/ipc` 的 Rust DTO 与生成器 | `apps/desktop/src/ipc/ipc-types.generated.ts` 是生成产物 |
+| 局域网信任与同步 | `echo-sync` 定义协议、配对和传输，Tauri 壳层持有同步运行时和重试并装配平台凭据，Core 持有业务同步持久化 | 版本化协议、配对及 Core 应用端口 |
+| 界面样式与术语 | 设计规格使用本目录的术语和原型，运行时样式由 `apps/desktop/src/styles/` 提供 | CSS 自定义属性与原型漂移门禁 |
+| 配置、日志和错误 | Cargo / pnpm / Tauri 的各自组合边界，Core 的分层错误，`LOGGING.md` 的诊断与隐私规则 | 平台与语言边界各自转换错误 |
+| 构建与约束 | Cargo、前端工具配置和 `scripts/verify` 登记表 | `.github/workflows` 按平台与检查段运行 |
+
 ### 2.4 封面资产协议
 
 封面通过 `cover://` 自定义协议读取，URL 形如 `cover://<key>?s=list|detail|original`：
@@ -134,9 +163,9 @@ apps/desktop/
 - **资料库根目录**：用户选择一个本地目录（例如 `/Users/xian/Music/我的音乐`）。受管理媒体只位于 `media/`，控制面位于 `echo/`；扫描仅递归 `media/`，忽略根目录其余内容（包括 `echo/tmp/`）。旧的根目录艺人布局不受支持，须新建资料库或重新导入。
 - **扫描与监听**：启动扫描建立或校验资料库记录，运行时监听根目录的新增、删除、移动和修改；并提供手动重新扫描以处理丢失的系统事件。根目录不可用时保留记录并标记不可用，暂停相关扫描、导入与播放。
 - **媒体目录形态与路径采样**：`media/` 本身不得是符号链接——扫描入口用 `symlink_metadata`（不跟随链接）检查，发现是链接即按资料库不可用处理并保留既有记录，绝不静默跟随到库外。watcher 以待处理事件的真实路径拼写采样文件状态（保留原始大小写），折叠后的 identity 只用于把同一文件的不同大小写变体合并为一条待处理记录。
-- **打开资料库先接续再扫描（目标）**：目标流程是在激活资料库或扫描 `media/` 前恢复并验证目录提交、格式和迁移，再把已提交对象按原 UUID 投影，然后扫描未登记媒体。当前 `ContinueFromRecords` 能投影现有 portable 记录，但无法恢复只写在旧 SQLite 的事实，也未覆盖新提交协议；不能将目标流程描述为现状已经完整实现。遇到不可用控制面应保持只读，不覆盖既有资料；新协议的未知格式围栏与迁移仍待验收。
+- **打开资料库先接续再扫描**：正常的可写候选库先执行接续。v3 目录先恢复提交链，按原 UUID 投影目录事实，并接续提交链未覆盖的历史对象，然后扫描未登记媒体。遇到无法识别的控制面格式时，保留已有投影供只读浏览并跳过扫描。只读目录和待加入的副本按各自入口处理。
 - **导入按钮**：用户选择新音频后，Echo 解析标签并复制到 `media/歌手/歌手 - 歌曲名.扩展名`。同目录、同基础文件名的 `.lrc` 一并复制并重命名为相同的目标基础文件名。若目标已存在相同 BLAKE3 的文件，跳过复制；若仅文件名冲突则追加 ` (2)`、` (3)` 等编号，绝不覆盖。
-- **导入现状与目标**：现行路径会将媒体复制到专属 `echo/tmp/<operation-id>/`，完成标签解析和 BLAKE3 校验后发布文件，并以 SQLite、outbox 与可携带对象资料的可恢复步骤收尾；SQLite 和后续 portable 写入之间仍有 DB-first 窗口。目标协议改为媒体发布后先提交目录内稳定操作凭据和对象，再投影 SQLite；当前行为与目标差距由 `enforce-library-first-durability` 处理。
+- **导入的提交边界**：暂存使用 `echo/tmp/<operation-id>/`。目录先保存稳定的歌曲身份和导入凭据。媒体发布后校验 BLAKE3、解析标签，再提交歌曲对象和资源证据，最后更新本机投影。已发布但未收尾的操作沿用原有 ID 恢复。
 - **文件定位与重关联**：歌曲记录保存资料库逻辑 ID 与以 `media/` 开头的规范化相对路径；例如 `media/周杰伦/周杰伦 - 晴天.flac`。相对路径未变化时直接关联原 UUID；原路径消失而新路径的 BLAKE3 与该记录相同时，更新 `relative_path` 并保留 UUID。扫描遇到已存在的相同 BLAKE3 内容时不创建第二条歌曲记录。歌单及播放队列只引用 UUID，不保存文件路径。
 - **系统直接打开**：注册支持格式的文件关联。系统传入资料库外音频路径时，创建仅存于内存的 `TemporaryPlaybackItem`，解析该文件的内嵌信息及同名 `.lrc` 后播放，不写入 SQLite、歌单、播放统计或同步队列；资料库内文件则解析为已有歌曲 UUID。
 - **扫描解析**：优先读取音频文件内嵌的标签、封面与歌词；无内嵌歌词时，读取同目录、同基础文件名的 `.lrc` 侧车文件。用户编辑形成的覆盖层在展示时优先于这两类来源。文件内嵌的 ReplayGain 2.0 / R128 响度标签属于扫描派生的逐曲元数据：随歌曲行提交到本机查询投影，不写回音频文件、不进入可携带记录或同步载荷，各设备由同一媒体字节自行解析。
@@ -156,7 +185,7 @@ apps/desktop/
 
 ## 5. 存储（SQLite 本地资料库）
 
-每台设备的 Echo 应用数据目录保存一个 `echo.db`。目标架构规定完整本地音乐库目录是用户资料的持久事实来源，SQLite 只承担本机查询与运行投影；完整离线恢复需同时保留 `media/` 与 `echo/`。但现有实现仍有 DB-first 写入入口，且目录资料尚不能证明覆盖所有成功变更，所以“SQLite 可重建并完整恢复”是 `enforce-library-first-durability` 的待交付目标，不是当前已验收能力。当前 portable records 可支持部分对象接续；不能将其概括成所有歌曲、喜欢、歌单、成员顺序、统计和资源均可恢复。`echo/` 不得保存本机绝对路径、凭据或播放会话状态。仅备份 `media/` 只保留音频字节，不保留身份与用户关系。
+每台设备的 Echo 应用数据目录保存一个 `echo.db`，用于本机查询投影及设备运行状态。已提交且在协议覆盖范围内的用户对象以完整音乐库目录为事实来源。离线备份须同时保留 `media/` 与整个 `echo/`，操作步骤见 [目录提交协议](library-durability-protocol.md) 与 [恢复说明](lan-sync-recovery.md)。旧 SQLite 独有事实的抢救受历史证据约束，跨设备综合恢复及性能指标按对应验收方案记录。仅备份 `media/` 会丢失目录内保存的对象身份与用户关系。
 
 `echo.db` 的核心表如下：
 
@@ -170,15 +199,15 @@ apps/desktop/
 | `sync_state` / `sync_outbox`   | 本地同步游标及待确认的逻辑变更；凭据由平台安全存储管理。                                   |
 | `operation_journal`            | 导入、写回和移动等跨文件系统与 SQLite 的可恢复操作步骤。                                   |
 
-`songs` 对 `(library_root_id, relative_path)` 建唯一索引，对 `blake3_hash`、艺人、专辑和添加时间建立查询索引；歌曲名、艺人、专辑等文本检索使用 SQLite FTS5。SQLite 事务保证本地投影内部一致，但不会单独使音乐库目录与数据库成为一个原子提交。现行导入操作日志覆盖文件导入步骤，不等于全类用户资料的目录权威提交协议；目标是先提交目录恢复事实，再以 SQLite 事务投影，细节见 `openspec/changes/archive/2026-10-31-enforce-library-first-durability/design.md`。
+`songs` 对 `(library_root_id, relative_path)` 建唯一索引，对 `blake3_hash`、艺人、专辑和添加时间建立查询索引；歌曲名、艺人、专辑等文本检索使用 SQLite FTS5。目录提交与 SQLite 投影具有各自的提交边界。SQLite 事务保证本地投影的一致性，目录提交链和稳定操作 ID 支持重新投影与恢复。
 
 ### 5.1 同步存储边界
 
 - **本机 SQLite**：仅本机读写，不作为同步文件上传。
-- **用户资料库目录**：`media/` 保存受管理音频与 `.lrc`；`echo/manifest.json` 与 `echo/records/` 保存版本化对象资料；`echo/tmp/` 是本机暂存区，不是完整恢复事实来源，也不作为同步资料。目标完整备份还须保留其余恢复资料和被引用资源。
+- **用户资料库目录**：`media/` 保存受管理音频与 `.lrc`。完整备份还包括整个 `echo/` 中的对象、提交、恢复状态和被引用资源。具体路径与版本见 [目录提交协议](library-durability-protocol.md)。
 - **局域网 JSON 变更记录（二期）**：经认证的主设备传输已确认对象资料及媒体文件；记录包含类型化对象身份、稳定事件身份、主确认序列和载荷。设备应用到自己的 SQLite，并以文件校验完成媒体关联。
 
-当前已实现的 portable manifest 格式为 v1/v2：v1 对象是扁平 portable record；v2 对象包在 `{ "format_version": 2, "record": ..., "sync": ... }` envelope 中。`sync` 仅在已有真实确认信息时包含 authority/epoch、主确认 object version 和 typed alias；升级旧 v1 记录不得推造这些值。当前格式升级使用持久迁移 journal 和原始文件备份。`enforce-library-first-durability` 规划了新的提交协议/manifest 兼容围栏；其版本升级、旧客户端拒绝写入、未知未来版本只读与迁移可恢复性仍待实现和验收。任何升级都必须保留原始记录和缺失历史字段，不能补造时间或 confirmed 状态。墓碑路径按被删除对象的类型隔离，歌曲与收藏等共享 UUID 的墓碑不得互相覆盖。
+新建资料库使用 v3 manifest，v1/v2 manifest 按历史布局读取。对象文件的 v1 扁平记录与 v2 envelope 有独立的版本规则。目录写入围栏、迁移、墓碑及未知格式的规则以 [目录提交协议](library-durability-protocol.md) 为准。
 
 同步 JSON 是网络协议格式，而不是本地数据库。变更经主设备逐对象确认，不会因为直接覆盖 SQLite 文件而丢失另一台设备的修改。
 

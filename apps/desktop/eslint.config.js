@@ -5,6 +5,21 @@ import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
+const rendererTests = ["src/test/**", "src/**/*.test.{ts,tsx}"];
+const tauriApiSpecifier = String.raw`/^@tauri-apps\/api($|\/)/`;
+const nativeApiBoundary = {
+  selector: [
+    `:matches(ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression)[source.value=${tauriApiSpecifier}]`,
+    `ImportExpression > TemplateLiteral.source[expressions.length=0] > TemplateElement[value.cooked=${tauriApiSpecifier}]`,
+  ].join(", "),
+  message: "Use the desktop bridge for Tauri APIs.",
+};
+const observableBridgeCall = {
+  selector:
+    "UnaryExpression[operator='void'] > CallExpression[callee.object.name='bridge'][callee.property.name='call']",
+  message: "Use bridge.fireAndForget(...) or handle bridge.call(...) failures explicitly.",
+};
+
 export default tseslint.config(
   { ignores: ["dist", "node_modules", "coverage"] },
   {
@@ -81,16 +96,17 @@ export default tseslint.config(
           ],
         },
       ],
-      // A bare `void bridge.call(...)` discards rejected IPC commands. Use the
-      // bridge's explicit, observable fireAndForget API instead.
-      "no-restricted-syntax": [
-        "error",
-        {
-          selector:
-            "UnaryExpression[operator='void'] > CallExpression[callee.object.name='bridge'][callee.property.name='call']",
-          message: "Use bridge.fireAndForget(...) or handle bridge.call(...) failures explicitly.",
-        },
-      ],
+      "no-restricted-syntax": ["error", observableBridgeCall],
     },
+  },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/bridge/index.ts", ...rendererTests],
+    rules: { "no-restricted-syntax": ["error", nativeApiBoundary] },
+  },
+  {
+    files: ["src/features/**/*.{ts,tsx}"],
+    ignores: rendererTests,
+    rules: { "no-restricted-syntax": ["error", nativeApiBoundary, observableBridgeCall] },
   },
 );

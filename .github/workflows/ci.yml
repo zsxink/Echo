@@ -74,8 +74,6 @@ jobs:
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 11.18.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -164,8 +162,6 @@ jobs:
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 11.18.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -206,8 +202,6 @@ jobs:
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 11.18.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -272,8 +266,6 @@ jobs:
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 11.18.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -344,8 +336,6 @@ jobs:
       - name: Install pnpm
         if: github.event_name != 'pull_request' || steps.macos-package-paths.outcome != 'success' || steps.macos-package-paths.outputs.skip != 'true'
         uses: pnpm/action-setup@v4
-        with:
-          version: 11.18.0
 
       - name: Install dependencies
         if: github.event_name != 'pull_request' || steps.macos-package-paths.outcome != 'success' || steps.macos-package-paths.outputs.skip != 'true'
@@ -413,8 +403,6 @@ jobs:
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 11.18.0
 
       - name: Verify libmpv smoke gate
         run: pnpm verify:task -- 8.12
@@ -446,8 +434,6 @@ jobs:
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 11.18.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -471,6 +457,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # The pull request merge commit and its target parent.
 
       - name: Isolate Linux Rustup home
         run: bash scripts/verify/isolate-linux-rustup-home.sh
@@ -513,8 +501,6 @@ jobs:
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 11.18.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -592,8 +578,6 @@ jobs:
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 11.18.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

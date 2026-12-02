@@ -22,7 +22,8 @@
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 
-import { assetUrl, bridge, subscribe } from "../../bridge";
+import { assetUrl, bridge, subscribeScoped } from "../../bridge";
+import { NOTCH_HOVER_EVENT } from "../../ipc/ipc-types.generated";
 import { useCoverKeys } from "../../app/coverArt";
 import { Icon } from "../../app/Icon";
 import { usePlayerSnapshot, useSmoothPosition } from "../../player/playerStore";
@@ -141,28 +142,14 @@ export function NotchPlayer() {
   // another app used to do nothing until the user clicked first. The window's
   // `.activeAlways` tracking area reports "inside / outside" regardless of
   // activation; the DOM handlers stay as the browser/dev fallback.
-  useEffect(() => {
-    let dispose: (() => void) | undefined;
-    let cancelled = false;
-    void subscribe<boolean>("notch://hover", (inside) => {
-      if (inside) void expand();
-      else collapse();
-    })
-      .then((unlisten) => {
-        if (cancelled) {
-          unlisten();
-          return;
-        }
-        dispose = unlisten;
-      })
-      .catch(() => {
-        // Without the shell event the DOM handlers still drive the bar.
-      });
-    return () => {
-      cancelled = true;
-      dispose?.();
-    };
-  }, [expand, collapse]);
+  useEffect(
+    () =>
+      subscribeScoped<boolean>(NOTCH_HOVER_EVENT, (inside) => {
+        if (inside) void expand();
+        else collapse();
+      }),
+    [expand, collapse],
+  );
 
   // A pointer released outside the window must not leave the panel pinned.
   useEffect(() => {

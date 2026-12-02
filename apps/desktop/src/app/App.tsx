@@ -35,7 +35,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { bridge, reportBridgeFailure } from "../bridge";
+import { bridge, reportBridgeFailure, subscribeScoped } from "../bridge";
+import { MENU_ACTION_EVENT } from "../ipc/ipc-types.generated";
 import { useImport } from "../features/import";
 import { ChooseRootView } from "../features/workspace/ChooseRootView";
 import { LibraryStatusView } from "../features/workspace/LibraryStatusView";
@@ -65,7 +66,11 @@ import { useAppShell } from "./useAppShell";
 import { invalidateCovers } from "./coverArt";
 import { requestSearchFocus } from "./searchFocus";
 import { error as logError } from "../logging/log";
-import type { ScanIssueDto } from "../ipc/ipc-types.generated";
+import {
+  FILE_OPEN_REQUEST,
+  type FileOpenRequest,
+  type ScanIssueDto,
+} from "../ipc/ipc-types.generated";
 
 /** The view kinds the shell's `selectView` accepts (kept in sync with
  * `features/library/types.ts`); menu `view:*` payloads are filtered by it. */
@@ -152,18 +157,11 @@ export function App() {
   // platform order (issue #117). Registering here also covers paths drained
   // after cold start.
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    const signalReady = () =>
-      // The listener is now in place, so the shell may drain every file-open
-      // that arrived before it (deliver-file-opens-after-frontend-ready): Tauri
-      // drops an emit with no registered JS listener, so paths from a cold-start
-      // double-click or an early drop wait in the startup FIFO until this
-      // command opens the gate.
-      // Idempotent on the backend — the second call drains an empty queue — so
-      // React StrictMode's double-invoked effect is harmless.
-      bridge.fireAndForget("file_open_frontend_ready");
-    void bridge
-      .subscribe<readonly string[]>("app://file-open-request", (paths) => {
+    // Native queues startup requests until the live listener can consume them.
+    const signalReady = () => bridge.fireAndForget("file_open_frontend_ready");
+    return subscribeScoped<FileOpenRequest>(
+      FILE_OPEN_REQUEST,
+      (paths) => {
         // Each element is a DECODED absolute filesystem path: the shell's
         // `open_targets` already converted the OS `file://` URL and decoded
         // percent-encoding exactly once (normalize-os-file-open-paths), and
@@ -175,26 +173,21 @@ export function App() {
         // path used to rebuild the queue N times and leave only the last file.
         if (paths.length === 0) return;
         bridge.fireAndForget("play_opened_files", { paths });
-      })
-      .then((dispose) => {
-        unlisten = dispose;
-        signalReady();
-      })
-      .catch((error: unknown) => {
-        // The listener could not be registered. Fire the ready signal anyway so
-        // the shell still drains (the emit is dropped server-side, but nothing
-        // silently in a stuck pre-ready queue) and surface the failure (D2).
+      },
+      (error) => {
+        // Preserve the native fallback so a failed registration cannot leave
+        // the process-wide pre-ready queue permanently stuck.
         signalReady();
         reportBridgeFailure("file_open_frontend_ready", error);
-      });
-    return () => unlisten?.();
+      },
+      signalReady,
+    );
   }, []);
 
   // macOS 应用菜单（issue #73）通过 `menu://action` 下发的前端动作。播放类
   // 菜单命令由壳层直接进入播放权威通道（与托盘/状态项同一条），不经这里；
   // 这里只承接需要 React 状态或既有流程的动作，全部转调既有入口。
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
     // 选择资料库目录…：与设置页同一"已配置后切换目录"语义，另加封面失效——
     // 新根可能把相同 SongId 指向不同文件，缓存封面不得跨根存活。
     const runChooseRoot = async () => {
@@ -220,8 +213,9 @@ export function App() {
         reportBridgeFailure("start_scan", error);
       }
     };
-    void bridge
-      .subscribe<{ action: string }>("menu://action", ({ action }) => {
+    return subscribeScoped<{ action: string }>(
+      MENU_ACTION_EVENT,
+      ({ action }) => {
         if (action.startsWith("view:")) {
           const view = action.slice("view:".length);
           if (isLibraryViewKind(view)) selectView(view);
@@ -247,16 +241,9 @@ export function App() {
           default:
             break;
         }
-      })
-      .then((dispose) => {
-        unlisten = dispose;
-      })
-      .catch(() => {
-        // 事件通道名不是命令名，无法走 `reportBridgeFailure`；按渲染端日志
-        // 约定保底记录（不含载荷）。
-        logError("菜单事件订阅失败", "menu-action");
-      });
-    return () => unlisten?.();
+      },
+      () => logError("菜单事件订阅失败", "menu-action"),
+    );
   }, [selectView, runImport, setSettingsOpen, settingsOpen, activeRoot, scanning, statusRefresh]);
 
   const activePlaylist = playlists.find((playlist) => playlist.id === activePlaylistId) ?? null;

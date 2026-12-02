@@ -6,15 +6,51 @@
 // Kept out of `injection-suite.mjs` because that file sits right under the
 // 1000-line scale ceiling; the suite spreads this cluster into ENTRIES.
 //
-// Every violation is injected by rewriting exactly one repository file
-// (through the suite's `replaceIn`/`createProbe` helpers) and restored by hash.
+// Repo mutations use the suite helpers and are restored by hash.
+
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 /**
- * @param {{ replaceIn: Function, createProbe: Function, ROOT: string }} h
+ * @param {{ replaceIn: Function, createProbe: Function, writeTarget: Function, ROOT: string }} h
  *        the suite's reversible-mutation helpers and repository root
  */
-export function governanceEntries({ replaceIn, createProbe, ROOT }) {
+export function governanceEntries({ replaceIn, createProbe, writeTarget, ROOT }) {
   return [
+    {
+      id: "scale/allowlist-expansion",
+      guard: "growing the scale allowlist instead of shrinking it",
+      check: ["node", ["scripts/verify/check-scale.mjs"]],
+      expect: /allowlist was expanded or changed/,
+      baseline: true,
+      inject() {
+        const path = join(ROOT, "scripts", "verify", "scale-allowlist.json");
+        const parsed = JSON.parse(readFileSync(path, "utf8"));
+        parsed.files.push("crates/echo-core/src/application/probe.rs");
+        writeTarget(path, `${JSON.stringify(parsed, null, 2)}\n`);
+        return {};
+      },
+    },
+
+    {
+      id: "scale/simultaneous-expansion",
+      guard: "growing both scale lists beyond the pull request target",
+      check: ["node", ["scripts/verify/check-scale.mjs"]],
+      expect: /scale-baseline\.json grew relative to target commit[\s\S]*scale-allowlist\.json grew relative to target commit/,
+      baseline: true,
+      inject() {
+        const base = spawnSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" });
+        if (base.status !== 0) throw new Error("Could not find a target SHA for the scale probe");
+        for (const list of ["baseline", "allowlist"]) {
+          const path = join(ROOT, "scripts", "verify", `scale-${list}.json`);
+          const parsed = JSON.parse(readFileSync(path, "utf8"));
+          parsed.files.push("crates/echo-core/src/application/probe.rs");
+          writeTarget(path, `${JSON.stringify(parsed, null, 2)}\n`);
+        }
+        return { env: { ECHO_SCALE_BASE_SHA: base.stdout.trim() } };
+      },
+    },
+
     {
       id: "ci-platform-matrix/missing-linux-entry",
       guard: "the CI Rust platform matrix losing its Linux platform-to-runner mapping",
@@ -128,7 +164,11 @@ export function governanceEntries({ replaceIn, createProbe, ROOT }) {
       baseline: true,
       inject() {
         const isolation = "      - name: Isolate Linux Rustup home\n        run: bash scripts/verify/isolate-linux-rustup-home.sh\n\n";
-        const install = "      - name: Install Rust toolchain (pinned)\n        uses: dtolnay/rust-toolchain@master\n        with:\n          toolchain: 1.98.1\n\n";
+        // The workflow pins the toolchain literally (the action cannot read
+        // rust-toolchain.toml), so the fixture mirrors the pinned step.
+        const pinned = readFileSync(join(ROOT, "rust-toolchain.toml"), "utf8").match(/channel = "([^"]+)"/)?.[1];
+        if (!pinned) throw new Error("rust-toolchain.toml has no channel");
+        const install = `      - name: Install Rust toolchain (pinned)\n        uses: dtolnay/rust-toolchain@master\n        with:\n          toolchain: ${pinned}\n\n`;
         replaceIn(join(ROOT, ".github", "workflows", "dependency-audit.yml"), isolation + install, install + isolation);
         return {};
       },

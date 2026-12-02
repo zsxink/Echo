@@ -210,6 +210,11 @@ pub struct LyricsLineView {
 /// it failed (so the UI can show a source-failure state rather than a leaked
 /// path or raw file).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+// The renderer reads `plainText` / `parseError` (see the generated
+// `SongLyricsDto` in `crates/echo-desktop/src/ipc/generate.rs`); without the
+// camelCase rename the wire carried `plain_text` / `parse_error` and the plain
+// text plus the parse diagnostic never reached the UI.
+#[serde(rename_all = "camelCase")]
 pub struct SongLyrics {
     /// The effective source label ("override" / "embedded" / "sidecar"), or
     /// `None` when no usable lyrics exist. Derived from the domain `LyricsSource`
@@ -610,6 +615,25 @@ mod tests {
         assert!(!view.timed);
         assert!(view.lines.is_empty());
         assert!(view.plain_text.is_empty());
+    }
+
+    /// The renderer reads `plainText` / `parseError` (generated `SongLyricsDto`),
+    /// so the wire must carry the camelCase keys — the `snake_case` field names
+    /// silently left the plain text and the parse diagnostic unreadable.
+    #[test]
+    fn song_lyrics_serializes_with_camel_case_keys() {
+        let view = SongLyrics {
+            source: Some("embedded".to_owned()),
+            timed: false,
+            lines: Vec::new(),
+            plain_text: "hello".to_owned(),
+            parse_error: Some("broken".to_owned()),
+        };
+        let json = serde_json::to_string(&view).expect("json");
+        assert!(json.contains("\"plainText\""), "{json}");
+        assert!(json.contains("\"parseError\""), "{json}");
+        assert!(!json.contains("plain_text"), "{json}");
+        assert!(!json.contains("parse_error"), "{json}");
     }
 
     #[test]

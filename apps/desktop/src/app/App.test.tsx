@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FILE_OPEN_REQUEST } from "../ipc/ipc-types.generated";
 import { App } from "./App";
 
 // SHELL-IMP 用例预设 platform=windows 让标题栏条渲染，WindowControls 会随之
@@ -133,6 +135,33 @@ describe("Library activation without a status event", () => {
 });
 
 describe("File-open playback", () => {
+  it("does not drain the startup queue after the subscribing view unmounts", async () => {
+    const nativeListen = vi.mocked(listen);
+    const register = nativeListen.getMockImplementation()!;
+    const unlisten = vi.fn();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    nativeListen.mockImplementation(async (event, handler) => {
+      if (event !== FILE_OPEN_REQUEST) return register(event, handler);
+      await pending;
+      return unlisten;
+    });
+    vi.mocked(invoke).mockClear();
+
+    try {
+      const view = render(<App />);
+      expect(nativeListen).toHaveBeenCalledWith(FILE_OPEN_REQUEST, expect.any(Function));
+      view.unmount();
+      finish();
+      await waitFor(() => expect(unlisten).toHaveBeenCalledOnce());
+      expect(invoke).not.toHaveBeenCalledWith("file_open_frontend_ready", {});
+    } finally {
+      nativeListen.mockImplementation(register);
+    }
+  });
+
   it("signals frontend readiness after the listener registers, then still plays drained paths", async () => {
     render(<App />);
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("file_open_frontend_ready", {}));
@@ -143,7 +172,7 @@ describe("File-open playback", () => {
         __echoTest: { emit: (event: string, payload: unknown) => void };
       }
     ).__echoTest;
-    callbacks.emit("app://file-open-request", ["/tmp/drained.flac"]);
+    callbacks.emit(FILE_OPEN_REQUEST, ["/tmp/drained.flac"]);
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("play_opened_files", {
         paths: ["/tmp/drained.flac"],
@@ -165,7 +194,7 @@ describe("File-open playback", () => {
         __echoTest: { emit: (event: string, payload: unknown) => void };
       }
     ).__echoTest;
-    callbacks.emit("app://file-open-request", ["/tmp/first.flac", "/tmp/second.flac"]);
+    callbacks.emit(FILE_OPEN_REQUEST, ["/tmp/first.flac", "/tmp/second.flac"]);
 
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("play_opened_files", {
@@ -202,7 +231,7 @@ describe("File-open playback", () => {
         __echoTest: { emit: (event: string, payload: unknown) => void };
       }
     ).__echoTest;
-    callbacks.emit("app://file-open-request", ["/tmp/My%20Mix.flac"]);
+    callbacks.emit(FILE_OPEN_REQUEST, ["/tmp/My%20Mix.flac"]);
 
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith("play_opened_files", {

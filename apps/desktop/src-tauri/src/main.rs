@@ -31,6 +31,7 @@ use echo_core::application::ports::CoverCache;
 use echo_core::application::ports::SystemTrashPort;
 #[cfg(not(target_os = "macos"))]
 use echo_core::domain::state::PlaybackState;
+use echo_desktop::ipc::events;
 use echo_desktop::platform::local_state::{CloseBehavior, DesktopStateStore};
 use echo_desktop::platform::status_menu::StatusMenuSink;
 #[cfg(not(target_os = "macos"))]
@@ -431,7 +432,7 @@ fn wire_composition(
                     },
                     None,
                 );
-            let _ = projection_app.emit("library://songs-invalidated", envelope);
+            let _ = projection_app.emit(events::LIBRARY_SONGS_INVALIDATED_EVENT, envelope);
         },
     ));
     app.manage(trash_worker);
@@ -460,7 +461,7 @@ fn wire_composition(
     ));
     let sync_app = app.handle().clone();
     sync_runtime.set_status_notifier(Arc::new(move |status| {
-        let _ = sync_app.emit("sync://status", status);
+        let _ = sync_app.emit(events::SYNC_STATUS_EVENT, status);
     }));
     if let Err(error) = sync_runtime.restore_saved_session() {
         tracing::warn!(
@@ -468,7 +469,7 @@ fn wire_composition(
             "failed to restore saved LAN sync session"
         );
         let status = sync_runtime.report_error(error);
-        let _ = app.emit("sync://status", &status);
+        let _ = app.emit(events::SYNC_STATUS_EVENT, &status);
         retry_saved_sync_restore(&sync_runtime);
     }
     app.manage(Arc::clone(&sync_runtime));
@@ -626,13 +627,13 @@ fn wire_composition(
     let effects_handle = handle;
     let emitters = player::PlayerEmitters {
         snapshot: Box::new(move |ui| {
-            let _ = snapshot_handle.emit(player::PLAYER_SNAPSHOT_EVENT, ui);
+            let _ = snapshot_handle.emit(events::PLAYER_SNAPSHOT_EVENT, ui);
         }),
         queue: Box::new(move |ui| {
-            let _ = queue_handle.emit(player::PLAYER_QUEUE_EVENT, ui);
+            let _ = queue_handle.emit(events::PLAYER_QUEUE_EVENT, ui);
         }),
         effects: Box::new(move |dto| {
-            let _ = effects_handle.emit(player::PLAYER_EFFECTS_EVENT, dto);
+            let _ = effects_handle.emit(events::PLAYER_EFFECTS_EVENT, dto);
         }),
     };
     let effects_provider: player::EffectsSnapshotProvider =
