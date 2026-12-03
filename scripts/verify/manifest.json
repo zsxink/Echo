@@ -3449,6 +3449,24 @@
       "delegatedTo": "frontend-test"
     },
     {
+      "id": "DP-R03-S07",
+      "title": "队列变化后可见窗口不空白",
+      "command": "pnpm --filter @echo/desktop test -- --run --reporter=verbose",
+      "evidence": [
+        {
+          "kind": "vitest",
+          "target": "src/features/player/QueuePanel.test.tsx",
+          "name": "shows the new queue after reopening a deeply scrolled panel"
+        },
+        {
+          "kind": "vitest",
+          "target": "src/features/player/QueuePanel.test.tsx",
+          "name": "clamps the offset when the visible queue shrinks and resets after an empty queue"
+        }
+      ],
+      "delegatedTo": "frontend-test"
+    },
+    {
       "id": "DP-R04-S01",
       "title": "基础传输控制",
       "command": "cargo test -p echo-desktop --all-features",

@@ -242,6 +242,7 @@ export const SCENARIOS = {
   "DP-R03-S04": { command: ATTEST("DP-R03-S04"), evidence: [attest("DP-R03-S04")] },
   "DP-R03-S05": { command: VITEST_ALL, evidence: [vitest("src/features/player/QueuePanel.test.tsx", "renders a bounded number of rows for a long queue")] },
   "DP-R03-S06": { command: VITEST_ALL, evidence: [vitest("src/features/player/QueuePanel.test.tsx", "moves the window with the scroll offset")] },
+  "DP-R03-S07": { command: VITEST_ALL, evidence: [vitest("src/features/player/QueuePanel.test.tsx", "shows the new queue after reopening a deeply scrolled panel"), vitest("src/features/player/QueuePanel.test.tsx", "clamps the offset when the visible queue shrinks and resets after an empty queue")] },
 "DP-R04-S01": { command: DESK_ALL, evidence: [rust("player::coordinator::tests::error_skips_bad_entry_and_plays_next_sequential")], },
 "DP-R04-S02": { command: DESK_ALL, evidence: [rust("player::coordinator::tests::error_advance_all_bad_stops_without_spin")], },
 "DP-R04-S03": { command: DESK_ALL, evidence: [rust("player::coordinator::tests::error_advance_never_retries_same_entry_in_round")], },
