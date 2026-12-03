@@ -164,6 +164,7 @@
 | DAS-R29-S02 | 一次性聚合导航目标与来源记录 | 目标只消费一次 | issue-118 | React | `pnpm verify:scenario DAS-R29-S02` |
 | DAS-R29-S03 | 一次性聚合导航目标与来源记录 | 直接进入目录不产生来源记录 | issue-118 | React | `pnpm verify:scenario DAS-R29-S03` |
 | DAS-R29-S04 | 一次性聚合导航目标与来源记录 | 来源记录支持返回 | issue-118 | React | `pnpm verify:scenario DAS-R29-S04` |
+| DAS-R30-S01 | 桌面界面文字选中 | 普通组件和可编辑或可复制内容分别处理 | issue-197 | React | `pnpm verify:scenario -- DAS-R30-S01` |
 
 ## desktop-playback
 
@@ -194,6 +195,7 @@
 | DP-R03-S04 | 播放队列面板展示 | 沉浸模式尺寸一致 | — | Gate | `pnpm verify:scenario -- DP-R03-S04` |
 | DP-R03-S05 | 播放队列面板展示 | 面板按可视行渲染 | 6.4, 6.5 | React | `pnpm verify:scenario -- DP-R03-S05` |
 | DP-R03-S06 | 播放队列面板展示 | 滚动可达全部条目 | 6.4, 6.5 | React | `pnpm verify:scenario -- DP-R03-S06` |
+| DP-R03-S07 | 播放队列面板展示 | 队列变化后可见窗口不空白 | — | React | `pnpm verify:scenario -- DP-R03-S07` |
 | DP-R04-S01 | 播放模式与传输控制 | 基础传输控制 | 8.6, 8.8, 11.1 | Desktop/React | `pnpm verify:scenario -- DP-R04-S01` |
 | DP-R04-S02 | 播放模式与传输控制 | 列表循环导航 | — | Gate | `pnpm verify:scenario -- DP-R04-S02` |
 | DP-R04-S03 | 播放模式与传输控制 | 随机播放导航 | — | Gate | `pnpm verify:scenario -- DP-R04-S03` |

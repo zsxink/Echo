@@ -14,6 +14,7 @@ import { startPlayerEvents } from "../src/player/playerStore";
 import { installMockBridge } from "./mock-bridge";
 
 import "../src/styles/tokens.css";
+import "../src/styles/selection.css";
 import "../src/styles/shell.css";
 import "../src/styles/library.css";
 import "../src/styles/player.css";

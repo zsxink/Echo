@@ -1,0 +1,16 @@
+/* Desktop chrome is not a document. Use data-selectable-text only on content
+   users need to copy, not on whole dialogs or controls. */
+body {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+input,
+textarea,
+[contenteditable=""],
+[contenteditable="true"],
+[contenteditable="plaintext-only"],
+[data-selectable-text] {
+  -webkit-user-select: text;
+  user-select: text;
+}

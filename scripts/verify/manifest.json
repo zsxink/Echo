@@ -3125,6 +3125,24 @@
       "delegatedTo": "frontend-test"
     },
     {
+      "id": "DAS-R30-S01",
+      "title": "普通组件和可编辑或可复制内容分别处理",
+      "command": "pnpm --filter @echo/desktop test -- --run --reporter=verbose",
+      "evidence": [
+        {
+          "kind": "vitest",
+          "target": "src/styles/selection.test.ts",
+          "name": "loads the same selection policy in both desktop windows"
+        },
+        {
+          "kind": "vitest",
+          "target": "src/styles/selection.test.ts",
+          "name": "blocks ordinary UI selection but opts editors and copyable text back in"
+        }
+      ],
+      "delegatedTo": "frontend-test"
+    },
+    {
       "id": "DP-R01-S01",
       "title": "播放资料库歌曲",
       "command": "cargo test -p echo-desktop --all-features",
@@ -3444,6 +3462,24 @@
           "kind": "vitest",
           "target": "src/features/player/QueuePanel.test.tsx",
           "name": "moves the window with the scroll offset"
+        }
+      ],
+      "delegatedTo": "frontend-test"
+    },
+    {
+      "id": "DP-R03-S07",
+      "title": "队列变化后可见窗口不空白",
+      "command": "pnpm --filter @echo/desktop test -- --run --reporter=verbose",
+      "evidence": [
+        {
+          "kind": "vitest",
+          "target": "src/features/player/QueuePanel.test.tsx",
+          "name": "shows the new queue after reopening a deeply scrolled panel"
+        },
+        {
+          "kind": "vitest",
+          "target": "src/features/player/QueuePanel.test.tsx",
+          "name": "clamps the offset when the visible queue shrinks and resets after an empty queue"
         }
       ],
       "delegatedTo": "frontend-test"

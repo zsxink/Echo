@@ -12,7 +12,7 @@
  * rows instead of one per entry.
  */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -294,6 +294,71 @@ describe("QueuePanel windowed rendering (issue #112)", () => {
 
     expect(list.querySelectorAll(".queue-item").length).toBe(before);
     expect(screen.getByText("song 0")).toBeInTheDocument();
+  });
+});
+
+describe("QueuePanel scroll lifecycle (issue #195)", () => {
+  const entries = (length: number, prefix: string) =>
+    Array.from({ length }, (_, i) =>
+      makeEntry({ entryId: `${prefix}-${i}`, title: `${prefix} ${i}`, isCurrent: i === 0 }),
+    );
+
+  function scrollDeep() {
+    const list = screen.getByTestId("queue-list");
+    list.scrollTop = 6000;
+    fireEvent.scroll(list);
+    expect(list.querySelector(".queue-item")).not.toBeNull();
+    expect(screen.queryByText("long 0")).not.toBeInTheDocument();
+    return list;
+  }
+
+  it("shows the new queue after reopening a deeply scrolled panel", () => {
+    playerStore.setQueueOpen(true);
+    publishQueue(entries(482, "long"));
+    render(<QueuePanel />);
+    const oldList = scrollDeep();
+
+    act(() => playerStore.setQueueOpen(false));
+    act(() => publishQueue(entries(32, "short"), 2));
+    act(() => playerStore.setQueueOpen(true));
+
+    const newList = screen.getByTestId("queue-list");
+    expect(newList).not.toBe(oldList);
+    expect(newList.scrollTop).toBe(0);
+    expect(screen.getByText("32 首")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "播放 short 0" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+
+    act(() => publishQueue(entries(125, "next"), 3));
+    expect(screen.getByText("125 首")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "播放 next 0" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  });
+
+  it("clamps the offset when the visible queue shrinks and resets after an empty queue", () => {
+    playerStore.setQueueOpen(true);
+    publishQueue(entries(482, "long"));
+    render(<QueuePanel />);
+    const list = scrollDeep();
+
+    act(() => publishQueue(entries(32, "short"), 2));
+    expect(screen.getByTestId("queue-list")).toBe(list);
+    expect(screen.getByText("32 首")).toBeInTheDocument();
+    expect(screen.getByText("short 31")).toBeInTheDocument();
+    expect(list.scrollTop).toBeLessThanOrEqual(32 * 44 - 8 * 44);
+
+    act(() => publishQueue([], 3));
+    expect(screen.getByTestId("queue-empty")).toBeInTheDocument();
+    act(() => publishQueue(entries(32, "restored"), 4));
+    expect(screen.getByTestId("queue-list").scrollTop).toBe(0);
+    expect(screen.getByRole("button", { name: "播放 restored 0" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
   });
 });
 

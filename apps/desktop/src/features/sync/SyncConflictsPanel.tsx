@@ -135,11 +135,11 @@ export function SyncConflictsPanel({ libraryRoot }: { readonly libraryRoot: stri
               <div className="sync-conflict-values">
                 <div>
                   <strong>被替代的普通字段</strong>
-                  <pre>{pretty(conflict.replacedFields)}</pre>
+                  <pre data-selectable-text>{pretty(conflict.replacedFields)}</pre>
                 </div>
                 <div>
                   <strong>主机当前字段</strong>
-                  <pre>{pretty(conflict.acceptedFields)}</pre>
+                  <pre data-selectable-text>{pretty(conflict.acceptedFields)}</pre>
                 </div>
               </div>
               <div className="setting-choices">

@@ -8,6 +8,7 @@ import { startPlayerEvents } from "./player/playerStore";
 import { startLibraryEvents } from "./features/library";
 // Visual layer: the extracted prototype stylesheet (see scripts/extract-prototype-css.mjs).
 import "./styles/tokens.css";
+import "./styles/selection.css";
 import "./styles/shell.css";
 import "./styles/library.css";
 import "./styles/player.css";
