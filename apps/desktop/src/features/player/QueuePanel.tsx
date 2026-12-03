@@ -32,6 +32,11 @@ const VISIBLE_ROWS = 8;
 /** The rows kept above and below the visible area, so a scroll does not
  *  immediately expose an empty edge. */
 const OVERSCAN = 4;
+const DEFAULT_VIEWPORT_HEIGHT = ROW_HEIGHT * VISIBLE_ROWS;
+
+function clampScrollTop(top: number, count: number, pitch: number, viewportHeight: number): number {
+  return Math.min(Math.max(0, top), Math.max(0, count * pitch - viewportHeight));
+}
 
 function QueueCover({
   coverKey,
@@ -65,10 +70,13 @@ export function QueuePanel({
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
-  // The measured row pitch and visible row count. The CSS owns the sizes, so
+  // The measured row pitch and viewport height. The CSS owns the sizes, so
   // the window is measured from the rendered list instead of being guessed
   // from a constant that could drift away from the stylesheet.
-  const [metrics, setMetrics] = useState({ pitch: ROW_HEIGHT, rows: VISIBLE_ROWS });
+  const [metrics, setMetrics] = useState({
+    pitch: ROW_HEIGHT,
+    viewportHeight: DEFAULT_VIEWPORT_HEIGHT,
+  });
   // Queue panel is a `Menu`-tier overlay: Escape closes it via the single stack,
   // focus is trapped, and focus returns to the open control. Hooks are hoisted
   // above the early return (Rules of Hooks) and no-op while closed.
@@ -92,16 +100,27 @@ export function QueuePanel({
 
   useLayoutEffect(() => {
     const list = listRef.current;
-    if (!list) return;
+    if (!list) {
+      // Closing the panel or emptying the queue destroys the scroll container,
+      // but QueuePanel itself stays mounted.
+      setScrollTop(0);
+      return;
+    }
     const row = list.querySelector<HTMLElement>(".queue-item");
     const gap = parseFloat(getComputedStyle(list.firstElementChild as Element).rowGap) || 0;
     const height = row?.getBoundingClientRect().height ?? 0;
     const pitch = height > 0 ? height + gap : ROW_HEIGHT;
-    const rows =
-      list.clientHeight > 0 ? Math.max(1, Math.ceil(list.clientHeight / pitch)) : VISIBLE_ROWS;
+    const viewportHeight = list.clientHeight || DEFAULT_VIEWPORT_HEIGHT;
     setMetrics((current) =>
-      current.pitch === pitch && current.rows === rows ? current : { pitch, rows },
+      current.pitch === pitch && current.viewportHeight === viewportHeight
+        ? current
+        : { pitch, viewportHeight },
     );
+    // A fresh container starts at zero. When the existing queue shrinks,
+    // update both the DOM and its React mirror before the next paint.
+    const top = clampScrollTop(list.scrollTop, entries.length, pitch, viewportHeight);
+    if (list.scrollTop !== top) list.scrollTop = top;
+    setScrollTop(list.scrollTop);
   }, [entries.length, ui.queueOpen]);
 
   if (!ui.queueOpen) {
@@ -109,12 +128,18 @@ export function QueuePanel({
   }
 
   const hasPending = entries.some((entry) => !entry.isCurrent);
-  // The window of rows that exist in the DOM: the visible area plus the
-  // margin. Its bounds never depend on the queue length.
-  const first = Math.max(0, Math.floor(scrollTop / metrics.pitch) - OVERSCAN);
+  // Bound the range in render as well: the first render of a smaller queue
+  // can still see the previous scroll offset, before the layout effect runs.
+  const visibleTop = clampScrollTop(
+    scrollTop,
+    entries.length,
+    metrics.pitch,
+    metrics.viewportHeight,
+  );
+  const first = Math.max(0, Math.floor(visibleTop / metrics.pitch) - OVERSCAN);
   const last = Math.min(
     entries.length,
-    Math.ceil((scrollTop + metrics.rows * metrics.pitch) / metrics.pitch) + OVERSCAN,
+    Math.ceil((visibleTop + metrics.viewportHeight) / metrics.pitch) + OVERSCAN,
   );
   const visible = entries.slice(first, last);
 
@@ -155,7 +180,7 @@ export function QueuePanel({
         </div>
 
         {entries.length === 0 ? (
-          <div className="queue-empty show" data-testid="queue-empty">
+          <div key="queue-empty" className="queue-empty show" data-testid="queue-empty">
             <p>队列为空</p>
             <button type="button" className="btn" onClick={close}>
               浏览曲库
@@ -163,6 +188,7 @@ export function QueuePanel({
           </div>
         ) : (
           <div
+            key="queue-list"
             className="queue-list"
             data-testid="queue-list"
             ref={listRef}
