@@ -235,6 +235,7 @@ export const SCENARIOS = {
 "DP-R02-S12": { command: DESK_ALL, evidence: [rust("play_next_lane_is_fifo_and_projection_precedes_normal_entries")], },
 "DP-R02-S13": { command: DESK_ALL, evidence: [rust("clear_pending_keeps_only_current_even_after_loop_wrap")], },
 "DP-R02-S14": { command: DESK_ALL, evidence: [rust("priority_lane_round_trips_through_snapshot_and_rebuild")], },
+"DP-R02-S15": { command: DESK_ALL, evidence: [rust("player::coordinator::tests_view_context::selecting_song_in_shuffle_publishes_the_first_round_before_advancing"), rust("player::coordinator::tests_view_context::priority_entry_is_not_replayed_from_the_first_shuffle_round")], },
 "DP-R03-S01": { command: DESK_ALL, evidence: [rust("player::coordinator::tests::mode_switch_keeps_current_item")], },
 "DP-R03-S02": { command: DESK_ALL, evidence: [rust("player::coordinator::tests::next_advances_in_order")], },
 "DP-R03-S03": { command: DESK_ALL, evidence: [rust("player::coordinator::tests::previous_moves_back_within_5_seconds")], },

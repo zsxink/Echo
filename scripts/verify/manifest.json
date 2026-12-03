@@ -3360,6 +3360,22 @@
       "delegatedTo": "workspace-test"
     },
     {
+      "id": "DP-R02-S15",
+      "title": "随机模式从点中的歌曲开始",
+      "command": "cargo test -p echo-desktop --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "player::coordinator::tests_view_context::selecting_song_in_shuffle_publishes_the_first_round_before_advancing"
+        },
+        {
+          "kind": "rust",
+          "target": "player::coordinator::tests_view_context::priority_entry_is_not_replayed_from_the_first_shuffle_round"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
       "id": "DP-R03-S01",
       "title": "队列显示歌曲信息",
       "command": "cargo test -p echo-desktop --all-features",
