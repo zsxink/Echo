@@ -206,6 +206,11 @@ impl<P: PlayerPort, S: ShuffleSource> PlaybackCoordinator<P, S> {
                                    // The cleared failed round changes the per-entry "failed" flags, which
                                    // are part of the projection the UI renders.
         self.queue.bump_revision();
+        // A fresh queue does not inherit the old round. Materialize its order
+        // before loading publishes the new player and queue state.
+        if self.mode == PlayMode::Shuffle {
+            self.enter_shuffle();
+        }
         self.load_entry(current_id, song);
         // The user's mode persists across context switches (设计: 记忆播放模式) —
         // a new context never resets it.
@@ -509,25 +514,18 @@ impl<P: PlayerPort, S: ShuffleSource> PlaybackCoordinator<P, S> {
     }
 
     fn enter_shuffle(&mut self) {
-        let pending_ids = self.queue.pending_ids();
-        let len = pending_ids.len();
-        let order = self.shuffle.shuffle(len, self.round_seed());
-        let bag: Vec<QueueEntryId> = order.into_iter().map(|i| pending_ids[i]).collect();
-        self.queue.set_shuffle(true, bag);
+        let candidates = self.queue.circular_pending_ids();
+        self.set_shuffle_round(&candidates);
     }
 
-    /// A seed that changes when the pending set changes, so entering shuffle
-    /// twice without a queue change gives the same round (deterministic), but
-    /// a changed pending set re-seeds. Derive it from the length + first id so
-    /// it is reproducible.
-    fn round_seed(&self) -> u64 {
-        let len = self.queue.pending_ids().len() as u64;
-        let first = self
-            .queue
-            .pending_ids()
-            .first()
-            .map_or(0, |id| Self::id_key(*id));
-        len.wrapping_mul(2_654_435_761).wrapping_add(first)
+    fn set_shuffle_round(&mut self, candidates: &[QueueEntryId]) {
+        // The same candidate list determines the seed and the permutation.
+        let len = candidates.len();
+        let first = candidates.first().map_or(0, |id| Self::id_key(*id));
+        let seed = (len as u64).wrapping_mul(2_654_435_761).wrapping_add(first);
+        let order = self.shuffle.shuffle(len, seed);
+        let bag = order.into_iter().map(|index| candidates[index]).collect();
+        self.queue.set_shuffle(true, bag);
     }
 
     fn id_key(id: QueueEntryId) -> u64 {
@@ -618,7 +616,7 @@ impl<P: PlayerPort, S: ShuffleSource> PlaybackCoordinator<P, S> {
             }
             if mode == PlayMode::Shuffle {
                 // Bag exhausted: refresh a fresh round from pending.
-                let pending_ids = self.queue.pending_ids();
+                let pending_ids = self.queue.circular_pending_ids();
                 // If every pending entry already failed this round,
                 // stop rather than spin (task 8.7).
                 let all_failed = !pending_ids.is_empty()
@@ -627,9 +625,7 @@ impl<P: PlayerPort, S: ShuffleSource> PlaybackCoordinator<P, S> {
                     self.player.send(PlayerCommand::Stop).ok();
                     return None;
                 }
-                let order = self.shuffle.shuffle(pending_ids.len(), self.round_seed());
-                let bag: Vec<QueueEntryId> = order.into_iter().map(|i| pending_ids[i]).collect();
-                self.queue.set_shuffle(true, bag);
+                self.set_shuffle_round(&pending_ids);
                 continue;
             }
             // No pending (or all sequential pending were failed/skipped):

@@ -187,6 +187,7 @@
 | DP-R02-S12 | 播放队列 | 优先区消费 | — | Gate | `pnpm verify:scenario -- DP-R02-S12` |
 | DP-R02-S13 | 播放队列 | 清空队列 | — | Gate | `pnpm verify:scenario -- DP-R02-S13` |
 | DP-R02-S14 | 播放队列 | 会话恢复的优先区 | — | Gate | `pnpm verify:scenario -- DP-R02-S14` |
+| DP-R02-S15 | 播放队列 | 随机模式从点中的歌曲开始 | — | Gate | `pnpm verify:scenario -- DP-R02-S15` |
 | DP-R03-S01 | 播放队列面板展示 | 队列显示歌曲信息 | — | Gate | `pnpm verify:scenario -- DP-R03-S01` |
 | DP-R03-S02 | 播放队列面板展示 | 队列超过八首 | — | Gate | `pnpm verify:scenario -- DP-R03-S02` |
 | DP-R03-S03 | 播放队列面板展示 | 队列不超过八首 | — | Gate | `pnpm verify:scenario -- DP-R03-S03` |
