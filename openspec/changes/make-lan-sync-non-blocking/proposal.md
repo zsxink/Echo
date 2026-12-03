@@ -6,6 +6,8 @@
 
 2026-12-03 在 Windows 从设备（482 首）实测：`91304e46` 构建下媒体每个文件 12–20 秒，每批 16 个之后空转约 3.5 分钟；每次目录提交后的投影都重新读取并校验覆盖快照与材料化检查点的全部分片（当时共 860 个）。项目已有的重放缓存只覆盖写会话路径，只读重放与增量追赶两条路径未使用它。
 
+2026-12-04 在 Windows 从设备安装版上补充实测：03:34–03:36 的约 2 分 20 秒内新可用 32 首、约 463 MiB，按实际可用提交量计算的端到端吞吐约 3.3 MiB/s；一个 8 文件、约 300 MiB 的批次在下载后仍经历约 1–2 分钟的 journal 发布与整批提交。下载后的发布、重复读取/哈希、目录刷盘与投影是当前主要耗时候选，但默认日志未启用阶段计时，尚不能精确归因。界面不能按批可见则另有独立原因：批次发布只设置内存标志，整个同步周期成功结束后才发送 `catalogChanged=true`，因此周期内的已提交歌曲与计数不会及时刷新，周期后续失败还会丢弃该标志。
+
 同一台设备上还观察到**同步进行中应用无法退出**：2026-12-03 两次在退出后，日志持续每秒出现 `resource unavailable: local activity`（15:54:56 起持续到 20:02 被重新编译替换，共 3745 条；20:10:23 起再次出现）。该错误只来自本地库准入关闭，说明退出流程已经关闭准入并停在等待已准入操作释放的环节。退出协调器没有超时，某个操作不释放就会让进程一直留在「正在退出」的状态：界面已不可写，播放记录与回收站清理全部被拒绝，而进程仍在运行。退出路径上也没有任何日志，事后无法判断卡在哪个操作上。
 
 ## What Changes
@@ -18,6 +20,7 @@
 - **Windows 物化文件校验复用已验证的祖先目录**：按排序后的路径复用同一校验调用内已验证过的祖先目录结果，不再逐文件重新解析全部路径层级，向 Unix 分支的目录句柄复用做法看齐。
 - **缩短同步对本地写者的占用**：媒体目录提交在 SQLite 写事务及单写者执行队列之外完成，发布结果按有界批次落库，目录保留逐对象恢复粒度。远端元数据提交页的纯链校验在进入写队列前完成，事务内复核当前绑定、游标与重放记录，并原子提交数据和游标。
 - **验证同步吞吐与前台响应**：以相同负载对比打包版变更前后的同步耗时、写者排队及占用，并测量同步期间的收藏、曲库查询与播放表现。
+- **每批同步提交立即驱动界面刷新**：媒体批次发布成功后发送批级资料库失效通知，周期尚未结束即可刷新已提交歌曲与计数；后续失败不吞通知，周期结束刷新保留为兜底。性能优化先补齐安装版分段计时，再依据下载后发布、哈希与目录提交的实际占比决定后续范围。
 - **设置界面只挂载已激活面板**：未激活的设置面板不再被挂载，避免无关面板的查询拖累打开设置的速度。
 - **只读重放、增量追赶与操作状态查询复用已有重放缓存**：目录提交前的状态查询、目录提交后的投影与同步周期的增量追赶不再每次重新读取覆盖快照与材料化检查点的全部分片；复用既有重放缓存及其 `transactions_fingerprint` 失效条件，不新增信任假设，复用的重放结果与重新完整重读等价。快照压缩（`WINDOW=32`）的耗时作为关联调查项先计时证实，再按判定规则决定纳入本 change 还是单独提案。
 - **退出不再无限等待已准入的操作**：退出时等待已准入的本地操作释放必须有上限，超时后照常退出并记录仍在进行的操作。正常退出中断同步是安全的（已有断点续传，且退出保留 `enabled` 意图），不应以进程退不出去为代价。
@@ -42,13 +45,13 @@
 
 ### Modified Capabilities
 
-- `lan-library-sync`: 新增「同步工作不得阻塞用户界面」与「同步本地写入不得独占数据库写锁」两条要求，并新增「同步进行中的应用仍可退出」一条要求。
+- `lan-library-sync`: 新增「同步工作不得阻塞用户界面」与「同步本地写入不得独占数据库写锁」两条要求，并新增「同步进行中的应用仍可退出」一条要求；同时要求周期内已提交批次及时驱动界面刷新，通知按批发送且不因后续周期失败而丢失。
 - `library-durability`: 新增「恢复与投影代价按增量计」一条要求，范围覆盖同步周期（含主机确认与从设备应用两侧）、高频状态上报（如播放计数）与目录提交路径上的操作状态查询；并新增「退出等待有上限」一条要求。
 
 ## Impact
 
 - **Rust / 桌面编排**：`apps/desktop/src-tauri/src/main.rs`（`wire_composition` / `run_recovery` / `restore_saved_session`）、`src/sync_runtime/pairing.rs`、`src/sync_runtime/session.rs`、`src/sync_provisioner/provisioner_trait.rs`、`src/sync_provisioner.rs`、`src/sync_provisioner/saved_state.rs`。
-- **Rust / IPC 与运行时服务**：`apps/desktop/src-tauri/src/commands.rs`（`library_recovery_status`）、`src/sync_commands.rs`（`sync_conflicts`）、`crates/echo-desktop/src/runtime/services/recovery.rs`。
+- **Rust / IPC 与运行时服务**：`apps/desktop/src-tauri/src/commands.rs`（`library_recovery_status`）、`src/sync_commands.rs`（`sync_conflicts`）、`crates/echo-desktop/src/runtime/services/recovery.rs`；批级资料库失效通知接入既有 `library://invalidated` 事件与前端统一失效入口。
 - **Rust / Core**：`crates/echo-core/src/application/library_recovery.rs`（`catch_up`）、`src/infrastructure/filesystem/durability.rs`（`recover` / `catch_up_projection` / `begin_edit`）、`src/infrastructure/filesystem/durability/verified_files.rs`（Windows 分支的祖先目录复用）、`src/infrastructure/sqlite/sync/sync_queue.rs`（`advance_rejected_local_mutations`）、SQLite 的媒体发布、目录持久化边界、单写者计时与远端页应用（`sync_apply.rs`）、主机确认路径（`sqlite/sync/durability/commit.rs` 的 `project_directory_head`、`sqlite/sync/sync_ledger/host_ledger.rs`）。
 - **Rust / 播放统计**：`crates/echo-desktop/src/runtime/player/recorder.rs`（`CorePlaybackRecorder::attempt` 的两处 `directory.recover` 改为增量追赶）。
 - **前端**：`apps/desktop/src/features/settings/SettingsView.tsx`（面板挂载）、`src/features/settings/LibraryRecoveryStatus.tsx`、`src/features/sync/SyncConflictsPanel.tsx`。

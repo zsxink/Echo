@@ -371,6 +371,7 @@ pub fn set_favorite(
         LibraryInvalidated {
             reason: "favorite",
             song: Some(view.clone()),
+            ..LibraryInvalidated::mutation("favorite")
         },
     );
     Ok(view)
@@ -384,10 +385,26 @@ pub fn set_favorite(
 pub use echo_desktop::ipc::events::LIBRARY_INVALIDATED_EVENT;
 
 #[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LibraryInvalidated {
     pub reason: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub song: Option<SongView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub library_root_id: Option<echo_core::domain::ids::LibraryRootId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch_id: Option<String>,
+}
+
+impl LibraryInvalidated {
+    pub const fn mutation(reason: &'static str) -> Self {
+        Self {
+            reason,
+            song: None,
+            library_root_id: None,
+            batch_id: None,
+        }
+    }
 }
 
 #[tauri::command]

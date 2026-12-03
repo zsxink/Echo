@@ -6,7 +6,7 @@
  * before a view opens because a paged list cannot know its full total.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ExternalStore, useExternalStore } from "../../app/externalStore";
 import { bridge, reportBridgeFailure } from "../../bridge";
@@ -76,17 +76,20 @@ export function useLibraryCounts(): LibraryCounts {
 }
 
 /** Refresh counts on root status, committed song updates, or explicit invalidation. */
-export function useLibraryCountSync(enabled = true): void {
+export function useLibraryCountSync(enabled = true, activeRoot?: string): void {
   const [revision, setRevision] = useState(0);
+  const activeRootRef = useRef(activeRoot);
+  activeRootRef.current = activeRoot;
   const invalidate = useCallback(() => setRevision((value) => value + 1), []);
 
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
+    const requestRoot = activeRoot;
     void bridge
       .call("library_counts")
       .then((dto) => {
-        if (!cancelled) {
+        if (!cancelled && activeRootRef.current === requestRoot) {
           setLibraryCounts({
             all: dto.all,
             favorites: dto.favorites,
@@ -100,7 +103,7 @@ export function useLibraryCountSync(enabled = true): void {
     return () => {
       cancelled = true;
     };
-  }, [revision, enabled]);
+  }, [revision, enabled, activeRoot]);
 
   useEffect(() => {
     if (!enabled) return;

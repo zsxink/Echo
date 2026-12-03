@@ -1,9 +1,26 @@
 import { SYNC_STATUS_EVENT } from "../ipc/ipc-types.generated";
 import { invoke } from "@tauri-apps/api/core";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAppShell } from "./useAppShell";
+import { LIBRARY_INVALIDATED_EVENT } from "../ipc/ipc-types.generated";
+import { setLibraryRootId, startLibraryEvents } from "../features/library/libraryInvalidation";
+import { useSongs } from "../features/library/useSongs";
+import { getLibraryCountsSnapshot } from "../features/library/libraryCounts";
+
+const echo = (
+  globalThis as unknown as {
+    __echoTest: {
+      setInvoke(command: string, value: unknown): void;
+      emit(event: string, payload: unknown): void;
+    };
+  }
+).__echoTest;
+
+beforeEach(() => {
+  setLibraryRootId(null);
+});
 
 describe("useAppShell collection navigation", () => {
   it("records the source view and switches to the target directory", () => {
@@ -89,22 +106,211 @@ it("refreshes the catalog once when the startup read and events repeat one sync 
     libraryId: "library-a",
     catalogChanged: true,
   };
-  // @ts-expect-error -- provided by the shared Tauri test fixture
-  const echo = globalThis.__echoTest;
   echo.setInvoke("sync_status", changed);
   echo.setInvoke("library_counts", { all: 3, favorites: 0, recent: 0, artists: 1, albums: 1 });
+  echo.setInvoke("library_status", {
+    configured: true,
+    readOnly: false,
+    unavailable: false,
+    scanning: false,
+    activeRoot: "root-a",
+  });
   const countReads = () =>
     vi.mocked(invoke).mock.calls.filter(([command]) => command === "library_counts").length;
   const before = countReads();
   renderHook(() => useAppShell());
-  await waitFor(() => expect(countReads()).toBe(before + 1));
+  await waitFor(() => expect(countReads()).toBe(before + 2));
   await act(async () => {
     echo.emit(SYNC_STATUS_EVENT, changed);
     echo.emit(SYNC_STATUS_EVENT, { ...changed, sessionId: 1, eventSequence: 90 });
   });
-  expect(countReads()).toBe(before + 1);
+  expect(countReads()).toBe(before + 2);
   await act(async () => {
     echo.emit(SYNC_STATUS_EVENT, { ...changed, eventSequence: 6 });
   });
-  expect(countReads()).toBe(before + 2);
+  await waitFor(() => expect(countReads()).toBe(before + 4));
 });
+
+function syncStatus(overrides: Record<string, unknown> = {}) {
+  return {
+    enabled: true,
+    role: "peer",
+    state: "syncing",
+    sessionIntent: "enabled",
+    restoreAttempts: 0,
+    restoreExhausted: false,
+    sessionId: 1,
+    eventSequence: 1,
+    catalogChanged: false,
+    libraryId: "library-a",
+    localRoot: "root-a",
+    address: null,
+    lastError: null,
+    pendingChanges: null,
+    pendingUploads: null,
+    pendingDownloads: null,
+    ...overrides,
+  };
+}
+
+function batch(batchId: string, libraryRootId = "root-a") {
+  return { reason: "sync-resource-publication", libraryRootId, batchId };
+}
+
+async function settle() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+}
+
+it("refreshes committed batches while sync is still running and keeps the cycle-final fallback", async () => {
+  vi.useFakeTimers();
+  try {
+    echo.setInvoke("sync_status", syncStatus());
+    echo.setInvoke("library_status", {
+      configured: true,
+      readOnly: false,
+      unavailable: false,
+      scanning: false,
+      activeRoot: "root-a",
+    });
+    echo.setInvoke("all_songs", { items: [{ id: "new-song" }], isLast: true });
+    echo.setInvoke("playlists", []);
+    echo.setInvoke("song_cover_keys", {});
+    echo.setInvoke("library_counts", { all: 3, favorites: 0, recent: 0, artists: 1, albums: 1 });
+    const countReads = () =>
+      vi.mocked(invoke).mock.calls.filter(([command]) => command === "library_counts").length;
+    const stopLibraryEvents = startLibraryEvents();
+    renderHook(() => useAppShell());
+    await settle();
+    setLibraryRootId("root-a");
+    const before = countReads();
+
+    await act(async () => {
+      echo.emit(LIBRARY_INVALIDATED_EVENT, batch("batch-1"));
+      echo.emit(LIBRARY_INVALIDATED_EVENT, batch("batch-2"));
+    });
+    expect(countReads()).toBe(before);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    await settle();
+    expect(countReads()).toBe(before + 1);
+    expect(getLibraryCountsSnapshot().all).toBe(3);
+
+    await act(async () => {
+      echo.emit(
+        SYNC_STATUS_EVENT,
+        syncStatus({ state: "failed", eventSequence: 2, lastError: "later batch failed" }),
+      );
+    });
+    expect(countReads()).toBe(before + 1);
+
+    await act(async () => {
+      echo.emit(
+        SYNC_STATUS_EVENT,
+        syncStatus({ state: "connected", eventSequence: 3, catalogChanged: true }),
+      );
+    });
+    expect(countReads()).toBe(before + 3);
+  } finally {
+    setLibraryRootId(null);
+    vi.useRealTimers();
+  }
+});
+
+it("does not refresh a queued batch for the previous library root", async () => {
+  vi.useFakeTimers();
+  try {
+    echo.setInvoke("sync_status", syncStatus());
+    renderHook(() => useAppShell());
+    await settle();
+    setLibraryRootId("root-a");
+    const before = vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "library_counts").length;
+
+    await act(async () => {
+      echo.emit(LIBRARY_INVALIDATED_EVENT, batch("old-batch"));
+    });
+    setLibraryRootId("root-b");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+      echo.emit(LIBRARY_INVALIDATED_EVENT, batch("old-batch"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+
+    expect(
+      vi.mocked(invoke).mock.calls.filter(([command]) => command === "library_counts"),
+    ).toHaveLength(before);
+  } finally {
+    setLibraryRootId(null);
+    vi.useRealTimers();
+  }
+});
+
+it.each(["reject", "hang"] as const)(
+  "reloads songs independently when cycle-final library_counts %s",
+  async (mode) => {
+    vi.useFakeTimers();
+    try {
+      let finishCounts!: (value: unknown) => void;
+      let countCalls = 0;
+      const counts = { all: 3, favorites: 0, recent: 0, artists: 1, albums: 1 };
+      echo.setInvoke("library_counts", () => {
+        countCalls += 1;
+        if (mode === "reject") return Promise.reject(new Error("counts failed"));
+        return new Promise((resolve) => (finishCounts = resolve));
+      });
+      echo.setInvoke(
+        "sync_status",
+        syncStatus({ state: "connected", eventSequence: 2, catalogChanged: true }),
+      );
+      echo.setInvoke("all_songs", { items: [{ id: "cycle-final-song" }], isLast: true });
+      echo.setInvoke("library_status", {
+        configured: true,
+        readOnly: false,
+        unavailable: false,
+        scanning: false,
+        activeRoot: "root-a",
+      });
+      const songsBeforeRefresh = vi
+        .mocked(invoke)
+        .mock.calls.filter(([command]) => command === "all_songs").length;
+      renderHook(() => {
+        useAppShell();
+        useSongs({
+          view: "all",
+          search: "",
+          sort: { field: "addedAt", direction: "desc" },
+          inFavorites: false,
+          root: "root-a",
+          readOnly: false,
+        });
+      });
+      await settle();
+      expect(countCalls).toBe(2);
+
+      // The invalidation fan-out is synchronous: a pending/rejected count query
+      // cannot hold up the song-list subscription.
+      await act(async () => {
+        echo.emit(
+          SYNC_STATUS_EVENT,
+          syncStatus({ state: "connected", eventSequence: 3, catalogChanged: true }),
+        );
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(countCalls).toBeGreaterThan(2);
+      expect(
+        vi.mocked(invoke).mock.calls.filter(([command]) => command === "all_songs").length,
+      ).toBeGreaterThan(songsBeforeRefresh);
+      if (mode === "hang") {
+        await act(async () => finishCounts(counts));
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

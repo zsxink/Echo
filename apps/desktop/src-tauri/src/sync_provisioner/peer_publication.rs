@@ -40,48 +40,57 @@ impl NativeSyncProvisioner {
                 "previously published transfer resource cleanup failed"
             );
         }
-        for (object, targets) in sets {
-            let database = Arc::clone(&self.database);
-            if let Err(error) = publish_remote_resource_set(
-                self.publication.clone(),
-                database.as_ref(),
-                resources,
-                binding,
-                root,
-                object,
-                &targets,
-            ) {
-                // Each object has its own durable publication journal. An old
-                // missing upload or a conflicting local path must not block
-                // every later accepted song, nor prevent their metadata/UI
-                // refresh. Keep this declaration pending for the next pass.
-                tracing::warn!(
-                    target: "echo_desktop::sync",
-                    ?object,
-                    ?error,
-                    "peer resource publication deferred; continuing other objects"
-                );
-                continue;
-            }
-            let mut published_hashes = Vec::new();
-            for target in &targets {
-                let hash = target.manifest.digest.to_hex();
-                if let Some(remaining) = pending_hashes.get_mut(&hash) {
-                    *remaining -= 1;
-                    if *remaining == 0 {
-                        pending_hashes.remove(&hash);
-                        published_hashes.push(hash);
+        for chunk in sets.chunks(RESOURCE_PUBLICATION_BATCH_OBJECTS) {
+            let mut published_in_chunk = false;
+            for (object, targets) in chunk {
+                let database = Arc::clone(&self.database);
+                if let Err(error) = publish_remote_resource_set(
+                    self.publication.clone(),
+                    database.as_ref(),
+                    resources,
+                    binding,
+                    root,
+                    *object,
+                    targets,
+                ) {
+                    // Each object has its own durable publication journal. An old
+                    // missing upload or a conflicting local path must not block
+                    // every later accepted song, nor prevent their metadata/UI
+                    // refresh. Keep this declaration pending for the next pass.
+                    tracing::warn!(
+                        target: "echo_desktop::sync",
+                        ?object,
+                        ?error,
+                        "peer resource publication deferred; continuing other objects"
+                    );
+                    continue;
+                }
+                published_in_chunk = true;
+                let mut published_hashes = Vec::new();
+                for target in targets {
+                    let hash = target.manifest.digest.to_hex();
+                    if let Some(remaining) = pending_hashes.get_mut(&hash) {
+                        *remaining -= 1;
+                        if *remaining == 0 {
+                            pending_hashes.remove(&hash);
+                            published_hashes.push(hash);
+                        }
                     }
                 }
+                if let Err(error) = resources.cleanup_resources(binding, &published_hashes) {
+                    tracing::warn!(
+                        target: "echo_desktop::sync",
+                        %error,
+                        "published transfer resource cleanup failed"
+                    );
+                }
+                self.pending_catalog_changed.store(true, Ordering::Release);
             }
-            if let Err(error) = resources.cleanup_resources(binding, &published_hashes) {
-                tracing::warn!(
-                    target: "echo_desktop::sync",
-                    %error,
-                    "published transfer resource cleanup failed"
-                );
+            if published_in_chunk {
+                // Notify committed work before attempting the next chunk; later
+                // failures cannot revoke this batch's library invalidation.
+                self.notify_publication_batch(root);
             }
-            self.pending_catalog_changed.store(true, Ordering::Release);
         }
         let local_owner = DeviceId::from_uuid(self.database.current_device_id().as_uuid());
         if let Err(error) = resources.cleanup_owner(binding, local_owner) {
@@ -159,32 +168,64 @@ impl NativeSyncProvisioner {
                         .await?;
                 }
             }
-            let deps = self.publication.clone();
-            let database = Arc::clone(&self.database);
             let store = Arc::clone(resources);
             let binding = peer.binding;
-            let catalog_changed = Arc::clone(&self.pending_catalog_changed);
-            let objects: Vec<(ObjectKey, Vec<RemoteResourceTarget>)> = batch
-                .iter()
-                .map(|(object, targets)| (*object, targets.clone()))
-                .collect();
-            tokio::task::spawn_blocking(move || {
-                publish_remote_resource_batch(
-                    deps,
-                    database.as_ref(),
-                    &store,
-                    binding,
-                    root,
-                    &objects,
-                )?;
-                // Blocking publication may complete after the cancellable
-                // transport future has been dropped. Retain that work too.
-                catalog_changed.store(true, Ordering::Release);
-                Ok::<(), SyncRuntimeError>(())
-            })
-            .await
-            .map_err(|_| SyncRuntimeError::WorkerFailed)??;
+            self.publish_device_batch(
+                self.publication.clone(),
+                database,
+                store,
+                binding,
+                root,
+                batch,
+            )
+            .await?;
         }
+        Ok(())
+    }
+
+    /// The blocking publication owns notification delivery: cancellation can
+    /// drop the awaiting transport future, but cannot revoke a committed batch.
+    async fn publish_device_batch(
+        &self,
+        deps: RemoteResourcePublishDeps,
+        database: Arc<SqliteDatabase>,
+        store: Arc<FileResourceStore>,
+        binding: SyncBinding,
+        root: LibraryRootId,
+        batch: &[(ObjectKey, Vec<RemoteResourceTarget>)],
+    ) -> Result<(), SyncRuntimeError> {
+        let catalog_changed = Arc::clone(&self.pending_catalog_changed);
+        let notifier = self.publication_notifier.clone();
+        #[cfg(test)]
+        let notifications = std::sync::Arc::clone(&self.publication_notifications.batches);
+        let objects: Vec<(ObjectKey, Vec<RemoteResourceTarget>)> = batch
+            .iter()
+            .map(|(object, targets)| (*object, targets.clone()))
+            .collect();
+        tokio::task::spawn_blocking(move || {
+            publish_remote_resource_batch(
+                deps,
+                database.as_ref(),
+                &store,
+                binding,
+                root,
+                &objects,
+            )?;
+            // Blocking publication may complete after the cancellable
+            // transport future has been dropped. Retain that work too.
+            catalog_changed.store(true, Ordering::Release);
+            let batch_id = uuid::Uuid::new_v4().to_string();
+            #[cfg(test)]
+            {
+                notifications.lock().unwrap().push((root, batch_id.clone()));
+            }
+            if let Some(notifier) = notifier {
+                notifier(root, batch_id);
+            }
+            Ok::<(), SyncRuntimeError>(())
+        })
+        .await
+        .map_err(|_| SyncRuntimeError::WorkerFailed)??;
         Ok(())
     }
 

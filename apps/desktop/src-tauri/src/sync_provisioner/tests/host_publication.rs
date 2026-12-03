@@ -1,5 +1,7 @@
 use crate::sync_runtime::SyncCyclePort;
 
+use std::sync::{Arc, Mutex};
+
 use super::*;
 use echo_core::application::ports::{LibraryRepository, RemoteResourceJournalPort};
 use echo_core::domain::ids::SongId;
@@ -54,6 +56,36 @@ fn commit_peer_song(
         .expect("peer song is accepted");
     database.mark_published(checkpoint).unwrap();
     (checkpoint, candidate.mutation_id)
+}
+
+pub(crate) struct PublicationNotifications {
+    pub(crate) batches: Arc<Mutex<Vec<(LibraryRootId, String)>>>,
+}
+
+impl Default for PublicationNotifications {
+    fn default() -> Self {
+        Self {
+            batches: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+}
+
+impl PublicationNotifications {
+    pub(super) fn roots_and_batches(&self) -> Vec<(LibraryRootId, String)> {
+        self.batches.lock().unwrap().clone()
+    }
+}
+
+pub(crate) fn record_publication_notification(
+    notifications: &PublicationNotifications,
+    root: LibraryRootId,
+    batch_id: &str,
+) {
+    notifications
+        .batches
+        .lock()
+        .unwrap()
+        .push((root, batch_id.to_owned()));
 }
 
 #[test]
@@ -187,6 +219,18 @@ fn unavailable_earlier_song_does_not_block_host_publication_of_later_tag_edit() 
     );
     assert!(provisioner.pending_catalog_changed.load(Ordering::Acquire));
     assert_eq!(database.pending_peer_resource_sets(root).unwrap().len(), 1);
+    let first_publications = provisioner.publication_notifications.roots_and_batches();
+    assert_eq!(
+        first_publications.len(),
+        2,
+        "initial and later success each notify"
+    );
+    assert!(first_publications
+        .iter()
+        .all(|(notified_root, _)| *notified_root == root));
+    assert!(!first_publications[0].1.is_empty());
+    assert_ne!(first_publications[0].1, first_publications[1].1);
+    assert!(provisioner.pending_catalog_changed.load(Ordering::Acquire));
     assert_eq!(
         provisioner
             .sync_progress(SyncRole::Host)
@@ -212,6 +256,13 @@ fn unavailable_earlier_song_does_not_block_host_publication_of_later_tag_edit() 
         .publish_cached_peer_resources(root, binding, &store)
         .unwrap();
     assert!(!provisioner.pending_catalog_changed.load(Ordering::Acquire));
+    assert_eq!(
+        provisioner
+            .publication_notifications
+            .roots_and_batches()
+            .len(),
+        2
+    );
     assert!(database
         .remote_resource_media_ready(root, ObjectKey::Song(song))
         .unwrap());
@@ -241,4 +292,122 @@ fn unavailable_earlier_song_does_not_block_host_publication_of_later_tag_edit() 
         Some(true),
         "a later upload resumes the original failed journal"
     );
+    let final_publications = provisioner.publication_notifications.roots_and_batches();
+    assert_eq!(final_publications.len(), 3);
+    assert!(final_publications
+        .iter()
+        .all(|(notified_root, _)| *notified_root == root));
+    assert_ne!(final_publications[0].1, final_publications[1].1);
+    assert_ne!(final_publications[1].1, final_publications[2].1);
+    // Neither successful-object retries nor failure-only retries notify.
+    let count_before_idle_retry = final_publications.len();
+    provisioner
+        .pending_catalog_changed
+        .store(false, Ordering::Release);
+    provisioner
+        .publish_cached_peer_resources(root, binding, &store)
+        .unwrap();
+    assert_eq!(
+        provisioner
+            .publication_notifications
+            .roots_and_batches()
+            .len(),
+        count_before_idle_retry
+    );
+    assert!(!provisioner.pending_catalog_changed.load(Ordering::Acquire));
+}
+
+/// The host's cached path retains per-object transactions and failure
+/// isolation, but groups notifications at the same bounded publication edge.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn cached_host_publication_notifies_once_per_successful_chunk_not_per_object() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = echo_desktop::runtime::app::assemble(
+        &directory.path().join("host.sqlite"),
+        &directory.path().join("covers"),
+    )
+    .unwrap();
+    let database = runtime.database.clone();
+    let root_path = directory.path().join("library");
+    std::fs::create_dir_all(root_path.join("media")).unwrap();
+    prepared_empty_library(&root_path);
+    let root = derive_root_id(&root_path.canonicalize().unwrap());
+    runtime.registry.register(root, &root_path);
+    LibraryRepository::upsert(
+        database.as_ref(),
+        &LibraryRoot::new(root, root_path.clone(), true, true),
+    )
+    .unwrap();
+    let binding = head(1, 1).binding;
+    database.bind_sync_library(binding, true, root).unwrap();
+    let peer = DeviceId::new();
+    database
+        .authorize_sync_peer(binding, peer, "Peer".into(), "test-only".into())
+        .unwrap();
+    let publication = RemoteResourcePublishDeps {
+        fs: Arc::new(RootConstrainedFileSystem::new(runtime.registry.clone())),
+        hasher: Arc::new(Blake3ContentHasher::new(runtime.registry.clone())),
+        journal: database.clone(),
+    };
+    let provisioner = NativeSyncProvisioner::new(
+        database.clone(),
+        directory.path().canonicalize().unwrap().join("resources"),
+        publication,
+        runtime.deps,
+        ScanSupervisor::new(),
+    );
+    let store = provisioner.local_resource_store(binding).unwrap();
+    let count = RESOURCE_PUBLICATION_BATCH_OBJECTS * 2 + 1;
+    let mut previous = None;
+    for index in 0..count {
+        let song = SongId::new();
+        let bytes = format!("cached host publication audio {index}").into_bytes();
+        let manifest = audio(&format!("media/{song}.flac"), &bytes);
+        let (_, mutation) = commit_peer_song(
+            &database,
+            binding,
+            peer,
+            song,
+            u64::try_from(index).unwrap() + 1,
+            previous,
+            None,
+            &manifest,
+        );
+        previous = Some(mutation);
+        store
+            .import_reader(
+                peer,
+                &PrepareResource {
+                    binding,
+                    resource: ResourceRefDto::from(&manifest),
+                },
+                &mut std::io::Cursor::new(bytes),
+            )
+            .unwrap();
+    }
+    let writes = database.subscribe_writes();
+    provisioner
+        .publish_cached_peer_resources(root, binding, &store)
+        .unwrap();
+    let notifications = provisioner.publication_notifications.roots_and_batches();
+    assert_eq!(notifications.len(), 3);
+    assert!(notifications
+        .iter()
+        .all(|(notified_root, _)| *notified_root == root));
+    assert!(provisioner.pending_catalog_changed.load(Ordering::Acquire));
+    assert_eq!(database.pending_peer_resource_sets(root).unwrap().len(), 0);
+    let notifications_after_idempotent_pass =
+        provisioner.publication_notifications.roots_and_batches();
+    provisioner
+        .publish_cached_peer_resources(root, binding, &store)
+        .unwrap();
+    assert_eq!(
+        provisioner.publication_notifications.roots_and_batches(),
+        notifications_after_idempotent_pass
+    );
+    assert!(notifications_after_idempotent_pass.len() < count);
+    // Four existing per-object writer transactions (prepare, stage save,
+    // publish save, finish) remain unchanged; notifications add none.
+    assert_eq!(writes.try_iter().count(), count * 4);
 }

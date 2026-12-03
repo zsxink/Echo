@@ -33,7 +33,7 @@ export function useLibraryPlaylists(enabled = true, activeRoot?: string): Librar
   const rootRef = useRef<string | undefined>(activeRoot);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
 
-  useEffect(() => subscribeLibraryInvalidations(reload), [reload]);
+  useEffect(() => subscribeLibraryInvalidations(reload), [reload, activeRoot]);
 
   // Re-pull the playlist catalog when the backend finishes projecting a
   // directory mutation into the SQLite read model. This covers the case where

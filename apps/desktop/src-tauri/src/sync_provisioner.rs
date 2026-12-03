@@ -46,6 +46,9 @@ use serde::{Deserialize, Serialize};
 mod host_recovery;
 #[path = "sync_provisioner/pairing_store.rs"]
 mod pairing_store;
+#[path = "sync_provisioner/publication_notification.rs"]
+pub(crate) mod publication_notification;
+pub(crate) use publication_notification::PublicationNotification;
 #[path = "sync_provisioner/saved_state.rs"]
 mod saved_state;
 use pairing_store::DurableHostPairing;
@@ -115,6 +118,9 @@ pub struct NativeSyncProvisioner {
     // Retain applied work across a failed/cancelled cycle until a successful
     // completion can notify the UI. Empty polls leave this flag unset.
     pending_catalog_changed: Arc<AtomicBool>,
+    publication_notifier: Option<PublicationNotification>,
+    #[cfg(test)]
+    publication_notifications: tests::host_publication::PublicationNotifications,
     host_seen_checkpoint: Mutex<Option<CommitCheckpoint>>,
     // The watch's own wake-up channel. The writer actor fans sync wakeups out
     // to every registered listener, so this channel is independent of the
@@ -318,6 +324,9 @@ impl NativeSyncProvisioner {
             scan_supervisor,
             gate: Mutex::new(()),
             pending_catalog_changed: Arc::new(AtomicBool::new(false)),
+            publication_notifier: None,
+            #[cfg(test)]
+            publication_notifications: Default::default(),
             host_seen_checkpoint: Mutex::new(None),
             local_wakes: Mutex::new(None),
             uploaded_resources: Mutex::new(HashSet::new()),
@@ -325,6 +334,24 @@ impl NativeSyncProvisioner {
             resource_stores: Mutex::new(HashMap::new()),
             #[cfg(test)]
             rejected_scans: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    pub fn with_publication_notifier(mut self, notifier: PublicationNotification) -> Self {
+        self.publication_notifier = Some(notifier);
+        self
+    }
+
+    pub(super) fn notify_publication_batch(&self, root: LibraryRootId) {
+        let batch_id = uuid::Uuid::new_v4().to_string();
+        #[cfg(test)]
+        tests::host_publication::record_publication_notification(
+            &self.publication_notifications,
+            root,
+            &batch_id,
+        );
+        if let Some(notifier) = &self.publication_notifier {
+            notifier(root, batch_id);
         }
     }
 

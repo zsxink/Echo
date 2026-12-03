@@ -318,4 +318,80 @@ async fn publication_publishes_completed_batches_before_a_later_batch_fails() {
         pending.len() < song_count,
         "the old whole-page staging published nothing"
     );
+    assert_eq!(
+        fixture
+            .provisioner
+            .publication_notifications
+            .roots_and_batches()
+            .len(),
+        1,
+        "the committed first batch notifies before the later batch fails"
+    );
+    let notifications_before_retry = fixture
+        .provisioner
+        .publication_notifications
+        .roots_and_batches();
+    let pending_catalog_changed = Arc::clone(&fixture.provisioner.pending_catalog_changed);
+    assert_eq!(notifications_before_retry[0].0, fixture.root);
+    assert!(pending_catalog_changed.load(Ordering::Acquire));
+
+    host_resources
+        .import_reader(
+            fixture.peer.host_device_id,
+            &PrepareResource {
+                binding: fixture.peer.binding,
+                resource: ResourceRefDto::from(&songs[first_missing].1),
+            },
+            &mut std::io::Cursor::new(&songs[first_missing].2),
+        )
+        .unwrap();
+    fixture
+        .provisioner
+        .publish_remote_resources(
+            &fixture.client,
+            &fixture.peer,
+            &fixture.endpoint,
+            fixture.root,
+            &fixture.resources,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture
+            .provisioner
+            .publication_notifications
+            .roots_and_batches()
+            .len(),
+        2,
+        "two committed batches notify exactly twice"
+    );
+    let notifications = fixture
+        .provisioner
+        .publication_notifications
+        .roots_and_batches();
+    assert!(notifications.iter().all(|(root, _)| *root == fixture.root));
+    assert_ne!(notifications[0].1, notifications[1].1);
+    assert!(pending_catalog_changed.load(Ordering::Acquire));
+    pending_catalog_changed.store(false, Ordering::Release);
+
+    // Re-running committed batches adds no further notifications.
+    fixture
+        .provisioner
+        .publish_remote_resources(
+            &fixture.client,
+            &fixture.peer,
+            &fixture.endpoint,
+            fixture.root,
+            &fixture.resources,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture
+            .provisioner
+            .publication_notifications
+            .roots_and_batches(),
+        notifications
+    );
+    assert!(!pending_catalog_changed.load(Ordering::Acquire));
 }

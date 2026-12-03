@@ -903,7 +903,7 @@ mod merge_cycle;
 mod queue_authorization;
 
 #[path = "tests/host_publication.rs"]
-mod host_publication;
+pub(crate) mod host_publication;
 
 #[path = "tests/missing_publications.rs"]
 mod missing_publications;
