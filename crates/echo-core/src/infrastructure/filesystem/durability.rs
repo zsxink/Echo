@@ -18,7 +18,7 @@ use super::portable_migration as portable;
 use super::registry::RootRegistry;
 use crate::domain::ids::LibraryRootId;
 use crate::domain::library::durability::{
-    CommitOutcome, CommitStatus, LibraryBatch, LibraryCommit, LibraryReplay,
+    CommitOutcome, CommitStatus, LibraryBatch, LibraryCheckpoint, LibraryCommit, LibraryReplay,
 };
 use crate::domain::library::LibraryManifest;
 use crate::error::Error;
@@ -31,6 +31,19 @@ const WINDOW: usize = 32;
 const MAX_ACTIVE: usize = 512;
 const CHECKPOINT: &str = "echo/state/materialized-checkpoint.json";
 const ANCHOR: &str = "echo/state/coverage-checkpoint.json";
+
+/// Report one measured durability stage.
+///
+/// LOGGING.md §2.1: the event carries the stage name and the elapsed
+/// milliseconds only. No path and no content ever reaches the log.
+pub(super) fn trace_phase(phase: &'static str, started: std::time::Instant) {
+    tracing::debug!(
+        target: "echo::durability_performance",
+        phase,
+        elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "library durability phase"
+    );
+}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Marker {
@@ -38,7 +51,7 @@ struct Marker {
     digest: String,
     seq: u64,
 }
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Checkpoint {
     version: u32,
@@ -140,6 +153,21 @@ pub(super) fn read_operation(
     root: LibraryRootId,
     id: uuid::Uuid,
 ) -> Result<Option<LibraryCommit>, Error> {
+    read_operation_covered_by(registry, cache, root, id, None)
+}
+
+/// Read one operation's own evidence.
+///
+/// `anchor` is an already validated coverage image. A caller that holds one
+/// passes it in, so proving that a receipt is covered costs no further anchor
+/// read; a caller without one makes the anchor read itself.
+pub(super) fn read_operation_covered_by(
+    registry: &RootRegistry,
+    cache: &ValidationCache,
+    root: LibraryRootId,
+    id: uuid::Uuid,
+    anchor: Option<&LibraryCheckpoint>,
+) -> Result<Option<LibraryCommit>, Error> {
     let raw_marker = portable::read(registry, root, &relative(id, "committed.json"), 4096)?;
     let raw = if let Some(raw) = portable::read(registry, root, &receipt(id), LIMIT)? {
         Some(raw)
@@ -166,12 +194,17 @@ pub(super) fn read_operation(
         {
             return Err(invalid("operation marker disagrees with receipt"));
         }
-    } else if checkpoint::load(registry, cache, root)?
-        .is_none_or(|c| c.library_commit_seq < commit.library_commit_seq)
-    {
-        return Err(invalid(
-            "operation receipt is not covered by a durable anchor",
-        ));
+    } else {
+        let covered = match anchor {
+            Some(image) => image.library_commit_seq >= commit.library_commit_seq,
+            None => checkpoint::load(registry, cache, root)?
+                .is_some_and(|c| c.library_commit_seq >= commit.library_commit_seq),
+        };
+        if !covered {
+            return Err(invalid(
+                "operation receipt is not covered by a durable anchor",
+            ));
+        }
     }
     Ok(Some(commit))
 }
@@ -183,6 +216,7 @@ pub(super) fn chain(
     cache: &ValidationCache,
     root: LibraryRootId,
 ) -> Result<LibraryReplay, Error> {
+    let started = std::time::Instant::now();
     let checkpoint = checkpoint::load(registry, cache, root)?;
     let anchor_seq = checkpoint.as_ref().map_or(0, |c| c.library_commit_seq);
     let mut previous = checkpoint.as_ref().map(|c| c.head_digest.clone());
@@ -230,7 +264,9 @@ pub(super) fn chain(
             return Err(invalid("commit marker disagrees with redo payload"));
         }
         if commit.library_commit_seq <= anchor_seq {
-            if read_operation(registry, cache, root, id)?.as_ref() != Some(&commit) {
+            if read_operation_covered_by(registry, cache, root, id, checkpoint.as_ref())?.as_ref()
+                != Some(&commit)
+            {
                 return Err(invalid("covered journal differs from receipt"));
             }
             continue;
@@ -260,6 +296,7 @@ pub(super) fn chain(
         commits: commits.into_values().collect(),
     };
     replay.validate_state_history()?;
+    trace_phase("replay_chain", started);
     Ok(replay)
 }
 
@@ -284,20 +321,39 @@ pub(super) fn catch_up_projection(
     registry: &RootRegistry,
     cache: &ValidationCache,
     root: LibraryRootId,
+    cached_replay: Option<LibraryReplay>,
     hook: &mut Hook<'_>,
 ) -> Result<LibraryReplay, Error> {
     // The journal is authenticated and replayed in order. This path only
     // advances rebuildable files; strict recover still audits every existing
     // materialized byte before it can authorize startup or standalone writes.
-    let mut state = begin_edit(registry, cache, root, None, None, false, true, hook)?;
+    let started = std::time::Instant::now();
+    let mut state = begin_edit(
+        registry,
+        cache,
+        root,
+        cached_replay,
+        None,
+        false,
+        true,
+        hook,
+    )?;
     // Journal-only write sessions never compact, so this materializing pass is
     // where a covered prefix crosses the same window an inline materializing
     // commit would compact at. Compacting here keeps the active suffix bounded
     // and lets covered operations resolve from immutable receipts.
     if state.replay.commits.len() >= WINDOW {
-        checkpoint::compact(registry, cache, root, &state.replay, hook)?;
-        state.replay = chain(registry, cache, root)?;
+        // The published anchor now covers the whole suffix, so the replay
+        // equals a full journal re-read. The published image carries that
+        // baseline; reading every coverage shard again would only restate it.
+        if let Some(image) = checkpoint::compact(registry, cache, root, &state.replay, hook)? {
+            state.replay = LibraryReplay {
+                checkpoint: Some(image),
+                commits: Vec::new(),
+            };
+        }
     }
+    trace_phase("catch_up_projection", started);
     Ok(state.replay)
 }
 
@@ -366,6 +422,22 @@ pub(super) fn materialization_files(
     Ok(materialization_checkpoint(registry, root)?.files)
 }
 
+/// The identity of the published coverage anchor.
+///
+/// Compaction republishes the anchor before it removes the covered transaction
+/// directories, so the journal fingerprint alone cannot detect that the replay
+/// baseline changed. Content equality is the right semantics: rewriting
+/// identical bytes must not invalidate a cached replay.
+pub(super) fn coverage_digest(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+) -> Result<Option<String>, Error> {
+    let Some(raw) = portable::read(registry, root, ANCHOR, LIMIT)? else {
+        return Ok(None);
+    };
+    Ok(Some(blake3::hash(raw.as_bytes()).to_hex().to_string()))
+}
+
 // Retained only inside one control-plane writer guard. A commit may extend this
 // verified state without re-reading all history and every materialized file.
 // Every later writer call starts with a fresh recovery and fresh byte checks.
@@ -407,7 +479,7 @@ pub(in crate::infrastructure::filesystem) fn begin_edit(
     };
     let force_materialize = replay.commits.len() >= MAX_ACTIVE - WINDOW;
     let materialize_commits = materialize_commits || force_materialize;
-    let mut checkpoint = if cached_files.is_some() && !materialize_commits {
+    let checkpoint = if cached_files.is_some() && !materialize_commits {
         Checkpoint::default()
     } else {
         materialization_checkpoint(registry, root)?
@@ -525,11 +597,15 @@ pub(in crate::infrastructure::filesystem) fn begin_edit(
         checkpoint::cleanup_covered(registry, cache, root, anchor_seq, hook)?;
     }
     if force_materialize && replay.commits.len() >= MAX_ACTIVE - WINDOW {
-        checkpoint::compact(registry, cache, root, &replay, hook)?;
-        replay = chain(registry, cache, root)?;
-        checkpoint = materialization_checkpoint(registry, root)?;
-        files.clone_from(&checkpoint.files);
-        durable_snapshot.clone_from(&checkpoint.files_snapshot);
+        // The published anchor covers the whole suffix, so the merged image is
+        // the baseline a full re-read returns. The materialization checkpoint
+        // is already current: this pass published it.
+        if let Some(image) = checkpoint::compact(registry, cache, root, &replay, hook)? {
+            replay = LibraryReplay {
+                checkpoint: Some(image),
+                commits: Vec::new(),
+            };
+        }
     }
     Ok(WriteSessionState {
         root,
@@ -628,14 +704,21 @@ pub(super) fn commit(
 ) -> Result<CommitOutcome, Error> {
     commit_with_hook(registry, cache, root, batch, &mut |_, _| Ok(()))
 }
+/// Resolve the durable state of one operation.
+///
+/// The replay result only supplies the coverage sequence; the operation's own
+/// identity and batch declaration are still validated against the immutable
+/// receipt and the transaction marker.
 pub(super) fn operation_status(
     registry: &RootRegistry,
     cache: &ValidationCache,
     root: LibraryRootId,
     id: uuid::Uuid,
+    replay: &LibraryReplay,
 ) -> Result<Option<CommitOutcome>, Error> {
-    let replay = chain(registry, cache, root)?;
-    let Some(commit) = read_operation(registry, cache, root, id)? else {
+    let Some(commit) =
+        read_operation_covered_by(registry, cache, root, id, replay.checkpoint.as_ref())?
+    else {
         return portable::read(registry, root, &relative(id, "prepared.json"), LIMIT)?
             .map(|raw| {
                 let c: LibraryCommit = decode(&raw)?;

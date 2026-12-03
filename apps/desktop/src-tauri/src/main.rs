@@ -335,15 +335,6 @@ fn spawn_macos_now_playing_refresh(
     });
 }
 
-fn retry_saved_sync_restore(runtime: &Arc<sync_runtime::SyncRuntime>) {
-    if let Err(error) = runtime.start_restore_retry() {
-        tracing::warn!(
-            error = error.message_key(),
-            "failed to start saved LAN sync retry worker"
-        );
-    }
-}
-
 /// Record one startup phase's wall-clock duration.
 ///
 /// Only the static phase name and elapsed milliseconds are emitted; no path,
@@ -477,17 +468,20 @@ fn wire_composition(
     sync_runtime.set_status_notifier(Arc::new(move |status| {
         let _ = sync_app.emit(events::SYNC_STATUS_EVENT, status);
     }));
+    // The saved session is restored in the background: the startup path must
+    // not wait for TLS provisioning, the listener or the peer connection. The
+    // outcome reaches the UI through the regular status event, and a failure
+    // falls back to the bounded automatic retry.
     let restore_started = std::time::Instant::now();
-    let restore_result = sync_runtime.restore_saved_session();
-    log_startup_phase("restore_saved_session", restore_started);
+    let restore_result = sync_runtime.start_saved_session_restore();
+    log_startup_phase("dispatch_saved_session_restore", restore_started);
     if let Err(error) = restore_result {
         tracing::warn!(
             error = error.message_key(),
-            "failed to restore saved LAN sync session"
+            "failed to dispatch the saved LAN sync session restoration"
         );
         let status = sync_runtime.report_error(error);
         let _ = app.emit(events::SYNC_STATUS_EVENT, &status);
-        retry_saved_sync_restore(&sync_runtime);
     }
     app.manage(Arc::clone(&sync_runtime));
     // The `cover://` protocol resolves bytes by opaque asset key (docs/DESIGN.md §2.4).

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::domain::ids::LibraryRootId;
 use crate::domain::library::durability::{
-    CommitOutcome, CommitStatus, LibraryBatch, LibraryCommit,
+    CommitOutcome, CommitStatus, LibraryBatch, LibraryCommit, LibraryReplay,
 };
 use crate::error::Error;
 use crate::infrastructure::filesystem::RootRegistry;
@@ -140,7 +140,18 @@ pub(in crate::infrastructure::filesystem) fn commit_edit(
         )?;
         recovered.replay.commits.push(commit.clone());
         if recovered.replay.commits.len() >= WINDOW {
-            checkpoint::compact(registry, cache, root, &recovered.replay, hook)?;
+            // The published anchor now covers the whole suffix. A full journal
+            // re-read would return that baseline with an empty commit list, so
+            // the replay is refreshed from the published image instead of
+            // keeping the covered commits against a stale anchor.
+            if let Some(image) =
+                checkpoint::compact(registry, cache, root, &recovered.replay, hook)?
+            {
+                recovered.replay = LibraryReplay {
+                    checkpoint: Some(image),
+                    commits: Vec::new(),
+                };
+            }
         }
         Ok(())
     })() {

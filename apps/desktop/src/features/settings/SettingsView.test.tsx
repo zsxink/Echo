@@ -358,6 +358,23 @@ describe("SettingsView LAN sync preferences", () => {
     expect(screen.getByTestId("lan-sync-start")).toBeEnabled();
   });
 
+  it("shows a pending background restoration instead of a closed session", async () => {
+    // The startup path never waits for the restoration, so the pending
+    // attempt has to be visible instead of looking like a closed session.
+    mocks.setInvoke("sync_status", {
+      ...syncStatus(),
+      state: "restoring",
+      sessionIntent: "enabled",
+      libraryId: "library-1",
+      localRoot: "root-1",
+      restoreAttempts: 1,
+    });
+    renderSyncSettings();
+
+    await screen.findByTestId("lan-sync-state");
+    expect(screen.getByTestId("lan-sync-state")).toHaveTextContent("正在恢复上次的同步会话…");
+  });
+
   it("requires confirmation and reports the preserved host recovery archive", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     mocks.setInvoke("recover_restored_host", {

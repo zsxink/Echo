@@ -6,6 +6,7 @@ use crate::application::ports::{
 };
 use crate::domain::sync::{MutationCandidate, SyncBinding};
 use crate::error::Error;
+use crate::logging::SyncPhaseTimer;
 
 /// Confirms a single incoming mutation and returns only after its published
 /// checkpoint is durable. Network handlers call this without holding a SQL
@@ -46,9 +47,16 @@ impl<'a> ConfirmHostMutation<'a> {
         candidate: &MutationCandidate,
         changed_at_ms: Option<u64>,
     ) -> Result<StagedConfirmation, Error> {
-        let staged = self
-            .ledger
-            .stage_confirmation_at(binding, candidate, changed_at_ms)?;
+        let staged = {
+            let _phase = SyncPhaseTimer::new(
+                "stage_confirmation_at",
+                "stage_confirmation_at",
+                "metadata",
+                1,
+            );
+            self.ledger
+                .stage_confirmation_at(binding, candidate, changed_at_ms)?
+        };
         self.finish_publication(&staged)?;
         Ok(staged)
     }
@@ -73,6 +81,7 @@ impl<'a> ConfirmHostMutation<'a> {
     fn finish_publication(&self, staged: &StagedConfirmation) -> Result<(), Error> {
         if let Some(checkpoint) = staged.checkpoint {
             self.checkpoint.advance(checkpoint)?;
+            let _phase = SyncPhaseTimer::new("mark_published", "mark_published", "metadata", 1);
             self.ledger.mark_published(checkpoint)?;
         }
         Ok(())
@@ -107,7 +116,15 @@ impl<'a> ConfirmHostMutationBatch<'a> {
         binding: SyncBinding,
         entries: &[BatchConfirmationEntry],
     ) -> Result<Vec<StagedConfirmation>, Error> {
-        let staged = self.ledger.stage_confirmation_batch(binding, entries)?;
+        let staged = {
+            let _phase = SyncPhaseTimer::new(
+                "stage_confirmation_batch",
+                "stage_confirmation_batch",
+                "metadata",
+                entries.len(),
+            );
+            self.ledger.stage_confirmation_batch(binding, entries)?
+        };
         self.publish_staged(&staged)?;
         Ok(staged)
     }
@@ -120,6 +137,12 @@ impl<'a> ConfirmHostMutationBatch<'a> {
         let checkpoints: Vec<_> = staged.iter().filter_map(|entry| entry.checkpoint).collect();
         if let Some(last) = checkpoints.last() {
             self.checkpoint.advance(*last)?;
+            let _phase = SyncPhaseTimer::new(
+                "mark_published_batch",
+                "mark_published_batch",
+                "metadata",
+                checkpoints.len(),
+            );
             self.ledger.mark_published_batch(&checkpoints)?;
         }
         Ok(checkpoints.len())

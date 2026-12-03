@@ -29,6 +29,10 @@ function describeStatus(status: SyncStatus | null, loading: boolean): string {
       return status.sessionIntent === "stopped" && status.libraryId
         ? "已停止（配对关系保留）"
         : "已关闭";
+    case "restoring":
+      // The startup path never waits for the restoration, so the pending
+      // attempt has to be visible instead of looking like a closed session.
+      return "正在恢复上次的同步会话…";
     case "hosting":
       return "正在作为主机运行";
     case "connected":

@@ -5,7 +5,7 @@
 - 本表逐项覆盖 specs 中的全部 Scenario；稳定 ID 不得复用，标题调整时保留原 ID。
 - 场景 ID 由 spec 标题派生；每行必须给出可执行验收命令，且该场景在 `scripts/verify/scenario-commands.mjs` 的 `SCENARIOS` 中声明非空 `evidence`（命令可执行 + 证据可观测）。人工举证由 `docs/native-attestation-playbook.md` 与 `artifacts/native-attestations/<ID>.log` 承担，字段与判定见 `check-native-attestation.mjs`。
 - 每行给出实际验收命令。`pnpm verify:scenario -- --all` 必须比较 specs、此表与场景清单的 ID 集合完全相等，并逐项执行；命令按域聚合后逐条断言 evidence 目标在输出中被观测到，缺失、重复、无命令、无证据、证据未观测或失败均返回非零。
-- 当前基线：156 个 Requirement，640 个 Scenario（#168 沉浸式播放器展开后歌词定位新增 1 个 Requirement / 5 个 Scenario；#85 沉浸式播放器显隐与歌词专注过渡新增 1 个 Requirement / 5 个 Scenario；#162 Rust 全量复核新增 9 个 Scenario（LL-R01-S06、LL-R02-S08、LL-R03-S06/S07、LL-R05-S03、LL-R07-S05、LL-R08-S04、LD-R06-S03、DP-R01-S04）；#118 歌曲行歌手/专辑链接新增 1 个 Requirement / 6 个 Scenario，壳层导航目标新增 1 个 Requirement / 4 个 Scenario，播放栏与沉浸式播放器各新增 1 个 Scenario；#152 收藏同步投影新增 1 个 Requirement / 6 个 Scenario；#117 窗口文件投放新增 3 个 Requirement / 23 个 Scenario；0.1.0 归档后含 sync-foundation 6、原生对话框 5、导航计数 8、歌单搜索/定位/导入入口 24、三平台许可证齐全 1、平台播放后端缺失 1、歌单新建焦点 2、macOS 原生应用菜单 9、封面缩略图档位与首访非阻塞 2、播放快照分层下发 16、封面载荷受控与预览回收 9、内嵌封面解码与 MIME 约束 5、封面原件内容真实性校验 8、封面选图预览受控缩略图 5）。Requirement 计数只用于审计，不再用整行继承代替场景映射。
+- 当前基线：159 个 Requirement，659 个 Scenario（#168 沉浸式播放器展开后歌词定位新增 1 个 Requirement / 5 个 Scenario；#85 沉浸式播放器显隐与歌词专注过渡新增 1 个 Requirement / 5 个 Scenario；#162 Rust 全量复核新增 9 个 Scenario（LL-R01-S06、LL-R02-S08、LL-R03-S06/S07、LL-R05-S03、LL-R07-S05、LL-R08-S04、LD-R06-S03、DP-R01-S04）；#118 歌曲行歌手/专辑链接新增 1 个 Requirement / 6 个 Scenario，壳层导航目标新增 1 个 Requirement / 4 个 Scenario，播放栏与沉浸式播放器各新增 1 个 Scenario；#152 收藏同步投影新增 1 个 Requirement / 6 个 Scenario；#117 窗口文件投放新增 3 个 Requirement / 23 个 Scenario；0.1.0 归档后含 sync-foundation 6、原生对话框 5、导航计数 8、歌单搜索/定位/导入入口 24、三平台许可证齐全 1、平台播放后端缺失 1、歌单新建焦点 2、macOS 原生应用菜单 9、封面缩略图档位与首访非阻塞 2、播放快照分层下发 16、封面载荷受控与预览回收 9、内嵌封面解码与 MIME 约束 5、封面原件内容真实性校验 8、封面选图预览受控缩略图 5；#192 局域网同步非阻塞化在 `library-durability` 新增 1 个 Requirement / 9 个 Scenario）。`lan-library-sync` 尚未登记 area 前缀，其场景不计入本基线，也不参与 `reconcile-scenarios.mjs` 的三方对账。Requirement 计数只用于审计，不再用整行继承代替场景映射。
 
 ## ci-release-pipeline
 
@@ -319,7 +319,7 @@
 ## library-durability
 
 > 登记 area 前缀 `LD`（change `enforce-library-first-durability`）。主规格目录
-> `openspec/specs/library-durability/` 建立并同步 delta 前，本段暂不参与
+> `openspec/specs/library-durability/` 已建立并同步 delta，本段参与
 > `reconcile-scenarios.mjs` 的三方计数；`LD-*` 场景与
 > scenario-commands 登记由该 change 任务 10.3 落地。
 
@@ -362,6 +362,15 @@
 | LD-R12-S06 | 自定义封面原件写入前必须确认内容真实性 | 校验只读取容器头 | issue-132 | Core | `pnpm verify:scenario -- LD-R12-S06` |
 | LD-R12-S07 | 自定义封面原件写入前必须确认内容真实性 | 既有体积与白名单语义不变 | issue-132 | Core | `pnpm verify:scenario -- LD-R12-S07` |
 | LD-R12-S08 | 自定义封面原件写入前必须确认内容真实性 | 既有无效原件与历史缓存-only 封面的兼容 | issue-132 | Core | `pnpm verify:scenario -- LD-R12-S08` |
+| LD-R13-S01 | 恢复与投影代价按增量计 | 读取恢复状态不校验物化字节 | 3.2, 3.3 | Core/Desktop | `pnpm verify:scenario -- LD-R13-S01` |
+| LD-R13-S02 | 恢复与投影代价按增量计 | 同步周期不触发严格恢复 | 4.1, 4.2 | Desktop | `pnpm verify:scenario -- LD-R13-S02` |
+| LD-R13-S03 | 恢复与投影代价按增量计 | 播放计数上报不触发严格恢复 | 8.1, 8.2 | Desktop | `pnpm verify:scenario -- LD-R13-S03` |
+| LD-R13-S04 | 恢复与投影代价按增量计 | 主机确认不触发严格恢复 | 10.1, 10.3 | Core | `pnpm verify:scenario -- LD-R13-S04` |
+| LD-R13-S05 | 恢复与投影代价按增量计 | 严格恢复仍由启动与显式恢复承担 | 10.3, 12.4 | Core/Desktop | `pnpm verify:scenario -- LD-R13-S05` |
+| LD-R13-S06 | 恢复与投影代价按增量计 | 只读查询不改变资料库状态 | 3.3 | Desktop | `pnpm verify:scenario -- LD-R13-S06` |
+| LD-R13-S07 | 恢复与投影代价按增量计 | 重放缓存命中时不重读快照分片 | 12.3, 12.4, 12.5 | Core | `pnpm verify:scenario -- LD-R13-S07` |
+| LD-R13-S08 | 恢复与投影代价按增量计 | 复用的重放结果与完整重读等价 | 12.2, 12.6 | Core | `pnpm verify:scenario -- LD-R13-S08` |
+| LD-R13-S09 | 恢复与投影代价按增量计 | 只读重放不因缓存获得写能力 | 12.3, 12.4 | Core | `pnpm verify:scenario -- LD-R13-S09` |
 
 ## library-experience
 

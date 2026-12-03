@@ -10,6 +10,7 @@ use crate::application::ports::{
 use crate::domain::ids::{LibraryRootId, OperationId, RelativeMediaPath, SongId};
 use crate::domain::sync::{ObjectKey, ResourceDigest, SharedResourceKind, SharedResourceManifest};
 use crate::error::Error;
+use crate::logging::SyncPhaseTimer;
 
 use super::super::{support::storage, SqliteDatabase};
 use super::sync_manifests;
@@ -308,7 +309,9 @@ impl RemoteResourceJournalPort for SqliteDatabase {
             None => None,
         };
         let control = control.clone();
-        self.writer.run(move |connection| {
+        self.writer.run_traced("resource_prepare", "media", 1, move |connection| {
+            let _transaction =
+                SyncPhaseTimer::new("sqlite_transaction", "resource_prepare", "media", 1);
             let mut publication = publication;
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(storage)?;
             validate_current(&tx, &publication)?;
@@ -387,7 +390,9 @@ impl RemoteResourceJournalPort for SqliteDatabase {
             None => None,
         };
         let control = control.clone();
-        self.writer.run(move |connection| {
+        self.writer.run_traced("resource_save", "media", 1, move |connection| {
+            let _transaction =
+                SyncPhaseTimer::new("sqlite_transaction", "resource_save", "media", 1);
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(storage)?;
             let existing = load(&tx,publication.root,publication.operation)?;
             verify_save_intent(&existing, &publication)?;
@@ -427,47 +432,50 @@ impl RemoteResourceJournalPort for SqliteDatabase {
             return Ok(());
         }
         let control = control.clone();
-        self.writer.run(move |connection| {
-            let (finalized, committed) = if let Some((finalized, committed)) = committed {
-                (finalized, Some(committed))
-            } else {
-                // Isolated repository contracts have no phase A: finalize
-                // the journal body in the transaction that persists it.
-                let mut finalized = request.clone();
-                for item in &mut finalized.items {
-                    item.stage = RemoteResourceStage::Completed;
+        self.writer
+            .run_traced("resource_finish", "media", 1, move |connection| {
+                let _transaction =
+                    SyncPhaseTimer::new("sqlite_transaction", "resource_finish", "media", 1);
+                let (finalized, committed) = if let Some((finalized, committed)) = committed {
+                    (finalized, Some(committed))
+                } else {
+                    // Isolated repository contracts have no phase A: finalize
+                    // the journal body in the transaction that persists it.
+                    let mut finalized = request.clone();
+                    for item in &mut finalized.items {
+                        item.stage = RemoteResourceStage::Completed;
+                    }
+                    finalized.completed = true;
+                    (finalized, None)
+                };
+                let tx = connection
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(storage)?;
+                validate_current(&tx, &request)?;
+                let saved = load(&tx, request.root, request.operation)?;
+                if saved.completed {
+                    return tx.commit().map_err(storage);
                 }
-                finalized.completed = true;
-                (finalized, None)
-            };
-            let tx = connection
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(storage)?;
-            validate_current(&tx, &request)?;
-            let saved = load(&tx, request.root, request.operation)?;
-            if saved.completed {
-                return tx.commit().map_err(storage);
-            }
-            verify_finish_intent(&saved, &request)?;
-            apply_finish_rows(&tx, &finalized)?;
-            let operation = transition_operation(&finalized, "finish")?;
-            match committed {
-                Some(committed) => super::durability::apply_resource_projection(
-                    control,
-                    tx,
-                    finalized.root,
-                    operation,
-                    committed,
-                ),
-                None => super::durability::commit_resource_projection(
-                    control,
-                    tx,
-                    finalized.root,
-                    operation,
-                    finalized,
-                ),
-            }
-        })
+                verify_finish_intent(&saved, &request)?;
+                apply_finish_rows(&tx, &finalized)?;
+                let operation = transition_operation(&finalized, "finish")?;
+                match committed {
+                    Some(committed) => super::durability::apply_resource_projection(
+                        control,
+                        tx,
+                        finalized.root,
+                        operation,
+                        committed,
+                    ),
+                    None => super::durability::commit_resource_projection(
+                        control,
+                        tx,
+                        finalized.root,
+                        operation,
+                        finalized,
+                    ),
+                }
+            })
     }
 
     /// One SQL transaction persists every object's completed association. Each
@@ -525,50 +533,56 @@ impl RemoteResourceJournalPort for SqliteDatabase {
             });
         }
         let items = pending;
+        let batch_size = items.len();
         let control = control.clone();
-        let per_object = self.writer.run(move |connection| {
-            let tx = connection
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(storage)?;
-            let mut committed = Vec::with_capacity(items.len());
-            let mut outcomes = Vec::with_capacity(items.len());
-            for (index, request, finalized, transition) in &items {
-                // Object-level validation is isolated: a stale or externally
-                // changed association must not stop the rest of the batch.
-                let validated = (|| -> Result<bool, Error> {
-                    validate_current(&tx, request)?;
-                    let saved = load(&tx, request.root, request.operation)?;
-                    if saved.completed {
-                        return Ok(false);
+        let operation = "resource_finish_batch";
+        let per_object =
+            self.writer
+                .run_traced(operation, "media", batch_size, move |connection| {
+                    let _transaction =
+                        SyncPhaseTimer::new("sqlite_transaction", operation, "media", batch_size);
+                    let tx = connection
+                        .transaction_with_behavior(TransactionBehavior::Immediate)
+                        .map_err(storage)?;
+                    let mut committed = Vec::with_capacity(items.len());
+                    let mut outcomes = Vec::with_capacity(items.len());
+                    for (index, request, finalized, transition) in &items {
+                        // Object-level validation is isolated: a stale or externally
+                        // changed association must not stop the rest of the batch.
+                        let validated = (|| -> Result<bool, Error> {
+                            validate_current(&tx, request)?;
+                            let saved = load(&tx, request.root, request.operation)?;
+                            if saved.completed {
+                                return Ok(false);
+                            }
+                            verify_finish_intent(&saved, request)?;
+                            Ok(true)
+                        })();
+                        match validated {
+                            Ok(false) => outcomes.push((*index, Ok(()))),
+                            Ok(true) => {
+                                // A row-write failure may leave partial rows behind,
+                                // so it must abort the shared transaction instead of
+                                // being recorded per object.
+                                apply_finish_rows(&tx, finalized)?;
+                                committed.push((
+                                    finalized.operation,
+                                    transition.0.clone(),
+                                    transition.1.clone(),
+                                ));
+                                outcomes.push((*index, Ok(())));
+                            }
+                            Err(error) => outcomes.push((*index, Err(error))),
+                        }
                     }
-                    verify_finish_intent(&saved, request)?;
-                    Ok(true)
-                })();
-                match validated {
-                    Ok(false) => outcomes.push((*index, Ok(()))),
-                    Ok(true) => {
-                        // A row-write failure may leave partial rows behind,
-                        // so it must abort the shared transaction instead of
-                        // being recorded per object.
-                        apply_finish_rows(&tx, finalized)?;
-                        committed.push((
-                            finalized.operation,
-                            transition.0.clone(),
-                            transition.1.clone(),
-                        ));
-                        outcomes.push((*index, Ok(())));
-                    }
-                    Err(error) => outcomes.push((*index, Err(error))),
-                }
-            }
-            super::durability::apply_resource_projection_batch(
-                Some(control),
-                tx,
-                root,
-                &committed,
-            )?;
-            Ok(outcomes)
-        })?;
+                    super::durability::apply_resource_projection_batch(
+                        Some(control),
+                        tx,
+                        root,
+                        &committed,
+                    )?;
+                    Ok(outcomes)
+                })?;
         for (index, outcome) in per_object {
             results[index] = outcome;
         }

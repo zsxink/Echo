@@ -37,11 +37,15 @@ Echo 的默认日志**绝不包含**以下内容：
 | `operation` | 操作描述字符串 | 需经 `Error::to_log` 净化 |
 | `phase` | 启动/同步阶段名（静态字面量，如 `assemble`、`run_recovery`） | 安全 |
 | `elapsed_ms` | 阶段耗时（毫秒，整数） | 安全 |
+| `path_kind` | 同步性能阶段的路径类别（静态字面量：`media`、`metadata`） | 安全 |
+| `batch_size` | 同步性能阶段的批量大小（提交数、对象数或确认数） | 安全 |
 | `location` | 由 `redact_path` 生成的 `文件.ext (短hash)` | 安全（默认） |
 | `path` | 原始绝对路径 | **仅诊断模式**可附加 |
 | `error.message` | 人类可读错误消息 | 需经净化 |
 
 业务代码**不得**自行构造包含原始路径、歌词、标签或文件内容的日志字符串；必须构造 `Error`（或调用 `redact_path` / `redact_sensitive`）后交给 `Error::to_log`。
+
+同步性能计时使用 `target: "echo::sync_performance"`，字段固定为 `phase`、`elapsed_ms`、`operation`、`path_kind`、`batch_size`。`operation` 是静态阶段标签（如 `remote_page_apply`、`resource_prepare`、`stage_confirmation_batch`），`phase` 是 `writer_wait`、`writer_execute`、`sqlite_transaction`、`remote_page_chain_verify`、`directory_commit` 或主机确认阶段名。这些事件不得携带路径、标识或内容。
 
 ### 2.2 `Error::to_log`
 

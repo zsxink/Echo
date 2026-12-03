@@ -94,7 +94,7 @@ export interface PlaybackRetryStatusDto {
   readonly attempts: number;
 }
 export type SyncRole = 'none' | 'host' | 'peer';
-export type SyncState = 'disabled' | 'hosting' | 'connected' | 'syncing' | 'paused' | 'failed';
+export type SyncState = 'disabled' | 'restoring' | 'hosting' | 'connected' | 'syncing' | 'paused' | 'failed';
 export type SyncSessionIntent = 'enabled' | 'stopped' | 'paused';
 export interface SyncStatus {
   readonly enabled: boolean;

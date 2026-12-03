@@ -461,6 +461,52 @@ impl SyncRuntime {
         )
     }
 
+    /// Dispatch the restoration of the saved session onto the background
+    /// worker.
+    ///
+    /// The startup path must not wait for provisioning, so this returns as
+    /// soon as the worker is spawned and the outcome is reported through the
+    /// status notifier. A library without an enabled intent is left alone
+    /// entirely: no worker, no discovery, no listener, no connection.
+    pub fn start_saved_session_restore(self: &Arc<Self>) -> Result<(), SyncRuntimeError> {
+        let Some(root) = self.active_root().ok() else {
+            return Ok(());
+        };
+        let restorable = self
+            .database
+            .current_sync_configuration()
+            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
+            .is_some_and(|configuration| {
+                configuration.local_root == root
+                    && configuration.session_intent == SyncSessionIntent::Enabled
+            });
+        if !restorable {
+            // The library is closed on purpose, so nothing is dispatched at
+            // all: an unenabled sync must not produce any network traffic.
+            return Ok(());
+        }
+        // The first attempt starts right away; the backoff behind it still
+        // applies to every later attempt.
+        self.start_restore_retry_with_first_delay(
+            crate::restore_retry::MAX_ATTEMPTS,
+            Duration::ZERO,
+            crate::restore_retry::BASE_DELAY,
+            crate::restore_retry::MAX_DELAY,
+        )
+    }
+
+    /// Advance the restore generation so a delayed attempt can never act on a
+    /// superseded root or user intent.
+    ///
+    /// A lifecycle transition fences *before* it waits for the transition
+    /// lock: an in-flight background restoration holds that lock while it
+    /// provisions, and it has to observe the fence before it publishes.
+    pub(super) fn fence_restore_attempts(&self) {
+        if let Ok(retry) = self.restore_retry.lock() {
+            retry.generation.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
     /// Retry a restoration that already gave up. This is an explicit user
     /// action, so it always starts a fresh bounded attempt series instead of
     /// silently resuming behind the user's back.
@@ -491,6 +537,21 @@ impl SyncRuntime {
     fn start_restore_retry_with_delays(
         self: &Arc<Self>,
         max_attempts: u32,
+        base_delay: Duration,
+        max_delay: Duration,
+    ) -> Result<(), SyncRuntimeError> {
+        self.start_restore_retry_with_first_delay(max_attempts, base_delay, base_delay, max_delay)
+    }
+
+    /// Start the bounded restoration worker.
+    ///
+    /// `first_delay` is the wait before the very first attempt; the backoff
+    /// after a failed attempt always restarts at `base_delay`, so an immediate
+    /// first attempt cannot collapse the whole series into a tight loop.
+    fn start_restore_retry_with_first_delay(
+        self: &Arc<Self>,
+        max_attempts: u32,
+        first_delay: Duration,
         base_delay: Duration,
         max_delay: Duration,
     ) -> Result<(), SyncRuntimeError> {
@@ -532,7 +593,7 @@ impl SyncRuntime {
         let thread = thread::Builder::new()
             .name("echo-sync-startup-retry".into())
             .spawn(move || {
-                let mut delay = base_delay;
+                let mut delay = first_delay;
                 let mut attempt = 1;
                 while attempt <= max_attempts {
                     if crate::restore_retry::wait_for_restore_retry(&wakeups, delay) {
@@ -560,7 +621,7 @@ impl SyncRuntime {
                         shutdown::RestoreRetryProgress::Complete => return,
                         shutdown::RestoreRetryProgress::Failed => {
                             attempt += 1;
-                            delay = crate::restore_retry::next_delay(delay).min(max_delay);
+                            delay = crate::restore_retry::next_delay(base_delay).min(max_delay);
                         }
                     }
                 }
@@ -604,6 +665,36 @@ impl SyncRuntime {
     fn record_restore_attempt(&self, attempt: u32) {
         if let Ok(mut retry) = self.restore_retry.lock() {
             retry.attempts = attempt;
+        }
+        {
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // A running restoration is a visible state: the startup path never
+            // waits for it, so the UI has to name the pending attempt instead
+            // of showing an idle closed session.
+            if !inner.status.enabled {
+                inner.status.state = SyncState::Restoring;
+                inner.status.last_error = None;
+            }
+            inner.status.restore_attempts = Some(attempt);
+            inner.status.catalog_changed = false;
+            inner.status.event_sequence += 1;
+        }
+        self.notify_status(self.status());
+    }
+
+    /// End a pending restoration that turned out to have nothing to restore.
+    fn finish_restore_without_session(&self) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !inner.status.enabled {
+            inner.status.state = SyncState::Disabled;
+            inner.status.last_error = None;
+            inner.status.event_sequence += 1;
         }
     }
 

@@ -1,0 +1,405 @@
+//! The startup restoration runs off the startup path.
+//!
+//! The dispatch must return before the session is provisioned, an explicit
+//! user transition must fence an in-flight attempt, a failed restoration must
+//! stay diagnosable without losing the saved binding, and a library that did
+//! not enable sync must not produce any network traffic at all.
+
+use std::sync::atomic::AtomicUsize;
+
+use super::*;
+use echo_core::application::ports::LibraryRepository;
+use echo_core::domain::entities::LibraryRoot;
+use echo_core::domain::sync::{AuthorityId, Epoch, LibraryId, SyncBinding, SyncSessionIntent};
+
+/// A provisioner whose peer start can be parked, so a test can observe the
+/// window between the dispatch and the restored session.
+struct ParkableProvisioner {
+    database: Arc<SqliteDatabase>,
+    binding: SyncBinding,
+    starts: AtomicUsize,
+    fail: AtomicBool,
+    park: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
+}
+
+impl ParkableProvisioner {
+    fn new(database: Arc<SqliteDatabase>, binding: SyncBinding) -> Arc<Self> {
+        Arc::new(Self {
+            database,
+            binding,
+            starts: AtomicUsize::new(0),
+            fail: AtomicBool::new(false),
+            park: Mutex::new(None),
+        })
+    }
+
+    /// Make the next peer start wait. The returned receiver reports that the
+    /// provisioning was reached, the sender releases it again.
+    fn park_next_start(&self) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (reached, reached_rx) = mpsc::channel();
+        let (resume_tx, resume) = mpsc::channel();
+        *self.park.lock().unwrap() = Some((reached, resume));
+        (reached_rx, resume_tx)
+    }
+
+    fn started(&self) -> usize {
+        self.starts.load(Ordering::Acquire)
+    }
+}
+
+impl SyncProvisioner for ParkableProvisioner {
+    fn host(&self, _: LibraryRootId) -> Result<ProvisionedHost, SyncRuntimeError> {
+        self.starts.fetch_add(1, Ordering::AcqRel);
+        Err(SyncRuntimeError::Unconfigured)
+    }
+
+    fn peer(&self, root: LibraryRootId) -> Result<ProvisionedPeer, SyncRuntimeError> {
+        self.starts.fetch_add(1, Ordering::AcqRel);
+        let park = self.park.lock().unwrap().take();
+        if let Some((reached, resume)) = park {
+            let _ = reached.send(());
+            let _ = resume.recv();
+        }
+        if self.fail.load(Ordering::Acquire) {
+            return Err(SyncRuntimeError::SyncConnectionFailed);
+        }
+        self.database
+            .bind_sync_library(self.binding, false, root)
+            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+        Ok(ProvisionedPeer {
+            binding: self.binding,
+            address: "https://127.0.0.1:50826".to_owned(),
+            host_device_id: echo_core::domain::sync::DeviceId::new(),
+        })
+    }
+
+    fn revoke_device(&self, _: &str) -> Result<(), SyncRuntimeError> {
+        Ok(())
+    }
+
+    fn leave_sync(&self, _: LibraryRootId) -> Result<(), SyncRuntimeError> {
+        Ok(())
+    }
+
+    fn complete_peer_pairing(
+        &self,
+        _: LibraryRootId,
+        _: &PairingHostDescriptor,
+        _: &str,
+        _: &PairingGrantDto,
+    ) -> Result<(), SyncRuntimeError> {
+        Err(SyncRuntimeError::Unconfigured)
+    }
+}
+
+/// Minimal cycle port so a restored session can start its loop. It never
+/// performs network work and parks until the session is cancelled.
+struct ParkedCyclePort;
+
+impl SyncCyclePort for ParkedCyclePort {
+    fn sync_now(&self, _: SyncRole) -> Result<bool, SyncRuntimeError> {
+        Ok(false)
+    }
+    fn sync_now_with_progress(
+        &self,
+        _: SyncRole,
+        cancelled: Arc<AtomicBool>,
+        _: Option<ProgressNotifier>,
+    ) -> Result<bool, SyncRuntimeError> {
+        let mut waited = 0_u32;
+        while !cancelled.load(Ordering::Acquire) && waited < 10_000 {
+            std::thread::sleep(Duration::from_millis(1));
+            waited += 1;
+        }
+        if cancelled.load(Ordering::Acquire) {
+            return Err(SyncRuntimeError::Busy);
+        }
+        Ok(false)
+    }
+    fn watch_host_commits(
+        &self,
+        cancelled: Arc<AtomicBool>,
+        _: Duration,
+    ) -> Result<WatchOutcome, SyncRuntimeError> {
+        let mut waited = 0_u32;
+        while !cancelled.load(Ordering::Acquire) && waited < 10_000 {
+            std::thread::sleep(Duration::from_millis(1));
+            waited += 1;
+        }
+        Ok(WatchOutcome::BudgetElapsed)
+    }
+}
+
+/// Every status the runtime published, in order.
+#[derive(Clone, Default)]
+struct Published(Arc<Mutex<Vec<SyncStatus>>>);
+
+impl Published {
+    fn states(&self) -> Vec<SyncState> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|status| status.state)
+            .collect()
+    }
+
+    fn attach(&self, runtime: &SyncRuntime) {
+        let published = self.clone();
+        runtime.set_status_notifier(Arc::new(move |status| {
+            published.0.lock().unwrap().push(status);
+        }));
+    }
+}
+
+fn fixture() -> (
+    tempfile::TempDir,
+    Arc<SqliteDatabase>,
+    Arc<ParkableProvisioner>,
+) {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(SqliteDatabase::open(directory.path().join("echo.sqlite")).unwrap());
+    let root = LibraryRootId::new();
+    LibraryRepository::upsert(
+        database.as_ref(),
+        &LibraryRoot::new(root, directory.path().join("library"), true, true),
+    )
+    .unwrap();
+    let binding = SyncBinding {
+        library_id: LibraryId::new(),
+        authority_id: AuthorityId::new(),
+        epoch: Epoch::INITIAL,
+    };
+    database.bind_sync_library(binding, false, root).unwrap();
+    let provisioner = ParkableProvisioner::new(Arc::clone(&database), binding);
+    (directory, database, provisioner)
+}
+
+fn runtime(
+    database: Arc<SqliteDatabase>,
+    provisioner: Arc<ParkableProvisioner>,
+) -> Arc<SyncRuntime> {
+    Arc::new(SyncRuntime::new(
+        database,
+        Some(provisioner),
+        Some(Arc::new(ParkedCyclePort)),
+    ))
+}
+
+/// Wait until `condition` holds, bounded by a generous deadline.
+fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while !condition() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// The dispatch must not wait for the provisioning: the startup path is the
+/// first screen's latency budget.
+#[test]
+fn the_startup_dispatch_returns_before_the_session_is_restored() {
+    let (_directory, database, provisioner) = fixture();
+    database
+        .set_sync_session_intent(SyncSessionIntent::Enabled)
+        .unwrap();
+    let (reached, resume) = provisioner.park_next_start();
+    let runtime = runtime(Arc::clone(&database), provisioner);
+    let published = Published::default();
+    published.attach(&runtime);
+
+    // A watchdog releases the provisioning, so a regression fails the
+    // assertion below instead of hanging the test.
+    let watchdog = resume.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(3));
+        let _ = watchdog.send(());
+    });
+
+    let started = std::time::Instant::now();
+    runtime.start_saved_session_restore().unwrap();
+    let dispatch = started.elapsed();
+
+    assert!(
+        dispatch < Duration::from_secs(1),
+        "the dispatch waited {dispatch:?} for the provisioning"
+    );
+    reached
+        .recv_timeout(Duration::from_secs(2))
+        .expect("the background attempt provisions the session");
+    assert!(
+        !runtime.status().enabled,
+        "the session is still being restored"
+    );
+    assert_eq!(
+        published.states(),
+        vec![SyncState::Restoring],
+        "the pending restoration is a visible state"
+    );
+
+    resume.send(()).unwrap();
+    wait_until("the restored session", || runtime.status().enabled);
+    assert!(
+        !published.states().contains(&SyncState::Failed),
+        "a restored session never reports a failure: {:?}",
+        published.states()
+    );
+    runtime.shutdown().unwrap();
+}
+
+/// A failed restoration is diagnosable and keeps the saved binding and the
+/// persisted intent.
+#[test]
+fn a_failed_startup_restore_is_diagnosable_and_keeps_the_saved_binding() {
+    let (_directory, database, provisioner) = fixture();
+    database
+        .set_sync_session_intent(SyncSessionIntent::Enabled)
+        .unwrap();
+    provisioner.fail.store(true, Ordering::Release);
+    let runtime = runtime(Arc::clone(&database), provisioner);
+    let published = Published::default();
+    published.attach(&runtime);
+
+    runtime.start_saved_session_restore().unwrap();
+
+    wait_until("the failed restoration", || {
+        published.states().contains(&SyncState::Failed)
+    });
+    let status = runtime.status();
+    assert!(!status.enabled);
+    assert_eq!(status.state, SyncState::Failed);
+    assert_eq!(
+        status.last_error.as_deref(),
+        Some(SyncRuntimeError::SyncConnectionFailed.message_key())
+    );
+    assert_eq!(status.restore_attempts, Some(1));
+
+    // The failure never discards the saved binding or the persisted intent.
+    let configuration = database.current_sync_configuration().unwrap().unwrap();
+    assert_eq!(configuration.session_intent, SyncSessionIntent::Enabled);
+    assert_eq!(
+        configuration.local_root,
+        database.active_root().unwrap().unwrap().id()
+    );
+    runtime.shutdown().unwrap();
+}
+
+/// An explicit user transition advances the generation, so an attempt that is
+/// still provisioning must not publish its result afterwards.
+#[test]
+fn stopping_sync_fences_an_in_flight_startup_restore() {
+    let (_directory, database, provisioner) = fixture();
+    database
+        .set_sync_session_intent(SyncSessionIntent::Enabled)
+        .unwrap();
+    let (reached, resume) = provisioner.park_next_start();
+    let runtime = runtime(Arc::clone(&database), provisioner);
+    let published = Published::default();
+    published.attach(&runtime);
+
+    runtime.start_saved_session_restore().unwrap();
+    reached
+        .recv_timeout(Duration::from_secs(2))
+        .expect("the background attempt provisions the session");
+
+    let generation = runtime
+        .restore_retry
+        .lock()
+        .unwrap()
+        .generation
+        .load(Ordering::Acquire);
+    let stopper = {
+        let runtime = Arc::clone(&runtime);
+        thread::spawn(move || runtime.stop())
+    };
+    // The stop fences the attempt before it waits for the transition lock the
+    // attempt is holding.
+    wait_until("the fenced generation", || {
+        runtime
+            .restore_retry
+            .lock()
+            .unwrap()
+            .generation
+            .load(Ordering::Acquire)
+            != generation
+    });
+    resume.send(()).unwrap();
+    stopper.join().unwrap().unwrap();
+
+    let states = published.states();
+    assert!(
+        !states.contains(&SyncState::Connected) && !states.contains(&SyncState::Hosting),
+        "a fenced attempt must not publish a session: {states:?}"
+    );
+    assert!(!runtime.status().enabled);
+    assert_eq!(
+        database
+            .current_sync_configuration()
+            .unwrap()
+            .unwrap()
+            .session_intent,
+        SyncSessionIntent::Stopped
+    );
+    runtime.shutdown().unwrap();
+}
+
+/// A library that did not enable sync is closed on purpose: the dispatch
+/// starts nothing, so no discovery, listener or connection traffic is
+/// produced.
+#[test]
+fn a_library_without_an_enabled_intent_starts_no_restore() {
+    for intent in [SyncSessionIntent::Stopped, SyncSessionIntent::Paused] {
+        let (_directory, database, provisioner) = fixture();
+        database.set_sync_session_intent(intent).unwrap();
+        let runtime = runtime(Arc::clone(&database), provisioner.clone());
+        let published = Published::default();
+        published.attach(&runtime);
+
+        runtime.start_saved_session_restore().unwrap();
+        thread::sleep(Duration::from_millis(50));
+
+        assert_eq!(
+            provisioner.started(),
+            0,
+            "a closed library must not provision anything"
+        );
+        assert!(published.states().is_empty());
+        assert!(!runtime.status().enabled);
+        runtime.shutdown().unwrap();
+    }
+}
+
+/// The exit path joins the background worker: no thread outlives the runtime.
+#[test]
+fn shutdown_joins_the_background_restore_worker() {
+    let (_directory, database, provisioner) = fixture();
+    database
+        .set_sync_session_intent(SyncSessionIntent::Enabled)
+        .unwrap();
+    let (reached, resume) = provisioner.park_next_start();
+    let runtime = runtime(Arc::clone(&database), provisioner);
+
+    runtime.start_saved_session_restore().unwrap();
+    reached
+        .recv_timeout(Duration::from_secs(2))
+        .expect("the background attempt provisions the session");
+    assert!(
+        runtime.restore_retry.lock().unwrap().worker.is_some(),
+        "the restoration runs on its own thread"
+    );
+
+    let closer = {
+        let runtime = Arc::clone(&runtime);
+        thread::spawn(move || runtime.shutdown())
+    };
+    resume.send(()).unwrap();
+    closer.join().unwrap().unwrap();
+
+    assert!(
+        runtime.restore_retry.lock().unwrap().worker.is_none(),
+        "the exit path joined the worker"
+    );
+}

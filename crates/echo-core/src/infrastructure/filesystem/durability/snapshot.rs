@@ -147,6 +147,7 @@ pub(super) fn load<T: DeserializeOwned>(
     root: LibraryRootId,
     snapshot: &Snapshot,
 ) -> Result<BTreeMap<String, T>, Error> {
+    let started = std::time::Instant::now();
     if snapshot.shards.len() > 256 {
         return Err(invalid("snapshot fanout safety limit exceeded"));
     }
@@ -195,6 +196,7 @@ pub(super) fn load<T: DeserializeOwned>(
     if result.len() != snapshot.entries {
         return Err(invalid("snapshot entry count mismatch"));
     }
+    super::trace_phase("snapshot_load", started);
     Ok(result)
 }
 

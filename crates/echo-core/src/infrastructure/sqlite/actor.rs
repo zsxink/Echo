@@ -122,17 +122,77 @@ impl SqliteWriteActor {
         self.run_with_sync_wake(move |connection| action(connection).map(|value| (value, false)))
     }
 
+    /// Traced variant of [`Self::run`] for synchronization performance stages.
+    pub(super) fn run_traced<T: Send + 'static>(
+        &self,
+        operation: &'static str,
+        path_kind: &'static str,
+        batch_size: usize,
+        action: impl FnOnce(&mut Connection) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        self.run_with_sync_wake_traced(operation, path_kind, batch_size, move |connection| {
+            action(connection).map(|value| (value, false))
+        })
+    }
+
     /// The action declares sync work only after committing a durable transition.
     /// New outbox rows are detected automatically regardless of this flag.
     pub(super) fn run_with_sync_wake<T: Send + 'static>(
         &self,
         action: impl FnOnce(&mut Connection) -> Result<(T, bool), Error> + Send + 'static,
     ) -> Result<T, Error> {
+        self.submit(None, action)
+    }
+
+    /// Traced variant of [`Self::run_with_sync_wake`]. The writer reports the
+    /// queue wait and the execution time of the action; `operation`, `path_kind`
+    /// and `batch_size` are static synchronization labels (LOGGING.md §2.1).
+    pub(super) fn run_with_sync_wake_traced<T: Send + 'static>(
+        &self,
+        operation: &'static str,
+        path_kind: &'static str,
+        batch_size: usize,
+        action: impl FnOnce(&mut Connection) -> Result<(T, bool), Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        self.submit(Some((operation, path_kind, batch_size)), action)
+    }
+
+    fn submit<T: Send + 'static>(
+        &self,
+        trace: Option<(&'static str, &'static str, usize)>,
+        action: impl FnOnce(&mut Connection) -> Result<(T, bool), Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        // Untraced requests never read the clock.
+        let enqueued = trace.map(|_| std::time::Instant::now());
         let (reply, receiver) = mpsc::channel();
         self.sender
             .send(WriteRequest {
                 action: Box::new(move |connection| {
-                    action(connection).map(|(value, wake)| (Box::new(value) as _, wake))
+                    if let (Some((operation, path_kind, batch_size)), Some(enqueued)) =
+                        (trace, enqueued)
+                    {
+                        crate::logging::trace_sync_phase(
+                            "writer_wait",
+                            operation,
+                            path_kind,
+                            batch_size,
+                            enqueued,
+                        );
+                    }
+                    let started = trace.map(|_| std::time::Instant::now());
+                    let result = action(connection);
+                    if let (Some((operation, path_kind, batch_size)), Some(started)) =
+                        (trace, started)
+                    {
+                        crate::logging::trace_sync_phase(
+                            "writer_execute",
+                            operation,
+                            path_kind,
+                            batch_size,
+                            started,
+                        );
+                    }
+                    result.map(|(value, wake)| (Box::new(value) as _, wake))
                 }),
                 reply,
             })

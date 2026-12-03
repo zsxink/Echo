@@ -16,6 +16,7 @@ use crate::domain::{
 use crate::error::Error;
 use crate::infrastructure::sqlite::support::storage;
 use crate::infrastructure::sqlite::{durability_backfill, durability_projection};
+use crate::logging::SyncPhaseTimer;
 use rusqlite::{Connection, Transaction};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -26,9 +27,45 @@ struct PreparedCapture<'a> {
     publication_batch: Option<Vec<(CommitCheckpoint, Option<Uuid>)>>,
     resource_publication: Option<RemoteResourcePublication>,
     remote_page: Option<RemotePage<'a>>,
+    /// Batch size for captures whose rows live only in SQL (generic
+    /// projections). Set by [`commit_projection_batch`].
+    batch_size: Option<usize>,
 }
 
 impl PreparedCapture<'_> {
+    /// Static labels for the directory-commit timing event: which sync path,
+    /// whether it carries media or metadata, and how many objects it covers.
+    fn timing(&self, origin: ChangeOrigin) -> (&'static str, &'static str, usize) {
+        if let Some(page) = self.remote_page.as_ref() {
+            return ("remote_page_apply", "metadata", page.commits.len());
+        }
+        if let Some(checkpoints) = self.publication_batch.as_deref() {
+            return (
+                "host_confirmation_publish_batch",
+                "metadata",
+                checkpoints.len(),
+            );
+        }
+        if self.publication.is_some() {
+            return ("host_confirmation_publish", "metadata", 1);
+        }
+        if self.resource_publication.is_some() {
+            return ("resource_publication", "media", 1);
+        }
+        if origin == ChangeOrigin::HostConfirmation {
+            return (
+                "host_confirmation_stage",
+                "metadata",
+                self.batch_size.unwrap_or(1),
+            );
+        }
+        (
+            "remote_projection",
+            "metadata",
+            self.batch_size.unwrap_or(1),
+        )
+    }
+
     fn build(
         self,
         durability: &dyn LibraryDurabilityPort,
@@ -42,6 +79,7 @@ impl PreparedCapture<'_> {
             publication_batch,
             resource_publication,
             remote_page,
+            ..
         } = self;
         let focused_batch = publication_batch
             .as_deref()
@@ -113,6 +151,29 @@ pub(crate) fn commit_projection(
         origin,
         operation,
         PreparedCapture::default(),
+    )
+}
+
+/// Batch variant of [`commit_projection`]: the rows live only in SQL, so the
+/// caller supplies the batch size for the directory-commit timing event.
+pub(crate) fn commit_projection_batch(
+    control: Option<Arc<dyn ControlPlanePort>>,
+    tx: Transaction<'_>,
+    root: LibraryRootId,
+    origin: ChangeOrigin,
+    operation: Uuid,
+    batch_size: usize,
+) -> Result<(), Error> {
+    commit_prepared_projection(
+        control,
+        tx,
+        root,
+        origin,
+        operation,
+        PreparedCapture {
+            batch_size: Some(batch_size),
+            ..PreparedCapture::default()
+        },
     )
 }
 
@@ -217,6 +278,7 @@ fn commit_prepared_projection(
             "directory commit adapter is not configured",
         ));
     };
+    let (operation_label, path_kind, batch_size) = capture.timing(origin);
     let manifest = control
         .read_manifest(root)?
         .ok_or_else(|| Error::conflict("LAN write requires a portable library manifest"))?;
@@ -233,6 +295,7 @@ fn commit_prepared_projection(
     // authenticated journal is advanced without re-auditing every materialized
     // byte, and `project_directory_head` materializes the new commit in the SQL
     // transaction that publishes it.
+    let directory = SyncPhaseTimer::new("directory_commit", operation_label, path_kind, batch_size);
     let mut session = durability.begin_write(root)?;
     // Query uncertain operations before capture. A saved immutable batch always
     // wins over fresh clocks, later SQL facts, or a newly available optimization.
@@ -279,6 +342,7 @@ fn commit_prepared_projection(
     // SQL projection may acquire other write capabilities. Its file writer
     // permit must be released before the callback, including on saved retries.
     drop(session);
+    drop(directory);
     let authority = control.clone();
     let (outcome, projected) = crate::application::library_commit::project_committed(
         control.as_ref(),
@@ -358,6 +422,7 @@ pub(crate) fn commit_resource_transition(
             return Ok((batch, outcome));
         }
     }
+    let directory = SyncPhaseTimer::new("directory_commit", "resource_publication", "media", 1);
     let mut session = durability.begin_write(root)?;
     let batch = resource_transition_batch(
         connection,
@@ -375,6 +440,7 @@ pub(crate) fn commit_resource_transition(
     // Release the directory writer guard before the caller enqueues the SQL
     // writer request: the two serial boundaries must never wait on each other.
     drop(session);
+    drop(directory);
     Ok((batch, outcome))
 }
 

@@ -140,6 +140,72 @@ pub const fn diagnostics_dir_name() -> &'static str {
     "logs"
 }
 
+// Sync performance tracing
+
+/// Report one measured synchronization stage.
+///
+/// LOGGING.md §2.1: the event carries only static stage labels, the batch size
+/// and the elapsed milliseconds. `operation` is a static label such as
+/// `remote_page_apply`, never a user operation id; no path, identifier or
+/// content reaches the log.
+pub(crate) fn trace_sync_phase(
+    phase: &'static str,
+    operation: &'static str,
+    path_kind: &'static str,
+    batch_size: usize,
+    started: std::time::Instant,
+) {
+    tracing::debug!(
+        target: "echo::sync_performance",
+        phase,
+        operation,
+        path_kind,
+        batch_size,
+        elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "sync performance phase"
+    );
+}
+
+/// Drop guard that reports one synchronization stage when it goes out of
+/// scope, including early returns. Creating one starts the clock.
+#[must_use = "the timer reports its stage when dropped"]
+pub(crate) struct SyncPhaseTimer {
+    phase: &'static str,
+    operation: &'static str,
+    path_kind: &'static str,
+    batch_size: usize,
+    started: std::time::Instant,
+}
+
+impl SyncPhaseTimer {
+    pub(crate) fn new(
+        phase: &'static str,
+        operation: &'static str,
+        path_kind: &'static str,
+        batch_size: usize,
+    ) -> Self {
+        Self {
+            phase,
+            operation,
+            path_kind,
+            batch_size,
+            started: std::time::Instant::now(),
+        }
+    }
+}
+
+impl Drop for SyncPhaseTimer {
+    fn drop(&mut self) {
+        trace_sync_phase(
+            self.phase,
+            self.operation,
+            self.path_kind,
+            self.batch_size,
+            self.started,
+        );
+    }
+}
+
 // Test logger
 
 /// Install a `tracing` subscriber that captures JSON lines.
@@ -276,6 +342,33 @@ mod tests {
             .expect("suffix");
         assert_eq!(tail.len(), 16, "short hash hex length");
         assert!(tail.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn sync_phase_events_carry_only_static_labels_and_duration() {
+        let guard = init_test_logger();
+        tracing::callsite::rebuild_interest_cache();
+        trace_sync_phase(
+            "writer_wait",
+            "resource_prepare",
+            "media",
+            3,
+            std::time::Instant::now(),
+        );
+        let lines = guard.drain_json();
+        let line = lines
+            .iter()
+            .find(|line| line.contains("echo::sync_performance"))
+            .expect("sync phase event must be captured");
+        assert!(line.contains("\"phase\":\"writer_wait\""), "{line}");
+        assert!(
+            line.contains("\"operation\":\"resource_prepare\""),
+            "{line}"
+        );
+        assert!(line.contains("\"path_kind\":\"media\""), "{line}");
+        assert!(line.contains("\"batch_size\":3"), "{line}");
+        assert!(line.contains("\"elapsed_ms\":"), "{line}");
+        assert!(!line.contains('/'), "no path may reach the log: {line}");
     }
 
     #[test]

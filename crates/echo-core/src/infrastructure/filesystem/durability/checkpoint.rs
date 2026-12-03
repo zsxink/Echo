@@ -236,18 +236,25 @@ fn materialize_file(
     Ok(())
 }
 
+/// Publish a coverage image for the whole active suffix.
+///
+/// The returned image is the baseline a full journal re-read produces once the
+/// anchor is visible: the same records, state and resources in the same order.
+/// The caller refreshes its replay from it instead of reading every coverage
+/// shard again.
 pub(super) fn compact(
     registry: &RootRegistry,
     cache: &super::ValidationCache,
     root: LibraryRootId,
     replay: &LibraryReplay,
     hook: &mut Hook<'_>,
-) -> Result<(), Error> {
+) -> Result<Option<LibraryCheckpoint>, Error> {
+    let started = std::time::Instant::now();
     let Some((seq, head)) = replay.head() else {
-        return Ok(());
+        return Ok(None);
     };
     let contents = Contents::merge(replay, None)?;
-    let mut image = LibraryCheckpoint {
+    let merged = LibraryCheckpoint {
         library_id: manifest(registry, root)?.library_id,
         library_commit_seq: seq,
         head_digest: head.to_owned(),
@@ -255,13 +262,18 @@ pub(super) fn compact(
         state: contents.states.values().cloned().collect(),
         resources: contents.resources.values().cloned().collect(),
     };
-    let digest = image.content_hash()?;
+    let digest = merged.content_hash()?;
     let record_snapshot = snapshot::publish(registry, root, &contents.records, hook)?;
     let state_snapshot = snapshot::publish(registry, root, &contents.states, hook)?;
     let resource_snapshot = snapshot::publish(registry, root, &contents.resources, hook)?;
-    image.records.clear();
-    image.state.clear();
-    image.resources.clear();
+    let image = LibraryCheckpoint {
+        library_id: merged.library_id,
+        library_commit_seq: merged.library_commit_seq,
+        head_digest: merged.head_digest.clone(),
+        records: Vec::new(),
+        state: Vec::new(),
+        resources: Vec::new(),
+    };
     for commit in &replay.commits {
         let path = receipt(commit.batch.operation_id);
         let bytes = portable::encode(commit, LIMIT)?;
@@ -313,7 +325,9 @@ pub(super) fn compact(
     )?;
     // Receipts and the coverage image retain every user resource declaration;
     // media, candidate/conflict originals and unfinished publications are held.
-    cleanup_covered(registry, cache, root, seq, hook)
+    cleanup_covered(registry, cache, root, seq, hook)?;
+    super::trace_phase("coverage_compact", started);
+    Ok(Some(merged))
 }
 
 #[derive(Default)]

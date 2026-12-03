@@ -77,11 +77,22 @@ impl SyncRuntime {
         self.record_restore_attempt(attempt);
         let restored = self.restore_locked();
         if !self.restore_retry_is_current(generation, root) {
+            // Superseded while provisioning: the result belongs to a session
+            // the user already ended, so it is dropped instead of published.
             return RestoreRetryProgress::Complete;
         }
         match restored {
-            Ok(_) => {
+            Ok(Some(_)) => {
                 self.clear_restore_retry_state();
+                self.notify_status(self.status());
+                RestoreRetryProgress::Complete
+            }
+            Ok(None) => {
+                // Nothing to restore after all: the library is not bound for
+                // sync, so the pending restoration ends without a session.
+                self.clear_restore_retry_state();
+                self.finish_restore_without_session();
+                self.notify_status(self.status());
                 RestoreRetryProgress::Complete
             }
             Err(error) => {

@@ -9,19 +9,6 @@ impl SyncRuntime {
         self.start_peer_locked()
     }
 
-    /// Restore the persisted LAN role after application startup. Peer sessions
-    /// start their normal retrying sync loop, so an unavailable host is retried
-    /// without blocking the application. Host mode binds the best available
-    /// private LAN address.
-    ///
-    /// Only a valid binding, a matching active root and an `enabled` intent may
-    /// start a session: the binding alone never grants permission to listen or
-    /// connect again.
-    pub fn restore_saved_session(&self) -> Result<Option<SyncStatus>, SyncRuntimeError> {
-        let _transition = self.running_transition()?;
-        self.restore_locked()
-    }
-
     /// Restoration that the caller already serialized against lifecycle
     /// transitions. Used by the root handoff after activation committed and by
     /// the automatic retry worker, so neither re-acquires the transition lock.
@@ -61,6 +48,8 @@ impl SyncRuntime {
     /// Stop the current LAN session and remove this library's pairing while
     /// retaining its local catalog and media.
     pub fn leave_sync(&self) -> Result<SyncStatus, SyncRuntimeError> {
+        // Fence before the transition, for the same reason as `stop`.
+        self.fence_restore_attempts();
         let _transition = self.running_transition()?;
         let root = self.active_root()?;
         self.cancel_restore_retry();

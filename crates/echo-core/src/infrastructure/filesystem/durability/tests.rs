@@ -63,7 +63,9 @@ fn operation_status(
     root: LibraryRootId,
     id: uuid::Uuid,
 ) -> Result<Option<CommitOutcome>, Error> {
-    super::operation_status(registry, &ValidationCache::default(), root, id)
+    let cache = ValidationCache::default();
+    let replay = super::chain(registry, &cache, root)?;
+    super::operation_status(registry, &cache, root, id, &replay)
 }
 
 fn fixture() -> (
@@ -522,6 +524,7 @@ mod fences;
 mod scoped_state;
 
 mod gc_performance;
+mod replay_cache;
 mod resources;
 mod retention;
 mod snapshot_gc;

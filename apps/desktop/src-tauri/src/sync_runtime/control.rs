@@ -75,6 +75,10 @@ impl SyncRuntime {
     }
 
     pub fn stop(&self) -> Result<SyncStatus, SyncRuntimeError> {
+        // Fence before the transition: an in-flight background restoration
+        // holds that lock while it provisions, and it has to observe the fence
+        // before it publishes a session the user just ended.
+        self.fence_restore_attempts();
         let _transition = self
             .transition
             .lock()
@@ -95,6 +99,8 @@ impl SyncRuntime {
     }
 
     pub fn pause(&self) -> Result<SyncStatus, SyncRuntimeError> {
+        // Fence before the transition, for the same reason as `stop`.
+        self.fence_restore_attempts();
         let _transition = self.running_transition()?;
         if !self.status().enabled {
             return Err(SyncRuntimeError::Unconfigured);

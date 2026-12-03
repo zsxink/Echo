@@ -42,13 +42,26 @@ struct DirectoryWriteSession<'a> {
 #[derive(Clone, Debug)]
 struct ReplayCacheEntry {
     replay: crate::domain::library::durability::LibraryReplay,
-    files: std::collections::BTreeMap<String, String>,
+    /// The materialization index a write session extends. Only a path that
+    /// owns the durable state may supply one: a read path has no proof that
+    /// its file map is the materialized tree.
+    files: Option<std::collections::BTreeMap<String, String>>,
     transactions: Option<super::durability::TransactionsFingerprint>,
+    /// The identity of the published coverage anchor. Compaction republishes
+    /// the anchor before it removes the covered transactions, so the journal
+    /// fingerprint alone cannot detect that the replay baseline changed.
+    coverage: Option<String>,
 }
 
 type CachedReplay = (
     crate::domain::library::durability::LibraryReplay,
-    std::collections::BTreeMap<String, String>,
+    Option<std::collections::BTreeMap<String, String>>,
+);
+
+/// The persisted facts that decide whether a cached replay is still current.
+type JournalIdentity = (
+    Option<super::durability::TransactionsFingerprint>,
+    Option<String>,
 );
 
 impl LibraryWriteSession for DirectoryWriteSession<'_> {
@@ -61,31 +74,42 @@ impl LibraryWriteSession for DirectoryWriteSession<'_> {
         batch: &crate::domain::library::durability::LibraryBatch,
     ) -> Result<crate::domain::library::durability::CommitOutcome, Error> {
         #[cfg(any(test, feature = "testkit"))]
-        if let Some(hook) = &self.plane.commit_hook {
-            return super::durability::commit_edit(
+        let outcome = if let Some(hook) = &self.plane.commit_hook {
+            super::durability::commit_edit(
                 &self.plane.registry,
                 &self.plane.validation_cache,
                 self.root,
                 &mut self.state,
                 batch,
                 &mut |phase, index| (hook.0)(phase, index),
-            );
-        }
-        super::durability::commit_edit(
+            )?
+        } else {
+            super::durability::commit_edit(
+                &self.plane.registry,
+                &self.plane.validation_cache,
+                self.root,
+                &mut self.state,
+                batch,
+                &mut |_, _| Ok(()),
+            )?
+        };
+        #[cfg(not(any(test, feature = "testkit")))]
+        let outcome = super::durability::commit_edit(
             &self.plane.registry,
             &self.plane.validation_cache,
             self.root,
             &mut self.state,
             batch,
             &mut |_, _| Ok(()),
-        )
-        .inspect(|_| {
-            let _ = self.plane.remember_replay(
-                self.root,
-                self.state.replay().clone(),
-                self.state.files().clone(),
-            );
-        })
+        )?;
+        // The commit published new journal evidence, so the cached replay is
+        // refreshed against the facts that are now on disk.
+        let _ = self.plane.remember_replay(
+            self.root,
+            self.state.replay().clone(),
+            Some(self.state.files().clone()),
+        );
+        Ok(outcome)
     }
 }
 
@@ -136,8 +160,17 @@ impl RootControlPlane {
         }
     }
 
+    /// The persisted facts that decide whether a cached replay is still current.
+    fn journal_identity(&self, root: LibraryRootId) -> Result<JournalIdentity, Error> {
+        Ok((
+            super::durability::transactions_fingerprint(&self.registry, root)?,
+            super::durability::coverage_digest(&self.registry, root)?,
+        ))
+    }
+
     fn cached_replay(&self, root: LibraryRootId) -> Result<Option<CachedReplay>, Error> {
-        let current = super::durability::transactions_fingerprint(&self.registry, root)?;
+        let started = std::time::Instant::now();
+        let (current, coverage) = self.journal_identity(root)?;
         let mut cache = self
             .replay_cache
             .lock()
@@ -145,12 +178,16 @@ impl RootControlPlane {
                 why: "journal replay cache poisoned".to_owned(),
             })?;
         if let Some(entry) = cache.get(&root) {
-            if entry.transactions == current {
-                return Ok(Some((entry.replay.clone(), entry.files.clone())));
+            if entry.transactions == current && entry.coverage == coverage {
+                let cached = (entry.replay.clone(), entry.files.clone());
+                drop(cache);
+                super::durability::trace_phase("replay_cache_hit", started);
+                return Ok(Some(cached));
             }
             cache.remove(&root);
         }
         drop(cache);
+        super::durability::trace_phase("replay_cache_miss", started);
         Ok(None)
     }
 
@@ -158,9 +195,9 @@ impl RootControlPlane {
         &self,
         root: LibraryRootId,
         replay: crate::domain::library::durability::LibraryReplay,
-        files: std::collections::BTreeMap<String, String>,
+        files: Option<std::collections::BTreeMap<String, String>>,
     ) -> Result<(), Error> {
-        let transactions = super::durability::transactions_fingerprint(&self.registry, root)?;
+        let (transactions, coverage) = self.journal_identity(root)?;
         self.replay_cache
             .lock()
             .map_err(|_| Error::InvariantViolation {
@@ -172,9 +209,34 @@ impl RootControlPlane {
                     replay,
                     files,
                     transactions,
+                    coverage,
                 },
             );
         Ok(())
+    }
+
+    /// The verified replay result for `root`.
+    ///
+    /// The cached result is reused while the journal directory and the
+    /// published coverage anchor stay unchanged. A cold or invalidated cache
+    /// is filled by a full journal read, which is only kept when the journal
+    /// did not move while it was read.
+    fn replay_for_read(
+        &self,
+        root: LibraryRootId,
+    ) -> Result<crate::domain::library::durability::LibraryReplay, Error> {
+        if let Some((replay, _)) = self.cached_replay(root)? {
+            return Ok(replay);
+        }
+        let before = self.journal_identity(root)?;
+        let replay =
+            super::durability::projection_replay(&self.registry, &self.validation_cache, root)?;
+        if before == self.journal_identity(root)? {
+            // A read path owns no materialization index. It only publishes the
+            // replay result it verified.
+            let _ = self.remember_replay(root, replay.clone(), None);
+        }
+        Ok(replay)
     }
 
     fn prepare(
@@ -665,7 +727,7 @@ impl crate::application::ports::LibraryDurabilityPort for RootControlPlane {
         let _guard = self.prepare(root, true)?;
         let replay = super::durability::recover(&self.registry, &self.validation_cache, root)?;
         let files = super::durability::materialization_files(&self.registry, root)?;
-        let _ = self.remember_replay(root, replay.clone(), files);
+        let _ = self.remember_replay(root, replay.clone(), Some(files));
         Ok(replay)
     }
     fn replay_projection(
@@ -676,19 +738,19 @@ impl crate::application::ports::LibraryDurabilityPort for RootControlPlane {
         match mode {
             crate::application::ports::ProjectionReplayMode::Materialize => {
                 let _guard = self.prepare_write(root, false)?;
+                let cached_replay = self.cached_replay(root)?.map(|(replay, _)| replay);
                 let replay = super::durability::catch_up_projection(
                     &self.registry,
                     &self.validation_cache,
                     root,
+                    cached_replay,
                     &mut |_, _| Ok(()),
                 )?;
                 let files = super::durability::materialization_files(&self.registry, root)?;
-                let _ = self.remember_replay(root, replay.clone(), files);
+                let _ = self.remember_replay(root, replay.clone(), Some(files));
                 Ok(replay)
             }
-            crate::application::ports::ProjectionReplayMode::ReadOnly => {
-                super::durability::projection_replay(&self.registry, &self.validation_cache, root)
-            }
+            crate::application::ports::ProjectionReplayMode::ReadOnly => self.replay_for_read(root),
         }
     }
     fn persisted_head_sequence(&self, root: LibraryRootId) -> Result<Option<u64>, Error> {
@@ -708,7 +770,14 @@ impl crate::application::ports::LibraryDurabilityPort for RootControlPlane {
         id: uuid::Uuid,
     ) -> Result<Option<crate::domain::library::durability::CommitOutcome>, Error> {
         self.prepare_read(root, false)?;
-        super::durability::operation_status(&self.registry, &self.validation_cache, root, id)
+        let replay = self.replay_for_read(root)?;
+        super::durability::operation_status(
+            &self.registry,
+            &self.validation_cache,
+            root,
+            id,
+            &replay,
+        )
     }
 }
 
@@ -718,8 +787,10 @@ impl crate::application::ports::LibraryWriteSessionPort for RootControlPlane {
         root: LibraryRootId,
     ) -> Result<Option<Box<dyn LibraryWriteSession + '_>>, Error> {
         let guard = self.prepare_write(root, false)?;
-        let cached = self.cached_replay(root)?;
-        let (cached_replay, cached_files) = cached.unzip();
+        let (cached_replay, cached_files) = match self.cached_replay(root)? {
+            Some((replay, files)) => (Some(replay), files),
+            None => (None, None),
+        };
         let state = super::durability::begin_edit(
             &self.registry,
             &self.validation_cache,

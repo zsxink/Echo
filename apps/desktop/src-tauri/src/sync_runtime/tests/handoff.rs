@@ -2,6 +2,7 @@
 //! target root's own session, and a failed switch keeps the old session.
 
 use super::*;
+use crate::sync_runtime::tests::restore_now;
 use echo_core::application::ports::LibraryRepository;
 use echo_core::domain::entities::LibraryRoot;
 use echo_core::domain::sync::{AuthorityId, Epoch, LibraryId, SyncBinding, SyncSessionIntent};
@@ -419,10 +420,7 @@ fn shutdown_rejects_all_start_and_restore_paths_and_preserves_enabled_intent() {
             .unwrap_err(),
         SyncRuntimeError::Busy
     );
-    assert_eq!(
-        runtime.restore_saved_session().unwrap_err(),
-        SyncRuntimeError::Busy
-    );
+    assert_eq!(restore_now(&runtime).unwrap_err(), SyncRuntimeError::Busy);
     assert_eq!(runtime.retry_restore().unwrap_err(), SyncRuntimeError::Busy);
     assert_eq!(
         runtime.start_restore_retry().unwrap_err(),
@@ -483,10 +481,7 @@ fn a_failed_producer_cleanup_keeps_exit_fenced_until_shutdown_retries() {
     assert!(provisioner.started_roots().is_empty());
     runtime.shutdown().unwrap();
     assert!(!runtime.status().enabled);
-    assert_eq!(
-        runtime.restore_saved_session().unwrap_err(),
-        SyncRuntimeError::Busy
-    );
+    assert_eq!(restore_now(&runtime).unwrap_err(), SyncRuntimeError::Busy);
 }
 
 #[test]
@@ -557,7 +552,7 @@ fn shutdown_releases_transition_before_joining_a_cancelled_restore_waiter() {
     let (result, restored) = mpsc::channel();
     let worker = thread::spawn(move || {
         cancelled.recv().unwrap();
-        result.send(restoring.restore_saved_session()).unwrap();
+        result.send(restore_now(&restoring)).unwrap();
     });
     runtime.restore_retry.lock().unwrap().worker = Some(RestoreRetryWorker {
         wake,

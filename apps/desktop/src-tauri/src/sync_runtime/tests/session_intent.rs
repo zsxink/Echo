@@ -299,7 +299,7 @@ fn restore_does_not_provision_without_enabled_intent() {
         database.set_sync_session_intent(intent).unwrap();
         let runtime = SyncRuntime::new(Arc::clone(&database), Some(provisioner.clone()), None);
 
-        assert!(runtime.restore_saved_session().unwrap().is_none());
+        assert!(restore_now(&runtime).unwrap().is_none());
         assert_eq!(provisioner.starts.load(Ordering::Acquire), 0);
     }
 }
@@ -328,7 +328,7 @@ fn restore_does_not_provision_without_a_binding() {
 
     let runtime = SyncRuntime::new(database, Some(provisioner.clone()), None);
 
-    assert!(runtime.restore_saved_session().unwrap().is_none());
+    assert!(restore_now(&runtime).unwrap().is_none());
     assert_eq!(provisioner.starts.load(Ordering::Acquire), 0);
 }
 
@@ -385,8 +385,7 @@ fn shutdown_preserves_enabled_intent_and_relaunch_restores() {
         Some(relaunch_provisioner.clone()),
         Some(Arc::new(ParkedCyclePort)),
     ));
-    let status = relaunched
-        .restore_saved_session()
+    let status = restore_now(&relaunched)
         .unwrap()
         .expect("enabled intent restores the peer session");
     assert!(status.enabled);

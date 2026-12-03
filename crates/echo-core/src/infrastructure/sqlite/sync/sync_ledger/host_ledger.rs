@@ -5,6 +5,7 @@ use super::*;
 
 #[allow(clippy::wildcard_imports)]
 use super::host_ledger_apply::*;
+use crate::logging::SyncPhaseTimer;
 
 /// The single "plan → directory commit → SQLite projection" tail that every
 /// host confirmation branch shares: an exact inbox retry, a terminal rejection,
@@ -273,28 +274,38 @@ impl HostCommitLedgerPort for SqliteDatabase {
     ) -> Result<StagedConfirmation, Error> {
         let candidate = candidate.clone();
         let control = self.library_control();
-        self.writer.run(move |connection| {
-            let tx = connection
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(storage)?;
-            let configured = validated_host_binding(&tx, binding)?;
-            let staged = stage_candidate_at(
-                &tx,
-                binding,
-                &configured,
-                &candidate,
-                changed_at_ms,
-                None,
-                None,
-            )?;
-            commit_confirmation(control, tx, candidate.mutation_id)?;
-            Ok(staged)
-        })
+        self.writer
+            .run_traced("stage_confirmation_at", "metadata", 1, move |connection| {
+                let _transaction = SyncPhaseTimer::new(
+                    "sqlite_transaction",
+                    "stage_confirmation_at",
+                    "metadata",
+                    1,
+                );
+                let tx = connection
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(storage)?;
+                let configured = validated_host_binding(&tx, binding)?;
+                let staged = stage_candidate_at(
+                    &tx,
+                    binding,
+                    &configured,
+                    &candidate,
+                    changed_at_ms,
+                    None,
+                    None,
+                )?;
+                commit_confirmation(control, tx, candidate.mutation_id)?;
+                Ok(staged)
+            })
     }
 
     fn mark_published(&self, checkpoint: CommitCheckpoint) -> Result<(), Error> {
         let control = self.library_control();
-        self.writer.run_with_sync_wake(move |connection| {
+        let operation = "mark_published";
+        self.writer.run_with_sync_wake_traced(operation, "metadata", 1, move |connection| {
+            let _transaction =
+                SyncPhaseTimer::new("sqlite_transaction", operation, "metadata", 1);
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(storage)?;
             let sequence = i64::try_from(checkpoint.sequence.as_u64()).map_err(storage)?;
             let library = checkpoint.binding.library_id.as_uuid().to_string();
@@ -434,66 +445,76 @@ impl HostBatchConfirmationPort for SqliteDatabase {
         }
         let control = self.library_control();
         let entries = entries.to_vec();
-        self.writer.run(move |connection| {
-            let tx = connection
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(storage)?;
-            let configured = validated_host_binding(&tx, binding)?;
-            let first_sequence: i64 = tx
-                .query_row(
-                    "SELECT COALESCE(MAX(commit_seq), 0) + 1 FROM sync_commits",
-                    [],
-                    |row| row.get(0),
+        let batch_size = entries.len();
+        let operation_label = "stage_confirmation_batch";
+        self.writer
+            .run_traced(operation_label, "metadata", batch_size, move |connection| {
+                let _transaction = SyncPhaseTimer::new(
+                    "sqlite_transaction",
+                    operation_label,
+                    "metadata",
+                    batch_size,
+                );
+                let tx = connection
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(storage)?;
+                let configured = validated_host_binding(&tx, binding)?;
+                let first_sequence: i64 = tx
+                    .query_row(
+                        "SELECT COALESCE(MAX(commit_seq), 0) + 1 FROM sync_commits",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .map_err(storage)?;
+                // Every row staged inside this transaction has a sequence at or
+                // above the floor, so only a genuinely older unpublished commit
+                // blocks the batch.
+                ensure_no_pending_predecessor(&tx, Some(first_sequence))?;
+                // The operation identity covers the whole staged envelope, not just
+                // the mutation ids: a local rebase may retry the same ids with new
+                // origin sequences or payloads, and that retry must never reuse the
+                // previous batch's saved directory after-image.
+                let batch_content = serde_json::to_vec(
+                    &entries
+                        .iter()
+                        .map(|entry| (&entry.candidate, entry.changed_at_ms))
+                        .collect::<Vec<_>>(),
                 )
                 .map_err(storage)?;
-            // Every row staged inside this transaction has a sequence at or
-            // above the floor, so only a genuinely older unpublished commit
-            // blocks the batch.
-            ensure_no_pending_predecessor(&tx, Some(first_sequence))?;
-            // The operation identity covers the whole staged envelope, not just
-            // the mutation ids: a local rebase may retry the same ids with new
-            // origin sequences or payloads, and that retry must never reuse the
-            // previous batch's saved directory after-image.
-            let batch_content = serde_json::to_vec(
-                &entries
-                    .iter()
-                    .map(|entry| (&entry.candidate, entry.changed_at_ms))
-                    .collect::<Vec<_>>(),
-            )
-            .map_err(storage)?;
-            let batch_key = blake3::hash(&batch_content).to_hex().to_string();
-            let operation =
-                super::super::durability::identity("host-confirmation-batch", &batch_key);
-            let mut staged = Vec::with_capacity(entries.len());
-            for entry in &entries {
-                let outcome = stage_candidate_at(
-                    &tx,
-                    binding,
-                    &configured,
-                    &entry.candidate,
-                    entry.changed_at_ms,
-                    Some(first_sequence),
-                    Some(operation),
-                )?;
-                let needs_rebase = outcome.checkpoint.is_none()
-                    && outcome.outcome_json.contains("OutOfOrderPredecessor");
-                staged.push(outcome);
-                // Re-anchoring rewrites the remaining local chain, so the rest
-                // of this batch must be staged on the next attempt.
-                if needs_rebase {
-                    break;
+                let batch_key = blake3::hash(&batch_content).to_hex().to_string();
+                let operation =
+                    super::super::durability::identity("host-confirmation-batch", &batch_key);
+                let mut staged = Vec::with_capacity(entries.len());
+                for entry in &entries {
+                    let outcome = stage_candidate_at(
+                        &tx,
+                        binding,
+                        &configured,
+                        &entry.candidate,
+                        entry.changed_at_ms,
+                        Some(first_sequence),
+                        Some(operation),
+                    )?;
+                    let needs_rebase = outcome.checkpoint.is_none()
+                        && outcome.outcome_json.contains("OutOfOrderPredecessor");
+                    staged.push(outcome);
+                    // Re-anchoring rewrites the remaining local chain, so the rest
+                    // of this batch must be staged on the next attempt.
+                    if needs_rebase {
+                        break;
+                    }
                 }
-            }
-            let root = super::super::durability::active_root(&tx)?;
-            super::super::durability::commit_projection(
-                control,
-                tx,
-                root,
-                crate::domain::library::durability::ChangeOrigin::HostConfirmation,
-                operation,
-            )?;
-            Ok(staged)
-        })
+                let root = super::super::durability::active_root(&tx)?;
+                super::super::durability::commit_projection_batch(
+                    control,
+                    tx,
+                    root,
+                    crate::domain::library::durability::ChangeOrigin::HostConfirmation,
+                    operation,
+                    batch_size,
+                )?;
+                Ok(staged)
+            })
     }
 
     #[allow(clippy::too_many_lines)]
@@ -509,7 +530,11 @@ impl HostBatchConfirmationPort for SqliteDatabase {
         }
         let control = self.library_control();
         let checkpoints = checkpoints.to_vec();
-        self.writer.run_with_sync_wake(move |connection| {
+        let batch_size = checkpoints.len();
+        let operation_label = "mark_published_batch";
+        self.writer.run_with_sync_wake_traced(operation_label, "metadata", batch_size, move |connection| {
+            let _transaction =
+                SyncPhaseTimer::new("sqlite_transaction", operation_label, "metadata", batch_size);
             let tx = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(storage)?;

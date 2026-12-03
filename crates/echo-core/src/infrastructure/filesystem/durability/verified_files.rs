@@ -570,4 +570,50 @@ mod portable_tests {
         );
         assert!(result.is_err());
     }
+
+    /// Windows counterpart of `compare_checkpoint_verification_paths`: the same
+    /// 1,000-file tree, comparing per-file `portable::read` (the pre-change
+    /// access pattern) with one `verify` pass (ancestor-directory reuse).
+    #[test]
+    #[ignore = "repeatable local filesystem performance measurement"]
+    fn compare_portable_checkpoint_verification_paths() {
+        let directory = tempfile::tempdir().unwrap();
+        let registry = RootRegistry::new();
+        let root = LibraryRootId::new();
+        registry.register(root, directory.path());
+        let mut files = BTreeMap::new();
+        for index in 0..1000 {
+            let relative = format!("echo/records/song/{:02x}/{index:032x}.json", index % 256);
+            let path = directory.path().join(&relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let bytes = format!("{{\"id\":{index}}}");
+            std::fs::write(path, &bytes).unwrap();
+            files.insert(
+                relative,
+                blake3::hash(bytes.as_bytes()).to_hex().to_string(),
+            );
+        }
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        for _ in 0..20 {
+            let start = std::time::Instant::now();
+            for (path, digest) in &files {
+                let raw = super::super::portable::read(&registry, root, path, LIMIT)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(blake3::hash(raw.as_bytes()).to_hex().as_str(), digest);
+            }
+            before.push(start.elapsed());
+            let start = std::time::Instant::now();
+            verify(&registry, root, &files, &BTreeSet::new()).unwrap();
+            after.push(start.elapsed());
+        }
+        before.sort();
+        after.sort();
+        eprintln!(
+            "portable checkpoint files=1000 p95 before={:.2}ms after={:.2}ms",
+            before[18].as_secs_f64() * 1000.0,
+            after[18].as_secs_f64() * 1000.0
+        );
+    }
 }

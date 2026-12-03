@@ -1,7 +1,20 @@
 use super::*;
 
+/// Restore the saved session synchronously.
+///
+/// Production restores in the background (see
+/// [`SyncRuntime::start_saved_session_restore`]); the tests keep the
+/// synchronous form so one lifecycle transition can be asserted at a time.
+pub(super) fn restore_now(runtime: &SyncRuntime) -> Result<Option<SyncStatus>, SyncRuntimeError> {
+    let _transition = runtime.running_transition()?;
+    runtime.restore_locked()
+}
+
 #[path = "tests/session_intent.rs"]
 mod session_intent;
+
+#[path = "tests/startup_restore.rs"]
+mod startup_restore;
 
 #[path = "tests/idle.rs"]
 mod idle;
