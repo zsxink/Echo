@@ -310,7 +310,11 @@ export function LanSyncSettings({
         <h2 id="lan-sync-heading">局域网音乐库同步</h2>
         <p className="setting-help lan-sync-intro">
           音乐库目录：
-          <span className="lan-sync-library-path" title={libraryRootPath}>
+          <span
+            className="lan-sync-library-path"
+            title={libraryRootPath}
+            data-selectable-text={libraryRootPath ? "" : undefined}
+          >
             {libraryRootPath || "尚未选择音乐目录"}
           </span>
         </p>
@@ -430,7 +434,11 @@ export function LanSyncSettings({
               <span className="setting-help">其他设备输入主机 IP 和验证码即可加入。</span>
               <span className="setting-help">验证码每 10 分钟自动刷新。</span>
             </div>
-            <code aria-label="主机配对验证码" className="setting-code">
+            <code
+              aria-label="主机配对验证码"
+              className="setting-code"
+              data-selectable-text={pairingCodeState?.code ? "" : undefined}
+            >
               {pairingCodeState?.code ?? "······"}
             </code>
           </div>

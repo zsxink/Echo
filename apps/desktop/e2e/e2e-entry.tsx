@@ -21,6 +21,7 @@ import ReactDOM from "react-dom/client";
 // Visual layer: the same extracted prototype stylesheet cascade main.tsx loads
 // (tokens → shell → library → player → responsive → app-extras).
 import "../src/styles/tokens.css";
+import "../src/styles/selection.css";
 import "../src/styles/shell.css";
 import "../src/styles/library.css";
 import "../src/styles/player.css";

@@ -328,6 +328,7 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
                         <span
                           className={`storage-path${status.activeRootPath ? "" : " is-empty"}`}
                           title={status.activeRootPath ?? "尚未选择音乐目录"}
+                          data-selectable-text={status.activeRootPath ? "" : undefined}
                         >
                           {status.activeRootPath ?? "尚未选择音乐目录"}
                         </span>
