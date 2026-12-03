@@ -32,13 +32,14 @@
 
 启动日志（`bootstrap.rs:210` 的状态行 → 下一条 mpv 日志）显示，同步启用前的间隔为 0.20–0.78 s，启用后为 2.91–4.86 s，其中一次为 31.43 s。**「31.43 s 由同步恢复造成」属推断，目前没有 span 证据**——本 change 的第一批任务就是补这段计时（见 D8）。
 
-### 三条热路径共用同一份严格恢复
+### 四条热路径共用同一份严格恢复
 
 | 触发点 | 调用链 |
 |---|---|
 | 每次启动 | `main.rs:391` `supervisor.run_recovery` |
 | 每次同步周期（主机与从设备两侧） | `confirm_local` / `merge_peer_library` → `recover_saved_sync_state`（`sync_provisioner/saved_state.rs:23-25`）→ `RetryLibraryOperation::catch_up`（`application/library_recovery.rs:64-70`）→ `durable.recover` |
 | 每次打开设置 | `library_recovery_status`（`commands.rs:117`，**同步 `pub fn`**）→ `runtime/services/recovery.rs:47` `durable.recover(root)?.head()` |
+| 每次主机确认远端变更 | `stage_confirmation_at` / `mark_published`（`sqlite/sync/sync_ledger/host_ledger.rs:18-33,268-292,295-339`）→ `commit_prepared_projection`（`sqlite/sync/durability/commit.rs:200-307`）→ `durability.commit` 与 `project_directory_head`（`:326`）各触发一次 `durable.recover`，每批两次 |
 
 第三条尤其不合理：它只是为了取一个头部序号，却付了全库逐字节校验的代价；而且 `recover` 会走 `begin_edit(..., materialize_commits = true, ...)`，**只读查询也可能把滞后提交物化进目录**。
 
@@ -52,7 +53,7 @@ Core 早已把严格与非严格分开：
 - 端口上已暴露 `catch_up_projection` / `projection_replay`（`application/ports/durability.rs:41-48`），注释明确写着「`recover` remains the strict verification boundary」。
 - 交互式写入早已改走非严格路径，`durability.rs:397-401` 的注释记录了原因：「hashing every checkpointed file here made one favorite operation scale with the full library size」。
 
-本 change 不新造机制，只把状态查询与同步周期接到已有路径上。
+本 change 不新造机制，只把状态查询、同步周期与主机确认接到已有路径上。
 
 ### 同步周期的写放大
 
@@ -73,8 +74,11 @@ Core 早已把严格与非严格分开：
 - 应用就绪不等待同步会话恢复；恢复过程通过既有状态事件向界面报告。
 - 恢复状态与同步状态查询只读持久化水位与既有索引，且不占用界面处理线程。
 - 同步周期只做自当前投影水位起的增量追赶。
-- 同步的本地写入不在持有写锁期间做文件 IO，写事务数量随媒体数量保持有界。
+- 主机确认路径与同步周期一致，使用增量追赶推进投影水位，不在写事务内审计整库字节。
+- 媒体发布的目录刷盘移出 SQLite 写事务与单写者队列，发布结果按有界批次落库。远端提交页的纯校验在进入写队列前完成。
 - 打开设置只挂载已激活面板。
+- 播放计数上报使用增量追赶确认保存状态，不触发严格恢复。
+- Windows 的物化文件校验复用同一调用内已验证的祖先目录，不逐文件重新解析全部路径层级。
 
 **Non-Goals:**
 
@@ -147,11 +151,11 @@ Core 早已把严格与非严格分开：
 
 **选择**：
 
-1. 把目录可靠提交移出 SQLite 写事务——先完成目录提交，再开事务落库。这与 `library-durability` LD-01「目录是唯一持久事实来源、SQLite 是可重建投影」的顺序一致：崩溃窗口内目录已提交而 SQLite 滞后，由既有投影追赶补齐。
-2. 复用既有批次边界（`RESOURCE_PUBLICATION_BATCH_OBJECTS = 16`，`peer_publication.rs:143`）作为发布批次：目录提交仍按对象保留（恢复粒度不变），但结果落库由**每批一次**事务承载，而不是每个对象一次。既有 `apply_remote_page`（`sync/sync_apply.rs:14-157`）已经示范了「一个 IMMEDIATE 事务内应用多个远端提交」的写法，可作为实现范式。
+1. 在后台发布路径执行目录可靠提交，覆盖整个目录提交过程及其刷盘，期间不持有 SQLite 写事务，也不占用单写者执行线程。目录提交前在既有目录串行边界内复核提交依据，落库时在短事务内复核当前绑定、发布声明与状态。遇到解绑、声明被替换或并发编辑时使用既有幂等重试或投影追赶，不覆盖更新的状态。规划与提交之间的目录基线须有校验，目录锁与写队列不得彼此等待。顺序遵循 LD-01，目录提交成功而 SQLite 滞后时，由投影追赶补齐。
+2. 初始批次上限沿用既有边界（`RESOURCE_PUBLICATION_BATCH_OBJECTS = 16`，`peer_publication.rs:143`）作为发布批次：目录提交仍按对象保留（恢复粒度不变），但结果落库由**每批一次**事务承载，而不是每个对象一次。既有 `apply_remote_page`（`sync/sync_apply.rs:14-157`）已经示范了「一个 IMMEDIATE 事务内应用多个远端提交」的写法，可作为实现范式。
 3. 收敛同一份媒体字节的整文件哈希次数：目前 `verify_complete`、`stage_stream`、`publish_item` 的两次比对、`resume` 终验与 `cleanup_completed_staging` 各自整文件哈希一次，同一份字节在一轮发布里被整体哈希六次以上。
 
-**理由**：Windows 从设备端的「很多事务」与「界面卡」是同一机制的两种观感——目录刷盘发生在写锁内，本地用户的收藏、播放统计与播放进度写入全部排队；而 `FlushFileBuffers` 与 Defender 实时扫描会把每次刷盘成本放大。只移出目录提交能解决排队；只改批大小不能解决排队，两者必须同时做。
+**理由**：Windows 从设备端的「很多事务」与「界面卡」是同一机制的两种观感——目录刷盘发生在写锁内，本地用户的收藏、播放统计与播放进度写入全部排队；而 `FlushFileBuffers` 与 Defender 实时扫描会把每次刷盘成本放大。同时缩短事务和写者任务占用时间，才能给本地写入留下执行机会。批量落库减少提交次数，批次之间允许已排队的本地写入推进。
 
 **备选**：
 - *只把目录提交移出写事务，不改批大小*：解决排队，但写事务数量仍随对象数量线性增长，事务固定开销仍在。
@@ -185,6 +189,61 @@ Core 早已把严格与非严格分开：
 
 **验收方式**：计时数据在**打包版**上采集（debug 构建下 Rust 侧解析与哈希慢 5–20 倍，量级不可比）；结构性要求进 CI，可测的墙钟预算只作为人工验收记录，不进 CI 门（两核 runner 上的墙钟断言必然 flake）。
 
+### D9. 播放计数上报改走增量追赶
+
+**选择**：`crates/echo-desktop/src/runtime/player/recorder.rs` 的 `CorePlaybackRecorder::attempt` 中两处 `directory.recover(entry.root)`（证明阶段 :105 与二次证明阶段 :158-159）改为调用 4.1 新增的增量追赶入口，不再触发严格恢复。
+
+**理由**：播放计数上报是本措施清单里调用频率最高的严格恢复触发点之一，且其正确性要求天然是最终一致的——漏报或迟报一次计数不影响音乐库完整性，既有 `PlaybackRetryStore` 已经承担「暂未证实，退避重试」的语义，重试本身幂等（`record_qualified_playback` 内部按 `(session, song)` 去重）。改走增量路径不改变这个重试契约，只是把判定「是否已保存」的代价从全库字节校验降为投影水位比较。
+
+**备选**：
+- *维持严格恢复，只降低调用频率（如节流/合并上报）*：仍然为单次确认付出全库校验代价，且引入新的节流窗口状态；不如直接换路径。
+- *播放计数完全脱离目录校验，只信任 SQLite 投影*：会让「本机已记一次」与「目录是否真的落盘」失去交叉验证，一旦投影落后会重复计数；增量追赶仍读目录检查点与标记，没有这个风险。
+
+**约束**：用户显式恢复与启动仍走严格 `recover`，不受影响；增量视图在事件刚写入、尚未投影时可能暂时看不到该 session，此时按既有 `NotSaved`/`SavedPendingProjection` 原因退避重试，不产生重复计数。
+
+### D10. Windows 物化文件校验复用已验证的祖先目录
+
+**现状**：`verified_files.rs` 的 `#[cfg(unix)]` 分支已经按排序路径维护一个目录句柄栈（`stack`），对连续文件共享的祖先目录只解析一次，并用 `openat` 避免从根重新遍历；`#[cfg(not(unix))]` 分支（Windows 实际走的路径）对每个文件都调用 `portable::read` → `resolve_relative`，后者对路径**每一级**都重新做一次 `symlink_metadata` + `canonicalize`，与文件总数乘以平均路径深度成正比——这正是根因文档里测得的单次 `resolve_relative` 3.6–6.4 ms 和严格恢复 17.5–20 s 的主要来源。
+
+**选择**：在 Windows 分支内复刻 Unix 分支「排序路径 + 公共前缀跳过」的结构：按 `BTreeMap` 已排序的路径顺序遍历，维护一个「已验证祖先目录」的栈（存路径与其验证结果，而不是文件描述符），对与上一个文件共享的前缀直接复用，不重新调用 `symlink_metadata` / `canonicalize`；只在路径分叉处才对新的祖先目录做一次验证。收尾阶段对本次调用中涉及的全部祖先目录做一次复核（对齐 Unix 分支 `before_audit` 之后的二次核验），防止目录在校验窗口内被替换。
+
+**理由**：这是根因文档「建议方向」里排第一、单项收益最大的改动，且同时改善全部三条严格恢复调用方（启动、同步周期显式恢复入口、打开设置旧路径），不止是同步场景。不引入 `openat` 等 Unix 专属原语，保持 Windows 分支用标准库可实现，不新增第三方依赖。
+
+**备选**：
+- *引入 `windows-sys`/`winapi`，用 `NtCreateFile` 的 `RootDirectory` 参数做真正的相对路径打开*：能进一步省掉路径拼接与部分系统调用，但需要新依赖与 unsafe 代码，且收益主要是「少一次系统调用」而不是「少 N 倍系统调用」——当前瓶颈是重复解析同一祖先目录 N 次，公共前缀跳过已经消除了这个量级问题。留作后续优化，不在本 change 范围内。
+- *用 `std::os::windows::fs::MetadataExt` 的 `file_index`/`volume_serial_number` 做类似 Unix `(dev, ino)` 的二次核验*：可以让复用更严格地防 TOCTOU，但需要先确认该 API 在目标工具链与目标文件系统（含网络盘/非 NTFS）上的可用性与稳定性；若不可用则退化为「路径字符串匹配 + 收尾统一复核」，仍能拿到公共前缀跳过的主要收益。列为 Open Question，由任务 9.2 核实。
+
+**约束**：该缓存只在单次 `verify()` 调用内有效，不跨调用持久化，不引入新的长生命周期状态；验证覆盖范围与结论（「全部已物化文件按内容摘要核验通过」）不变，只改变复用祖先目录验证结果的方式。
+
+### D11. 远端提交页的纯校验移出写队列
+
+`sync_apply.rs` 的 `verify_commit_chain` 只依赖页的绑定、请求锚点与提交内容。将序号连续性、前序摘要与提交内容校验放到提交写者请求之前，校验与应用使用同一份不可变页数据。空页沿用读连接路径。
+
+写事务内继续检查当前副本绑定、持久游标与摘要，并按现有规则逐条复核重放记录。校验后若发生解绑、游标推进或分叉，按现有冲突与重放语义处理。远端数据与游标仍在同一事务中提交，目录持久化先于 SQLite 提交。远端元数据页的目录提交单独计时，作为区分校验成本与刷盘成本的依据。
+
+### D12. 主机确认路径不在写事务内审计整库字节
+
+**现状**：`ChangeOrigin::HostConfirmation` 的确认路径在 `commit_prepared_projection`（`commit.rs:200-307`）内先调用 `durability.commit`（内部 `begin_edit(..., verify_materialized_files = true, ...)`，`durability.rs:280,402-404`），随后 `project_directory_head`（`commit.rs:309-331`）对非 `Remote` 来源再调用 `durability.recover(root)`（`:326`）——同一批内两次全库逐字节校验，且都在同一个 IMMEDIATE 事务与单写者 actor 闭包内。按 `verified_files::verify` 实测 1,528 ms/次（debug，11,304 文件），每批约 3 秒；Windows 上按根因文档 17.5–20 s/次放大后更严重。`commit.rs:316-318` 的注释「Host confirmations retain strict recovery and materialization before their independent publication fence advances」记录的是旧取舍。
+
+**选择**：主机确认路径与同步周期一致，使用增量追赶：`project_directory_head` 的非 `Remote` 分支改为 `catch_up_projection`（`verify_materialized_files = false`，保留 materialization），不在写事务内做整库物化字节校验。若产品上仍需对确认结果做一次完整性证明，把它移出事务、且每轮同步最多一次，而不是每批两次。
+
+**理由**：确认路径的前提是目录链已由本机或远端提交建立；它推进的是可重建投影与水位，不是「审计既有字节」。这与 `library-durability` 的 delta 要求一致（严格恢复只保留在启动与用户显式恢复），也与 D3 对同步周期入口的处理同构。
+
+**备选**：
+- *保留严格恢复但每批只做一次*：仍为每条确认付出全库校验；确认路径不需要逐字节审计，收益不足。
+- *把两次恢复合并成一次（先 commit 后 recover 复用结果）*：减少一半，但仍是全库审计，不解决根因。
+
+**约束**：LD-02/LD-06 的恢复语义不变——启动与用户显式恢复仍走严格 `recover`；本决策只改变同步确认路径的触发点。确认路径仍保留目录 journal 提交与 materialization，写事务仍复核当前绑定与发布依据。
+
+### 性能验收
+
+使用变更前与变更后的打包版，在同一对设备、相同网络、磁盘、曲库快照、缓存条件与前台操作节奏下对照。至少覆盖 Windows 从设备，分别运行已有绑定的纯元数据积压和包含多个发布批次的媒体积压。每轮还原相同起点，每种负载至少运行 5 次。记录页数、对象数、字节数和缓存状态，并采集新版同步关闭时的前台对照。
+
+- 同步耗时从触发积压同步计至目标游标及所需媒体全部可用。记录各负载的中位数、元数据提交数/秒、媒体对象数/秒与 MiB/s。媒体耗时中位数较改造前至少下降 10%，纯元数据耗时中位数至多比改造前高 5%。
+- 分别记录从写者入队到开始执行、写者执行、SQLite 事务、纯链校验及目录提交的时长；区分媒体与元数据目录提交。两类负载的同步写者执行 P95 均须低于各自的改造前基线。
+- 每种负载中，收藏保存与曲库查询各采集至少 100 次端到端操作。各自 P95 须同时落在改造前同步中对照和新版同步关闭对照的容差内，容差为对应基线的 10% 或 10 ms 中较大者。持续播放同一本地队列，记录播放错误与非预期中断，验收要求为零。
+- 记录构建版本与原始样本。墙钟阈值用于真机验收，CI 验证事务边界、并发与重试语义。另外按既有规格复验在线增量变更约 1 秒内被发现并应用。
+
 ## Risks / Trade-offs
 
 - **状态查询不再审计既有字节** → 若物化文件被外部篡改，状态面板不会立即暴露。缓解：启动与用户显式恢复仍走严格恢复并审计全部字节；真正的资源读取仍经 `read_verified` 校验；状态面板的定位本来就是「投影落后多少」。
@@ -193,7 +252,10 @@ Core 早已把严格与非严格分开：
 - **批量发布扩大单事务体积** → 崩溃时该批次需整体重试。缓解：批次有界；每个媒体文件仍有独立目录提交与可恢复 journal；媒体发布本身是内容寻址且幂等的。
 - **把目录提交移出写事务** → 崩溃窗口内目录已提交而结果未落库。缓解：这正是 LD-01 规定的顺序（目录是唯一持久事实来源，SQLite 是可重建投影），既有投影追赶会把滞后补齐；媒体发布内容寻址且幂等，重放不会产生第二份资源。
 - **条件渲染改变面板生命周期** → 依赖常驻挂载的副作用（轮询定时器）可能泄漏或重复注册。缓解：逐个面板核对 effect 的清理函数，并补组件级测试。
-- **改用增量路径后，严格恢复的失败面变窄** → 用户显式「重试投影」若走增量路径，可能不再暴露真实损坏。缓解：显式恢复入口保持严格语义（`retry_library_projection` 走 `catch_up`；本 change 只把**同步周期**与**只读状态查询**改为增量，显式恢复不变）。
+- **改用增量路径后，严格恢复的失败面变窄** → 用户显式「重试投影」若走增量路径，可能不再暴露真实损坏。缓解：显式恢复入口保持严格语义（`retry_library_projection` 走 `catch_up`；本 change 只把**同步周期**、**主机确认**、**只读状态查询**与**播放计数上报**改为增量，显式恢复不变）。
+- **主机确认不再审计既有字节** → 确认路径上的物化文件损坏可能延后到读取或启动严格恢复时才暴露。缓解：与上一条相同；确认路径推进的是可重建投影与水位，启动与用户显式恢复仍审计全部字节。
+- **播放计数改走增量追赶后，短暂的「未证实」窗口变宽** → 增量视图落后时，上报可能把刚发生的播放误判为未保存并退避重试。缓解：既有 `PlaybackRetryStore` 的退避与 `record_qualified_playback` 的幂等写入已经承担这个语义；最终会在下一次增量追赶或严格恢复时收敛，不产生重复计数或永久丢失。
+- **Windows 祖先目录复用引入校验期间的缓存状态** → 若目录在同一次 `verify()` 调用期间被替换，缓存的「已验证」结果可能被滥用（TOCTOU）。缓解：收尾阶段对所有涉及的祖先目录做一次统一复核（对齐 Unix 分支既有的 `before_audit` 二次核验），任何不一致都使整次校验失败，不会静默放行。
 
 ## Migration Plan
 
@@ -201,7 +263,18 @@ Core 早已把严格与非严格分开：
 - 无新依赖，无新配置项。
 - 回滚：纯代码改动，回退提交即恢复今天的严格路径与同步行为；没有需要清理的持久化残留。
 
+## 后续候选（不在本 change 范围）
+
+以下问题在排查中确认存在，但与本 change 的目标不同源，或涉及协议与锁粒度，需要单独提案：
+
+- **协议级批量 mutation 提交**：从设备逐条 POST，主机控制面限制 120 次/分钟，512 条积压的协议下限约 256 s（`crates/echo-sync/src/replica.rs:123`、`src/server.rs:855-859`）。改动涉及线格式与协议版本，与本 change「不改协议」的非目标冲突。
+- **同步发布与资源存储的锁粒度**：客户端全局 `PUBLICATION_LOCK`（`application/remote_resources.rs:19`）、`FileResourceStore` 单 Mutex 跨 peer/binding（`echo-sync/src/resource_transfer.rs:144-147`）、provisioner `gate` 与 `cycle` 覆盖整个同步周期（`sync_provisioner.rs:114`、`sync_runtime.rs:426`）。这些锁让多个 peer 与「暂停/立即同步」互相等待，但不影响正确性，属独立的锁粒度议题。
+- **分片传输的刷盘频率**：每个 4 MiB 分片两次 `sync_all` 并落检查点（`resource_transfer.rs:676-736`）；个人单机场景可接受更粗的恢复粒度。
+- **其余严格恢复调用方**：删除意图（`application/delete/intent.rs:100,363`）、扫描收尾（`application/scan/durable.rs:39,324`）、启动 boot catch-up（`application/boot.rs:138`）。是否降级需要产品语义判断，不在本 change 的同步范围内。
+- **调查项**：卡在 `Planned` 的 56 MB FLAC 与未释放 claim、同步意图 `stopped` 仍写入、`echo/tmp` 残留暂存目录、安全软件过滤驱动的对照实验、主机角色与 macOS/Linux 的同一测量、`catch_up_projection`/`projection_replay` 的 `chain()` 成本、空闲周期依据 `transactions_fingerprint` 跳过、约 2 MB 的全量导出事务。
+
 ## Open Questions
 
 - Windows 从设备的实测曲库规模、其 `echo/` 树是否同样泄漏操作回执，以及其日志形态（背靠背周期还是空闲）——影响 D5 的批大小取值与验收预算，不影响方案本身。
 - 打包版与 debug 版在启动耗时上的差距——影响验收预算的数值，不影响任何结构性要求。
+- `std::os::windows::fs::MetadataExt::file_index` / `volume_serial_number` 在目标工具链与目标文件系统（含网络盘）上的可用性——决定 D10 的祖先目录复用是否能做到与 Unix 分支同等强度的 TOCTOU 核验，不影响「公共前缀跳过」本身的主要收益。
