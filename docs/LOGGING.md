@@ -35,6 +35,8 @@ Echo 的默认日志**绝不包含**以下内容：
 | `library_root_id` | 资料库根逻辑 ID | 安全 |
 | `error.code` | 错误分类（`io`、`unsupported_media`、`validation`…） | 安全 |
 | `operation` | 操作描述字符串 | 需经 `Error::to_log` 净化 |
+| `phase` | 启动/同步阶段名（静态字面量，如 `assemble`、`run_recovery`） | 安全 |
+| `elapsed_ms` | 阶段耗时（毫秒，整数） | 安全 |
 | `location` | 由 `redact_path` 生成的 `文件.ext (短hash)` | 安全（默认） |
 | `path` | 原始绝对路径 | **仅诊断模式**可附加 |
 | `error.message` | 人类可读错误消息 | 需经净化 |

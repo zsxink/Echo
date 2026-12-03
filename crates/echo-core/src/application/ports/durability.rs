@@ -30,21 +30,41 @@ pub trait LibraryWriteSessionPort: Send + Sync {
     }
 }
 
+/// How a background projection replay treats the rebuildable file tree.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectionReplayMode {
+    /// Materialize the committed journal suffix into the file tree.
+    Materialize,
+    /// Read the authenticated journal without materializing files or taking
+    /// the writer lock.
+    ReadOnly,
+}
+
 /// Ordered commits, operation receipts and the recovery proof they leave in
 /// the directory.
 pub trait LibraryDurabilityPort: LibraryAssetPort + LibraryWriteSessionPort + Send + Sync {
     fn commit(&self, root: LibraryRootId, batch: &LibraryBatch) -> Result<CommitOutcome, Error>;
     fn recover(&self, root: LibraryRootId) -> Result<LibraryReplay, Error>;
-    /// Materialize a committed journal suffix for background read-model work.
+    /// Replay the authenticated journal for background read-model work.
     /// Implementations may skip the expensive full-tree audit here; `recover`
-    /// remains the strict verification boundary.
-    fn catch_up_projection(&self, root: LibraryRootId) -> Result<LibraryReplay, Error> {
+    /// remains the strict verification boundary. The default falls back to
+    /// strict recovery, which is correct but expensive for adapters without a
+    /// cheap projection path.
+    fn replay_projection(
+        &self,
+        root: LibraryRootId,
+        mode: ProjectionReplayMode,
+    ) -> Result<LibraryReplay, Error> {
+        let _ = mode;
         self.recover(root)
     }
-    /// Read the current authenticated journal for asynchronous SQL projection
-    /// without materializing the rebuildable file tree or taking the writer lock.
-    fn projection_replay(&self, root: LibraryRootId) -> Result<LibraryReplay, Error> {
-        self.catch_up_projection(root)
+    /// Read the persisted head sequence without replaying redo bodies or
+    /// auditing materialized bytes. The value matches `LibraryReplay::head()`
+    /// after a full replay: the maximum of the coverage checkpoint and active
+    /// transaction markers. The default falls back to strict recovery;
+    /// directory adapters override it with a marker-only read.
+    fn persisted_head_sequence(&self, root: LibraryRootId) -> Result<Option<u64>, Error> {
+        Ok(self.recover(root)?.head().map(|(seq, _)| seq))
     }
     /// Read one immutable operation by identity without enumerating history.
     fn read_operation(

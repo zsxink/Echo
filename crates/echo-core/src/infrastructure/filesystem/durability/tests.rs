@@ -52,6 +52,12 @@ fn read_operation(
 ) -> Result<Option<LibraryCommit>, Error> {
     super::read_operation(registry, &ValidationCache::default(), root, id)
 }
+fn persisted_head_sequence(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+) -> Result<Option<u64>, Error> {
+    super::persisted_head_sequence(registry, &ValidationCache::default(), root)
+}
 fn operation_status(
     registry: &RootRegistry,
     root: LibraryRootId,
@@ -303,6 +309,39 @@ fn library_durability_read_paths_do_not_create_or_acquire_write_lock() {
         1
     );
     assert!(LibraryDurabilityPort::commit(&independent, root, &batch).is_err());
+}
+
+#[test]
+fn library_durability_head_read_skips_byte_audit_and_sees_unmaterialized_commit() {
+    let (dir, registry, root, library, _plane) = fixture();
+    let first = batch(library, uuid::Uuid::new_v4(), "已物化");
+    commit(&registry, root, &first).unwrap();
+
+    // A failed post-marker hook leaves a durable, unmaterialized commit.
+    let second = batch(library, uuid::Uuid::new_v4(), "未物化");
+    commit_with_hook(&registry, root, &second, &mut |phase, _| {
+        if phase == "committed" {
+            Err(fail())
+        } else {
+            Ok(())
+        }
+    })
+    .unwrap_err();
+
+    let lock = dir.path().join("echo/write.lock");
+    std::fs::remove_file(&lock).unwrap();
+    assert_eq!(persisted_head_sequence(&registry, root).unwrap(), Some(2));
+    assert!(!lock.exists(), "head read must not acquire the writer lock");
+
+    // Corrupt an already-materialized byte: strict recovery must fail, while
+    // the marker-only head read still reports the durable sequence.
+    let relative = portable::record_relative(first.records[0].record()).unwrap();
+    std::fs::write(dir.path().join(relative), b"corrupted").unwrap();
+    assert!(
+        recover(&registry, root).is_err(),
+        "strict recovery audits materialized bytes"
+    );
+    assert_eq!(persisted_head_sequence(&registry, root).unwrap(), Some(2));
 }
 
 #[cfg(unix)]

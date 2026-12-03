@@ -44,7 +44,9 @@ impl AppServices {
         let durable = self.deps.control.durability().ok_or_else(|| {
             Error::unavailable("library recovery", "directory adapter is not configured")
         })?;
-        let head = durable.recover(root)?.head().map_or(0, |(seq, _)| seq);
+        // Status is a read-only diagnostic: read the durable marker head
+        // without strict recovery, byte audits or materialization writes.
+        let head = durable.persisted_head_sequence(root)?.unwrap_or(0);
         LibraryRecoveryStatusDto::from_projection(
             root.to_string(),
             !active_root.write_capable(),

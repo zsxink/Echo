@@ -668,26 +668,31 @@ impl crate::application::ports::LibraryDurabilityPort for RootControlPlane {
         let _ = self.remember_replay(root, replay.clone(), files);
         Ok(replay)
     }
-    fn catch_up_projection(
+    fn replay_projection(
         &self,
         root: LibraryRootId,
+        mode: crate::application::ports::ProjectionReplayMode,
     ) -> Result<crate::domain::library::durability::LibraryReplay, Error> {
-        let _guard = self.prepare_write(root, false)?;
-        let replay = super::durability::catch_up_projection(
-            &self.registry,
-            &self.validation_cache,
-            root,
-            &mut |_, _| Ok(()),
-        )?;
-        let files = super::durability::materialization_files(&self.registry, root)?;
-        let _ = self.remember_replay(root, replay.clone(), files);
-        Ok(replay)
+        match mode {
+            crate::application::ports::ProjectionReplayMode::Materialize => {
+                let _guard = self.prepare_write(root, false)?;
+                let replay = super::durability::catch_up_projection(
+                    &self.registry,
+                    &self.validation_cache,
+                    root,
+                    &mut |_, _| Ok(()),
+                )?;
+                let files = super::durability::materialization_files(&self.registry, root)?;
+                let _ = self.remember_replay(root, replay.clone(), files);
+                Ok(replay)
+            }
+            crate::application::ports::ProjectionReplayMode::ReadOnly => {
+                super::durability::projection_replay(&self.registry, &self.validation_cache, root)
+            }
+        }
     }
-    fn projection_replay(
-        &self,
-        root: LibraryRootId,
-    ) -> Result<crate::domain::library::durability::LibraryReplay, Error> {
-        super::durability::projection_replay(&self.registry, &self.validation_cache, root)
+    fn persisted_head_sequence(&self, root: LibraryRootId) -> Result<Option<u64>, Error> {
+        super::durability::persisted_head_sequence(&self.registry, &self.validation_cache, root)
     }
     fn read_operation(
         &self,

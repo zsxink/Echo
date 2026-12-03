@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::*;
+use crate::application::ports::ContentHasher;
 use crate::application::remote_resources::{PublishRemoteResources, RemoteResourcePublishDeps};
 use crate::infrastructure::filesystem::{
     Blake3ContentHasher, RootConstrainedFileSystem, RootRegistry,
@@ -20,6 +21,10 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_hasher(|registry| Arc::new(Blake3ContentHasher::new(registry.clone())))
+    }
+
+    fn with_hasher(make: impl FnOnce(&RootRegistry) -> Arc<dyn ContentHasher>) -> Self {
         let (directory, database, root, object, initial) = fixture();
         let root_path = directory.path().join("library");
         std::fs::create_dir(&root_path).unwrap();
@@ -28,7 +33,7 @@ impl Fixture {
         let database = Arc::new(database);
         let publisher = PublishRemoteResources::new(RemoteResourcePublishDeps {
             fs: Arc::new(RootConstrainedFileSystem::new(registry.clone())),
-            hasher: Arc::new(Blake3ContentHasher::new(registry)),
+            hasher: make(&registry),
             journal: database.clone(),
         });
         Self {
@@ -346,3 +351,82 @@ fn readonly_staging_root_fails_and_preserves_completed_audio() {
 
 #[path = "sync_resource_publication_recovery.rs"]
 mod recovery;
+
+/// Counts every full-file hash request so a publication round can be bounded.
+struct CountingHasher {
+    inner: Arc<dyn ContentHasher>,
+    reads: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl ContentHasher for CountingHasher {
+    fn hash(
+        &self,
+        root: LibraryRootId,
+        path: &crate::domain::ids::RelativeMediaPath,
+    ) -> Result<String, Error> {
+        self.reads
+            .lock()
+            .unwrap()
+            .push(path.normalized().to_owned());
+        self.inner.hash(root, path)
+    }
+
+    fn hash_of_bytes(&self, bytes: &[u8]) -> String {
+        self.inner.hash_of_bytes(bytes)
+    }
+}
+
+#[test]
+fn one_publication_round_hashes_each_file_at_most_once() {
+    let reads = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let counter = Arc::clone(&reads);
+    let fixture = Fixture::with_hasher(move |registry| {
+        Arc::new(CountingHasher {
+            inner: Arc::new(Blake3ContentHasher::new(registry.clone())),
+            reads: counter,
+        })
+    });
+    let operation = fixture.prepare(&fixture.initial);
+    fixture
+        .publisher
+        .stage(
+            fixture.root,
+            operation,
+            0,
+            &mut Cursor::new(b"initial audio"),
+        )
+        .unwrap();
+    reads.lock().unwrap().clear();
+    assert!(
+        fixture
+            .publisher
+            .resume(fixture.root, operation)
+            .unwrap()
+            .media_ready
+    );
+    let observed = reads.lock().unwrap().clone();
+    // Publish decides, publishes, re-checks the published copy, confirms the
+    // set and cleans staging. Without a round cache the target is read again
+    // for confirmation and the staging copy again for cleanup.
+    assert_eq!(
+        observed
+            .iter()
+            .filter(|read| read.as_str() == "media/track.flac")
+            .count(),
+        1,
+        "{observed:?}"
+    );
+    assert_eq!(
+        observed
+            .iter()
+            .filter(|read| read.starts_with("echo/tmp/"))
+            .count(),
+        1,
+        "{observed:?}"
+    );
+    assert!(observed.len() <= 2, "{observed:?}");
+    assert_eq!(
+        std::fs::read(fixture.root_path.join("media/track.flac")).unwrap(),
+        b"initial audio"
+    );
+}

@@ -74,6 +74,27 @@ pub(super) fn capture(
     from_payload(root, serde_json::from_str(&raw).map_err(storage)?)
 }
 
+/// Build the same evidence `capture` reads back from SQL, but from the
+/// in-memory transition. The two-phase publication path commits the directory
+/// before the row exists, so it must not depend on a prior SQL insert.
+pub(super) fn from_publication(
+    root: LibraryRootId,
+    operation: OperationId,
+    publication: &RemoteResourcePublication,
+) -> Result<DurableStateChange, Error> {
+    let original_body = serde_json::to_string(publication).map_err(storage)?;
+    from_payload(
+        root,
+        serde_json::json!({
+            "schema": "echo.sync.resource-publication.v1",
+            "operation": operation.to_string(),
+            "publication": serde_json::to_value(publication).map_err(storage)?,
+            "original_body": original_body,
+            "completed": publication.completed,
+        }),
+    )
+}
+
 pub(super) fn from_payload(
     root: LibraryRootId,
     mut payload: Value,

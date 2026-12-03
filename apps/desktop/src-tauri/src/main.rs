@@ -344,6 +344,17 @@ fn retry_saved_sync_restore(runtime: &Arc<sync_runtime::SyncRuntime>) {
     }
 }
 
+/// Record one startup phase's wall-clock duration.
+///
+/// Only the static phase name and elapsed milliseconds are emitted; no path,
+/// file content or user data enters the log (`docs/LOGGING.md` §2.1). Timing
+/// must be captured before a failing phase propagates so the failure still
+/// carries its cost.
+fn log_startup_phase(phase: &'static str, started: std::time::Instant) {
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    tracing::info!(phase, elapsed_ms, "startup phase timing");
+}
+
 /// Build `AppServices`, and register the playback coordinator + actor + theme
 /// store as managed state, plus the snapshot→frontend forwarder.
 ///
@@ -370,8 +381,10 @@ fn wire_composition(
     echo_desktop::platform::sync_security::configure_local_vault(app_data.join("lan-sync-vault"))?;
     let db_path = app_data.join("echo.sqlite");
     let cover_dir = app_data.join("covers");
-    let routed =
-        assemble(&db_path, &cover_dir).map_err(|error| format!("assemble runtime: {error}"))?;
+    let assemble_started = std::time::Instant::now();
+    let routed = assemble(&db_path, &cover_dir);
+    log_startup_phase("assemble", assemble_started);
+    let routed = routed.map_err(|error| format!("assemble runtime: {error}"))?;
 
     // Run crash recovery (a fresh DB has no pending operations) and open the
     // readiness gate BEFORE constructing AppServices, so the gate is resolved
@@ -388,9 +401,10 @@ fn wire_composition(
     let trash: Arc<dyn SystemTrashPort> = Arc::new(TrashWithBackend::new(TrashCrateBackend::new(
         routed.registry.clone(),
     )));
-    supervisor
-        .run_recovery(&routed.deps, &scan_supervisor, trash.as_ref())
-        .map_err(|error| format!("runtime recovery failed: {error}"))?;
+    let recovery_started = std::time::Instant::now();
+    let recovery = supervisor.run_recovery(&routed.deps, &scan_supervisor, trash.as_ref());
+    log_startup_phase("run_recovery", recovery_started);
+    recovery.map_err(|error| format!("runtime recovery failed: {error}"))?;
     supervisor.on_ready();
     let trash_worker = TrashFinalizationWorker::start(routed.deps.clone(), Arc::clone(&trash))
         .map_err(|error| format!("trash finalization worker failed: {error}"))?;
@@ -463,7 +477,10 @@ fn wire_composition(
     sync_runtime.set_status_notifier(Arc::new(move |status| {
         let _ = sync_app.emit(events::SYNC_STATUS_EVENT, status);
     }));
-    if let Err(error) = sync_runtime.restore_saved_session() {
+    let restore_started = std::time::Instant::now();
+    let restore_result = sync_runtime.restore_saved_session();
+    log_startup_phase("restore_saved_session", restore_started);
+    if let Err(error) = restore_result {
         tracing::warn!(
             error = error.message_key(),
             "failed to restore saved LAN sync session"
@@ -688,3 +705,7 @@ fn main() {
 #[cfg(test)]
 #[path = "main_tests.rs"]
 mod cover_canvas_tests;
+
+#[cfg(test)]
+#[path = "startup_timing_tests.rs"]
+mod startup_timing_tests;

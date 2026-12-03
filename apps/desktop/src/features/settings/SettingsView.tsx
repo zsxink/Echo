@@ -304,194 +304,175 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
                     {notice}
                   </p>
                 ) : null}
-                <section
-                  className="settings-module"
-                  id="settings-panel-general"
-                  role="tabpanel"
-                  aria-labelledby="settings-tab-general"
-                  tabIndex={0}
-                  aria-hidden={activeModule !== "general"}
-                  hidden={activeModule !== "general"}
-                >
-                  <header className="settings-module-head">
-                    <h2>通用</h2>
-                    <p>管理本地音乐库、外观和应用行为。</p>
-                  </header>
-                  <section className="settings-section">
-                    <header className="settings-section-head">
-                      <h2>本地存储</h2>
-                      <p>选择 Echo 用于扫描、索引和管理音乐文件的文件夹。</p>
+                {activeModule === "general" ? (
+                  <section
+                    className="settings-module"
+                    id="settings-panel-general"
+                    role="tabpanel"
+                    aria-labelledby="settings-tab-general"
+                    tabIndex={0}
+                  >
+                    <header className="settings-module-head">
+                      <h2>通用</h2>
+                      <p>管理本地音乐库、外观和应用行为。</p>
                     </header>
-                    <div className="setting-row">
-                      <div className="storage-value">
-                        <strong>音乐库目录</strong>
-                        <span
-                          className={`storage-path${status.activeRootPath ? "" : " is-empty"}`}
-                          title={status.activeRootPath ?? "尚未选择音乐目录"}
-                        >
-                          {status.activeRootPath ?? "尚未选择音乐目录"}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        disabled={choosing || status.scanning || rescanning}
-                        onClick={() => void chooseDirectory()}
-                        data-testid="storage-directory-button"
-                      >
-                        {choosing ? "正在处理…" : "选择文件夹"}
-                      </button>
-                    </div>
-                    <p className="setting-note">
-                      <Icon name="info" />
-                      <span>更改目录不会移动或删除现有音乐；Echo 会在下次扫描时更新音乐库。</span>
-                    </p>
-                    <p className="setting-help">
-                      备份请保留完整音乐库，包括 media/ 和 echo/。只保留音频文件无法还原喜欢和歌单；
-                      重装后同步设备需要重新配对。历史缺失的资料会单独报告。
-                    </p>
-                    <div className="setting-row">
-                      <div className="storage-value">
-                        <strong>重新扫描音乐库</strong>
-                        <span className="setting-help">
-                          检查并更新已变化音频文件中的封面、歌词和标签，不会移动或删除原始文件。
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={!status.activeRoot || status.scanning || rescanning || choosing}
-                        onClick={() => void rescanLibrary()}
-                        data-testid="rescan-library-button"
-                      >
-                        {status.scanning || rescanning ? "正在扫描…" : "重新扫描"}
-                      </button>
-                    </div>
-                    <LibraryRecoveryStatus
-                      root={status.activeRoot}
-                      scanning={status.scanning || rescanning}
-                    />
-                  </section>
-                  <section className="settings-section">
-                    <header className="settings-section-head">
-                      <h2>主题</h2>
-                      <p>主题仅影响强调色与主要操作，保持纯白的音乐工作区。</p>
-                    </header>
-                    <div className="theme-choices" role="group" aria-label="选择主题">
-                      {THEME_OPTIONS.map((option) => (
-                        <button
-                          key={option.value}
-                          type="button"
-                          className="theme-option setting-theme-option"
-                          aria-pressed={option.value === theme}
-                          data-theme={option.value}
-                          data-theme-name={option.name}
-                          data-echo-theme-option={option.value}
-                          onClick={() => chooseTheme(option.value)}
-                        >
-                          <span className={`theme-swatch ${option.swatch}`} />
-                          <span className="theme-option-copy">
-                            <strong>{option.name}</strong>
-                            <span>{option.hint}</span>
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-                  <section className="settings-section">
-                    <header className="settings-section-head">
-                      <h2>应用行为</h2>
-                      <p>关闭主窗口时 Echo 如何结束。</p>
-                    </header>
-                    <div className="setting-row">
-                      <div className="storage-value">
-                        <strong>关闭主窗口时</strong>
-                        <span className="setting-help">
-                          最小化到托盘可继续在后台播放，也可以直接退出应用。
-                        </span>
-                      </div>
-                      <div
-                        className="setting-choices close-behavior-choices"
-                        role="radiogroup"
-                        aria-label="关闭主窗口时"
-                      >
-                        <label className="setting-choice close-behavior-choice">
-                          <input
-                            type="radio"
-                            name="close-behavior"
-                            checked={closeBehavior === "background"}
-                            onChange={() => void chooseClose("background")}
-                          />
-                          最小化到托盘
-                        </label>
-                        <label className="setting-choice close-behavior-choice">
-                          <input
-                            type="radio"
-                            name="close-behavior"
-                            checked={closeBehavior === "exit"}
-                            onChange={() => void chooseClose("exit")}
-                          />
-                          退出应用
-                        </label>
-                      </div>
-                    </div>
-                    {isMacos ? (
+                    <section className="settings-section">
+                      <header className="settings-section-head">
+                        <h2>本地存储</h2>
+                        <p>选择 Echo 用于扫描、索引和管理音乐文件的文件夹。</p>
+                      </header>
                       <div className="setting-row">
                         <div className="storage-value">
-                          <strong>刘海播放器</strong>
-                          <span className="setting-help">
-                            {notchPlayer?.available === false
-                              ? "此 Mac 没有刘海屏，无法使用该入口。"
-                              : "在屏幕顶部刘海两侧常驻迷你播放控制：收缩时只占极小宽度，悬浮展开完整控制。"}
+                          <strong>音乐库目录</strong>
+                          <span
+                            className={`storage-path${status.activeRootPath ? "" : " is-empty"}`}
+                            title={status.activeRootPath ?? "尚未选择音乐目录"}
+                          >
+                            {status.activeRootPath ?? "尚未选择音乐目录"}
                           </span>
                         </div>
                         <button
                           type="button"
-                          className="switch"
-                          role="switch"
-                          aria-checked={notchPlayer?.enabled ?? false}
-                          aria-label="刘海播放器"
-                          disabled={notchPlayer?.available !== true}
-                          onClick={() => void toggleNotchPlayer(!(notchPlayer?.enabled ?? false))}
-                        />
+                          className="btn btn-primary"
+                          disabled={choosing || status.scanning || rescanning}
+                          onClick={() => void chooseDirectory()}
+                          data-testid="storage-directory-button"
+                        >
+                          {choosing ? "正在处理…" : "选择文件夹"}
+                        </button>
                       </div>
-                    ) : null}
+                      <p className="setting-note">
+                        <Icon name="info" />
+                        <span>更改目录不会移动或删除现有音乐；Echo 会在下次扫描时更新音乐库。</span>
+                      </p>
+                      <p className="setting-help">
+                        备份请保留完整音乐库，包括 media/ 和
+                        echo/。只保留音频文件无法还原喜欢和歌单；
+                        重装后同步设备需要重新配对。历史缺失的资料会单独报告。
+                      </p>
+                      <div className="setting-row">
+                        <div className="storage-value">
+                          <strong>重新扫描音乐库</strong>
+                          <span className="setting-help">
+                            检查并更新已变化音频文件中的封面、歌词和标签，不会移动或删除原始文件。
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={!status.activeRoot || status.scanning || rescanning || choosing}
+                          onClick={() => void rescanLibrary()}
+                          data-testid="rescan-library-button"
+                        >
+                          {status.scanning || rescanning ? "正在扫描…" : "重新扫描"}
+                        </button>
+                      </div>
+                      <LibraryRecoveryStatus
+                        root={status.activeRoot}
+                        scanning={status.scanning || rescanning}
+                      />
+                    </section>
+                    <section className="settings-section">
+                      <header className="settings-section-head">
+                        <h2>主题</h2>
+                        <p>主题仅影响强调色与主要操作，保持纯白的音乐工作区。</p>
+                      </header>
+                      <div className="theme-choices" role="group" aria-label="选择主题">
+                        {THEME_OPTIONS.map((option) => (
+                          <button
+                            key={option.value}
+                            type="button"
+                            className="theme-option setting-theme-option"
+                            aria-pressed={option.value === theme}
+                            data-theme={option.value}
+                            data-theme-name={option.name}
+                            data-echo-theme-option={option.value}
+                            onClick={() => chooseTheme(option.value)}
+                          >
+                            <span className={`theme-swatch ${option.swatch}`} />
+                            <span className="theme-option-copy">
+                              <strong>{option.name}</strong>
+                              <span>{option.hint}</span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                    <section className="settings-section">
+                      <header className="settings-section-head">
+                        <h2>应用行为</h2>
+                        <p>关闭主窗口时 Echo 如何结束。</p>
+                      </header>
+                      <div className="setting-row">
+                        <div className="storage-value">
+                          <strong>关闭主窗口时</strong>
+                          <span className="setting-help">
+                            最小化到托盘可继续在后台播放，也可以直接退出应用。
+                          </span>
+                        </div>
+                        <div
+                          className="setting-choices close-behavior-choices"
+                          role="radiogroup"
+                          aria-label="关闭主窗口时"
+                        >
+                          <label className="setting-choice close-behavior-choice">
+                            <input
+                              type="radio"
+                              name="close-behavior"
+                              checked={closeBehavior === "background"}
+                              onChange={() => void chooseClose("background")}
+                            />
+                            最小化到托盘
+                          </label>
+                          <label className="setting-choice close-behavior-choice">
+                            <input
+                              type="radio"
+                              name="close-behavior"
+                              checked={closeBehavior === "exit"}
+                              onChange={() => void chooseClose("exit")}
+                            />
+                            退出应用
+                          </label>
+                        </div>
+                      </div>
+                      {isMacos ? (
+                        <div className="setting-row">
+                          <div className="storage-value">
+                            <strong>刘海播放器</strong>
+                            <span className="setting-help">
+                              {notchPlayer?.available === false
+                                ? "此 Mac 没有刘海屏，无法使用该入口。"
+                                : "在屏幕顶部刘海两侧常驻迷你播放控制：收缩时只占极小宽度，悬浮展开完整控制。"}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="switch"
+                            role="switch"
+                            aria-checked={notchPlayer?.enabled ?? false}
+                            aria-label="刘海播放器"
+                            disabled={notchPlayer?.available !== true}
+                            onClick={() => void toggleNotchPlayer(!(notchPlayer?.enabled ?? false))}
+                          />
+                        </div>
+                      ) : null}
+                    </section>
                   </section>
-                </section>
-                <section
-                  className="settings-module"
-                  id="settings-panel-shortcuts"
-                  role="tabpanel"
-                  aria-labelledby="settings-tab-shortcuts"
-                  tabIndex={0}
-                  aria-hidden={activeModule !== "shortcuts"}
-                  hidden={activeModule !== "shortcuts"}
-                >
-                  <header className="settings-module-head">
-                    <h2>快捷键</h2>
-                    <p>在 Echo 中使用键盘控制播放。</p>
-                  </header>
-                  <div className="shortcut-list" aria-label="当前播放快捷键">
-                    {SHORTCUTS.map((shortcut) => (
-                      <div className="shortcut-row" key={shortcut.action}>
-                        <span>{shortcut.action}</span>
-                        <span className="shortcut-keys">
-                          {shortcut.keys.map((key) => (
-                            <kbd className="shortcut-key" key={key}>
-                              {key}
-                            </kbd>
-                          ))}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  {isMacPlatform() ? (
-                    <div
-                      className="shortcut-list"
-                      aria-label="应用菜单加速键"
-                      data-testid="menu-shortcut-list"
-                    >
-                      {MENU_ACCELERATORS.map((shortcut) => (
+                ) : null}
+                {activeModule === "shortcuts" ? (
+                  <section
+                    className="settings-module"
+                    id="settings-panel-shortcuts"
+                    role="tabpanel"
+                    aria-labelledby="settings-tab-shortcuts"
+                    tabIndex={0}
+                  >
+                    <header className="settings-module-head">
+                      <h2>快捷键</h2>
+                      <p>在 Echo 中使用键盘控制播放。</p>
+                    </header>
+                    <div className="shortcut-list" aria-label="当前播放快捷键">
+                      {SHORTCUTS.map((shortcut) => (
                         <div className="shortcut-row" key={shortcut.action}>
                           <span>{shortcut.action}</span>
                           <span className="shortcut-keys">
@@ -504,62 +485,82 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
                         </div>
                       ))}
                     </div>
-                  ) : null}
-                  <p className="shortcut-note">
-                    在输入框中输入时快捷键不会触发；打开播放队列或音效面板时，方向键和字母键由当前界面处理。
-                    {isMacPlatform()
-                      ? "带 ⌘ 的组合来自菜单栏应用菜单，可直接按下，无需先打开菜单。"
-                      : ""}
-                  </p>
-                </section>
+                    {isMacPlatform() ? (
+                      <div
+                        className="shortcut-list"
+                        aria-label="应用菜单加速键"
+                        data-testid="menu-shortcut-list"
+                      >
+                        {MENU_ACCELERATORS.map((shortcut) => (
+                          <div className="shortcut-row" key={shortcut.action}>
+                            <span>{shortcut.action}</span>
+                            <span className="shortcut-keys">
+                              {shortcut.keys.map((key) => (
+                                <kbd className="shortcut-key" key={key}>
+                                  {key}
+                                </kbd>
+                              ))}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                    <p className="shortcut-note">
+                      在输入框中输入时快捷键不会触发；打开播放队列或音效面板时，方向键和字母键由当前界面处理。
+                      {isMacPlatform()
+                        ? "带 ⌘ 的组合来自菜单栏应用菜单，可直接按下，无需先打开菜单。"
+                        : ""}
+                    </p>
+                  </section>
+                ) : null}
 
-                <section
-                  className="settings-module"
-                  id="settings-panel-sync"
-                  role="tabpanel"
-                  aria-labelledby="settings-tab-sync"
-                  tabIndex={0}
-                  aria-hidden={activeModule !== "sync"}
-                  hidden={activeModule !== "sync"}
-                >
-                  <header className="settings-module-head">
-                    <h2>同步</h2>
-                    <p>管理设备配对、同步状态和冲突处理。</p>
-                  </header>
-                  <LanSyncSettings
-                    libraryRoot={status.activeRoot}
-                    libraryRootPath={status.activeRootPath}
-                  />
-                </section>
-                <section
-                  className="settings-module settings-module-about"
-                  id="settings-panel-about"
-                  role="tabpanel"
-                  aria-labelledby="settings-tab-about"
-                  tabIndex={0}
-                  aria-hidden={activeModule !== "about"}
-                  hidden={activeModule !== "about"}
-                >
-                  <div className="settings-about-pane">
-                    <span className="settings-about-mark" aria-hidden="true">
-                      <Icon name="note" />
-                    </span>
-                    <p>专注于本地音乐体验</p>
-                    <div className="settings-about-copy">
-                      <p className="settings-about-lead">
-                        一个本地优先的音乐播放器，为自己的音乐库而设计。
-                      </p>
-                      <p>
-                        <strong>本地优先</strong>
-                        管理自己的音乐文件、封面、歌词和歌单，不依赖账号或流媒体目录。
-                      </p>
-                      <p>
-                        <strong>桌面优先</strong>
-                        面向 macOS、Windows 和 Linux 的个人音乐管理与播放体验。
-                      </p>
+                {activeModule === "sync" ? (
+                  <section
+                    className="settings-module"
+                    id="settings-panel-sync"
+                    role="tabpanel"
+                    aria-labelledby="settings-tab-sync"
+                    tabIndex={0}
+                  >
+                    <header className="settings-module-head">
+                      <h2>同步</h2>
+                      <p>管理设备配对、同步状态和冲突处理。</p>
+                    </header>
+                    <LanSyncSettings
+                      libraryRoot={status.activeRoot}
+                      libraryRootPath={status.activeRootPath}
+                    />
+                  </section>
+                ) : null}
+                {activeModule === "about" ? (
+                  <section
+                    className="settings-module settings-module-about"
+                    id="settings-panel-about"
+                    role="tabpanel"
+                    aria-labelledby="settings-tab-about"
+                    tabIndex={0}
+                  >
+                    <div className="settings-about-pane">
+                      <span className="settings-about-mark" aria-hidden="true">
+                        <Icon name="note" />
+                      </span>
+                      <p>专注于本地音乐体验</p>
+                      <div className="settings-about-copy">
+                        <p className="settings-about-lead">
+                          一个本地优先的音乐播放器，为自己的音乐库而设计。
+                        </p>
+                        <p>
+                          <strong>本地优先</strong>
+                          管理自己的音乐文件、封面、歌词和歌单，不依赖账号或流媒体目录。
+                        </p>
+                        <p>
+                          <strong>桌面优先</strong>
+                          面向 macOS、Windows 和 Linux 的个人音乐管理与播放体验。
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                </section>
+                  </section>
+                ) : null}
               </div>
             </div>
           </div>

@@ -159,32 +159,31 @@ impl NativeSyncProvisioner {
                         .await?;
                 }
             }
-            for (object, targets) in batch {
-                let deps = self.publication.clone();
-                let database = Arc::clone(&self.database);
-                let store = Arc::clone(resources);
-                let binding = peer.binding;
-                let catalog_changed = Arc::clone(&self.pending_catalog_changed);
-                let object = *object;
-                let targets = targets.clone();
-                tokio::task::spawn_blocking(move || {
-                    publish_remote_resource_set(
-                        deps,
-                        database.as_ref(),
-                        &store,
-                        binding,
-                        root,
-                        object,
-                        &targets,
-                    )?;
-                    // Blocking publication may complete after the cancellable
-                    // transport future has been dropped. Retain that work too.
-                    catalog_changed.store(true, Ordering::Release);
-                    Ok::<(), SyncRuntimeError>(())
-                })
-                .await
-                .map_err(|_| SyncRuntimeError::WorkerFailed)??;
-            }
+            let deps = self.publication.clone();
+            let database = Arc::clone(&self.database);
+            let store = Arc::clone(resources);
+            let binding = peer.binding;
+            let catalog_changed = Arc::clone(&self.pending_catalog_changed);
+            let objects: Vec<(ObjectKey, Vec<RemoteResourceTarget>)> = batch
+                .iter()
+                .map(|(object, targets)| (*object, targets.clone()))
+                .collect();
+            tokio::task::spawn_blocking(move || {
+                publish_remote_resource_batch(
+                    deps,
+                    database.as_ref(),
+                    &store,
+                    binding,
+                    root,
+                    &objects,
+                )?;
+                // Blocking publication may complete after the cancellable
+                // transport future has been dropped. Retain that work too.
+                catalog_changed.store(true, Ordering::Release);
+                Ok::<(), SyncRuntimeError>(())
+            })
+            .await
+            .map_err(|_| SyncRuntimeError::WorkerFailed)??;
         }
         Ok(())
     }

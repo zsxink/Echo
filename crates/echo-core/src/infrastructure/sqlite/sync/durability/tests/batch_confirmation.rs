@@ -296,6 +296,73 @@ fn batch_confirmation_stops_at_out_of_order_predecessor() {
     f.db.mark_published_batch(&checkpoints).unwrap();
 }
 
+fn first_file_under(directory: &std::path::Path) -> Option<std::path::PathBuf> {
+    for entry in std::fs::read_dir(directory).ok()? {
+        let path = entry.ok()?.path();
+        if path.is_dir() {
+            if let Some(found) = first_file_under(&path) {
+                return Some(found);
+            }
+        } else {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Host confirmations advance the rebuildable projection incrementally: they
+/// materialize the new commit but never re-audit bytes already on disk. Startup
+/// and explicit recovery remain the strict verification boundary.
+#[test]
+fn host_confirmation_advances_projection_without_auditing_materialized_bytes() {
+    let f = fixture();
+    let plane = plane(&f);
+    f.db.configure_library_control(plane.clone());
+    let first = candidate(&f, 1, None);
+    let first_id = first.mutation_id;
+    let staged =
+        f.db.stage_confirmation_batch(
+            f.b_binding,
+            &[BatchConfirmationEntry {
+                candidate: first,
+                changed_at_ms: Some(100),
+            }],
+        )
+        .unwrap();
+    let checkpoints: Vec<_> = staged.iter().filter_map(|entry| entry.checkpoint).collect();
+    assert_eq!(checkpoints.len(), 1);
+    f.db.mark_published_batch(&checkpoints).unwrap();
+
+    // Stage the next confirmation while the materialized tree is still intact:
+    // staging re-exports records, publication only projects ledger state.
+    let second = candidate(&f, 2, Some(first_id));
+    let staged =
+        f.db.stage_confirmation_batch(
+            f.b_binding,
+            &[BatchConfirmationEntry {
+                candidate: second,
+                changed_at_ms: Some(101),
+            }],
+        )
+        .unwrap();
+    let checkpoints: Vec<_> = staged.iter().filter_map(|entry| entry.checkpoint).collect();
+    assert_eq!(checkpoints.len(), 1);
+
+    // Corrupt an already-materialized record. Only strict recovery audits it.
+    let root_directory = f.directory.path().join(f.b.to_string());
+    let record = first_file_under(&root_directory.join("echo/records"))
+        .expect("the confirmation materializes a record");
+    std::fs::write(record, b"corrupted").unwrap();
+
+    f.db.mark_published_batch(&checkpoints)
+        .expect("host publication must not audit materialized bytes");
+
+    assert!(
+        plane.recover(f.b).is_err(),
+        "startup and explicit recovery remain the strict byte-auditing boundary"
+    );
+}
+
 #[derive(Default)]
 struct RecordingCheckpoint(std::sync::Mutex<Vec<CommitCheckpoint>>);
 

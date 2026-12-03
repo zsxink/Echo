@@ -17,7 +17,7 @@ use echo_desktop::ipc::{
 };
 use echo_sync::client::LanClient;
 use reqwest::Url;
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 
 use crate::sync_runtime::{
     self, DiscoveredHost, SyncPeer, SyncRuntime, SyncRuntimeError, SyncStatus,
@@ -105,15 +105,28 @@ fn host_conflict_scope(
 }
 
 #[tauri::command]
-pub fn sync_conflicts(
-    database: State<'_, Arc<SqliteDatabase>>,
+pub async fn sync_conflicts(
+    app: tauri::AppHandle,
     library_root: String,
     limit: Option<usize>,
 ) -> Result<Vec<SyncConflictView>, IpcErrorDto> {
-    let (root, binding) = host_conflict_scope(&database, &library_root)?;
-    database
-        .host_sync_conflicts(root, binding, limit.unwrap_or(100))
-        .map_err(IpcErrorDto::from)
+    // The conflict list reads payload JSON and tombstone tables; keep that off
+    // the event-loop thread. A `State` borrow cannot escape into the blocking
+    // worker, so resolve the managed database from the cloned handle instead.
+    tauri::async_runtime::spawn_blocking(move || {
+        let database = app.state::<Arc<SqliteDatabase>>();
+        let (root, binding) = host_conflict_scope(&database, &library_root)?;
+        database
+            .host_sync_conflicts(root, binding, limit.unwrap_or(100))
+            .map_err(IpcErrorDto::from)
+    })
+    .await
+    .unwrap_or_else(|_| {
+        Err(IpcErrorDto::from(echo_core::error::Error::unavailable(
+            "sync conflicts",
+            "list worker failed",
+        )))
+    })
 }
 
 #[tauri::command]

@@ -39,7 +39,7 @@ use echo_desktop::player::queue::{QueueEntry, QueueItem, ViewContext};
 use echo_desktop::player::session::{snapshot_queue, SessionPersistence};
 use echo_desktop::runtime::player::CorePlaybackRecorder;
 use echo_desktop::runtime::services::AppServices;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::cover_payload::decode_cover_bytes;
 
@@ -114,13 +114,27 @@ pub fn retry_library_operation(
 }
 
 #[tauri::command]
-pub fn library_recovery_status(
-    services: State<'_, AppServices>,
+pub async fn library_recovery_status(
+    app: AppHandle,
     root: String,
 ) -> Result<LibraryRecoveryStatusDto, IpcErrorDto> {
-    services
-        .library_recovery_status(parse_id(&root, "root")?)
-        .map_err(IpcErrorDto::from)
+    let root = parse_id(&root, "root")?;
+    // The status read touches the directory marker chain; keep that disk IO off
+    // the event-loop thread. A `State` borrow cannot escape into the blocking
+    // worker, so resolve the managed services from the cloned handle instead.
+    tauri::async_runtime::spawn_blocking(move || {
+        let services = app.state::<AppServices>();
+        services
+            .library_recovery_status(root)
+            .map_err(IpcErrorDto::from)
+    })
+    .await
+    .unwrap_or_else(|_| {
+        Err(IpcErrorDto::from(echo_core::error::Error::unavailable(
+            "library recovery",
+            "status worker failed",
+        )))
+    })
 }
 
 #[tauri::command]

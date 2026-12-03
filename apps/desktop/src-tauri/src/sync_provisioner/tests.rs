@@ -913,3 +913,6 @@ mod cache_cleanup;
 
 #[path = "tests/batch_publication.rs"]
 mod batch_publication;
+
+#[path = "tests/saved_state.rs"]
+mod saved_state;

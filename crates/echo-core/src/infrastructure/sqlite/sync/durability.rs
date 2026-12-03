@@ -352,8 +352,9 @@ fn complete_confirmations(states: &mut [DurableStateChange]) -> Result<(), Error
 }
 
 pub(crate) use commit::{
-    commit_projection, commit_publication_batch_projection, commit_publication_projection,
-    commit_remote_page_projection, commit_resource_projection,
+    apply_resource_projection, apply_resource_projection_batch, commit_projection,
+    commit_publication_batch_projection, commit_publication_projection,
+    commit_remote_page_projection, commit_resource_projection, commit_resource_transition,
 };
 
 pub(crate) fn active_root(connection: &Connection) -> Result<LibraryRootId, Error> {

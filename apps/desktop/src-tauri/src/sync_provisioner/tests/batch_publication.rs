@@ -1,7 +1,210 @@
 //! Bounded publication batches: a page larger than one batch must publish its
-//! earlier batches even when a resource in a later batch is unavailable.
+//! earlier batches even when a resource in a later batch is unavailable, and
+//! one batch must persist all its completed associations in one transaction.
 
 use super::*;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use echo_core::application::ports::{
+    LibraryRepository, RemoteResourceJournalPort, RemoteResourcePublication, RemoteResourceTarget,
+};
+use echo_core::domain::entities::LibraryRoot;
+use echo_core::domain::ids::{LibraryRootId, OperationId, SongId};
+use echo_core::error::Error;
+use echo_core::infrastructure::filesystem::{Blake3ContentHasher, RootConstrainedFileSystem};
+use echo_sync::protocol::ResourceRefDto;
+use echo_sync::resource_transfer::PrepareResource;
+
+use crate::sync_provisioner::resource_publication::publish_remote_resource_batch;
+
+/// Records which journal finalization entry points a publication pass used.
+/// One `finish_batch` carrying every object is the batching contract; `finish`
+/// would mean the pass fell back to one transaction per object.
+#[derive(Default)]
+struct JournalCounts {
+    finish: AtomicUsize,
+    finish_batch: AtomicUsize,
+    batch_objects: Mutex<Vec<Vec<ObjectKey>>>,
+}
+
+struct CountingJournal {
+    inner: Arc<SqliteDatabase>,
+    counts: Arc<JournalCounts>,
+}
+
+impl RemoteResourceJournalPort for CountingJournal {
+    fn prepare(&self, publication: &RemoteResourcePublication) -> Result<(), Error> {
+        self.inner.prepare(publication)
+    }
+
+    fn load(
+        &self,
+        root: LibraryRootId,
+        operation: OperationId,
+    ) -> Result<RemoteResourcePublication, Error> {
+        self.inner.load(root, operation)
+    }
+
+    fn save(&self, publication: &RemoteResourcePublication) -> Result<(), Error> {
+        self.inner.save(publication)
+    }
+
+    fn finish(&self, publication: &RemoteResourcePublication) -> Result<(), Error> {
+        self.counts.finish.fetch_add(1, Ordering::SeqCst);
+        self.inner.finish(publication)
+    }
+
+    fn finish_batch(
+        &self,
+        publications: &[RemoteResourcePublication],
+    ) -> Result<Vec<Result<(), Error>>, Error> {
+        self.counts.finish_batch.fetch_add(1, Ordering::SeqCst);
+        self.counts.batch_objects.lock().unwrap().push(
+            publications
+                .iter()
+                .map(|publication| publication.object)
+                .collect(),
+        );
+        self.inner.finish_batch(publications)
+    }
+
+    fn incomplete(&self, root: LibraryRootId) -> Result<Vec<OperationId>, Error> {
+        self.inner.incomplete(root)
+    }
+}
+
+/// A replica batch of N objects must keep per-object directory commits and
+/// journal bodies, but persist every completed association in one SQLite
+/// transaction, in the input object order.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn one_batch_persists_every_completed_association_in_one_transaction() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = echo_desktop::runtime::app::assemble(
+        &directory.path().join("replica.sqlite"),
+        &directory.path().join("covers"),
+    )
+    .unwrap();
+    let database = runtime.database.clone();
+    let root_path = directory.path().join("library");
+    std::fs::create_dir_all(root_path.join("media")).unwrap();
+    prepared_empty_library(&root_path);
+    let root = derive_root_id(&root_path.canonicalize().unwrap());
+    runtime.registry.register(root, &root_path);
+    LibraryRepository::upsert(
+        database.as_ref(),
+        &LibraryRoot::new(root, root_path.clone(), true, true),
+    )
+    .unwrap();
+    let binding = head(1, 1).binding;
+    database.bind_sync_library(binding, true, root).unwrap();
+    let owner = DeviceId::from_uuid(database.current_device_id().as_uuid());
+    let store = Arc::new(
+        FileResourceStore::new(
+            directory
+                .path()
+                .canonicalize()
+                .unwrap()
+                .join("private-resources"),
+        )
+        .unwrap(),
+    );
+
+    let count = 5usize;
+    let mut objects = Vec::with_capacity(count);
+    let mut expected_bytes = Vec::with_capacity(count);
+    let mut previous = None;
+    for index in 0..count {
+        let song = SongId::new();
+        let bytes = format!("batched publication audio {index}").into_bytes();
+        let relative_path = format!("media/{song}.flac");
+        let manifest = SharedResourceManifest::new(
+            SharedResourceKind::Audio,
+            ResourceDigest::from_bytes(*blake3::hash(&bytes).as_bytes()),
+            bytes.len() as u64,
+            "audio/flac".to_owned(),
+            &relative_path,
+        )
+        .unwrap();
+        let (_, mutation) = publish_test_song(
+            database.as_ref(),
+            binding,
+            song,
+            u64::try_from(index).unwrap() + 1,
+            previous,
+            vec![manifest.clone()],
+        );
+        previous = Some(mutation);
+        store
+            .import_reader(
+                owner,
+                &PrepareResource {
+                    binding,
+                    resource: ResourceRefDto::from(&manifest),
+                },
+                &mut std::io::Cursor::new(&bytes),
+            )
+            .unwrap();
+        objects.push((
+            ObjectKey::Song(song),
+            vec![RemoteResourceTarget {
+                manifest,
+                expected_old_digest: None,
+            }],
+        ));
+        expected_bytes.push(bytes);
+    }
+
+    let counts = Arc::new(JournalCounts::default());
+    let deps = RemoteResourcePublishDeps {
+        fs: Arc::new(RootConstrainedFileSystem::new(runtime.registry.clone())),
+        hasher: Arc::new(Blake3ContentHasher::new(runtime.registry)),
+        journal: Arc::new(CountingJournal {
+            inner: database.clone(),
+            counts: Arc::clone(&counts),
+        }),
+    };
+    publish_remote_resource_batch(deps, database.as_ref(), &store, binding, root, &objects)
+        .expect("every staged resource publishes");
+
+    assert_eq!(
+        counts.finish.load(Ordering::SeqCst),
+        0,
+        "a batch must not fall back to one finish transaction per object"
+    );
+    assert_eq!(
+        counts.finish_batch.load(Ordering::SeqCst),
+        1,
+        "one persistence transaction carries the whole batch"
+    );
+    assert_eq!(
+        *counts.batch_objects.lock().unwrap(),
+        vec![objects
+            .iter()
+            .map(|(object, _)| *object)
+            .collect::<Vec<_>>()],
+        "the batch keeps the input object order"
+    );
+    assert!(
+        RemoteResourceJournalPort::incomplete(database.as_ref(), root)
+            .unwrap()
+            .is_empty(),
+        "every journal body completed in the shared transaction"
+    );
+    for ((object, targets), bytes) in objects.iter().zip(&expected_bytes) {
+        assert!(database.remote_resource_media_ready(root, *object).unwrap());
+        let published = database
+            .local_remote_resource_path(root, *object, &targets[0].manifest)
+            .unwrap()
+            .expect("association is durable");
+        assert_eq!(
+            std::fs::read(root_path.join(published.normalized())).unwrap(),
+            *bytes
+        );
+    }
+}
 
 /// A first-time replica sync with more objects than one batch used to stage
 /// the whole page before publishing anything, so one missing resource left

@@ -33,6 +33,7 @@ impl RemoteApplyPort for SqliteDatabase {
         // in front of playback writes and wake every catalog subscriber for no
         // durable change at all.
         if commits.is_empty() {
+            let checked_seq = verify_commit_chain(binding, anchor, &commits)?;
             return self.with_reader(|connection| {
                 apply_remote_page(
                     connection,
@@ -40,10 +41,18 @@ impl RemoteApplyPort for SqliteDatabase {
                     peer_device_id,
                     anchor,
                     &commits,
+                    checked_seq,
                     control.clone(),
                 )
             });
         }
+        // Verify the signed chain on the caller's thread, before the single
+        // writer is asked to apply it. A corrupt or forked page must not queue
+        // behind playback writes, nor hold the IMMEDIATE lock while every
+        // signature is checked. The transaction still re-checks the durable
+        // binding, cursor, and replayed rows, because any of them may change
+        // while this call waits for the writer.
+        let checked_seq = verify_commit_chain(binding, anchor, &commits)?;
         self.writer.run(move |connection| {
             apply_remote_page(
                 connection,
@@ -51,6 +60,7 @@ impl RemoteApplyPort for SqliteDatabase {
                 peer_device_id,
                 anchor,
                 &commits,
+                checked_seq,
                 control.clone(),
             )
         })
@@ -65,6 +75,7 @@ fn apply_remote_page(
     peer_device_id: DeviceId,
     anchor: CommitCheckpoint,
     commits: &[RemoteCommit],
+    checked_seq: i64,
     control: Option<std::sync::Arc<dyn crate::application::ports::ControlPlanePort>>,
 ) -> Result<AppliedRemoteCursor, Error> {
     let idle = commits.is_empty();
@@ -76,10 +87,10 @@ fn apply_remote_page(
     let tx = rusqlite::Transaction::new_unchecked(connection, behavior).map_err(storage)?;
     let target = resolve_replica_target(&tx, binding, peer_device_id)?;
     let anchor_seq = i64::try_from(anchor.sequence.as_u64()).map_err(storage)?;
-    // Validate the chain before deciding whether this is a fresh apply or a
+    // The chain was verified before this request was queued. Validate only what
+    // the wait could have changed: this batch is either a fresh apply or a
     // retry. An already-applied exact batch is a no-op; a batch that overlaps
     // with different content is a fork.
-    let checked_seq = verify_commit_chain(binding, anchor, commits)?;
     if anchor_seq != target.stored_seq || anchor.digest != target.stored_digest {
         if commits.is_empty() {
             return Err(Error::conflict(

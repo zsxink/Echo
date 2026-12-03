@@ -56,5 +56,24 @@ pub trait RemoteResourceJournalPort: Send + Sync {
     ) -> Result<RemoteResourcePublication, Error>;
     fn save(&self, publication: &RemoteResourcePublication) -> Result<(), Error>;
     fn finish(&self, publication: &RemoteResourcePublication) -> Result<(), Error>;
+    /// Finalize several publications in one persistence transaction.
+    ///
+    /// Each publication keeps its own directory commit and recoverable journal;
+    /// only the SQL result (file association, availability, object path) is
+    /// shared. Implementations return one result per input, in order. A failing
+    /// object must not prevent the others from completing in this batch.
+    ///
+    /// # Errors
+    ///
+    /// Reports a storage failure that prevents the batch from running at all.
+    fn finish_batch(
+        &self,
+        publications: &[RemoteResourcePublication],
+    ) -> Result<Vec<Result<(), Error>>, Error> {
+        Ok(publications
+            .iter()
+            .map(|publication| self.finish(publication))
+            .collect())
+    }
     fn incomplete(&self, root: LibraryRootId) -> Result<Vec<OperationId>, Error>;
 }

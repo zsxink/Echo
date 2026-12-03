@@ -140,7 +140,10 @@ impl SqliteDatabase {
                     })?;
                     // Projection reads the authenticated journal without
                     // materializing files or contending on the writer lock.
-                    let replay = durable.projection_replay(root)?;
+                    let replay = durable.replay_projection(
+                        root,
+                        crate::application::ports::ProjectionReplayMode::ReadOnly,
+                    )?;
                     let projected = writer.run(move |connection| {
                         durability_projection::project_commits_unless_superseded(
                             connection, root, &replay,

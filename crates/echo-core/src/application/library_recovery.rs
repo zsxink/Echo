@@ -1,6 +1,6 @@
 //! Explicit recovery of an existing directory operation, never a new user edit.
 
-use crate::application::ports::{ControlPlanePort, LibraryProjectionPort};
+use crate::application::ports::{ControlPlanePort, LibraryProjectionPort, ProjectionReplayMode};
 use crate::domain::ids::{LibraryRootId, OperationId};
 use crate::domain::library::durability::CommitStatus;
 use crate::error::Error;
@@ -59,6 +59,7 @@ impl<'a> RetryLibraryOperation<'a> {
 
     /// Catch up the existing saved prefix without creating a user mutation.
     /// Also works when a saved operation lives in a compacted coverage image.
+    /// This is the strict entry used by startup and explicit recovery.
     /// # Errors
     /// Reports unreadable directory evidence or a failed local projection.
     pub fn catch_up(&self, root: LibraryRootId) -> Result<(), Error> {
@@ -68,6 +69,21 @@ impl<'a> RetryLibraryOperation<'a> {
         self.projection
             .project_library_commits(root, &durable.recover(root)?)
     }
+
+    /// Advance the existing saved prefix from the current projection watermark
+    /// for a sync cycle. Unlike [`Self::catch_up`] this is not a verification
+    /// boundary: it does not audit already-materialized bytes.
+    /// # Errors
+    /// Reports unreadable directory evidence or a failed local projection.
+    pub fn catch_up_incremental(&self, root: LibraryRootId) -> Result<(), Error> {
+        let durable = self.control.durability().ok_or_else(|| {
+            Error::unavailable("library recovery", "directory adapter is not configured")
+        })?;
+        self.projection.project_library_commits(
+            root,
+            &durable.replay_projection(root, ProjectionReplayMode::Materialize)?,
+        )
+    }
 }
 
 #[cfg(test)]
@@ -75,6 +91,7 @@ mod tests {
     use super::*;
     use crate::application::ports::{
         LibraryDurabilityPort, LibraryProjectionPort, LibraryProjectionVerifiedPort,
+        ProjectionReplayMode,
     };
     use crate::application::testing::small_fakes::MemoryControlPlane;
     use crate::domain::library::durability::{ChangeOrigin, LibraryBatch, LibraryReplay};
@@ -122,6 +139,44 @@ mod tests {
         ) -> Result<(), Error> {
             self.project_library_commits(root, replay)
         }
+    }
+
+    #[test]
+    fn sync_cycle_catch_up_is_incremental_while_explicit_recovery_stays_strict() {
+        let root = LibraryRootId::new();
+        let library = LibraryId::from_uuid(uuid::Uuid::new_v4());
+        let control = MemoryControlPlane::new();
+        control
+            .commit(
+                root,
+                &LibraryBatch::new(
+                    uuid::Uuid::new_v4(),
+                    library,
+                    ChangeOrigin::LocalEdit,
+                    vec![],
+                ),
+            )
+            .unwrap();
+        let projection = Projection::default();
+        let retry = RetryLibraryOperation::new(&control, &projection);
+
+        retry.catch_up_incremental(root).unwrap();
+        assert_eq!(
+            control.replay_modes(),
+            vec![ProjectionReplayMode::Materialize]
+        );
+        assert_eq!(
+            control.recover_calls(),
+            0,
+            "the sync cycle must not strict-recover"
+        );
+
+        retry.catch_up(root).unwrap();
+        assert_eq!(
+            control.recover_calls(),
+            1,
+            "explicit recovery remains the strict boundary"
+        );
     }
 
     #[test]

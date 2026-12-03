@@ -1,6 +1,7 @@
 import { SYNC_STATUS_EVENT } from "../../ipc/ipc-types.generated";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SettingsView } from "./SettingsView";
@@ -163,6 +164,128 @@ describe("SettingsView library rescan", () => {
   });
 });
 
+describe("SettingsView panel mounting", () => {
+  it("unmounts the general panel and stops its recovery status query when switching to sync", async () => {
+    mocks.setInvoke("library_recovery_status", {
+      root: "root-1",
+      readOnly: false,
+      directoryHeadSeq: 1,
+      projectedSeq: 1,
+      needsProjection: false,
+      legacyUnverified: false,
+      issues: [],
+      outcome: { kind: "complete", operationId: null },
+    });
+    const invocationSpy = invoke as unknown as { mock: { calls: unknown[][] } };
+    // The mock records calls across tests in this file; only count this one.
+    const previousCalls = invocationSpy.mock.calls.length;
+    const recoveryCalls = () =>
+      invocationSpy.mock.calls
+        .slice(previousCalls)
+        .filter(([command]) => command === "library_recovery_status").length;
+
+    render(<SettingsView onClose={() => undefined} />);
+
+    // 通用 is the initial panel, so it owns the recovery query while active.
+    await waitFor(() => expect(recoveryCalls()).toBe(1));
+    expect(screen.getByRole("tabpanel", { name: "通用" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "同步" }));
+
+    // Only the active panel is mounted: the general panel (and the recovery
+    // query it owns) leaves the tree instead of being hidden with `hidden`.
+    expect(screen.queryByRole("tabpanel", { name: "通用" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tabpanel", { name: "同步" })).toBeInTheDocument();
+
+    // Let any stray effect run; switching must not query the general panel.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(recoveryCalls()).toBe(1);
+  });
+
+  it("does not accumulate the sync panel's polling timer or status subscription", async () => {
+    mocks.setInvoke("sync_status", {
+      ...syncStatus(),
+      enabled: true,
+      role: "host",
+      state: "hosting",
+      sessionId: 1,
+      eventSequence: 1,
+      libraryId: "library-1",
+      localRoot: "root-1",
+    });
+    mocks.setInvoke("sync_authorized_peers", []);
+    mocks.setInvoke("sync_conflicts", []);
+    mocks.setInvoke("local_lan_addresses", []);
+    mocks.setInvoke("create_sync_pairing_code", {
+      code: "123456",
+      expiresAtUnixMs: Date.now() + 60_000,
+    });
+
+    // The panel polls the authorized peers every 5 s and subscribes to the
+    // sync status event. Both must be released on unmount, so switching panels
+    // repeatedly may not leave a second copy behind.
+    // jsdom runs on Node's timers here, so an interval handle is an object,
+    // not a number: track it as `unknown` and match by identity.
+    const originalSetInterval = window.setInterval.bind(window);
+    const originalClearInterval = window.clearInterval.bind(window);
+    const liveIntervals = new Set<unknown>();
+    const setIntervalSpy = vi.spyOn(window, "setInterval").mockImplementation(((
+      ...args: Parameters<typeof originalSetInterval>
+    ) => {
+      const id = originalSetInterval(...args);
+      liveIntervals.add(id);
+      return id;
+    }) as unknown as typeof window.setInterval);
+    const clearIntervalSpy = vi.spyOn(window, "clearInterval").mockImplementation(((
+      id?: Parameters<typeof originalClearInterval>[0],
+    ) => {
+      liveIntervals.delete(id);
+      originalClearInterval(id);
+    }) as unknown as typeof window.clearInterval);
+    const listenMock = vi.mocked(listen);
+    const originalListen = listenMock.getMockImplementation()!;
+    let activeSubscriptions = 0;
+    listenMock.mockImplementation((async (event: string, handler: () => void) => {
+      activeSubscriptions += 1;
+      const stop = await originalListen(event, handler);
+      return () => {
+        activeSubscriptions -= 1;
+        stop();
+      };
+    }) as unknown as typeof listen);
+
+    try {
+      render(<SettingsView onClose={() => undefined} />);
+      const cycles: { intervals: number; subscriptions: number }[] = [];
+      for (let cycle = 0; cycle < 3; cycle += 1) {
+        fireEvent.click(screen.getByRole("tab", { name: "同步" }));
+        await waitFor(() =>
+          expect(screen.getByTestId("lan-sync-state")).toHaveTextContent("正在作为主机运行"),
+        );
+        cycles.push({ intervals: liveIntervals.size, subscriptions: activeSubscriptions });
+
+        fireEvent.click(screen.getByRole("tab", { name: "通用" }));
+        expect(screen.queryByRole("tabpanel", { name: "同步" })).not.toBeInTheDocument();
+        await waitFor(() => expect(activeSubscriptions).toBe(0));
+        expect(liveIntervals.size).toBe(0);
+      }
+
+      // One interval and one subscription per mount, not one per visit.
+      expect(cycles).toEqual([
+        { intervals: 1, subscriptions: 1 },
+        { intervals: 1, subscriptions: 1 },
+        { intervals: 1, subscriptions: 1 },
+      ]);
+    } finally {
+      listenMock.mockImplementation(originalListen);
+      setIntervalSpy.mockRestore();
+      clearIntervalSpy.mockRestore();
+    }
+  });
+});
+
 describe("SettingsView LAN sync preferences", () => {
   it("ignores old sessions and events for another selected library", async () => {
     const connected = {
@@ -176,14 +299,21 @@ describe("SettingsView LAN sync preferences", () => {
       localRoot: "root-1",
     };
     mocks.setInvoke("sync_status", connected);
+    mocks.setInvoke("library_status", {
+      configured: true,
+      readOnly: false,
+      unavailable: false,
+      scanning: false,
+      activeRoot: "root-1",
+      activeRootPath: "/music",
+    });
     renderSyncSettings();
     // The panel can only tell a foreign-root event from its own once the
     // active library root is known, and `library_status` resolves
-    // asynchronously. The rescan button is enabled exactly when the root has
-    // arrived, so wait for it before emitting cross-root events.
-    await waitFor(() => {
-      expect(screen.getByTestId("rescan-library-button")).toBeEnabled();
-    });
+    // asynchronously. The path line only shows the resolved root, so wait for
+    // it before emitting cross-root events. (The general panel that used to
+    // carry the rescan button is not mounted while the sync tab is active.)
+    await screen.findByText("/music");
     await screen.findByText("已连接");
     act(() =>
       mocks.emit(SYNC_STATUS_EVENT, {

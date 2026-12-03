@@ -211,7 +211,7 @@ Core 早已把严格与非严格分开：
 
 **备选**：
 - *引入 `windows-sys`/`winapi`，用 `NtCreateFile` 的 `RootDirectory` 参数做真正的相对路径打开*：能进一步省掉路径拼接与部分系统调用，但需要新依赖与 unsafe 代码，且收益主要是「少一次系统调用」而不是「少 N 倍系统调用」——当前瓶颈是重复解析同一祖先目录 N 次，公共前缀跳过已经消除了这个量级问题。留作后续优化，不在本 change 范围内。
-- *用 `std::os::windows::fs::MetadataExt` 的 `file_index`/`volume_serial_number` 做类似 Unix `(dev, ino)` 的二次核验*：可以让复用更严格地防 TOCTOU，但需要先确认该 API 在目标工具链与目标文件系统（含网络盘/非 NTFS）上的可用性与稳定性；若不可用则退化为「路径字符串匹配 + 收尾统一复核」，仍能拿到公共前缀跳过的主要收益。列为 Open Question，由任务 9.2 核实。
+- *用 `std::os::windows::fs::MetadataExt` 的 `file_index`/`volume_serial_number` 做类似 Unix `(dev, ino)` 的二次核验*：可以让复用更严格地防 TOCTOU。已核实（任务 9.2）：这两个方法在固定工具链 1.98.1 的 std 源码中仍标记为 `#[unstable(feature = "windows_by_handle", issue = 63010)]`，稳定版不可用（与 MSRV 无关），且网络盘/非 NTFS 文件系统也不保证提供稳定的文件标识。因此**不采用**，按退化方案实现：复用只做路径字符串匹配，收尾对本次遍历到的每个目录路径统一复核——`symlink_metadata` 拒绝符号链接与 Windows reparse point（`file_attributes() & 0x400`，可覆盖 `is_symlink` 漏掉的 junction），并要求仍是目录。残余差异：校验窗口内把目录换成同名普通目录无法仅凭路径识别（Unix 分支有 `(dev, ino)` 兜底），但替换后的文件仍要逐个通过内容摘要校验，且目录复核会拒绝链接/重解析点，公共前缀跳过的主要收益不受影响。该差异记录在此，不再列为 Open Question。
 
 **约束**：该缓存只在单次 `verify()` 调用内有效，不跨调用持久化，不引入新的长生命周期状态；验证覆盖范围与结论（「全部已物化文件按内容摘要核验通过」）不变，只改变复用祖先目录验证结果的方式。
 
@@ -277,4 +277,3 @@ Core 早已把严格与非严格分开：
 
 - Windows 从设备的实测曲库规模、其 `echo/` 树是否同样泄漏操作回执，以及其日志形态（背靠背周期还是空闲）——影响 D5 的批大小取值与验收预算，不影响方案本身。
 - 打包版与 debug 版在启动耗时上的差距——影响验收预算的数值，不影响任何结构性要求。
-- `std::os::windows::fs::MetadataExt::file_index` / `volume_serial_number` 在目标工具链与目标文件系统（含网络盘）上的可用性——决定 D10 的祖先目录复用是否能做到与 Unix 分支同等强度的 TOCTOU 核验，不影响「公共前缀跳过」本身的主要收益。

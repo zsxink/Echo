@@ -289,7 +289,16 @@ pub(super) fn catch_up_projection(
     // The journal is authenticated and replayed in order. This path only
     // advances rebuildable files; strict recover still audits every existing
     // materialized byte before it can authorize startup or standalone writes.
-    begin_edit(registry, cache, root, None, None, false, true, hook).map(|state| state.replay)
+    let mut state = begin_edit(registry, cache, root, None, None, false, true, hook)?;
+    // Journal-only write sessions never compact, so this materializing pass is
+    // where a covered prefix crosses the same window an inline materializing
+    // commit would compact at. Compacting here keeps the active suffix bounded
+    // and lets covered operations resolve from immutable receipts.
+    if state.replay.commits.len() >= WINDOW {
+        checkpoint::compact(registry, cache, root, &state.replay, hook)?;
+        state.replay = chain(registry, cache, root)?;
+    }
+    Ok(state.replay)
 }
 
 pub(super) fn projection_replay(
@@ -300,6 +309,54 @@ pub(super) fn projection_replay(
     // Transaction markers publish only after the prepared body is durable, so
     // an authenticated chain read is safe without the directory writer lock.
     chain(registry, cache, root)
+}
+
+/// Read the persisted head sequence from the coverage checkpoint and active
+/// transaction markers only.
+///
+/// This deliberately skips redo bodies, chain validation and materialized byte
+/// audits: status queries need a progress number, not a verification proof.
+/// Strict `recover` remains the verification boundary. The result matches
+/// `LibraryReplay::head()` after a full chain read.
+pub(super) fn persisted_head_sequence(
+    registry: &RootRegistry,
+    cache: &ValidationCache,
+    root: LibraryRootId,
+) -> Result<Option<u64>, Error> {
+    let checkpoint = checkpoint::load(registry, cache, root)?;
+    let mut head = checkpoint.as_ref().map(|c| c.library_commit_seq);
+    let folder = portable::path(registry, root, "echo/transactions")?;
+    let entries = match std::fs::read_dir(&folder) {
+        Ok(entries) => Some(entries),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(Error::io("list library transactions", e, &folder)),
+    };
+    let mut count = 0;
+    for entry in entries.into_iter().flatten() {
+        count += 1;
+        if count > MAX_ACTIVE {
+            return Err(invalid("active transaction safety limit exceeded"));
+        }
+        let entry = entry.map_err(|e| Error::io("read library transaction", e, &folder))?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| invalid("non UTF-8 transaction name"))?;
+        let id =
+            uuid::Uuid::parse_str(&name).map_err(|_| invalid("invalid transaction directory"))?;
+        let Some(raw_marker) =
+            portable::read(registry, root, &relative(id, "committed.json"), 4096)?
+        else {
+            // A prepared-only transaction is not durable yet.
+            continue;
+        };
+        let marker: Marker = decode(&raw_marker)?;
+        if marker.version != 1 {
+            return Err(invalid("unsupported transaction version"));
+        }
+        head = Some(head.map_or(marker.seq, |seq| seq.max(marker.seq)));
+    }
+    Ok(head)
 }
 
 pub(super) fn materialization_files(

@@ -1,7 +1,8 @@
 //! Playback-stats recorder sink + watcher (task 8.10).
 
 use echo_core::application::ports::{
-    ControlPlanePort, DeviceIdProvider, LibraryProjectionPort, LibraryRepository, SongRepository,
+    ControlPlanePort, DeviceIdProvider, LibraryProjectionPort, LibraryRepository,
+    ProjectionReplayMode, SongRepository,
 };
 use echo_core::domain::ids::{LibraryRootId, PlaybackSessionId};
 use echo_core::domain::library::durability::{PlaybackEvent, StateKind};
@@ -102,14 +103,22 @@ impl CorePlaybackRecorder {
             .control
             .durability()
             .ok_or_else(|| "playback directory adapter is unavailable".to_owned())?;
-        let replay = match directory.recover(entry.root) {
-            Ok(replay) => replay,
-            Err(error) => {
-                self.retries
-                    .failed(entry, PlaybackRetryReason::LibraryUnavailable)?;
-                return Err(error.to_string());
-            }
-        };
+        // Playback counts are a high-frequency confirmation, not a
+        // verification boundary: use the incremental catch-up replay (the port
+        // path behind `RetryLibraryOperation::catch_up_incremental`) so a saved
+        // event is proven from the authenticated journal without auditing every
+        // materialized byte. The recorder keeps its own projection call because
+        // a projection failure must stay distinguishable from a directory
+        // failure for the retry reason.
+        let replay =
+            match directory.replay_projection(entry.root, ProjectionReplayMode::Materialize) {
+                Ok(replay) => replay,
+                Err(error) => {
+                    self.retries
+                        .failed(entry, PlaybackRetryReason::LibraryUnavailable)?;
+                    return Err(error.to_string());
+                }
+            };
         let proven = replay.states().any(|state| {
             state.kind == StateKind::PlaybackEvent
                 && state.id == entry.session.as_uuid()
@@ -155,8 +164,9 @@ impl CorePlaybackRecorder {
             Ok(counted) => {
                 // Core also returns false for missing/hidden rows. Only a
                 // matching committed event proves that the queue can be cleared.
+                // Same incremental proof as above: no full byte audit.
                 let replay = directory
-                    .recover(entry.root)
+                    .replay_projection(entry.root, ProjectionReplayMode::Materialize)
                     .map_err(|error| error.to_string())?;
                 let proven = replay.states().any(|state| {
                     state.kind == StateKind::PlaybackEvent

@@ -100,6 +100,45 @@ fn recovery_enqueues_a_new_event_and_resolves_once_without_replaying_members() {
 }
 
 #[test]
+fn recovery_facts_are_batched_so_query_count_does_not_grow_with_conflicts() {
+    let (_dir, db, root, binding, playlist, _conflict) = fixture();
+
+    super::reset_query_count();
+    assert_eq!(db.host_sync_conflicts(root, binding, 200).unwrap().len(), 1);
+    let single = super::take_query_count();
+
+    db.writer
+        .run(move |connection| {
+            for _ in 0..9 {
+                connection
+                    .execute(
+                        "INSERT INTO sync_conflicts VALUES(?1,'playlist',?2,1,2,?3,?4,NULL)",
+                        params![
+                            Uuid::new_v4().to_string(),
+                            playlist.to_string(),
+                            r#"{"display_name":"Recovered name"}"#,
+                            r#"{"display_name":"Current name"}"#
+                        ],
+                    )
+                    .map_err(storage)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    super::reset_query_count();
+    let views = db.host_sync_conflicts(root, binding, 200).unwrap();
+    let many = super::take_query_count();
+
+    assert_eq!(views.len(), 10);
+    assert!(single > 0);
+    assert_eq!(
+        many, single,
+        "one page issues the same statements for 1 or 10 conflicts"
+    );
+}
+
+#[test]
 fn final_tombstone_is_never_recovered_but_history_can_be_dismissed() {
     let (_dir, db, root, binding, playlist, conflict) = fixture();
     db.writer.run(move |connection| {

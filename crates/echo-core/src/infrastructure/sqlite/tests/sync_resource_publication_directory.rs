@@ -10,10 +10,12 @@ use crate::domain::library::{LibraryId as DirectoryLibraryId, LibraryManifest};
 use crate::infrastructure::filesystem::{
     Blake3ContentHasher, RootConstrainedFileSystem, RootControlPlane, RootRegistry,
 };
-use std::{io::Cursor, sync::Arc};
+use std::{io::Cursor, sync::Arc, time::Duration};
 
 #[path = "sync_resource_publication_scan.rs"]
 mod scan;
+
+type CommitHook = Box<dyn Fn(&str, usize) -> Result<(), Error> + Send + Sync>;
 
 struct DirectoryFixture {
     directory: tempfile::TempDir,
@@ -27,12 +29,20 @@ struct DirectoryFixture {
 }
 impl DirectoryFixture {
     fn new() -> Self {
+        Self::build(None)
+    }
+    fn build(hook: Option<CommitHook>) -> Self {
         let (directory, database, root, object, initial) = fixture();
         let path = directory.path().join("library");
         std::fs::create_dir_all(&path).unwrap();
         let registry = RootRegistry::new();
         registry.register(root, &path);
-        let plane = Arc::new(RootControlPlane::new(registry.clone()));
+        let plane = RootControlPlane::new(registry.clone());
+        let plane = match hook {
+            Some(hook) => plane.with_commit_hook(hook),
+            None => plane,
+        };
+        let plane = Arc::new(plane);
         plane
             .write_manifest(
                 root,
@@ -60,6 +70,15 @@ impl DirectoryFixture {
             publisher,
             files,
         }
+    }
+    fn pending_targets(&self) -> Vec<RemoteResourceTarget> {
+        self.database
+            .pending_remote_resource_sets(self.root)
+            .unwrap()
+            .into_iter()
+            .find(|(object, _)| *object == self.object)
+            .unwrap()
+            .1
     }
     fn path(&self) -> std::path::PathBuf {
         self.directory.path().join("library")
@@ -476,4 +495,198 @@ fn library_durability_resource_location_rejects_wrong_owner_scope_and_incomplete
             serde_json::json!(serde_json::to_string(&payload["publication"]).unwrap());
         assert!(DurableStateChange::scoped(state.key.clone().unwrap(), payload).is_err());
     }
+}
+
+/// Block the directory journal once, after its prepared marker is durable and
+/// before the committed marker is written, so a test can observe the commit in
+/// flight.
+fn blocking_prepared_hook() -> (
+    CommitHook,
+    std::sync::mpsc::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_rx = std::sync::Mutex::new(release_rx);
+    let first = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let hook: CommitHook = Box::new(move |phase, _| {
+        if phase == "prepared" && first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            entered_tx
+                .send(())
+                .map_err(|_| Error::conflict("test hook entered channel closed"))?;
+            release_rx
+                .lock()
+                .map_err(|_| Error::conflict("test hook release channel poisoned"))?
+                .recv()
+                .map_err(|_| Error::conflict("test hook release channel closed"))?;
+        }
+        Ok(())
+    });
+    (hook, entered_rx, release_tx)
+}
+
+fn publication_row_count(database: &SqliteDatabase, operation: OperationId) -> i64 {
+    database
+        .with_reader(|connection| {
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM sync_remote_publications WHERE operation_uuid=?1",
+                    [operation.to_string()],
+                    |row| row.get(0),
+                )
+                .map_err(storage)
+        })
+        .unwrap()
+}
+
+#[test]
+fn resource_publication_directory_commit_does_not_hold_the_sqlite_writer() {
+    let (hook, entered, release) = blocking_prepared_hook();
+    let f = DirectoryFixture::build(Some(hook));
+    let database = f.database.clone();
+    let worker = std::thread::spawn(move || f.publish(b"initial audio"));
+    entered
+        .recv_timeout(Duration::from_secs(30))
+        .expect("directory commit must reach its prepared boundary");
+    // The directory journal is suspended between its prepared and committed
+    // markers. The SQL writer is a separate serial boundary, so an unrelated
+    // write must complete while that directory fsync is still pending.
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = database.writer.run(|connection| {
+            connection
+                .execute_batch("CREATE TABLE IF NOT EXISTS writer_probe(value INTEGER)")
+                .map_err(storage)
+        });
+        let _ = done_tx.send(result);
+    });
+    done_rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("independent writer must not wait for the directory commit")
+        .expect("independent writer request");
+    release.send(()).unwrap();
+    worker.join().unwrap();
+}
+
+#[test]
+fn prepare_refuses_a_binding_changed_after_the_directory_commit() {
+    let (hook, entered, release) = blocking_prepared_hook();
+    let f = DirectoryFixture::build(Some(hook));
+    let database = f.database.clone();
+    let plane = f.plane.clone();
+    let root = f.root;
+    let object = f.object;
+    let targets = f.pending_targets();
+    let operation = OperationId::new();
+    let worker = std::thread::spawn(move || f.publisher.prepare(root, operation, object, targets));
+    entered
+        .recv_timeout(Duration::from_secs(30))
+        .expect("directory commit must reach its prepared boundary");
+    // A concurrent unbind replaces the binding while the directory commit is
+    // in flight; the SQL half must re-validate and refuse to expose the row.
+    database
+        .writer
+        .run(|connection| {
+            connection
+                .execute("DELETE FROM sync_binding", [])
+                .map_err(storage)?;
+            Ok(())
+        })
+        .unwrap();
+    release.send(()).unwrap();
+    let error = worker
+        .join()
+        .unwrap()
+        .expect_err("a stale binding must be refused after the directory commit");
+    assert!(error.to_string().contains("bound library"), "{error}");
+    assert_eq!(publication_row_count(&database, operation), 0);
+    // The directory commit remains as recoverable evidence even though SQL
+    // never exposed the publication.
+    let replay = plane.durability().unwrap().recover(root).unwrap();
+    let prepared = replay
+        .commits
+        .iter()
+        .flat_map(|commit| &commit.batch.state)
+        .filter(|state| {
+            state.payload["schema"] == "echo.sync.resource-publication.v2"
+                && state.payload["operation"] == serde_json::json!(operation.to_string())
+        })
+        .count();
+    assert_eq!(prepared, 1);
+}
+
+#[test]
+fn retry_after_a_sql_failure_reuses_the_same_directory_commit_and_projects_once() {
+    let f = DirectoryFixture::new();
+    let targets = f.pending_targets();
+    let operation = OperationId::new();
+    // Fail the SQL half after the directory half already committed, which is
+    // the same state a process exit between the two would leave behind.
+    f.database
+        .writer
+        .run(|connection| {
+            connection
+                .execute_batch(
+                    "CREATE TRIGGER inject_publication_failure BEFORE INSERT ON sync_remote_publications \
+                     BEGIN SELECT RAISE(ABORT, 'injected'); END",
+                )
+                .map_err(storage)
+        })
+        .unwrap();
+    f.publisher
+        .prepare(f.root, operation, f.object, targets.clone())
+        .expect_err("the injected SQL failure must surface");
+    f.database
+        .writer
+        .run(|connection| {
+            connection
+                .execute_batch("DROP TRIGGER inject_publication_failure")
+                .map_err(storage)
+        })
+        .unwrap();
+    f.publisher
+        .prepare(f.root, operation, f.object, targets)
+        .expect("the retry reuses the saved directory operation");
+    assert_eq!(publication_row_count(&f.database, operation), 1);
+    assert_eq!(f.database.incomplete(f.root).unwrap(), [operation]);
+    let prepared = f
+        .plane
+        .durability()
+        .unwrap()
+        .recover(f.root)
+        .unwrap()
+        .commits
+        .iter()
+        .flat_map(|commit| &commit.batch.state)
+        .filter(|state| {
+            state.payload["schema"] == "echo.sync.resource-publication.v2"
+                && state.payload["operation"] == serde_json::json!(operation.to_string())
+                && state.payload["completed"] == serde_json::json!(false)
+        })
+        .count();
+    assert_eq!(
+        prepared, 1,
+        "the retry must not publish a second prepare commit"
+    );
+
+    // Completing the publication still yields exactly one physical resource
+    // and one location fact when the journal is replayed.
+    f.publisher
+        .stage(f.root, operation, 0, &mut Cursor::new(b"initial audio"))
+        .unwrap();
+    assert!(f.publisher.resume(f.root, operation).unwrap().media_ready);
+    let replay = f.plane.durability().unwrap().recover(f.root).unwrap();
+    let resources = replay
+        .commits
+        .iter()
+        .map(|commit| commit.batch.resources.len())
+        .sum::<usize>();
+    assert_eq!(resources, 1, "replay must not duplicate the published file");
+    let locations = replay
+        .commits
+        .iter()
+        .flat_map(|commit| &commit.batch.state)
+        .filter(|state| state.payload["schema"] == "echo.library.resource-location.v1")
+        .count();
+    assert_eq!(locations, 1, "replay must not duplicate the location fact");
 }

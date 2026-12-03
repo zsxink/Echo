@@ -62,7 +62,7 @@ use enrollment::{
 };
 #[path = "sync_provisioner/resource_publication.rs"]
 mod resource_publication;
-use resource_publication::publish_remote_resource_set;
+use resource_publication::{publish_remote_resource_batch, publish_remote_resource_set};
 #[path = "sync_provisioner/host_lifecycle.rs"]
 mod host_lifecycle;
 #[path = "sync_provisioner/lazy_host_resources.rs"]
@@ -131,6 +131,11 @@ pub struct NativeSyncProvisioner {
     // mutex serializes cleanup against in-flight prepare/write/complete calls.
     resource_stores: Mutex<HashMap<SyncBinding, Weak<FileResourceStore>>>,
     transfer_telemetry: Mutex<Arc<Mutex<TransferTelemetry>>>,
+    // Test-only observation point: the rejected-row scan reads the whole
+    // rejected table, so its per-cycle count must track confirmation pages,
+    // never pending mutations.
+    #[cfg(test)]
+    rejected_scans: std::sync::atomic::AtomicUsize,
 }
 
 /// A registered sync wake-up channel kept alive for the watch. Dropping the
@@ -318,7 +323,28 @@ impl NativeSyncProvisioner {
             uploaded_resources: Mutex::new(HashSet::new()),
             transfer_telemetry: Mutex::new(Arc::new(Mutex::new(TransferTelemetry::default()))),
             resource_stores: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            rejected_scans: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    /// Advance the origin cursor over terminally rejected rows. The scan reads
+    /// every rejected row of this device, so it runs once per confirmation
+    /// page; repeating it per mutation turns a 512-row page into 512 scans.
+    fn advance_rejected_cursor(&self) -> Result<(), SyncRuntimeError> {
+        #[cfg(test)]
+        self.rejected_scans
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.database
+            .advance_rejected_local_mutations()
+            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn rejected_scan_count(&self) -> usize {
+        self.rejected_scans
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn telemetry(&self) -> Arc<Mutex<TransferTelemetry>> {
@@ -467,9 +493,9 @@ impl NativeSyncProvisioner {
     }
 
     fn confirm_local(&self, binding: SyncBinding) -> Result<(), SyncRuntimeError> {
-        self.database
-            .advance_rejected_local_mutations()
-            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+        // Rejections left by an earlier cycle are settled once, before the
+        // drain starts; the scan must not repeat inside the mutation loop.
+        self.advance_rejected_cursor()?;
         let configuration = self
             .database
             .current_sync_configuration()
@@ -494,9 +520,6 @@ impl NativeSyncProvisioner {
         let confirm = ConfirmHostMutationBatch::new(self.database.as_ref(), checkpoint.as_ref());
         let mut reanchored = false;
         loop {
-            self.database
-                .advance_rejected_local_mutations()
-                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
             let mutations = self
                 .database
                 .pending_local_mutations(512)
@@ -551,6 +574,11 @@ impl NativeSyncProvisioner {
             if batch_size < 512 {
                 break;
             }
+            // Another page follows. Rejections recorded for this page advance
+            // the cursor as they are written; re-running the scan between
+            // pages (never between mutations) keeps a non-contiguous
+            // rejection from parking the next page behind the cursor.
+            self.advance_rejected_cursor()?;
         }
         Ok(())
     }

@@ -27,6 +27,79 @@ fn transaction_count(root: &Path) -> usize {
 }
 
 #[test]
+fn rejected_scan_runs_once_per_confirmation_page_not_per_pending_mutation() {
+    configure_test_vault();
+    let directory = tempfile::tempdir().unwrap();
+    let app = echo_desktop::runtime::app::assemble(
+        &directory.path().join("host.sqlite"),
+        &directory.path().join("covers"),
+    )
+    .unwrap();
+    let database = app.database.clone();
+    let root_path = directory.path().join("library");
+    std::fs::create_dir_all(root_path.join("media")).unwrap();
+    let root = derive_root_id(&root_path.canonicalize().unwrap());
+    app.registry.register(root, &root_path);
+    echo_core::application::portable::EnsureControlPlane::new(app.deps.control.as_ref())
+        .run(root)
+        .unwrap();
+    LibraryRepository::upsert(
+        database.as_ref(),
+        &LibraryRoot::new(root, root_path, true, true),
+    )
+    .unwrap();
+    PlaylistRepository::create(database.as_ref(), PlaylistId::new(), root, "seed").unwrap();
+    let provisioner = NativeSyncProvisioner::new(
+        database.clone(),
+        directory.path().canonicalize().unwrap().join("resources"),
+        RemoteResourcePublishDeps {
+            fs: Arc::new(RootConstrainedFileSystem::new(app.registry.clone())),
+            hasher: Arc::new(Blake3ContentHasher::new(app.registry)),
+            journal: database.clone(),
+        },
+        app.deps,
+        ScanSupervisor::new(),
+    );
+    let host = provisioner.host(root).expect("host starts");
+    assert_eq!(
+        provisioner.rejected_scan_count(),
+        1,
+        "the drain scans rejected rows once before its first page"
+    );
+
+    let mut scans_per_page = Vec::new();
+    let mut created = 0usize;
+    for pending in [1usize, 64] {
+        for _ in 0..pending {
+            PlaylistRepository::create(
+                database.as_ref(),
+                PlaylistId::new(),
+                root,
+                &format!("pending playlist {created}"),
+            )
+            .unwrap();
+            created += 1;
+        }
+        assert_eq!(
+            database.pending_local_mutations(512).unwrap().len(),
+            pending,
+            "each playlist edit queues exactly one mutation"
+        );
+        let before = provisioner.rejected_scan_count();
+        provisioner
+            .confirm_local(host.binding)
+            .expect("confirmation drains the queued page");
+        scans_per_page.push(provisioner.rejected_scan_count() - before);
+    }
+    assert_eq!(
+        scans_per_page,
+        vec![1, 1],
+        "one scan per page: the count does not grow with pending mutations"
+    );
+    assert!(database.pending_local_mutations(512).unwrap().is_empty());
+}
+
+#[test]
 fn host_start_publishes_a_large_frozen_baseline_in_batches() {
     configure_test_vault();
     let directory = tempfile::tempdir().unwrap();
