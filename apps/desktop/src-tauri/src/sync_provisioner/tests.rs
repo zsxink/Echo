@@ -908,3 +908,6 @@ mod missing_publications;
 
 #[path = "tests/cache_cleanup.rs"]
 mod cache_cleanup;
+
+#[path = "tests/batch_publication.rs"]
+mod batch_publication;

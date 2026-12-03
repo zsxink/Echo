@@ -318,6 +318,49 @@ fn process_drop_preserves_enabled_intent() {
     );
 }
 
+/// Graceful exit is not a user stop: the previous `enabled` intent must survive
+/// so the next process restores the session automatically.
+#[test]
+fn shutdown_preserves_enabled_intent_and_relaunch_restores() {
+    let (_directory, database, provisioner) = runtime_fixture();
+    database
+        .set_sync_session_intent(SyncSessionIntent::Enabled)
+        .unwrap();
+    let runtime = SyncRuntime::new(Arc::clone(&database), None, None);
+
+    runtime.shutdown().unwrap();
+
+    assert_eq!(
+        database
+            .current_sync_configuration()
+            .unwrap()
+            .unwrap()
+            .session_intent,
+        SyncSessionIntent::Enabled,
+        "normal exit must preserve the enabled intent"
+    );
+
+    // A fresh process (runtime) restores the session from the same database.
+    let relaunch_provisioner = Arc::new(IntentProvisioner {
+        database: Arc::clone(&database),
+        binding: provisioner.binding,
+        starts: AtomicUsize::new(0),
+        fail_on_start: false,
+    });
+    let relaunched = Arc::new(SyncRuntime::new(
+        Arc::clone(&database),
+        Some(relaunch_provisioner.clone()),
+        Some(Arc::new(ParkedCyclePort)),
+    ));
+    let status = relaunched
+        .restore_saved_session()
+        .unwrap()
+        .expect("enabled intent restores the peer session");
+    assert!(status.enabled);
+    assert_eq!(relaunch_provisioner.starts.load(Ordering::Acquire), 1);
+    relaunched.shutdown().unwrap();
+}
+
 /// Wait until `condition` holds, bounded by a generous deadline. Retry workers
 /// run on their own thread, so tests spin on an observable side effect rather
 /// than sleeping for a fixed duration.

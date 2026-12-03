@@ -97,6 +97,13 @@ use crate::sync_runtime::{
     WatchOutcome,
 };
 
+/// Upper bound on how many catalog objects one publication batch stages before
+/// publishing any of them. A batch is the failure/recovery unit: a missing
+/// resource rolls back only that batch, while earlier batches stay published
+/// and later ones are untouched. Object order inside and across batches is the
+/// Core query's `object_type, object_uuid` order.
+const RESOURCE_PUBLICATION_BATCH_OBJECTS: usize = 16;
+
 /// No construction side effects: credentials and listening are opt-in.
 pub struct NativeSyncProvisioner {
     database: Arc<SqliteDatabase>,

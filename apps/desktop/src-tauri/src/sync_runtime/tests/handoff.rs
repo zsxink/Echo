@@ -395,7 +395,7 @@ fn shutdown_fences_an_already_begun_root_handoff_before_abort() {
 }
 
 #[test]
-fn shutdown_rejects_all_start_and_restore_paths_before_enabling_intent() {
+fn shutdown_rejects_all_start_and_restore_paths_and_preserves_enabled_intent() {
     let (_directory, database, provisioner, root) = fixture();
     let runtime = Arc::new(SyncRuntime::new(
         Arc::clone(&database),
@@ -439,7 +439,7 @@ fn shutdown_rejects_all_start_and_restore_paths_before_enabling_intent() {
             .unwrap()
             .unwrap()
             .session_intent,
-        SyncSessionIntent::Stopped
+        SyncSessionIntent::Enabled
     );
     assert_eq!(provisioner.started_roots(), vec![root]);
     assert!(!runtime.status().enabled);
@@ -538,7 +538,7 @@ fn shutdown_serializes_with_admitted_provisioning_and_its_enabled_intent() {
             .unwrap()
             .unwrap()
             .session_intent,
-        SyncSessionIntent::Stopped
+        SyncSessionIntent::Enabled
     );
     assert_eq!(runtime.peer_start().unwrap_err(), SyncRuntimeError::Busy);
     assert_eq!(provisioner.started_roots(), vec![root]);
