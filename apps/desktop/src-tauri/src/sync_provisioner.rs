@@ -10,13 +10,13 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use echo_core::application::ports::{
-    AppliedRemoteCursor, DeviceIdProvider, HostCommitLedgerPort, LibraryRepository,
-    LocalSyncQueuePort, RemoteApplyPort, RemoteCommit, RemoteResourceTarget,
+    AppliedRemoteCursor, BatchConfirmationEntry, DeviceIdProvider, HostCommitLedgerPort,
+    LibraryRepository, LocalSyncQueuePort, RemoteApplyPort, RemoteCommit, RemoteResourceTarget,
     ReplicaSnapshotApplyPort,
 };
 use echo_core::application::remote_resources::RemoteResourcePublishDeps;
 use echo_core::application::scan::{ScanDeps, ScanSupervisor, StartScan};
-use echo_core::application::sync::ConfirmHostMutation;
+use echo_core::application::sync::ConfirmHostMutationBatch;
 use echo_core::domain::entities::{LibraryRoot, RootAvailability};
 use echo_core::domain::ids::LibraryRootId;
 use echo_core::domain::sync::{
@@ -434,12 +434,24 @@ impl NativeSyncProvisioner {
             .filter_map(|entry| entry.checkpoint)
             .collect();
         validate_startup_head(independent, ledger, &staged)?;
-        let confirm = ConfirmHostMutation::new(self.database.as_ref(), checkpoint.as_ref());
-        while confirm
-            .recover_publications(512)
-            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
-            == 512
-        {}
+        let confirm = ConfirmHostMutationBatch::new(self.database.as_ref(), checkpoint.as_ref());
+        loop {
+            let pending = self
+                .database
+                .pending_publications(512)
+                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+            if pending.is_empty() {
+                break;
+            }
+            let published = confirm
+                .publish_staged(&pending)
+                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+            // Pending rows always carry a checkpoint; the guard only prevents a
+            // malformed ledger from spinning the startup repair forever.
+            if published == 0 {
+                break;
+            }
+        }
         let recovered = self
             .database
             .latest_published_sync_checkpoint(binding)
@@ -479,51 +491,59 @@ impl NativeSyncProvisioner {
                 .read()
                 .map_err(|_| SyncRuntimeError::Unconfigured)?,
         )?;
-        let confirm = ConfirmHostMutation::new(self.database.as_ref(), checkpoint.as_ref());
+        let confirm = ConfirmHostMutationBatch::new(self.database.as_ref(), checkpoint.as_ref());
         let mut reanchored = false;
         loop {
+            self.database
+                .advance_rejected_local_mutations()
+                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
             let mutations = self
                 .database
                 .pending_local_mutations(512)
                 .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
             let batch_size = mutations.len();
-            let mut rebase = false;
+            let mut entries = Vec::with_capacity(batch_size);
             for mutation in mutations {
-                self.database
-                    .advance_rejected_local_mutations()
-                    .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
                 ensure_candidate_root(self.database.as_ref(), configuration.local_root, &mutation)?;
                 let changed_at_ms = self
                     .database
                     .local_mutation_changed_at_ms(mutation.mutation_id)
                     .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-                let outcome = confirm
-                    .execute_at(binding, &mutation, changed_at_ms)
-                    .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-                if outcome.checkpoint.is_none() {
-                    if outcome.outcome_json.contains("OutOfOrderPredecessor") {
-                        // The host owns this sequence space: its confirmed
-                        // cursor is the authority, so the pending chain is
-                        // re-anchored onto it instead of blocking the library's
-                        // own writes forever.
-                        if reanchored {
-                            return Err(SyncRuntimeError::SyncPredecessorPending);
-                        }
-                        let anchor = self
-                            .database
-                            .local_origin_anchor()
-                            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-                        self.database
-                            .rebase_local_chain(anchor)
-                            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-                        reanchored = true;
-                        rebase = true;
-                        break;
-                    }
-                    self.database
-                        .reject_local_mutation(mutation.mutation_id, outcome.outcome_json)
-                        .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+                entries.push(BatchConfirmationEntry {
+                    candidate: mutation,
+                    changed_at_ms,
+                });
+            }
+            let staged = confirm
+                .execute_batch(binding, &entries)
+                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+            let mut rebase = false;
+            for outcome in &staged {
+                if outcome.checkpoint.is_some() {
+                    continue;
                 }
+                if outcome.outcome_json.contains("OutOfOrderPredecessor") {
+                    // The host owns this sequence space: its confirmed
+                    // cursor is the authority, so the pending chain is
+                    // re-anchored onto it instead of blocking the library's
+                    // own writes forever.
+                    if reanchored {
+                        return Err(SyncRuntimeError::SyncPredecessorPending);
+                    }
+                    let anchor = self
+                        .database
+                        .local_origin_anchor()
+                        .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+                    self.database
+                        .rebase_local_chain(anchor)
+                        .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+                    reanchored = true;
+                    rebase = true;
+                    break;
+                }
+                self.database
+                    .reject_local_mutation(outcome.mutation_id, outcome.outcome_json.clone())
+                    .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
             }
             if rebase {
                 continue;
