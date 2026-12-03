@@ -32,6 +32,31 @@
 
 启动日志（`bootstrap.rs:210` 的状态行 → 下一条 mpv 日志）显示，同步启用前的间隔为 0.20–0.78 s，启用后为 2.91–4.86 s，其中一次为 31.43 s。**「31.43 s 由同步恢复造成」属推断，目前没有 span 证据**——本 change 的第一批任务就是补这段计时（见 D8）。
 
+### 快照分片的重读
+
+覆盖检查点（`echo/state/coverage-checkpoint.json`）与材料化检查点（`echo/state/materialized-checkpoint.json`）的正文都以内容寻址的分片存放在 `echo/state/checkpoint-chunks/`，由 `snapshot::load`（`durability/snapshot.rs:145-199`）经 `verified_files::read_verified` 逐个读取完整字节并校验 BLAKE3。读链 `chain()`（`durability.rs:181-264`）每次都经 `checkpoint::load`（`durability/checkpoint.rs:30-107`）加载覆盖检查点，`begin_edit` 在需要物化时再加载材料化检查点。
+
+2026-12-03 在 Windows 从设备（482 首）实测，`91304e46` 构建、`target/debug`：
+
+| 项 | 值 |
+| --- | --- |
+| 覆盖检查点分片 | 记录 256 + 状态 256 + 资源 92 = **604 个** |
+| 材料化检查点分片 | **256 个**（3,375 条） |
+| `checkpoint-chunks/` 文件数 | 885 |
+| 一次目录提交耗时（按事务时间戳间隔） | 2–3.4 s |
+| 一个媒体文件（prepare → 发布） | 12–20 s |
+| 每批 16 个之后的空转 | 约 3.5 分钟 |
+| 进程累计读操作（运行 20 分钟） | 2,386 万次，读取 14 GB，平均每次不到 600 字节 |
+
+`RootControlPlane` 已有重放缓存 `replay_cache`（`control_plane.rs:97,139-178`），以 `echo/transactions` 目录指纹 `transactions_fingerprint` 为失效条件。写会话路径（`begin_write` → `DirectoryWriteSession::commit`，`control_plane.rs:54-90,716-744`）命中后跳过 `chain()` 与材料化检查点加载，并在提交后刷新缓存。但以下两条路径既不读也不写该缓存，每次都完整重读分片：
+
+| 路径 | 位置 | 调用方 |
+| --- | --- | --- |
+| `replay_projection(ReadOnly)` → `projection_replay` → `chain()` | `durability.rs:304-312` | `project_directory_head_tx`（`sqlite/sync/durability/commit.rs:512-535`），每次目录提交后的投影 |
+| `replay_projection(Materialize)` → `catch_up_projection` → `begin_edit(None, None, …)` | `durability.rs:283-302` | 同步周期的 `catch_up_incremental`、主机确认的投影 |
+
+一个媒体文件的发布有 5–6 次目录提交，每次之后的投影都走上表第一条路径。**「快照重读是每次提交 2–3.4 s 的主体」由代码路径与外部耗时推出，尚无 `snapshot::load` 的直接计时**，任务 12.1 先补计时。
+
 ### 四条热路径共用同一份严格恢复
 
 | 触发点 | 调用链 |
@@ -79,6 +104,7 @@ Core 早已把严格与非严格分开：
 - 打开设置只挂载已激活面板。
 - 播放计数上报使用增量追赶确认保存状态，不触发严格恢复。
 - Windows 的物化文件校验复用同一调用内已验证的祖先目录，不逐文件重新解析全部路径层级。
+- 只读重放与增量追赶在事务目录未变化时复用已有的重放缓存，不重复读取覆盖快照与材料化检查点的全部分片。
 
 **Non-Goals:**
 
@@ -235,6 +261,25 @@ Core 早已把严格与非严格分开：
 
 **约束**：LD-02/LD-06 的恢复语义不变——启动与用户显式恢复仍走严格 `recover`；本决策只改变同步确认路径的触发点。确认路径仍保留目录 journal 提交与 materialization，写事务仍复核当前绑定与发布依据。
 
+### D13. 只读重放与增量追赶复用已有的重放缓存
+
+**现状（已核对代码）**：`RootControlPlane` 已有重放缓存 `replay_cache`（`control_plane.rs:97,139-178`），以 `echo/transactions` 目录指纹为失效条件；写会话路径 `begin_write` → `commit` 命中后跳过 `chain()` 与材料化检查点加载。但 `projection_replay(ReadOnly)`（`durability.rs:304-312`）与 `catch_up_projection`（`durability.rs:283-302`）不读也不写该缓存，每次都经 `chain()` → `checkpoint::load` → `snapshot::load` 重读全部分片。`commit_resource_transition` / `apply_resource_projection` 每次目录提交后都走前者（`sqlite/sync/durability/commit.rs:528`）。实测数据见 Context 的「快照分片的重读」。
+
+**选择**：让 `replay_projection` 的两个模式与 `catch_up_projection` 复用 `replay_cache`：指纹一致时直接返回已缓存的 replay，不再调用 `chain()`；`Materialize` 模式推进后按既有方式刷新缓存。
+
+**理由**：失效条件（事务目录指纹）与写会话路径完全相同，不引入新的信任假设；不新增缓存层，也不改变 `snapshot::load` 的字节校验语义——未命中时仍完整读取并校验。D3 / D12 已经把同步周期与主机确认改到增量路径，D13 让这条路径在事务目录未变化的提交之间不再重复付快照加载的代价，否则规格「每轮同步 MUST NOT 重复执行与本轮增量无关的整库校验」在分片读取层面仍然被违反。
+
+**约束**：`ReadOnly` 模式必须保持只读，不得因读缓存而获取写锁或产生目录写入；指纹变化后必须丢弃缓存；严格 `recover` 不变，仍是审计既有字节的唯一边界。
+
+**备选**：
+
+- *新建按分片内容摘要的缓存层*：收益更大（连未命中的首次加载也可跳过），但改变了耐久层「每次校验都读取字节」的信任模型，崩溃 / 断电后的边界需单独论证。本次不取；若 D13 落地后按性能验收协议实测仍不达标，再单独提案。
+- *仅在调用方减少 `chain()` 的调用次数*：治标，且新增调用点时容易回退，不取。
+
+**尚未直接测量的点**：「快照重读占每次提交 2–3.4 s 的主体」由代码路径与外部耗时推出，尚无 `snapshot::load` 的直接计时。任务 12.1 先补计时；若计时显示主体另有来源，D13 的范围按数据调整。
+
+**关联调查项**：每批 16 个媒体之后的约 3.5 分钟空转，时间上与活动提交数超过 `WINDOW = 32` 后 `catch_up_projection` 触发的覆盖快照压缩（`checkpoint::compact`，`durability.rs:297-300`）吻合。压缩要重写覆盖快照分片，其耗时是否为空转的主体尚未测量，任务 12.5 先计时证实，再决定是否纳入本 change 或单独提案。
+
 ### 性能验收
 
 使用变更前与变更后的打包版，在同一对设备、相同网络、磁盘、曲库快照、缓存条件与前台操作节奏下对照。至少覆盖 Windows 从设备，分别运行已有绑定的纯元数据积压和包含多个发布批次的媒体积压。每轮还原相同起点，每种负载至少运行 5 次。记录页数、对象数、字节数和缓存状态，并采集新版同步关闭时的前台对照。
@@ -271,7 +316,8 @@ Core 早已把严格与非严格分开：
 - **同步发布与资源存储的锁粒度**：客户端全局 `PUBLICATION_LOCK`（`application/remote_resources.rs:19`）、`FileResourceStore` 单 Mutex 跨 peer/binding（`echo-sync/src/resource_transfer.rs:144-147`）、provisioner `gate` 与 `cycle` 覆盖整个同步周期（`sync_provisioner.rs:114`、`sync_runtime.rs:426`）。这些锁让多个 peer 与「暂停/立即同步」互相等待，但不影响正确性，属独立的锁粒度议题。
 - **分片传输的刷盘频率**：每个 4 MiB 分片两次 `sync_all` 并落检查点（`resource_transfer.rs:676-736`）；个人单机场景可接受更粗的恢复粒度。
 - **其余严格恢复调用方**：删除意图（`application/delete/intent.rs:100,363`）、扫描收尾（`application/scan/durable.rs:39,324`）、启动 boot catch-up（`application/boot.rs:138`）。是否降级需要产品语义判断，不在本 change 的同步范围内。
-- **调查项**：卡在 `Planned` 的 56 MB FLAC 与未释放 claim、同步意图 `stopped` 仍写入、`echo/tmp` 残留暂存目录、安全软件过滤驱动的对照实验、主机角色与 macOS/Linux 的同一测量、`catch_up_projection`/`projection_replay` 的 `chain()` 成本、空闲周期依据 `transactions_fingerprint` 跳过、约 2 MB 的全量导出事务。
+- **调查项**：卡在 `Planned` 的 56 MB FLAC 与未释放 claim、同步意图 `stopped` 仍写入、`echo/tmp` 残留暂存目录、安全软件过滤驱动的对照实验、主机角色与 macOS/Linux 的同一测量、覆盖快照压缩（`WINDOW = 32`）的耗时（见 D13 关联调查项，任务 12.5 先计时）、空闲周期依据 `transactions_fingerprint` 跳过、约 2 MB 的全量导出事务。
+- **本机播放统计推送停滞**：2026-12-03 实测 Windows 从设备上 11 条 `play-stats` mutation 自 14:19 起始终为 `pending`，无任何拒绝或确认记录；SQLite 的本机来源游标为 seq 18，而耐久目录中的来源游标为 seq 11、待发队列为 seq 1–11，两者不一致。原因未查明，与快照重读是否同源也未确认，应单独调查。
 
 ## Open Questions
 

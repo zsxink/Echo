@@ -80,6 +80,14 @@
 
 - [ ] 11.7 按设计中的性能验收协议在新版打包版复跑 2.4，核对媒体及纯元数据耗时、两类同步写者执行 P95、收藏保存与曲库查询 P95 和持续播放表现，并复验在线增量传播。验证：issue 记录原始样本、前后对照及逐项达标结论。
 
+## 12. 只读重放与增量追赶复用已有重放缓存（D13）
+
+- [ ] 12.1 在 `snapshot::load`、`chain` 与 `catch_up_projection` 加 `tracing` 计时（字段只含阶段名与毫秒数，不得包含绝对路径或文件内容；字段名符合 `docs/LOGGING.md` §2.1），实测一次媒体发布中快照加载占目录提交耗时的比例，贴到 issue 并回填 D13 的「尚未直接测量的点」。验证：issue 中有分段耗时数据与构建形态；若主体另有来源，先更新 D13 的范围再继续 12.2。
+- [ ] 12.2 让 `replay_projection(ReadOnly)` 在 `transactions_fingerprint` 与缓存一致时直接返回 `replay_cache` 中的 replay，不调用 `chain()`。验证：新增测试断言指纹未变时不发生快照分片读取、不获取写锁、不产生目录写入；`cargo test -p echo-core --all-features durability` 通过。
+- [ ] 12.3 让 `catch_up_projection` 同样复用 `replay_cache`，并在推进后按既有方式刷新缓存。验证：新增测试断言指纹变化后丢弃缓存并完整重读；严格 `recover` 仍完整执行物化字节校验；`cargo test -p echo-core --all-features durability` 通过。
+- [ ] 12.4 核对 D3 / D9 / D10 / D12 已改走增量路径的调用方（同步周期、播放计数上报、主机确认）均经由 12.3 的入口受益，无需各自再改。验证：`cargo test -p echo-desktop --all-features recorder`、`cargo test -p echo-app sync_provisioner` 与既有 `batch_confirmation`、`saved_state` 测试通过。
+- [ ] 12.5 为覆盖快照压缩（`checkpoint::compact`，`WINDOW = 32`）加计时，实测一次压缩的耗时并与每批媒体之后的空转时长对照，贴到 issue。验证：issue 记录压缩耗时与对照结论；据此决定压缩是否纳入本 change（需回到 update 更新 D13）或单独提案。
+
 ## Workflow follow-up
 
 - 同步本 change 的 delta spec（`lan-library-sync`、`library-durability`）到 `openspec/specs/` 对应能力。
