@@ -31,6 +31,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use crate::application::continuation::{ContinuationReport, ContinueFromRecords};
+use crate::application::local_activity::{ActivityKind, DRAIN_TIMEOUT};
 use crate::application::ports::{
     LibraryRepository, RootWriteRepository, RuntimeStateStore, TxAccess,
 };
@@ -119,7 +120,7 @@ impl<'a> PrepareLibraryCandidate<'a> {
     /// persistence failure) propagate; the candidate record stays (marked
     /// unavailable, retryable) and the current active root is untouched.
     pub fn prepare(&self, absolute_path: &Path) -> Result<PreparedCandidate, Error> {
-        let _activity = self.deps.activity.enter()?;
+        let _activity = self.deps.activity.enter(ActivityKind::RootSwitch)?;
         let canonical = absolute_path
             .canonicalize()
             .map_err(|source| Error::io("resolve candidate root", source, absolute_path))?;
@@ -209,7 +210,7 @@ impl<'a> PrepareLibraryCandidate<'a> {
         root_id: LibraryRootId,
         write_capable: bool,
     ) -> Result<(Option<ContinuationReport>, bool), Error> {
-        let _activity = self.deps.activity.enter()?;
+        let _activity = self.deps.activity.enter(ActivityKind::RootSwitch)?;
         if !write_capable {
             return Ok((None, false));
         }
@@ -328,18 +329,48 @@ impl<'a> ActivateLibrary<'a> {
     /// # Errors
     ///
     /// - `Conflict` when blockers are active (import in flight, delete undo
-    ///   window open, unknown journal state) — the old root keeps serving.
+    ///   window open, unknown journal state), or admitted old-root operations
+    ///   do not release within the drain limit — the old root keeps serving.
     /// - `Unavailable`/`Conflict` when the candidate was never prepared or
     ///   its scan failed.
     /// - Storage errors from the activation transaction leave the old active
     ///   root intact (the transaction is atomic).
     pub fn activate(&self, candidate: LibraryRootId) -> Result<ActivationOutcome, Error> {
-        // Close before cancelling: scans that have entered but not registered
-        // detect closure immediately after their registration. Re-read every
+        // Signal scans, close admission, then signal again: a scan that
+        // entered before the close but registered after the first signal is
+        // caught by the second, as by its own closed check. Re-read every
         // activation precondition only after the old binding has drained.
+        let _signalled_roots = self.supervisor.cancel_all();
+        let stop_started = std::time::Instant::now();
+        tracing::info!(
+            target: "echo::shutdown",
+            operation = "root_switch",
+            phase = "producer_stopped",
+            elapsed_ms = u64::try_from(stop_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "old-root scan producers stopped"
+        );
         let closure = self.deps.activity.close()?;
+        tracing::info!(
+            target: "echo::shutdown",
+            operation = "root_switch",
+            phase = "admission_closed",
+            elapsed_ms = u64::try_from(stop_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "old-root admission closed"
+        );
         let _cancelled_roots = self.supervisor.cancel_all();
-        closure.drain();
+        let outcome = closure.drain(DRAIN_TIMEOUT);
+        if outcome == crate::application::local_activity::DrainOutcome::TimedOut {
+            return Err(Error::conflict(
+                "old-root operations did not drain before activation; retry after they finish",
+            ));
+        }
+        tracing::info!(
+            target: "echo::shutdown",
+            operation = "activity_drain",
+            phase = "admission_drained",
+            elapsed_ms = u64::try_from(stop_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "old-root operations released"
+        );
         let candidate_root = self
             .roots
             .by_id(candidate)?
@@ -415,6 +446,9 @@ impl<'a> ActivateLibrary<'a> {
         barrier
             .commit_activation(new_epoch)
             .map_err(|error| to_invariant(&error))?;
+        // The closure is temporary: successful activation transfers admission
+        // to the new root, and every earlier error reopens the old one on drop.
+        drop(closure);
 
         Ok(ActivationOutcome {
             epoch: new_epoch,

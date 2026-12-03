@@ -105,7 +105,7 @@ impl SyncRuntime {
         inner.host_certificate_der = Some(host_certificate_der);
         drop(inner);
         if let Err(error) = self.start_sync_loop(SyncRole::Host) {
-            let _ = self.stop_inner();
+            let _ = self.stop_inner(StopWait::Wait);
             return Err(error);
         }
         Ok(self.status())

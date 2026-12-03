@@ -225,6 +225,10 @@ pub fn init_test_logger() -> TestLogGuard {
                 .with_writer(BufferWriter(buffer.clone())),
         ),
     );
+    // Parallel tests may have registered these callsites before this capture
+    // existed, when their interest was `never`. Recompute interest so the new
+    // subscriber can receive existing warn/debug sites as well as new ones.
+    tracing::callsite::rebuild_interest_cache();
     TestLogGuard {
         buffer,
         previous: Some(previous),

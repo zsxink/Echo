@@ -1,5 +1,6 @@
 //! Real SQLite + `RootControlPlane` business writes at filesystem boundaries.
 use super::*;
+use echo_core::application::local_activity::ActivityKind;
 use echo_core::application::root_switch::ActivateLibrary;
 use echo_core::domain::ids::LibraryRootId;
 use echo_core::domain::library::LibraryManifest;
@@ -154,7 +155,7 @@ fn shutdown_waits_for_actual_directory_write_and_rejects_new_work() {
         });
         stopped.recv_timeout(Duration::from_secs(5)).unwrap();
         let premature = result.recv_timeout(Duration::from_millis(200)).ok();
-        let rejected = f.app.deps.activity.enter().is_err();
+        let rejected = f.app.deps.activity.enter(ActivityKind::LocalWrite).is_err();
         release.send(()).unwrap();
         writer.join().unwrap().unwrap();
         exit.join().unwrap();
@@ -169,6 +170,130 @@ fn shutdown_waits_for_actual_directory_write_and_rejects_new_work() {
             .unwrap();
         assert!(f.app.create_playlist(root, "after exit").is_err());
     }
+}
+
+#[test]
+fn shutdown_keeps_admission_open_until_producers_have_stopped() {
+    let (reached, _paused) = mpsc::channel();
+    let (_release, resume) = mpsc::channel();
+    let f = real_fixture("never", reached, resume);
+    let root = f.root;
+    let app = Arc::clone(&f.app);
+    let (seen, observed) = mpsc::channel();
+    f.app
+        .shutdown(move || {
+            // A local write queued behind the producers can still run here.
+            let admitted = app.create_playlist(root, "queued behind producers").is_ok();
+            let open = !app.deps.activity.is_closed();
+            seen.send((open, admitted)).unwrap();
+            Ok(())
+        })
+        .unwrap();
+    let (open, admitted) = observed.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(open, "admission closed before producers stopped");
+    assert!(
+        admitted,
+        "a local write was rejected while producers stopped"
+    );
+    assert!(
+        f.app.deps.activity.is_closed(),
+        "admission reopened after exit"
+    );
+    assert!(f.app.create_playlist(root, "after exit").is_err());
+}
+
+#[test]
+fn shutdown_logs_each_stage_in_order_without_paths_on_timeout() {
+    let logs = echo_core::logging::init_test_logger();
+    let (reached, _paused) = mpsc::channel();
+    let (_release, resume) = mpsc::channel();
+    let f = real_fixture("never", reached, resume);
+    let app = Arc::clone(&f.app);
+    let writer_app = Arc::clone(&f.app);
+    let writer = std::thread::spawn(move || {
+        let _lease = writer_app
+            .deps
+            .activity
+            .enter(ActivityKind::LocalWrite)
+            .unwrap();
+        paused_forever();
+    });
+    while f.app.deps.activity.held_kinds().is_empty() {
+        std::thread::yield_now();
+    }
+    app.shutdown(|| Ok(())).unwrap();
+    let events: Vec<serde_json::Value> = logs
+        .drain_json()
+        .into_iter()
+        .filter_map(|line| serde_json::from_str(&line).ok())
+        .filter(|event: &serde_json::Value| {
+            event["fields"]["target"] == "echo::shutdown" || event["target"] == "echo::shutdown"
+        })
+        .collect();
+    let phase = |event: &serde_json::Value| -> String {
+        event["fields"]["phase"]
+            .as_str()
+            .or_else(|| event["phase"].as_str())
+            .unwrap_or_else(|| panic!("phase missing from {event}"))
+            .to_owned()
+    };
+    assert_eq!(
+        events.iter().map(phase).collect::<Vec<_>>(),
+        [
+            "producer_stop_started",
+            "producer_stopped",
+            "admission_closed",
+            "drain_timeout"
+        ]
+    );
+    let timeout = events.last().unwrap();
+    assert_eq!(
+        timeout["fields"]["activity_kinds"]
+            .as_str()
+            .or_else(|| timeout["activity_kinds"].as_str()),
+        Some("[LocalWrite]")
+    );
+    for event in events {
+        let fields = event.as_object().unwrap();
+        assert!(!fields.contains_key("path"));
+        assert!(!fields.contains_key("location"));
+        let rendered = event.to_string();
+        assert!(!rendered.contains("音乐资料根路径"));
+        assert!(!rendered.contains("local.db"));
+    }
+    drop(writer);
+}
+
+fn paused_forever() {
+    std::thread::park();
+}
+
+#[test]
+fn shutdown_logs_successful_drain_without_a_timeout() {
+    let logs = echo_core::logging::init_test_logger();
+    let (reached, _paused) = mpsc::channel();
+    let (_release, resume) = mpsc::channel();
+    let f = real_fixture("never", reached, resume);
+    f.app.shutdown(|| Ok(())).unwrap();
+    let events: Vec<serde_json::Value> = logs
+        .drain_json()
+        .into_iter()
+        .filter_map(|line| serde_json::from_str(&line).ok())
+        .filter(|event: &serde_json::Value| event["target"] == "echo::shutdown")
+        .collect();
+    let phases: Vec<_> = events
+        .iter()
+        .filter_map(|event| event["phase"].as_str())
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            "producer_stop_started",
+            "producer_stopped",
+            "admission_closed",
+            "admission_drained"
+        ]
+    );
 }
 
 #[test]

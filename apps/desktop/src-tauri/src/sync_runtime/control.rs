@@ -93,7 +93,7 @@ impl SyncRuntime {
             self.persist_session_intent(SyncSessionIntent::Stopped)?;
         }
         if self.status().enabled {
-            self.stop_inner()?;
+            self.stop_inner(StopWait::Wait)?;
         }
         Ok(self.status())
     }
@@ -116,7 +116,7 @@ impl SyncRuntime {
         {
             cancelled.store(true, Ordering::Release);
         }
-        self.stop_sync_loop()?;
+        self.stop_sync_loop(StopWait::Wait)?;
         let _cycle = self
             .cycle
             .lock()
@@ -148,10 +148,10 @@ impl SyncRuntime {
             (inner.root, inner.host_address, status.role, inner.auto_sync)
         };
         if Some(self.active_root()?) != root {
-            self.stop_inner()?;
+            self.stop_inner(StopWait::Wait)?;
             return Err(SyncRuntimeError::LibraryUnavailable);
         }
-        self.stop_inner()?;
+        self.stop_inner(StopWait::Wait)?;
         let result = if role == SyncRole::Host {
             let address = address.ok_or(SyncRuntimeError::InvalidAddress)?;
             self.persist_session_intent(SyncSessionIntent::Enabled)?;
@@ -196,7 +196,7 @@ impl SyncRuntime {
         let session_id = inner.status.session_id;
         drop(inner);
         if Some(self.active_root()?) != root {
-            self.stop_inner()?;
+            self.stop_inner(StopWait::Wait)?;
             return Err(SyncRuntimeError::LibraryUnavailable);
         }
         let cycle_port = self

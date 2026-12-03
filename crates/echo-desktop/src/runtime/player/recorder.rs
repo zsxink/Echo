@@ -1,11 +1,13 @@
 //! Playback-stats recorder sink + watcher (task 8.10).
 
+use echo_core::application::local_activity::ActivityKind;
 use echo_core::application::ports::{
     ControlPlanePort, DeviceIdProvider, LibraryProjectionPort, LibraryRepository,
     ProjectionReplayMode, SongRepository,
 };
 use echo_core::domain::ids::{LibraryRootId, PlaybackSessionId};
 use echo_core::domain::library::durability::{PlaybackEvent, StateKind};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -35,6 +37,7 @@ pub struct CorePlaybackRecorder {
     retries: PlaybackRetryStore,
     next_retry: Mutex<Instant>,
     retry_after: Mutex<std::collections::HashMap<PlaybackSessionId, Instant>>,
+    admission_closed_warned: AtomicBool,
 }
 
 impl CorePlaybackRecorder {
@@ -58,6 +61,7 @@ impl CorePlaybackRecorder {
             retries,
             next_retry: Mutex::new(Instant::now()),
             retry_after: Mutex::new(std::collections::HashMap::new()),
+            admission_closed_warned: AtomicBool::new(false),
         }
     }
 
@@ -69,7 +73,19 @@ impl CorePlaybackRecorder {
 
     #[allow(clippy::too_many_lines)] // One ordered retry decision per saved intent.
     fn attempt(&self, entry: &PendingPlayback) -> Result<bool, String> {
-        let _activity = self.activity.enter().map_err(|error| error.to_string())?;
+        let _activity = match self.activity.enter(ActivityKind::PlaybackRecord) {
+            Ok(activity) => activity,
+            Err(error) if self.activity.is_closed() => {
+                tracing::debug!(
+                    target: "echo::shutdown",
+                    operation = "playback_record",
+                    phase = "admission_closed",
+                    "playback record skipped after admission closed"
+                );
+                return Err(error.to_string());
+            }
+            Err(error) => return Err(error.to_string()),
+        };
         let blocked = if self
             .roots
             .active_root()
@@ -231,6 +247,24 @@ impl PlaybackRecorder for CorePlaybackRecorder {
     }
 
     fn retry_pending(&self) -> Result<(), String> {
+        if self.activity.is_closed() {
+            if self.admission_closed_warned.swap(true, Ordering::AcqRel) {
+                tracing::debug!(
+                    target: "echo::shutdown",
+                    operation = "playback_record",
+                    phase = "admission_closed",
+                    "playback record retries paused after admission closed"
+                );
+            } else {
+                tracing::warn!(
+                    target: "echo::shutdown",
+                    operation = "playback_record",
+                    phase = "admission_closed",
+                    "playback record retries paused after admission closed"
+                );
+            }
+            return Ok(());
+        }
         let now = Instant::now();
         let mut next = self
             .next_retry
@@ -265,7 +299,27 @@ impl PlaybackRecorder for CorePlaybackRecorder {
                 Err(error) => {
                     let delay = 1u64 << entry.attempts.saturating_add(1).min(6);
                     due.insert(entry.session, now + Duration::from_secs(delay));
-                    tracing::warn!(operation = %entry.session, %error, "qualified playback remains pending (non-fatal)");
+                    if self.activity.is_closed() {
+                        // Closure won the race after the initial check: keep
+                        // the retry state, but do not repeat the warning.
+                        if self.admission_closed_warned.swap(true, Ordering::AcqRel) {
+                            tracing::debug!(
+                                target: "echo::shutdown",
+                                operation = "playback_record",
+                                phase = "admission_closed",
+                                "playback record retry skipped after admission closed"
+                            );
+                        } else {
+                            tracing::warn!(
+                                target: "echo::shutdown",
+                                operation = "playback_record",
+                                phase = "admission_closed",
+                                "playback record retries paused after admission closed"
+                            );
+                        }
+                    } else {
+                        tracing::warn!(operation = %entry.session, %error, "qualified playback remains pending (non-fatal)");
+                    }
                 }
             }
         }

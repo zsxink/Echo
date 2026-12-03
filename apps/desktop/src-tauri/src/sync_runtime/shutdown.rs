@@ -1,6 +1,7 @@
 //! Exit-only fence, serialized with every producer admission.
 use super::{
-    LibraryRootId, Ordering, RestoreRetryWorker, SyncRuntime, SyncRuntimeError, SyncStatus,
+    LibraryRootId, Ordering, RestoreRetryWorker, StopWait, SyncRuntime, SyncRuntimeError,
+    SyncStatus, EXIT_STOP_TIMEOUT,
 };
 
 pub(super) enum RestoreRetryProgress {
@@ -124,7 +125,7 @@ impl SyncRuntime {
         // A retry worker may be waiting for `transition`. Wake and detach it
         // before stop_inner, then join only after releasing that same mutex.
         let retry = self.take_restore_retry();
-        let stopped = self.stop_inner();
+        let stopped = self.stop_inner(StopWait::Bounded(EXIT_STOP_TIMEOUT));
         drop(transition);
         let joined = retry.map_or(Ok(()), |worker| {
             worker

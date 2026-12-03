@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use crate::application::delete::DELETE_OPERATION;
+use crate::application::local_activity::ActivityKind;
 use crate::application::portable_materialize::{
     committed_version, tombstone_record, SONG_OBJECT_TYPE,
 };
@@ -56,7 +57,7 @@ impl<'a> FinalizeExpiredDeletes<'a> {
     /// Returns an infrastructure or journal error while persisting a known
     /// transition. A later startup recovery can safely retry such failures.
     pub fn run(&self, root: LibraryRootId) -> Result<TrashFinalizationReport, Error> {
-        let _activity = self.deps.activity.enter()?;
+        let _activity = self.deps.activity.enter(ActivityKind::DeleteFinalization)?;
         if self.deps.roots.replica_enrollment_pending(root)? {
             return Ok(TrashFinalizationReport::default());
         }

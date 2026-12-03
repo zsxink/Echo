@@ -55,7 +55,7 @@ impl SyncRuntime {
         self.cancel_restore_retry();
         self.persist_session_intent(SyncSessionIntent::Stopped)?;
         if self.status().enabled {
-            self.stop_inner()?;
+            self.stop_inner(StopWait::Wait)?;
         }
         self.provisioner
             .as_ref()
@@ -84,7 +84,7 @@ impl SyncRuntime {
             if self.active_root()? != root {
                 return Err(SyncRuntimeError::LibraryUnavailable);
             }
-            self.stop_inner()?;
+            self.stop_inner(StopWait::Wait)?;
         }
         self.provisioner
             .as_ref()

@@ -21,6 +21,7 @@
 //! single dependency value owned by this struct, so no dependency parameter is
 //! ever copied or threaded by hand.
 
+use echo_core::application::local_activity::{ActivityKind, DrainOutcome, DRAIN_TIMEOUT};
 use echo_core::application::playback_context::ResolvePlaybackContext;
 use echo_core::application::ports::{ProbeOutcome, RuntimeStateStore};
 use echo_core::application::root_switch::Blockers;
@@ -350,7 +351,10 @@ impl AppServices {
         }
     }
 
-    /// Close admission, stop producers, and drain admitted local writes before exit.
+    /// Stop producers, close admission, and drain admitted local writes before
+    /// exit. Producers stop first so local writes already queued behind them
+    /// can finish and release before admission closes; a bounded drain then
+    /// keeps one stuck operation from holding the process open.
     /// Runs on a worker thread so native pickers can keep servicing the UI loop.
     /// # Errors
     /// Refuses a concurrent closure and propagates producer shutdown errors.
@@ -358,12 +362,47 @@ impl AppServices {
         &self,
         stop_producers: impl FnOnce() -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let closure = self.deps.activity.close()?;
-        let _cancelled = self.supervisor.cancel_all();
+        // Signal every registered scan at once, then again once admission is
+        // closed: a scan that entered before the close but registered after
+        // the first signal is caught by the second, as by its own closed check.
+        let _signalled = self.supervisor.cancel_all();
+        let stop_started = std::time::Instant::now();
+        tracing::info!(
+            target: "echo::shutdown",
+            operation = "producer_stop",
+            phase = "producer_stop_started",
+            elapsed_ms = 0,
+            "stopping background producers"
+        );
         let stopped = stop_producers();
-        closure.drain();
+        tracing::info!(
+            target: "echo::shutdown",
+            operation = "producer_stop",
+            phase = "producer_stopped",
+            elapsed_ms = u64::try_from(stop_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "background producers stopped"
+        );
+        let closure = self.deps.activity.close()?;
+        tracing::info!(
+            target: "echo::shutdown",
+            operation = "activity_close",
+            phase = "admission_closed",
+            elapsed_ms = u64::try_from(stop_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "library admission closed"
+        );
+        let _cancelled = self.supervisor.cancel_all();
+        let outcome = closure.drain(DRAIN_TIMEOUT);
+        if outcome == DrainOutcome::Released {
+            tracing::info!(
+                target: "echo::shutdown",
+                operation = "activity_drain",
+                phase = "admission_drained",
+                elapsed_ms = u64::try_from(stop_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "all admitted library operations released"
+            );
+        }
         stopped?;
-        closure.seal();
+        closure.seal_after_drain();
         Ok(())
     }
 
@@ -393,7 +432,7 @@ impl AppServices {
     fn guard_writes(
         &self,
     ) -> Result<echo_core::application::local_activity::ActivityLease<'_>, Error> {
-        let activity = self.deps.activity.enter()?;
+        let activity = self.deps.activity.enter(ActivityKind::LocalWrite)?;
         let active_root = self.deps.roots.active_root()?;
         if let Some(root) = active_root {
             if self.deps.roots.replica_enrollment_pending(root.id())? {

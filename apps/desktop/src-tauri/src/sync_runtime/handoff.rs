@@ -52,7 +52,7 @@ impl SyncRuntime {
         };
         self.cancel_restore_retry();
         if previous_enabled {
-            self.stop_inner()?;
+            self.stop_inner(StopWait::Wait)?;
         }
         Ok(RootHandoff {
             root: previous_root,

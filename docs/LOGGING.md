@@ -39,6 +39,7 @@ Echo 的默认日志**绝不包含**以下内容：
 | `elapsed_ms` | 阶段耗时（毫秒，整数） | 安全 |
 | `path_kind` | 同步性能阶段的路径类别（静态字面量：`media`、`metadata`） | 安全 |
 | `batch_size` | 同步性能阶段的批量大小（提交数、对象数或确认数） | 安全 |
+| `activity_kinds` | 等待超时后仍未释放的本地操作种类（静态枚举名，如 `Scan`） | 安全 |
 | `location` | 由 `redact_path` 生成的 `文件.ext (短hash)` | 安全（默认） |
 | `path` | 原始绝对路径 | **仅诊断模式**可附加 |
 | `error.message` | 人类可读错误消息 | 需经净化 |
@@ -46,6 +47,8 @@ Echo 的默认日志**绝不包含**以下内容：
 业务代码**不得**自行构造包含原始路径、歌词、标签或文件内容的日志字符串；必须构造 `Error`（或调用 `redact_path` / `redact_sensitive`）后交给 `Error::to_log`。
 
 同步性能计时使用 `target: "echo::sync_performance"`，字段固定为 `phase`、`elapsed_ms`、`operation`、`path_kind`、`batch_size`。`operation` 是静态阶段标签（如 `remote_page_apply`、`resource_prepare`、`stage_confirmation_batch`），`phase` 是 `writer_wait`、`writer_execute`、`sqlite_transaction`、`remote_page_chain_verify`、`directory_commit` 或主机确认阶段名。这些事件不得携带路径、标识或内容。
+
+退出流程使用 `target: "echo::shutdown"`，字段为 `operation`、`phase`、`elapsed_ms`，等待超时时另加 `activity_kinds`。`operation` 是静态操作名（如 `activity_close`、`activity_drain`、`producer_stop`、`root_switch`、`sync_stop`），`phase` 是静态阶段名（如 `producer_stop_started`、`producer_stopped`、`admission_closed`、`admission_drained`、`drain_timeout`、`sync_stop_timeout`）。`sync_stop_timeout` 的 `elapsed_ms` 表示本次退出等待同步生产者的总预算。这些事件不得携带路径、标识或内容。准入关闭后，回收站清理与播放记录上报跳过后续重试；每条后台路径至多记录一条 `WARN`，后续轮询为 `debug`。
 
 ### 2.2 `Error::to_log`
 

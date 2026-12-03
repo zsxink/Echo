@@ -34,6 +34,7 @@
 
 use std::collections::HashMap;
 
+use crate::application::local_activity::ActivityKind;
 use crate::application::ports::{OperationItem, OperationResourceKind, TxAccess};
 use crate::application::relink::song_from_parsed;
 use crate::application::scan::{
@@ -134,7 +135,7 @@ impl<'a> RecoverOperations<'a> {
     /// the filesystem; per-item conflicts are reported in the result, not
     /// raised here.
     pub fn run(&self, root: LibraryRootId) -> Result<RecoveryReport, Error> {
-        let _activity = self.deps.activity.enter()?;
+        let _activity = self.deps.activity.enter(ActivityKind::Recovery)?;
         if self.deps.roots.replica_enrollment_pending(root)? {
             return Ok(RecoveryReport {
                 touched: Vec::new(),

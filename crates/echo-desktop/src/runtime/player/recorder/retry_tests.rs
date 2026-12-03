@@ -247,6 +247,37 @@ fn library_durability_recorder_does_not_retry_into_an_inactive_root() {
 }
 
 #[test]
+fn closed_admission_retries_are_silent_after_the_first_failure() {
+    let logs = echo_core::logging::init_test_logger();
+    let fixture = Fixture::new();
+    let session = PlaybackSessionId::new();
+    let recorder = fixture.recorder(fixture.routed.deps.control.clone());
+    recorder.retries.enqueue(fixture.pending(session)).unwrap();
+    let _closure = fixture.routed.deps.activity.close().unwrap();
+    recorder.retry_pending().unwrap();
+    for _ in 0..10 {
+        // Force only the scheduler deadlines; the recorder still executes its
+        // real retry decision and admission path on every poll.
+        *recorder.next_retry.lock().unwrap() = Instant::now() - Duration::from_secs(1);
+        recorder.retry_after.lock().unwrap().clear();
+        recorder.retry_pending().unwrap();
+    }
+    let events = logs.drain_json();
+    let skips = events
+        .iter()
+        .filter(|line| {
+            serde_json::from_str::<serde_json::Value>(line).is_ok_and(|event| {
+                event["target"] == "echo::shutdown"
+                    && event["operation"] == "playback_record"
+                    && event["phase"] == "admission_closed"
+            })
+        })
+        .count();
+    assert_eq!(skips, 11, "every poll observes the closed admission");
+    assert_eq!(recorder.retry_status(fixture.root).unwrap().len(), 1);
+}
+
+#[test]
 fn playback_count_proof_uses_incremental_replay_without_auditing_materialized_bytes() {
     let fixture = Fixture::new();
     let session = PlaybackSessionId::new();

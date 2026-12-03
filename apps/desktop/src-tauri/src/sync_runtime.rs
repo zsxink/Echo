@@ -257,20 +257,54 @@ struct SyncLoopWorker {
 }
 
 impl SyncLoopWorker {
-    fn stop(mut self) -> Result<(), SyncRuntimeError> {
+    fn signal_stop(&self) {
         self.stop.store(true, Ordering::Release);
         let _ = self.wake.send(());
+    }
+
+    fn stop(mut self) -> Result<(), SyncRuntimeError> {
+        self.signal_stop();
         if let Some(thread) = self.thread.take() {
             thread.join().map_err(|_| SyncRuntimeError::WorkerFailed)?;
         }
         Ok(())
     }
+
+    /// Stop the loop and wait at most `limit` for its thread to finish. A
+    /// cycle that is inside a step which cannot be interrupted outlives the
+    /// limit; its thread is then detached instead of joined, so exit does not
+    /// wait on it. The thread holds only shared state, never this worker.
+    fn stop_within(mut self, limit: Duration) -> Result<bool, SyncRuntimeError> {
+        self.signal_stop();
+        let Some(thread) = self.thread.take() else {
+            return Ok(true);
+        };
+        self.stop_thread_within(thread, limit)
+    }
+
+    fn stop_thread_within(
+        &self,
+        thread: JoinHandle<()>,
+        limit: Duration,
+    ) -> Result<bool, SyncRuntimeError> {
+        let deadline = Instant::now() + limit;
+        while !thread.is_finished() {
+            if Instant::now() >= deadline {
+                std::mem::forget(thread);
+                return Ok(false);
+            }
+            thread::park_timeout(
+                Duration::from_millis(20).min(deadline.saturating_duration_since(Instant::now())),
+            );
+        }
+        thread.join().map_err(|_| SyncRuntimeError::WorkerFailed)?;
+        Ok(true)
+    }
 }
 
 impl Drop for SyncLoopWorker {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        let _ = self.wake.send(());
+        self.signal_stop();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -287,6 +321,27 @@ impl HostWorker {
         }
         Ok(())
     }
+
+    fn stop_within(mut self, limit: Duration) -> Result<(), SyncRuntimeError> {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(thread) = self.thread.take() {
+            let deadline = Instant::now() + limit;
+            while !thread.is_finished() {
+                if Instant::now() >= deadline {
+                    std::mem::forget(thread);
+                    return Ok(());
+                }
+                thread::park_timeout(
+                    Duration::from_millis(20)
+                        .min(deadline.saturating_duration_since(Instant::now())),
+                );
+            }
+            thread.join().map_err(|_| SyncRuntimeError::WorkerFailed)?;
+        }
+        Ok(())
+    }
 }
 
 impl Drop for HostWorker {
@@ -298,6 +353,44 @@ impl Drop for HostWorker {
             let _ = thread.join();
         }
     }
+}
+
+/// How long stopping the sync producers waits for a thread that has not
+/// finished. A cycle's blocking store write cannot be interrupted, so exit
+/// gives up on it; every other stop keeps waiting because the library stays
+/// in use and the next cycle must not overlap the last one.
+const EXIT_STOP_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Take `lock`, giving up once `limit` has passed. `Err(None)` means the
+/// lock stayed held; `Err(Some(_))` means it is poisoned.
+fn lock_within<T>(
+    lock: &Mutex<T>,
+    limit: Duration,
+) -> Result<
+    std::sync::MutexGuard<'_, T>,
+    Option<std::sync::PoisonError<std::sync::MutexGuard<'_, T>>>,
+> {
+    let deadline = Instant::now() + limit;
+    loop {
+        match lock.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(std::sync::TryLockError::Poisoned(error)) => return Err(Some(error)),
+            Err(std::sync::TryLockError::WouldBlock) => {}
+        }
+        if Instant::now() >= deadline {
+            return Err(None);
+        }
+        thread::park_timeout(Duration::from_millis(20));
+    }
+}
+
+/// Whether a stop waits for its workers however long they take.
+#[derive(Clone, Copy)]
+enum StopWait {
+    /// Wait indefinitely: the session stays in use after the stop.
+    Wait,
+    /// Give up after the limit: the process is exiting.
+    Bounded(Duration),
 }
 
 #[derive(Default)]
@@ -864,7 +957,7 @@ impl SyncRuntime {
         Ok(())
     }
 
-    fn stop_sync_loop(&self) -> Result<(), SyncRuntimeError> {
+    fn stop_sync_loop(&self, wait: StopWait) -> Result<(), SyncRuntimeError> {
         let worker = self
             .inner
             .lock()
@@ -872,12 +965,25 @@ impl SyncRuntime {
             .sync_loop
             .take();
         if let Some(worker) = worker {
-            worker.stop()?;
+            let stopped = match wait {
+                StopWait::Wait => worker.stop().map(|()| true),
+                StopWait::Bounded(limit) => worker.stop_within(limit),
+            }?;
+            if !stopped {
+                tracing::warn!(
+                    target: "echo::shutdown",
+                    operation = "sync_stop",
+                    phase = "sync_stop_timeout",
+                    elapsed_ms = EXIT_STOP_TIMEOUT.as_millis() as u64,
+                    "sync cycle did not stop in time; exit continues without waiting for it"
+                );
+            }
         }
         Ok(())
     }
 
-    fn stop_inner(&self) -> Result<(), SyncRuntimeError> {
+    fn stop_inner(&self, wait: StopWait) -> Result<(), SyncRuntimeError> {
+        let started = Instant::now();
         self.cancel_restore_retry();
         if let Some(cancelled) = self
             .inner
@@ -888,11 +994,36 @@ impl SyncRuntime {
         {
             cancelled.store(true, Ordering::Release);
         }
-        self.stop_sync_loop()?;
-        let _cycle = self
-            .cycle
-            .lock()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
+        self.stop_sync_loop(wait)?;
+        // Thread join and cycle lock are two views of the same blocking work.
+        // Exit shares one deadline between them, rather than allowing 5s + 5s.
+        let cycle = match wait {
+            StopWait::Wait => self
+                .cycle
+                .lock()
+                .map_err(|_| SyncRuntimeError::WorkerFailed)
+                .map(Some),
+            StopWait::Bounded(limit) => {
+                let remaining = limit.saturating_sub(started.elapsed());
+                match lock_within(&self.cycle, remaining) {
+                    Ok(cycle) => Ok(Some(cycle)),
+                    Err(Some(_)) => Err(SyncRuntimeError::WorkerFailed),
+                    // The detached cycle still owns this lock. Skip every step
+                    // that serializes with it; only exit may abandon it.
+                    Err(None) => Ok(None),
+                }
+            }
+        };
+        let _cycle = match cycle {
+            Ok(cycle) => cycle,
+            Err(error) => return Err(error),
+        };
+        if _cycle.is_none() {
+            // The detached cycle still owns the serialization lock. Reaching
+            // this point means exit already spent its full budget waiting for
+            // that same work, so do not wait on any dependent producer.
+            return Ok(());
+        }
         let (host, pairing_api) = {
             let mut inner = self
                 .inner
@@ -907,7 +1038,12 @@ impl SyncRuntime {
             }
         }
         if let Some(host) = host {
-            host.stop()?;
+            match wait {
+                StopWait::Wait => host.stop()?,
+                StopWait::Bounded(limit) => {
+                    host.stop_within(limit.saturating_sub(started.elapsed()))?;
+                }
+            }
         }
         let mut inner = self
             .inner
@@ -931,7 +1067,14 @@ impl SyncRuntime {
 }
 impl Drop for SyncRuntime {
     fn drop(&mut self) {
-        let _ = self.stop_inner();
+        // After a shutdown gave up on a stuck cycle there is nothing left to
+        // wait for; any other drop still waits for a clean stop.
+        let wait = if self.shutting_down.load(Ordering::Acquire) {
+            StopWait::Bounded(EXIT_STOP_TIMEOUT)
+        } else {
+            StopWait::Wait
+        };
+        let _ = self.stop_inner(wait);
     }
 }
 
