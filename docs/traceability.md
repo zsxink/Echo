@@ -164,6 +164,7 @@
 | DAS-R29-S02 | 一次性聚合导航目标与来源记录 | 目标只消费一次 | issue-118 | React | `pnpm verify:scenario DAS-R29-S02` |
 | DAS-R29-S03 | 一次性聚合导航目标与来源记录 | 直接进入目录不产生来源记录 | issue-118 | React | `pnpm verify:scenario DAS-R29-S03` |
 | DAS-R29-S04 | 一次性聚合导航目标与来源记录 | 来源记录支持返回 | issue-118 | React | `pnpm verify:scenario DAS-R29-S04` |
+| DAS-R30-S01 | 桌面界面文字选中 | 普通组件和可编辑或可复制内容分别处理 | issue-197 | React | `pnpm verify:scenario -- DAS-R30-S01` |
 
 ## desktop-playback
 

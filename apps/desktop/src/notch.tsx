@@ -20,6 +20,7 @@ import { startLibraryEvents } from "./features/library";
 import { NotchPlayer } from "./features/notch/NotchPlayer";
 
 import "./styles/tokens.css";
+import "./styles/selection.css";
 import "./styles/notch.css";
 
 const root = document.getElementById("root");
