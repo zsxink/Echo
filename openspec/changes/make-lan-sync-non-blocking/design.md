@@ -54,8 +54,11 @@
 | --- | --- | --- |
 | `replay_projection(ReadOnly)` → `projection_replay` → `chain()` | `durability.rs:304-312` | `project_directory_head_tx`（`sqlite/sync/durability/commit.rs:512-535`），每次目录提交后的投影 |
 | `replay_projection(Materialize)` → `catch_up_projection` → `begin_edit(None, None, …)` | `durability.rs:283-302` | 同步周期的 `catch_up_incremental`、主机确认的投影 |
+| `operation_status` → `chain()` | `durability.rs:631-668` | `commit_resource_transition`（`sqlite/sync/durability/commit.rs:335`）与 `commit_prepared_projection`（`:242`），每次目录提交前查询该操作是否已保存 |
 
-一个媒体文件的发布有 5–6 次目录提交，每次之后的投影都走上表第一条路径。**「快照重读是每次提交 2–3.4 s 的主体」由代码路径与外部耗时推出，尚无 `snapshot::load` 的直接计时**，任务 12.1 先补计时。
+一次媒体发布包含 prepare、每个暂存项的 save、每个发布项的 save 与 finish 共 4 次以上目录提交。每次提交触发**两次**整链重读：提交前的操作状态查询走上表第三条路径，提交后的投影走上表第一条路径；finish 的投影由整批共享（`apply_resource_projection_batch`）。因此单个媒体对象至少触发 7 次整链重读（3 次提交 × 2 + finish 的 1 次），一批 16 个对象再加一次共享的批量投影。表内三条路径都不读也不写重放缓存——**唯一复用缓存的是写会话路径**，D3 / D12 只是把部分调用方换到了增量路径，而增量路径同样要整链重读。
+
+**「快照重读是每次提交 2–3.4 s 的主体」由代码路径与外部耗时推出，尚无 `snapshot::load` 的直接计时**，任务 12.1 先补计时，并同时统计重放缓存的命中与未命中次数。
 
 ### 四条热路径共用同一份严格恢复
 
@@ -104,7 +107,7 @@ Core 早已把严格与非严格分开：
 - 打开设置只挂载已激活面板。
 - 播放计数上报使用增量追赶确认保存状态，不触发严格恢复。
 - Windows 的物化文件校验复用同一调用内已验证的祖先目录，不逐文件重新解析全部路径层级。
-- 只读重放与增量追赶在事务目录未变化时复用已有的重放缓存，不重复读取覆盖快照与材料化检查点的全部分片。
+- 只读重放、增量追赶与目录提交路径上的操作状态查询在事务目录未变化时复用已有的重放缓存，不重复读取覆盖快照与材料化检查点的全部分片；复用的重放结果与重新完整重读等价。
 
 **Non-Goals:**
 
@@ -127,6 +130,8 @@ Core 早已把严格与非严格分开：
 - *只把 `confirm_local` 里的严格恢复降级为增量*：治标不治本，`host()` 里还有凭据装载、资源存储打开与缓存资源发布。
 
 **约束**：后台线程必须沿用现有 `running_transition()` 与恢复代际 token。显式 stop / pause / leave / 切换资料库仍会推进代际并使旧尝试失效；`restore_locked` 仍然先检查会话意图为 `enabled`，因此未启用同步时不会产生任何发现、监听或连接流量（`lan-library-sync` 的「同步关闭时离线运行」不受影响）。
+
+**任务**：13.1–13.4。本决策此前没有任务承载——proposal 的第一条 What Changes 与本决策都指向启动路径，但任务清单里没有对应条目，是本 change 最大的缺口。
 
 ### D2. 恢复状态查询只读持久化水位
 
@@ -263,22 +268,29 @@ Core 早已把严格与非严格分开：
 
 ### D13. 只读重放与增量追赶复用已有的重放缓存
 
-**现状（已核对代码）**：`RootControlPlane` 已有重放缓存 `replay_cache`（`control_plane.rs:97,139-178`），以 `echo/transactions` 目录指纹为失效条件；写会话路径 `begin_write` → `commit` 命中后跳过 `chain()` 与材料化检查点加载。但 `projection_replay(ReadOnly)`（`durability.rs:304-312`）与 `catch_up_projection`（`durability.rs:283-302`）不读也不写该缓存，每次都经 `chain()` → `checkpoint::load` → `snapshot::load` 重读全部分片。`commit_resource_transition` / `apply_resource_projection` 每次目录提交后都走前者（`sqlite/sync/durability/commit.rs:528`）。实测数据见 Context 的「快照分片的重读」。
+**现状（已核对代码）**：`RootControlPlane` 已有重放缓存 `replay_cache`（`control_plane.rs:97,139-178`），以 `echo/transactions` 目录指纹为失效条件；写会话路径 `begin_write` → `commit` 命中后跳过 `chain()` 与材料化检查点加载。但 `projection_replay(ReadOnly)`（`durability.rs:304-312`）、`catch_up_projection`（`durability.rs:283-302`）与 `operation_status`（`durability.rs:631-668`）都不读也不写该缓存，每次都经 `chain()` → `checkpoint::load` → `snapshot::load` 重读全部分片。`commit_resource_transition` / `apply_resource_projection` 每次目录提交都走前两者（`sqlite/sync/durability/commit.rs:335,528`）。实测数据与每文件的调用次数见 Context 的「快照分片的重读」。
 
-**选择**：让 `replay_projection` 的两个模式与 `catch_up_projection` 复用 `replay_cache`：指纹一致时直接返回已缓存的 replay，不再调用 `chain()`；`Materialize` 模式推进后按既有方式刷新缓存。
+**选择**：让 `replay_projection` 的两个模式、`catch_up_projection` 与目录提交路径上的 `operation_status` 复用 `replay_cache`：指纹一致时直接返回已缓存的 replay，不再调用 `chain()`；`Materialize` 模式推进后按既有方式刷新缓存。
 
-**理由**：失效条件（事务目录指纹）与写会话路径完全相同，不引入新的信任假设；不新增缓存层，也不改变 `snapshot::load` 的字节校验语义——未命中时仍完整读取并校验。D3 / D12 已经把同步周期与主机确认改到增量路径，D13 让这条路径在事务目录未变化的提交之间不再重复付快照加载的代价，否则规格「每轮同步 MUST NOT 重复执行与本轮增量无关的整库校验」在分片读取层面仍然被违反。
+复用成立的前提是**缓存条目与重新完整重读等价**，因此同时收紧两处：
 
-**约束**：`ReadOnly` 模式必须保持只读，不得因读缓存而获取写锁或产生目录写入；指纹变化后必须丢弃缓存；严格 `recover` 不变，仍是审计既有字节的唯一边界。
+- **等价性**：`commit_edit` 的物化分支（`durability/transaction.rs:141-143`）在 `checkpoint::compact` 之后不回写 `recovered.replay`，缓存里留下的是旧覆盖 anchor 与已被压缩覆盖的提交，与 `chain()` 的结果不等价。该分支必须重新取得与 `chain()` 等价的重放结果，或不写入缓存——否则复用会把陈旧基线喂给投影。
+- **失效条件**：除事务目录指纹外，覆盖 anchor 的发布也必须使缓存失效。`checkpoint::compact` 先发布新的覆盖 anchor（`durability/checkpoint.rs:286-294`），再由 `cleanup_covered` 删除已覆盖的事务目录（`:481`），两者之间存在「事务目录指纹未变、但 `chain()` 结果已变」的窗口，而只读重放路径不持有写锁。
+
+**理由**：失效条件（事务目录指纹）与写会话路径完全相同，不引入新的信任假设；不新增缓存层，也不改变 `snapshot::load` 的字节校验语义——未命中时仍完整读取并校验。D3 / D12 已经把同步周期与主机确认改到增量路径，D13 让这条路径在事务目录未变化的提交之间不再重复付快照加载的代价，否则规格「每轮同步 MUST NOT 重复执行与本轮增量无关的整库校验」在分片读取层面仍然被违反。而 `operation_status` 只要求覆盖检查点序号与该操作自身的提交标记，却付了整链重读的代价——把它纳入同一份重放结果，是把「每次目录提交 2–3.4 s」里可省的部分省下来的必要一半：只去掉投影那一次，状态查询那一次仍然照付。
+
+**约束**：`ReadOnly` 模式必须保持只读，不得因读缓存而获取写锁或产生目录写入；指纹变化后必须丢弃缓存；严格 `recover` 不变，仍是审计既有字节的唯一边界。缓存条目 MUST 与重新完整重读等价，覆盖 anchor 发布后 MUST 丢弃缓存。`operation_status` 复用缓存时，该操作自身的标识与批次声明校验 MUST 保留，不得因命中缓存而跳过这一层判定。
 
 **备选**：
 
 - *新建按分片内容摘要的缓存层*：收益更大（连未命中的首次加载也可跳过），但改变了耐久层「每次校验都读取字节」的信任模型，崩溃 / 断电后的边界需单独论证。本次不取；若 D13 落地后按性能验收协议实测仍不达标，再单独提案。
 - *仅在调用方减少 `chain()` 的调用次数*：治标，且新增调用点时容易回退，不取。
 
-**尚未直接测量的点**：「快照重读占每次提交 2–3.4 s 的主体」由代码路径与外部耗时推出，尚无 `snapshot::load` 的直接计时。任务 12.1 先补计时；若计时显示主体另有来源，D13 的范围按数据调整。
+**尚未直接测量的点**：「快照重读占每次提交 2–3.4 s 的主体」由代码路径与外部耗时推出，尚无 `snapshot::load` 的直接计时。任务 12.1 先补计时；若计时显示主体另有来源，D13 的范围按数据调整。同时统计重放缓存的命中与未命中次数：写会话路径在提交后按「提交后指纹」刷新缓存，其后的只读重放按理应当命中，这一点目前是推断而非实测——若实测显示持续未命中，则说明失效条件比预期更易变化，12.6 的收紧范围要按数据重定。
 
-**关联调查项**：每批 16 个媒体之后的约 3.5 分钟空转，时间上与活动提交数超过 `WINDOW = 32` 后 `catch_up_projection` 触发的覆盖快照压缩（`checkpoint::compact`，`durability.rs:297-300`）吻合。压缩要重写覆盖快照分片，其耗时是否为空转的主体尚未测量，任务 12.5 先计时证实，再决定是否纳入本 change 或单独提案。
+**关联调查项**：每批 16 个媒体之后的约 3.5 分钟空转，时间上与活动提交数超过 `WINDOW = 32` 后 `catch_up_projection` 触发的覆盖快照压缩（`checkpoint::compact`，`durability.rs:297-300`）吻合。压缩要重写覆盖快照分片，其耗时是否为空转的主体尚未测量，任务 12.8 先计时证实，再决定是否纳入本 change 或单独提案。
+
+**判定规则**（让上述「决定」有明确口径，而不是留给实现时的临场判断）：若单次压缩耗时占每批空转时长的 50% 以上，则压缩不在本 change 范围内，必须另立 change 提案，并在本 change 的任务清单里记录该提案的编号与结论；若低于 50%，则在 12.8 的验证里记录结论并关闭该调查项。压缩的优化方向（全量重写 vs 增量发布、GC 时机、后台化）与「复用缓存」是两类问题，不在本 change 内混做。
 
 ### 性能验收
 
@@ -301,6 +313,7 @@ Core 早已把严格与非严格分开：
 - **主机确认不再审计既有字节** → 确认路径上的物化文件损坏可能延后到读取或启动严格恢复时才暴露。缓解：与上一条相同；确认路径推进的是可重建投影与水位，启动与用户显式恢复仍审计全部字节。
 - **播放计数改走增量追赶后，短暂的「未证实」窗口变宽** → 增量视图落后时，上报可能把刚发生的播放误判为未保存并退避重试。缓解：既有 `PlaybackRetryStore` 的退避与 `record_qualified_playback` 的幂等写入已经承担这个语义；最终会在下一次增量追赶或严格恢复时收敛，不产生重复计数或永久丢失。
 - **Windows 祖先目录复用引入校验期间的缓存状态** → 若目录在同一次 `verify()` 调用期间被替换，缓存的「已验证」结果可能被滥用（TOCTOU）。缓解：收尾阶段对所有涉及的祖先目录做一次统一复核（对齐 Unix 分支既有的 `before_audit` 二次核验），任何不一致都使整次校验失败，不会静默放行。
+- **重放缓存复用引入等价性风险** → 缓存条目若与重新完整重读不等价（压缩后未复位、覆盖 anchor 发布未失效），投影会基于陈旧基线推进。缓解：缓存条目 MUST 与 `chain()` 等价；压缩后复位或不写入缓存；覆盖 anchor 发布即丢弃缓存；未命中时仍完整读取并校验分片；用「缓存命中后投影结果与完整重读后投影结果一致」的测试锁住等价性。
 
 ## Migration Plan
 
@@ -316,7 +329,7 @@ Core 早已把严格与非严格分开：
 - **同步发布与资源存储的锁粒度**：客户端全局 `PUBLICATION_LOCK`（`application/remote_resources.rs:19`）、`FileResourceStore` 单 Mutex 跨 peer/binding（`echo-sync/src/resource_transfer.rs:144-147`）、provisioner `gate` 与 `cycle` 覆盖整个同步周期（`sync_provisioner.rs:114`、`sync_runtime.rs:426`）。这些锁让多个 peer 与「暂停/立即同步」互相等待，但不影响正确性，属独立的锁粒度议题。
 - **分片传输的刷盘频率**：每个 4 MiB 分片两次 `sync_all` 并落检查点（`resource_transfer.rs:676-736`）；个人单机场景可接受更粗的恢复粒度。
 - **其余严格恢复调用方**：删除意图（`application/delete/intent.rs:100,363`）、扫描收尾（`application/scan/durable.rs:39,324`）、启动 boot catch-up（`application/boot.rs:138`）。是否降级需要产品语义判断，不在本 change 的同步范围内。
-- **调查项**：卡在 `Planned` 的 56 MB FLAC 与未释放 claim、同步意图 `stopped` 仍写入、`echo/tmp` 残留暂存目录、安全软件过滤驱动的对照实验、主机角色与 macOS/Linux 的同一测量、覆盖快照压缩（`WINDOW = 32`）的耗时（见 D13 关联调查项，任务 12.5 先计时）、空闲周期依据 `transactions_fingerprint` 跳过、约 2 MB 的全量导出事务。
+- **调查项**：卡在 `Planned` 的 56 MB FLAC 与未释放 claim、同步意图 `stopped` 仍写入、`echo/tmp` 残留暂存目录、安全软件过滤驱动的对照实验、主机角色与 macOS/Linux 的同一测量、覆盖快照压缩（`WINDOW = 32`）的耗时（见 D13 关联调查项与判定规则，任务 12.8 先计时）、空闲周期依据 `transactions_fingerprint` 跳过、约 2 MB 的全量导出事务。
 - **本机播放统计推送停滞**：2026-12-03 实测 Windows 从设备上 11 条 `play-stats` mutation 自 14:19 起始终为 `pending`，无任何拒绝或确认记录；SQLite 的本机来源游标为 seq 18，而耐久目录中的来源游标为 seq 11、待发队列为 seq 1–11，两者不一致。原因未查明，与快照重读是否同源也未确认，应单独调查。
 
 ## Open Questions

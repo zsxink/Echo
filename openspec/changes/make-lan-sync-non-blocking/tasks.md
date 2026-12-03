@@ -12,7 +12,7 @@
 
 - [x] 2.1 在 `apps/desktop/src-tauri/src/main.rs` 的 `wire_composition` 内为 `assemble`、启动恢复、恢复会话建立三段各加一处 `tracing::info` 计时，字段只含阶段名与毫秒数，不得包含绝对路径或文件内容。验证：`cargo test -p echo-app` 通过，且新计时事件出现在诊断日志文件中。
 - [x] 2.2 核对新增日志字段是否符合 `docs/LOGGING.md` §2.1 的字段约定；如引入新字段名，补充该表。验证：`docs/LOGGING.md` 的字段表与实际 `tracing` 字段一致。
-- [ ] 2.3 在**打包版**（非 `tauri dev` 的 debug 构建）上采集一次启动计时，并把分段耗时贴到 issue，明确「同步会话恢复占多少」是实测还是推断。验证：issue 中有打包版的分段耗时数据，并标注了构建形态。
+- [ ] 2.3 在**打包版**（非 `tauri dev` 的 debug 构建）上采集一次启动计时，并把分段耗时贴到 issue，明确「同步会话恢复占多少」是实测还是推断。该数据同时是 13.1 的改造前基线。验证：issue 中有打包版的分段耗时数据，并标注了构建形态。
 
 - [ ] 2.4 为写者入队等待、执行、SQLite 事务、远端页纯链校验和目录提交分别记录时长，标明媒体或元数据路径及批量大小。按设计中的性能验收协议在行为改动前采集打包版基线，记录两类积压的吞吐、收藏与查询延迟以及播放表现。验证：issue 包含试验条件、样本和各阶段统计，日志字段通过 2.2 的核对。
 
@@ -76,17 +76,29 @@
 - [x] 11.3 运行前端检查：`pnpm --filter @echo/desktop format:check`、`lint`、`typecheck`、`test -- --run`、`build` 全部通过。→ 五条命令均 exit 0；vitest 62 个文件 / 607 个测试全部通过，`vite build` 成功。
 - [x] 11.4 运行项目治理门禁：`pnpm verify:governance` 通过；若因测试文件路径或模块层级变化导致门禁失败，回填新路径后重跑，并区分本次引入与既有基线问题。→ `ok governance: CI core gate passed`（exit 0），独占运行；quality（fmt/clippy/workspace 全量测试）、coverage（llvm-cov 行覆盖 ≥90%）、build purity、embedded frontend freshness 等各段全部通过。新增测试文件未导致路径/层级门禁失败。
 - [ ] 11.5 运行规格校验：`openspec validate --all --strict` 通过。→ 本 change 通过：`openspec validate make-lan-sync-non-blocking --strict` 输出 `Change 'make-lan-sync-non-blocking' is valid`（exit 0）。`--all --strict` 仍 exit 1：14 个失败全部是 `openspec/specs/` 既有主规格的「Requirement text is very long (>500 characters)」警告，`openspec/specs` 相对 `main` 无 diff，非本次引入；是否单独修复基线留待后续决定，故本项保持未勾选。
-- [ ] 11.6 在打包版上复测一次：启动到首屏可交互的耗时、打开设置到可交互的耗时、同步期间本地收藏写入的响应、播放计数上报的平均耗时，确认与 2.3 的基线数据形成对照，并把结果贴到 issue。
+- [ ] 11.6 在打包版上复测一次：启动到首屏可交互的耗时、打开设置到可交互的耗时、同步期间本地收藏写入的响应、播放计数上报的平均耗时，确认与 2.3 的基线数据形成对照，并把结果贴到 issue。启动项以 13 完成后的构建为对照对象。
 
 - [ ] 11.7 按设计中的性能验收协议在新版打包版复跑 2.4，核对媒体及纯元数据耗时、两类同步写者执行 P95、收藏保存与曲库查询 P95 和持续播放表现，并复验在线增量传播。验证：issue 记录原始样本、前后对照及逐项达标结论。
 
 ## 12. 只读重放与增量追赶复用已有重放缓存（D13）
 
-- [ ] 12.1 在 `snapshot::load`、`chain` 与 `catch_up_projection` 加 `tracing` 计时（字段只含阶段名与毫秒数，不得包含绝对路径或文件内容；字段名符合 `docs/LOGGING.md` §2.1），实测一次媒体发布中快照加载占目录提交耗时的比例，贴到 issue 并回填 D13 的「尚未直接测量的点」。验证：issue 中有分段耗时数据与构建形态；若主体另有来源，先更新 D13 的范围再继续 12.2。
-- [ ] 12.2 让 `replay_projection(ReadOnly)` 在 `transactions_fingerprint` 与缓存一致时直接返回 `replay_cache` 中的 replay，不调用 `chain()`。验证：新增测试断言指纹未变时不发生快照分片读取、不获取写锁、不产生目录写入；`cargo test -p echo-core --all-features durability` 通过。
-- [ ] 12.3 让 `catch_up_projection` 同样复用 `replay_cache`，并在推进后按既有方式刷新缓存。验证：新增测试断言指纹变化后丢弃缓存并完整重读；严格 `recover` 仍完整执行物化字节校验；`cargo test -p echo-core --all-features durability` 通过。
-- [ ] 12.4 核对 D3 / D9 / D10 / D12 已改走增量路径的调用方（同步周期、播放计数上报、主机确认）均经由 12.3 的入口受益，无需各自再改。验证：`cargo test -p echo-desktop --all-features recorder`、`cargo test -p echo-app sync_provisioner` 与既有 `batch_confirmation`、`saved_state` 测试通过。
-- [ ] 12.5 为覆盖快照压缩（`checkpoint::compact`，`WINDOW = 32`）加计时，实测一次压缩的耗时并与每批媒体之后的空转时长对照，贴到 issue。验证：issue 记录压缩耗时与对照结论；据此决定压缩是否纳入本 change（需回到 update 更新 D13）或单独提案。
+- [ ] 12.1 在 `snapshot::load`、`chain` 与 `catch_up_projection` 加 `tracing` 计时（字段只含阶段名与毫秒数，不得包含绝对路径或文件内容；字段名符合 `docs/LOGGING.md` §2.1），并统计重放缓存的命中与未命中次数（用既有 `phase` 值区分，不引入新字段名；若确需新字段，先按 2.2 的流程补 `docs/LOGGING.md` §2.1）。实测一次媒体发布中快照加载占目录提交耗时的比例，以及该次发布触发的整链重读次数，贴到 issue 并回填 D13 的「尚未直接测量的点」。验证：issue 中有分段耗时数据、命中/未命中计数与构建形态；若主体另有来源，先更新 D13 的范围再继续 12.3。
+- [ ] 12.2 **先修复重放缓存的等价性前提**：`commit_edit` 的物化分支在 `checkpoint::compact` 之后必须重新取得与 `chain()` 等价的重放结果，或不写入缓存。当前该分支压缩覆盖快照后不回写 `recovered.replay`，缓存里留下的是旧覆盖 anchor 与已被压缩覆盖的提交，与 `chain()` 的结果不等价，直接复用会把陈旧基线喂给投影。验证：新增测试断言压缩发生后缓存条目与 `chain()` 的结果等价；`cargo test -p echo-core --all-features durability` 通过。
+- [ ] 12.3 让 `replay_projection(ReadOnly)` 在 `transactions_fingerprint` 与缓存一致时直接返回 `replay_cache` 中的 replay，不调用 `chain()`。验证：新增测试断言指纹未变时不发生快照分片读取、不获取写锁、不产生目录写入；`cargo test -p echo-core --all-features durability` 通过。
+- [ ] 12.4 让 `catch_up_projection` 同样复用 `replay_cache`，并在推进后按既有方式刷新缓存。验证：新增测试断言指纹变化后丢弃缓存并完整重读；严格 `recover` 仍完整执行物化字节校验；`cargo test -p echo-core --all-features durability` 通过。
+- [ ] 12.5 让目录提交路径上的操作状态查询（`operation_status`）不再整链重读：它只需要覆盖检查点序号与该操作自身的提交标记，可与 12.3 / 12.4 共用同一份重放结果；操作自身的标识与批次声明校验不变。验证：新增测试断言状态查询在事务目录未变化时不重读覆盖快照分片；`cargo test -p echo-core --all-features durability` 通过。
+- [ ] 12.6 收紧重放缓存的失效条件，使覆盖 anchor 的发布也能使缓存失效。`checkpoint::compact` 先发布新的覆盖 anchor，再由 `cleanup_covered` 删除已覆盖的事务目录，两者之间存在「事务目录指纹未变、但 `chain()` 结果已变」的窗口，而只读重放路径不持有写锁。验证：新增测试断言覆盖 anchor 发布后缓存被丢弃并完整重读；`cargo test -p echo-core --all-features durability` 通过。
+- [ ] 12.7 核对 D3 / D9 / D10 / D12 已改走增量路径的调用方（同步周期、播放计数上报、主机确认）与 12.5 的操作状态查询均经由同一入口受益，无需各自再改。验证：`cargo test -p echo-desktop --all-features recorder`、`cargo test -p echo-app sync_provisioner` 与既有 `batch_confirmation`、`saved_state` 测试通过。
+- [ ] 12.8 为覆盖快照压缩（`checkpoint::compact`，`WINDOW = 32`）加计时，实测一次压缩的耗时并与每批媒体之后的空转时长对照，贴到 issue。验证：issue 记录压缩耗时与对照结论；按 D13 的判定规则产出归属结论——单次压缩耗时占每批空转时长 50% 以上则另立 change 提案并在本任务清单记录该提案编号与结论，否则记录结论并关闭该调查项。
+
+## 13. 启动恢复移出启动就绪路径（D1）
+
+> 本节编号在最后，但 11.6 / 11.7 的「改造后」对照依赖本节完成；2.3 采集的是改造前基线。proposal 的第一条 What Changes 与 D1 都指向本节，缺它则该目标无任务承载。
+
+- [ ] 13.1 把 `sync_runtime.restore_saved_session()` 从 `main.rs` 的 `wire_composition`（`.setup()` 线程）移到后台线程，沿用既有 `running_transition()` 与恢复代际 token；界面通过既有 `SYNC_STATUS_EVENT` 看到「恢复中 → 已连接 / 失败」。验证：新增测试断言 `wire_composition` 返回前未等待同步会话恢复完成；`cargo test -p echo-app` 通过。
+- [ ] 13.2 恢复失败仍退到既有的有界重试 worker（`retry_saved_sync_restore`），失败以可诊断状态呈现，不丢弃已保存的绑定、凭据与进度。验证：新增测试断言恢复失败后绑定与进度仍可读，且失败状态被上报；`cargo test -p echo-app` 通过。
+- [ ] 13.3 后台线程的退出路径必须 join（参照 host worker 的既有做法）；显式 stop / pause / leave / 切换资料库推进代际后，旧尝试必须失效。验证：新增测试断言停止同步后后台恢复不再发布状态；`cargo test -p echo-app` 通过。
+- [ ] 13.4 `restore_locked` 仍先检查会话意图为 `enabled`：未启用同步时后台线程不产生任何发现、监听或连接流量。验证：新增测试断言未启用同步时不建立连接；`cargo test -p echo-app` 通过。
 
 ## Workflow follow-up
 
