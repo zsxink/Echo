@@ -99,6 +99,10 @@ impl Queue {
         while let Some(id) = self.priority.first().copied() {
             self.priority.remove(0);
             if self.contains(id) && !self.is_blocked(id) {
+                // Playing the priority entry also consumes it in this round.
+                if self.shuffle_active {
+                    self.shuffle_bag.retain(|candidate| *candidate != id);
+                }
                 self.set_current(id);
                 return Some(id);
             }
@@ -201,7 +205,7 @@ impl Queue {
 
     /// Every non-current entry in the next list-loop order, including entries
     /// before the current storage position which will play after wrapping.
-    fn circular_pending_ids(&self) -> Vec<QueueEntryId> {
+    pub(in crate::player) fn circular_pending_ids(&self) -> Vec<QueueEntryId> {
         let Some(current) = self.current_index else {
             return self.entries.iter().map(|entry| entry.id).collect();
         };

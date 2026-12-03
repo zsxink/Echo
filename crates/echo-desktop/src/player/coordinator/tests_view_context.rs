@@ -123,3 +123,68 @@ fn priming_an_empty_view_context_reports_a_conflict() {
     assert!(coord.current().is_none());
     assert_eq!(coord.player().last_loaded_song(), None);
 }
+
+struct ReverseShuffle;
+
+impl ShuffleSource for ReverseShuffle {
+    fn shuffle(&mut self, len: usize, _seed: u64) -> Vec<usize> {
+        (0..len).rev().collect()
+    }
+}
+
+#[test]
+fn selecting_song_in_shuffle_publishes_the_first_round_before_advancing() {
+    for (selected_index, natural_end) in [(1, false), (3, true)] {
+        let songs = [song(), song(), song(), song()];
+        let mut coord = PlaybackCoordinator::with_shuffle(FakePlayer::new(), ReverseShuffle);
+        coord.set_mode(PlayMode::Shuffle);
+        coord
+            .play_context(&ViewContext {
+                songs: songs.to_vec(),
+                selected_index,
+            })
+            .unwrap();
+
+        let selected = songs[selected_index];
+        assert_eq!(coord.player().last_loaded_song(), Some(selected));
+        let expected_pending: Vec<_> = songs[selected_index + 1..]
+            .iter()
+            .chain(songs[..selected_index].iter())
+            .rev()
+            .copied()
+            .collect();
+        let projection: Vec<_> = coord
+            .queue_view()
+            .into_iter()
+            .map(|entry| entry.item.song_id().unwrap())
+            .collect();
+        assert_eq!(&projection[..1], &[selected]);
+        assert_eq!(&projection[1..], expected_pending);
+        for expected in expected_pending {
+            let next = if natural_end {
+                coord.on_played_to_end()
+            } else {
+                coord.advance_to_next()
+            };
+            assert!(next.is_some());
+            assert_eq!(coord.player().last_loaded_song(), Some(expected));
+        }
+    }
+}
+
+#[test]
+fn priority_entry_is_not_replayed_from_the_first_shuffle_round() {
+    let [a, b, c] = [song(), song(), song()];
+    let mut coord = PlaybackCoordinator::with_shuffle(FakePlayer::new(), ReverseShuffle);
+    coord.set_mode(PlayMode::Shuffle);
+    coord
+        .play_context(&ViewContext {
+            songs: vec![a, b, c],
+            selected_index: 0,
+        })
+        .unwrap();
+    let prioritized = coord.play_next(lib_entry(c));
+    assert_eq!(coord.advance_to_next(), Some(prioritized));
+    assert!(coord.advance_to_next().is_some());
+    assert_eq!(coord.player().last_loaded_song(), Some(b));
+}
