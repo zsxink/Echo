@@ -12,7 +12,7 @@
 #![allow(unsafe_code)]
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     sync::{Arc, OnceLock},
 };
 
@@ -23,18 +23,20 @@ use objc2::{
     define_class, msg_send,
     rc::Retained,
     runtime::{AnyObject, NSObjectProtocol},
-    sel, AnyThread, DefinedClass, MainThreadOnly,
+    sel, DefinedClass, MainThreadOnly,
 };
 use objc2_app_kit::{
-    NSAccessibility, NSButton, NSColor, NSEvent, NSImage, NSMenu, NSMenuItem, NSStatusBar,
-    NSStatusItem, NSView,
+    NSAccessibility, NSButton, NSCellImagePosition, NSEvent, NSMenu, NSMenuItem, NSStatusBar,
+    NSStatusBarButton, NSStatusItem, NSView,
 };
-use objc2_foundation::{ns_string, MainThreadMarker, NSData, NSPoint, NSRect, NSSize};
+use objc2_foundation::{ns_string, MainThreadMarker, NSPoint, NSRect, NSSize};
+
+mod artwork;
+use artwork::StatusArtwork;
 
 const CONTROL_WIDTH: f64 = 26.0;
 const CONTROL_COUNT: usize = 4;
 const STATUS_ROW_WIDTH: f64 = 104.0;
-const STATUS_IMAGE_SIZE: f64 = 16.0;
 #[cfg(test)]
 const VISUAL_ORDER: [StatusAction; CONTROL_COUNT] = [
     StatusAction::Previous,
@@ -42,9 +44,6 @@ const VISUAL_ORDER: [StatusAction; CONTROL_COUNT] = [
     StatusAction::Next,
     StatusAction::ShowWindow,
 ];
-/// `AppKit` decodes the existing bundle ICNS reliably. Template rendering makes
-/// its Echo mark black on a light menu bar and preserves contrast in dark mode.
-const BRAND_ICON: &[u8] = include_bytes!("../icons/icon.icns");
 
 /// Pointer to the retained root view. It is initialized once during app setup
 /// and dereferenced only by [`refresh_play_pause`] on `AppKit`'s main thread.
@@ -89,6 +88,8 @@ struct StatusRowViewIvars {
     /// Forwards a semantic app-menu id (导入/设置) through the app-menu
     /// decision layer, keeping the context menu and the menu bar one path.
     frontend_action: Arc<dyn Fn(&str) + Send + Sync>,
+    artwork: StatusArtwork,
+    playing: Cell<bool>,
     play_pause: RefCell<Option<Retained<NSButton>>>,
     context_menu: RefCell<Option<Retained<NSMenu>>>,
 }
@@ -187,6 +188,7 @@ impl StatusRowView {
     fn new(
         mtm: MainThreadMarker,
         height: f64,
+        artwork: StatusArtwork,
         sink: Arc<dyn StatusMenuSink>,
         show_main_window: Arc<dyn Fn() + Send + Sync>,
         quit: Arc<dyn Fn() + Send + Sync>,
@@ -197,6 +199,8 @@ impl StatusRowView {
             show_main_window,
             quit,
             frontend_action,
+            artwork,
+            playing: Cell::new(false),
             play_pause: RefCell::new(None),
             context_menu: RefCell::new(None),
         });
@@ -221,12 +225,26 @@ impl StatusRowView {
         let Some(button) = self.ivars().play_pause.borrow().as_ref().cloned() else {
             return;
         };
-        let (symbol, label) = if state == PlaybackState::Playing {
-            ("pause.fill", "暂停")
-        } else {
-            ("play.fill", "播放")
+        // SAFETY: refresh is called only after installation; the status item
+        // retains this view's native parent for the life of the application.
+        let parent = unsafe { self.superview() };
+        let Some(status_button) = parent.and_then(|view| view.downcast::<NSStatusBarButton>().ok())
+        else {
+            return;
         };
-        set_symbol_button(&button, symbol, label);
+        let playing = shows_pause(state);
+        if self.ivars().playing.replace(playing) == playing {
+            return;
+        }
+        let label = if playing {
+            ns_string!("暂停")
+        } else {
+            ns_string!("播放")
+        };
+        button.setAccessibilityLabel(Some(label));
+        // Updating the glyph does not move rendering back to an ordinary child
+        // button: AppKit remains responsible for the whole row on every display.
+        status_button.setImage(Some(self.ivars().artwork.image(playing)));
     }
 
     fn dispatch(&self, action: StatusAction) {
@@ -255,6 +273,7 @@ pub fn install(
 ) -> Result<(), String> {
     let mtm = MainThreadMarker::new()
         .ok_or_else(|| "macOS status controls must be installed on the main thread".to_owned())?;
+    let artwork = StatusArtwork::new()?;
     let bar = NSStatusBar::systemStatusBar();
     let item = bar.statusItemWithLength(STATUS_ROW_WIDTH);
     item.setLength(STATUS_ROW_WIDTH);
@@ -262,6 +281,7 @@ pub fn install(
     let view = StatusRowView::new(
         mtm,
         bar.thickness(),
+        artwork,
         sink,
         show_main_window,
         quit,
@@ -269,13 +289,10 @@ pub fn install(
     );
 
     let previous = make_button(&view, mtm, 0.0, "上一首", sel!(previous:));
-    set_symbol_button(&previous, "backward.fill", "上一首");
 
     let play_pause = make_button(&view, mtm, CONTROL_WIDTH, "播放", sel!(togglePlayPause:));
-    set_symbol_button(&play_pause, "play.fill", "播放");
 
     let next = make_button(&view, mtm, CONTROL_WIDTH * 2.0, "下一首", sel!(next:));
-    set_symbol_button(&next, "forward.fill", "下一首");
 
     let brand = make_button(
         &view,
@@ -284,7 +301,6 @@ pub fn install(
         "打开 Echo",
         sel!(showMainWindow:),
     );
-    set_brand_button(&brand);
 
     view.set_play_pause_button(play_pause.clone());
     // The children remain separate accessible buttons, while the root owns all
@@ -297,6 +313,8 @@ pub fn install(
     let status_button = item
         .button(mtm)
         .ok_or_else(|| "macOS status item has no standard button".to_owned())?;
+    status_button.setImagePosition(NSCellImagePosition::ImageOnly);
+    status_button.setImage(Some(view.ivars().artwork.image(false)));
     status_button.addSubview(&view);
     let status_frame = status_button.frame();
     let view_frame = view.frame();
@@ -342,6 +360,10 @@ pub fn refresh_play_pause(state: PlaybackState) {
     view.refresh_play_pause(state);
 }
 
+fn shows_pause(state: PlaybackState) -> bool {
+    state == PlaybackState::Playing
+}
+
 fn make_button(
     view: &StatusRowView,
     mtm: MainThreadMarker,
@@ -355,6 +377,8 @@ fn make_button(
     );
     let button = NSButton::initWithFrame(NSButton::alloc(mtm), frame);
     button.setBordered(false);
+    button.setTransparent(true);
+    button.setAccessibilityElement(true);
     button.setTitle(ns_string!(""));
     button.setAccessibilityLabel(Some(&objc2_foundation::NSString::from_str(
         accessibility_label,
@@ -422,53 +446,6 @@ fn dispatch_action(sink: &dyn StatusMenuSink, show_main_window: &dyn Fn(), actio
     }
 }
 
-fn set_symbol_button(button: &NSButton, symbol: &str, accessibility_label: &str) {
-    let symbol_name = objc2_foundation::NSString::from_str(symbol);
-    let description = objc2_foundation::NSString::from_str(accessibility_label);
-    if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-        &symbol_name,
-        Some(&description),
-    ) {
-        image.setTemplate(true);
-        image.setSize(NSSize::new(STATUS_IMAGE_SIZE, STATUS_IMAGE_SIZE));
-        button.setTitle(ns_string!(""));
-        button.setImage(Some(&image));
-    } else {
-        button.setImage(None);
-        button.setTitle(&description);
-    }
-    set_status_button_tint(button);
-    button.setAccessibilityLabel(Some(&description));
-}
-
-fn set_brand_button(button: &NSButton) {
-    // NSData copies the bundled ICNS before NSImage decodes it.
-    let data =
-        unsafe { NSData::dataWithBytes_length(BRAND_ICON.as_ptr().cast(), BRAND_ICON.len()) };
-    if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
-        image.setTemplate(true);
-        image.setSize(NSSize::new(STATUS_IMAGE_SIZE, STATUS_IMAGE_SIZE));
-        button.setTitle(ns_string!(""));
-        button.setImage(Some(&image));
-    } else {
-        button.setImage(None);
-        button.setTitle(ns_string!("Echo"));
-    }
-    button.setAccessibilityLabel(Some(ns_string!("打开 Echo")));
-    set_status_button_tint(button);
-}
-
-fn set_status_button_tint(button: &NSButton) {
-    // Keep every status-row icon halfway between AppKit's primary and
-    // secondary label colors.
-    let primary = NSColor::labelColor();
-    let secondary = NSColor::secondaryLabelColor();
-    let tint = primary
-        .blendedColorWithFraction_ofColor(0.5, &secondary)
-        .unwrap_or(primary);
-    button.setContentTintColor(Some(&tint));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -507,22 +484,9 @@ mod tests {
 
     #[test]
     fn playing_state_uses_pause_and_every_other_state_uses_play() {
-        let symbol_for = |state| {
-            if state == PlaybackState::Playing {
-                "pause.fill"
-            } else {
-                "play.fill"
-            }
-        };
-        assert_eq!(symbol_for(PlaybackState::Playing), "pause.fill");
-        assert_eq!(symbol_for(PlaybackState::Paused), "play.fill");
-        assert_eq!(symbol_for(PlaybackState::Stopped), "play.fill");
-    }
-
-    #[test]
-    fn bundled_brand_resource_is_a_decodable_native_icon() {
-        assert!(BRAND_ICON.starts_with(b"icns"));
-        assert!(BRAND_ICON.len() > 1_000);
+        assert!(shows_pause(PlaybackState::Playing));
+        assert!(!shows_pause(PlaybackState::Paused));
+        assert!(!shows_pause(PlaybackState::Stopped));
     }
 
     #[test]
