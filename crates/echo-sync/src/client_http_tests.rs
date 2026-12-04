@@ -1,6 +1,6 @@
 //! Real TLS contracts for redirects and resumable upload acknowledgements.
 
-use super::{decode_hex, mutation, CertificateResolver, CERTIFICATE, PRIVATE_KEY};
+use super::{accepted_ack, decode_hex, mutation, CertificateResolver, CERTIFICATE, PRIVATE_KEY};
 use crate::client::{ClientError, LanClient};
 use crate::protocol::{
     CommitPageDto, ResourceRefDto, MAX_COMMIT_WAIT_MS, MAX_RESOURCE_CHUNK_BYTES,
@@ -143,6 +143,105 @@ async fn redirect_response_is_rejected_without_contacting_destination() {
             .is_err(),
         "redirect destination must receive neither a connection nor credentials"
     );
+}
+
+#[tokio::test]
+async fn ordered_batch_uses_one_request_and_rejects_a_truncated_success() {
+    let first = mutation();
+    let mut second = first.clone();
+    second.mutation_id = echo_core::domain::sync::MutationId::new();
+    second.origin_seq = 2;
+    second.previous_mutation_id = Some(first.mutation_id);
+    let acks = vec![accepted_ack(&first), accepted_ack(&second)];
+    let body = serde_json::to_vec(&[&first, &second]).unwrap();
+    let candidates = [first, second];
+    let (endpoint, worker) = scripted_host(vec![
+        Exchange {
+            method_path: "POST /v1/mutations/batch".to_owned(),
+            binding: None,
+            body: body.clone(),
+            response: Some(json_response(&acks[..1].to_vec())),
+        },
+        Exchange {
+            method_path: "POST /v1/mutations/batch".to_owned(),
+            binding: None,
+            body: body.clone(),
+            response: None, // The host consumed the mutation and lost the reply.
+        },
+        Exchange {
+            method_path: "POST /v1/mutations/batch".to_owned(),
+            binding: None,
+            body,
+            response: Some(json_response(&acks)),
+        },
+    ]);
+    let client = LanClient::new(&decode_hex(CERTIFICATE), "paired-test-token".to_owned()).unwrap();
+    assert!(matches!(
+        client.submit_mutation_batch(&endpoint, &candidates).await,
+        Err(ClientError::InvalidResponseBody)
+    ));
+    assert_eq!(
+        client
+            .submit_mutation_batch(&endpoint, &candidates)
+            .await
+            .unwrap(),
+        acks
+    );
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn old_host_fallback_submits_in_order_and_stops_at_rejection() {
+    let first = mutation();
+    let mut second = first.clone();
+    second.mutation_id = echo_core::domain::sync::MutationId::new();
+    second.origin_seq = 2;
+    second.previous_mutation_id = Some(first.mutation_id);
+    let mut third = second.clone();
+    third.mutation_id = echo_core::domain::sync::MutationId::new();
+    third.origin_seq = 3;
+    third.previous_mutation_id = Some(second.mutation_id);
+    let accepted = accepted_ack(&first);
+    let mut rejected = accepted_ack(&second);
+    rejected.confirmation.checkpoint = None;
+    rejected.confirmation.outcome_json =
+        r#"{"accepted":false,"reason":"InvalidPayload"}"#.to_owned();
+    let mut exchanges = vec![Exchange {
+        method_path: "POST /v1/mutations/batch".to_owned(),
+        binding: None,
+        body: serde_json::to_vec(&[&first, &second, &third]).unwrap(),
+        response: Some(
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+        ),
+    }];
+    for _ in 0..2 {
+        exchanges.push(Exchange {
+            method_path: "POST /v1/mutations".to_owned(),
+            binding: None,
+            body: serde_json::to_vec(&first).unwrap(),
+            response: Some(json_response(&accepted)),
+        });
+        exchanges.push(Exchange {
+            method_path: "POST /v1/mutations".to_owned(),
+            binding: None,
+            body: serde_json::to_vec(&second).unwrap(),
+            response: Some(json_response(&rejected)),
+        });
+    }
+    let (endpoint, worker) = scripted_host(exchanges);
+    let client = LanClient::new(&decode_hex(CERTIFICATE), "paired-test-token".to_owned()).unwrap();
+    let candidates = [first, second, third];
+    let expected = vec![accepted, rejected];
+    for _ in 0..2 {
+        assert_eq!(
+            client
+                .submit_mutation_batch(&endpoint, &candidates)
+                .await
+                .unwrap(),
+            expected,
+        );
+    }
+    worker.join().unwrap();
 }
 
 #[tokio::test]

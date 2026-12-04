@@ -3,7 +3,9 @@
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use crate::domain::ids::{LibraryRootId, PlaylistId, SongId};
-use crate::domain::sync::{SharedResourceKind, SharedResourceManifest, SyncBinding};
+use crate::domain::sync::{
+    ResourceDigest, SharedResourceKind, SharedResourceManifest, SyncBinding,
+};
 use crate::error::Error;
 
 use super::super::support::{now_ms, parse_id, storage};
@@ -12,6 +14,15 @@ use super::{enqueue as sync, sync_manifests, sync_projection};
 
 #[path = "sync_baseline/recovery_intents.rs"]
 mod recovery_intents;
+
+const SCOPED_LIBRARY_MANIFESTS: &str =
+    "(m.object_type IN ('song','favorite','play-stats','override') AND EXISTS (
+       SELECT 1 FROM songs s WHERE s.uuid=m.object_uuid AND s.library_root_uuid=?1))
+     OR (m.object_type IN ('playlist','playlist-item') AND EXISTS (
+       SELECT 1 FROM playlists p WHERE p.uuid=m.object_uuid AND p.library_root_uuid=?1))";
+
+const LIBRARY_MANIFEST_COLUMNS: &str =
+    "m.ref_kind,m.content_hash,m.byte_length,m.media_type,m.library_relative_path";
 
 impl SqliteDatabase {
     /// Seed a replica's existing local catalog into its durable outbox before
@@ -162,31 +173,43 @@ impl SqliteDatabase {
     ) -> Result<Vec<SharedResourceManifest>, Error> {
         self.with_reader(|connection| {
             let mut statement = connection
-                .prepare(
-                    "SELECT DISTINCT m.object_type,m.object_uuid FROM sync_resource_manifests m
-                     WHERE (m.object_type IN ('song','favorite','play-stats','override') AND EXISTS (
-                       SELECT 1 FROM songs s WHERE s.uuid=m.object_uuid AND s.library_root_uuid=?1))
-                       OR (m.object_type IN ('playlist','playlist-item') AND EXISTS (
-                       SELECT 1 FROM playlists p WHERE p.uuid=m.object_uuid AND p.library_root_uuid=?1))
-                     ORDER BY m.object_type,m.object_uuid",
-                )
+                .prepare_cached(&format!(
+                    "SELECT DISTINCT {LIBRARY_MANIFEST_COLUMNS}
+                     FROM sync_resource_manifests m WHERE {SCOPED_LIBRARY_MANIFESTS}
+                     ORDER BY m.library_relative_path,m.ref_kind,m.content_hash",
+                ))
                 .map_err(storage)?;
-            let objects = statement
-                .query_map(params![root.to_string()], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })
-                .map_err(storage)?
-                .collect::<Result<Vec<_>, _>>()
+            sync_manifests::read_manifests(&mut statement, params![root.to_string()])
+        })
+    }
+
+    /// Find current declarations for one content digest in the selected root.
+    ///
+    /// # Errors
+    /// Returns a storage error when the catalog cannot be read.
+    pub fn local_library_resource_manifests_by_digest(
+        &self,
+        root: LibraryRootId,
+        digest: ResourceDigest,
+    ) -> Result<Vec<SharedResourceManifest>, Error> {
+        self.with_reader(|connection| {
+            // The digest index on refs leads to the matching manifest primary
+            // keys. Every declaration and its ref are written together.
+            let mut statement = connection
+                .prepare_cached(&format!(
+                    "SELECT DISTINCT {LIBRARY_MANIFEST_COLUMNS}
+                     FROM sync_resource_refs r
+                     JOIN sync_resource_manifests m ON m.object_type=r.object_type
+                       AND m.object_uuid=r.object_uuid AND m.content_hash=r.content_hash
+                       AND m.ref_kind=r.ref_kind
+                     WHERE r.content_hash=?2 AND ({SCOPED_LIBRARY_MANIFESTS})
+                     ORDER BY m.library_relative_path,m.ref_kind",
+                ))
                 .map_err(storage)?;
-            let mut manifests = Vec::new();
-            for (kind, id) in objects {
-                for manifest in sync_manifests::load(connection, &kind, &id)? {
-                    if !manifests.contains(&manifest) {
-                        manifests.push(manifest);
-                    }
-                }
-            }
-            Ok(manifests)
+            sync_manifests::read_manifests(
+                &mut statement,
+                params![root.to_string(), digest.as_bytes().as_slice()],
+            )
         })
     }
 

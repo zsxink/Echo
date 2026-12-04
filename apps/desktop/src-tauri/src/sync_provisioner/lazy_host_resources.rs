@@ -5,6 +5,8 @@ use super::*;
 use std::fs::File;
 use std::time::SystemTime;
 
+use echo_core::domain::sync::ResourceDigest;
+
 const MAX_VERIFIED_FILES: usize = 32;
 
 struct VerifiedFile {
@@ -45,66 +47,39 @@ impl LazyHostResources {
         }
     }
 
-    fn verify_library_resource(
+    fn verified_library_file(
         &self,
-        binding: SyncBinding,
+        manifest: &SharedResourceManifest,
         resource: &ResourceRefDto,
-    ) -> Result<Option<bool>, echo_sync::resource_transfer::TransferError> {
-        if binding != self.binding {
-            return Ok(None);
-        }
-        {
+    ) -> Result<Option<Arc<Mutex<File>>>, echo_sync::resource_transfer::TransferError> {
+        let cached = {
             let mut cache = self
                 .verified_files
                 .lock()
                 .map_err(|_| echo_sync::resource_transfer::TransferError::Conflict)?;
-            let cached = cache.files.get(&resource.content_hash).map(|entry| {
-                (
-                    entry.resource.clone(),
-                    Arc::clone(&entry.file),
-                    entry.length,
-                    entry.modified,
-                )
-            });
-            if let Some((cached_resource, file, expected_length, expected_modified)) = cached {
-                let valid = if cached_resource == *resource {
-                    let file = file
-                        .lock()
-                        .map_err(|_| echo_sync::resource_transfer::TransferError::Conflict)?;
-                    let metadata = file.metadata()?;
-                    drop(file);
-                    metadata.len() == expected_length
-                        && metadata.len() == resource.length
-                        && metadata.modified().ok() == Some(expected_modified)
-                } else {
-                    false
-                };
-                if valid {
-                    cache.clock = cache.clock.wrapping_add(1);
-                    let tick = cache.clock;
-                    if let Some(entry) = cache.files.get_mut(&resource.content_hash) {
-                        entry.last_used = tick;
-                    }
-                    return Ok(Some(true));
-                }
-                cache.files.remove(&resource.content_hash);
+            cache.clock = cache.clock.wrapping_add(1);
+            let tick = cache.clock;
+            cache
+                .files
+                .get_mut(&resource.content_hash)
+                .filter(|entry| entry.resource == *resource)
+                .map(|entry| {
+                    entry.last_used = tick;
+                    (Arc::clone(&entry.file), entry.length, entry.modified)
+                })
+        };
+        if let Some((file, length, modified)) = cached {
+            let metadata = file
+                .lock()
+                .map_err(|_| echo_sync::resource_transfer::TransferError::Conflict)?
+                .metadata()?;
+            if metadata.len() == length && metadata.modified().ok() == Some(modified) {
+                return Ok(Some(file));
             }
         }
-        let manifest = self
-            .database
-            .local_library_resource_manifests(self.library.id())
-            .map_err(|_| storage_error("read active library resource manifests"))?
-            .into_iter()
-            .find(|manifest| ResourceRefDto::from(manifest) == *resource);
-        let Some(manifest) = manifest else {
-            return Ok(None);
-        };
         let files =
-            super::local_resource_candidates(self.database.as_ref(), &self.library, &manifest)
+            super::local_resource_candidates(self.database.as_ref(), &self.library, manifest)
                 .map_err(|_| storage_error("open local library resource"))?;
-        if files.is_empty() {
-            return Ok(None);
-        }
         let file = super::verified_local_resource(files, &resource.content_hash, resource.length)
             .map_err(|_| storage_error("verify local library resource"))?;
         if let Some(file) = file {
@@ -112,6 +87,7 @@ impl LazyHostResources {
             let modified = metadata
                 .modified()
                 .map_err(|_| storage_error("read local resource modification time"))?;
+            let file = Arc::new(Mutex::new(file));
             let mut cache = self
                 .verified_files
                 .lock()
@@ -134,16 +110,16 @@ impl LazyHostResources {
                 resource.content_hash.clone(),
                 VerifiedFile {
                     resource: resource.clone(),
-                    file: Arc::new(Mutex::new(file)),
+                    file: Arc::clone(&file),
                     length: metadata.len(),
                     modified,
                     last_used: tick,
                 },
             );
             drop(cache);
-            Ok(Some(true))
+            Ok(Some(file))
         } else {
-            Ok(Some(false))
+            Ok(None)
         }
     }
 }
@@ -193,14 +169,27 @@ impl ResourceTransferPort for LazyHostResources {
         binding: SyncBinding,
         resource: &ResourceRefDto,
     ) -> Result<(), echo_sync::resource_transfer::TransferError> {
-        match self.cache.verify_complete(binding, resource) {
-            Ok(()) => Ok(()),
-            Err(error) => match self.verify_library_resource(binding, resource)? {
-                Some(true) => Ok(()),
-                Some(false) => Err(echo_sync::resource_transfer::TransferError::Conflict),
-                None => Err(error),
-            },
+        let error = match self.cache.verify_complete(binding, resource) {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        if binding != self.binding {
+            return Err(error);
         }
+        let declared = resource
+            .to_manifest()
+            .map_err(|_| echo_sync::resource_transfer::TransferError::Invalid)?;
+        let manifests = self
+            .database
+            .local_library_resource_manifests_by_digest(self.library.id(), declared.digest)
+            .map_err(|_| storage_error("read active library resource manifest"))?;
+        if manifests.contains(&declared) {
+            if self.verified_library_file(&declared, resource)?.is_some() {
+                return Ok(());
+            }
+            return Err(echo_sync::resource_transfer::TransferError::Conflict);
+        }
+        Err(error)
     }
 
     fn download(
@@ -217,54 +206,45 @@ impl ResourceTransferPort for LazyHostResources {
         if binding != self.binding {
             return self.cache.download(binding, hash, offset, length);
         }
-        let manifest = self
+        let digest = blake3::Hash::from_hex(hash)
+            .map_err(|_| echo_sync::resource_transfer::TransferError::Invalid)?;
+        if digest.to_hex().as_str() != hash {
+            return Err(echo_sync::resource_transfer::TransferError::Invalid);
+        }
+        let manifests = self
             .database
-            .local_library_resource_manifests(self.library.id())
-            .map_err(|_| storage_error("read active library resource manifests"))?
-            .into_iter()
-            .find(|manifest| manifest.digest.to_hex() == hash);
-        let Some(manifest) = manifest else {
-            return self.cache.download(binding, hash, offset, length);
-        };
-        let resource = ResourceRefDto::from(&manifest);
-        let Some(true) = self.verify_library_resource(binding, &resource)? else {
-            return self.cache.download(binding, hash, offset, length);
-        };
+            .local_library_resource_manifests_by_digest(
+                self.library.id(),
+                ResourceDigest::from_bytes(*digest.as_bytes()),
+            )
+            .map_err(|_| storage_error("read active library resource manifest"))?;
         let end = offset
             .checked_add(length as u64)
             .ok_or(echo_sync::resource_transfer::TransferError::Invalid)?;
-        if end > manifest.length || length == 0 {
-            return Err(echo_sync::resource_transfer::TransferError::Invalid);
+        for manifest in manifests {
+            let resource = ResourceRefDto::from(&manifest);
+            let Some(file) = self.verified_library_file(&manifest, &resource)? else {
+                continue;
+            };
+            if length == 0 || length > MAX_RESOURCE_CHUNK_BYTES || end > manifest.length {
+                return Err(echo_sync::resource_transfer::TransferError::Invalid);
+            }
+            let mut bytes = vec![0; length];
+            {
+                let mut file = file
+                    .lock()
+                    .map_err(|_| echo_sync::resource_transfer::TransferError::Conflict)?;
+                file.seek(SeekFrom::Start(offset))?;
+                file.read_exact(&mut bytes)?;
+            }
+            return Ok(echo_sync::resource_transfer::DownloadChunk {
+                chunk_hash: blake3::hash(&bytes).to_hex().to_string(),
+                bytes,
+                total_length: manifest.length,
+                content_hash: hash.to_owned(),
+            });
         }
-        let mut cache = self
-            .verified_files
-            .lock()
-            .map_err(|_| echo_sync::resource_transfer::TransferError::Conflict)?;
-        cache.clock = cache.clock.wrapping_add(1);
-        let tick = cache.clock;
-        let entry = cache
-            .files
-            .get_mut(hash)
-            .ok_or(echo_sync::resource_transfer::TransferError::Unknown)?;
-        if entry.resource != resource {
-            return Err(echo_sync::resource_transfer::TransferError::Unknown);
-        }
-        entry.last_used = tick;
-        let file = entry.file.clone();
-        drop(cache);
-        let mut file = file
-            .lock()
-            .map_err(|_| echo_sync::resource_transfer::TransferError::Conflict)?;
-        file.seek(SeekFrom::Start(offset))?;
-        let mut bytes = vec![0; length];
-        file.read_exact(&mut bytes)?;
-        drop(file);
-        Ok(echo_sync::resource_transfer::DownloadChunk {
-            chunk_hash: blake3::hash(&bytes).to_hex().to_string(),
-            bytes,
-            total_length: manifest.length,
-            content_hash: hash.to_owned(),
-        })
+        self.cache.download(binding, hash, offset, length)
     }
 }
 

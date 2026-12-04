@@ -169,6 +169,20 @@ impl FileResourceStore {
         self.cleanup_completed_resources(binding, None, None)
     }
 
+    /// Check whether this partition has files that may require maintenance.
+    ///
+    /// # Errors
+    /// Reports unsafe or unreadable cache storage.
+    pub fn has_cached_transfers(&self, binding: SyncBinding) -> Result<bool, TransferError> {
+        let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
+        let directory = self.partition_path(binding)?;
+        match existing_directory(&directory) {
+            Ok(()) => Ok(fs::read_dir(directory)?.next().transpose()?.is_some()),
+            Err(TransferError::Unknown) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     /// # Errors
     /// Reports unsafe storage, an unusable transfer directory, or two
     /// conflicting writers for the same resource.
@@ -179,6 +193,9 @@ impl FileResourceStore {
         binding: SyncBinding,
         hashes: &[String],
     ) -> Result<(), TransferError> {
+        if hashes.is_empty() {
+            return Ok(());
+        }
         self.cleanup_completed_resources(binding, Some(hashes), None)
     }
 
@@ -195,7 +212,12 @@ impl FileResourceStore {
         max_age: Duration,
     ) -> Result<(), TransferError> {
         let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
-        let directory = self.directory(binding)?;
+        let directory = self.partition_path(binding)?;
+        match existing_directory(&directory) {
+            Ok(()) => {}
+            Err(TransferError::Unknown) => return Ok(()),
+            Err(error) => return Err(error),
+        }
         local_import::cleanup_stale_snapshots(&directory, max_age)?;
         let referenced: std::collections::HashSet<&str> =
             referenced_hashes.iter().map(String::as_str).collect();
@@ -229,6 +251,9 @@ impl FileResourceStore {
             } else {
                 retained_hashes.insert(hash);
             }
+        }
+        if stale.is_empty() {
+            return Ok(());
         }
         for (checkpoint, hash, upload_id, complete) in stale {
             if !retained_hashes.contains(&hash) && complete {
@@ -268,10 +293,15 @@ impl FileResourceStore {
     /// Remove every resource owned by a binding which has been detached.
     pub fn clear_binding(&self, binding: SyncBinding) -> Result<(), TransferError> {
         let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
-        let directory = self.directory(binding)?;
-        fs::remove_dir_all(&directory)?;
-        sync_directory(&self.root)?;
-        Ok(())
+        let directory = self.partition_path(binding)?;
+        match existing_directory(&directory) {
+            Ok(()) => {
+                fs::remove_dir_all(&directory)?;
+                sync_directory(&self.root)
+            }
+            Err(TransferError::Unknown) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     fn cleanup_completed_resources(
@@ -281,7 +311,12 @@ impl FileResourceStore {
         selected_owner: Option<DeviceId>,
     ) -> Result<(), TransferError> {
         let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
-        let directory = self.directory(binding)?;
+        let directory = self.partition_path(binding)?;
+        match existing_directory(&directory) {
+            Ok(()) => {}
+            Err(TransferError::Unknown) => return Ok(()),
+            Err(error) => return Err(error),
+        }
         let mut completed = Vec::new();
         let mut retained_hashes = std::collections::HashSet::new();
         let selected_hashes: Option<std::collections::HashSet<&str>> =
@@ -311,6 +346,9 @@ impl FileResourceStore {
             }
         }
 
+        if completed.is_empty() {
+            return Ok(());
+        }
         for (checkpoint, hash, upload_id) in completed {
             // An atomic local import may finish before its old network part
             // was removed. Keep the checkpoint until both files are reclaimed.
@@ -425,57 +463,30 @@ impl FileResourceStore {
     }
 
     fn directory(&self, binding: SyncBinding) -> Result<PathBuf, TransferError> {
-        let encoded = serde_json::to_vec(&binding).map_err(|_| TransferError::Invalid)?;
-        let path = self.root.join(blake3::hash(&encoded).to_hex().as_str());
+        let path = self.partition_path(binding)?;
         safe_directory(&path)?;
         Ok(path)
     }
 
-    /// True only when the immutable blob for this declaration exists and its
-    /// length and BLAKE3 digest still match.
-    fn blob_matches(directory: &Path, resource: &ResourceRefDto) -> bool {
-        validate_hash(&resource.content_hash).is_ok()
-            && verify_file(
-                &directory.join(format!("{}.blob", resource.content_hash)),
-                resource,
-            )
-            .is_ok()
+    fn partition_path(&self, binding: SyncBinding) -> Result<PathBuf, TransferError> {
+        let encoded = serde_json::to_vec(&binding).map_err(|_| TransferError::Invalid)?;
+        Ok(self.root.join(blake3::hash(&encoded).to_hex().as_str()))
     }
 
-    /// Remove cache state that can no longer describe the declared resource.
-    ///
-    /// A truncated/unparsable checkpoint, a mismatched declaration, or a blob
-    /// whose bytes no longer match the authoritative hash must never block a
-    /// later transfer: the declaration is authoritative, so the invalid local
-    /// cache entry is dropped and the resource is fetched again. Only the blob
-    /// that fails verification for *this* declaration is removed, so another
-    /// transfer sharing the same digest keeps its valid bytes.
-    fn discard_corrupt_state(
-        directory: &Path,
-        resource: &ResourceRefDto,
-        upload: &str,
-    ) -> Result<(), TransferError> {
-        if validate_hash(upload).is_ok() {
-            for suffix in ["json", "json.tmp", "part"] {
-                let path = directory.join(format!("{upload}.{suffix}"));
-                match fs::remove_file(&path) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error.into()),
-                }
+    fn discard_upload(directory: &Path, upload: &str) -> Result<(), TransferError> {
+        let mut removed = false;
+        for suffix in ["json", "json.tmp", "part"] {
+            let path = directory.join(format!("{upload}.{suffix}"));
+            match fs::remove_file(path) {
+                Ok(()) => removed = true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
             }
         }
-        if validate_hash(&resource.content_hash).is_ok() {
-            let blob = directory.join(format!("{}.blob", resource.content_hash));
-            if blob.exists() && verify_file(&blob, resource).is_err() {
-                match fs::remove_file(&blob) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error.into()),
-                }
-            }
+        if removed {
+            sync_directory(directory)?;
         }
-        sync_directory(directory)
+        Ok(())
     }
 
     fn load(
@@ -533,16 +544,11 @@ impl ResourceTransferPort for FileResourceStore {
             return Err(TransferError::Capacity);
         }
         let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
-        let encoded = serde_json::to_vec(&binding).map_err(|_| TransferError::Invalid)?;
-        let directory = self.root.join(blake3::hash(&encoded).to_hex().as_str());
+        let directory = self.partition_path(binding)?;
         existing_directory(&directory)?;
         let blob = directory.join(format!("{}.blob", resource.content_hash));
-        if regular_file(&blob).is_err() || verify_file(&blob, resource).is_err() {
-            // Cache state that contradicts the authoritative declaration is
-            // invalid cache, not a permanent binding conflict. Drop it so the
-            // resource is transferred again instead of blocking forever.
-            Self::discard_corrupt_state(&directory, resource, "")?;
-            return Err(content_verification_error(TransferError::Unknown));
+        if !verify_cached_blob(&directory, &blob, resource)? {
+            return Err(TransferError::Unknown);
         }
         let verified = fs::metadata(&blob)?;
 
@@ -620,36 +626,40 @@ impl ResourceTransferPort for FileResourceStore {
         let directory = self.directory(request.binding)?;
         let encoded = serde_json::to_vec(&(owner, request)).map_err(|_| TransferError::Invalid)?;
         let upload = blake3::hash(&encoded).to_hex().to_string();
-        if let Ok(checkpoint) = Self::load(&directory, request.binding, owner, &upload) {
-            if checkpoint.progress.resource == request.resource
-                && (!checkpoint.progress.complete
-                    || Self::blob_matches(&directory, &request.resource))
-            {
-                return Ok(checkpoint.progress);
+        let checkpoint = match Self::load(&directory, request.binding, owner, &upload) {
+            Ok(checkpoint) if checkpoint.progress.resource == request.resource => {
+                Some(checkpoint.progress)
+            }
+            Err(TransferError::Storage(error)) => return Err(error.into()),
+            _ => None,
+        };
+        let part = directory.join(format!("{upload}.part"));
+        if let Some(progress) = checkpoint.as_ref().filter(|progress| !progress.complete) {
+            if resumable_part(&part, progress)? {
+                return Ok(progress.clone());
             }
         }
-        // A damaged checkpoint, a partially written `.part`, or a "complete"
-        // checkpoint whose blob no longer matches the declaration cannot be
-        // resumed. The declaration is authoritative, so discard that state and
-        // start the transfer over instead of blocking this resource forever.
-        Self::discard_corrupt_state(&directory, &request.resource, &upload)?;
         let blob = directory.join(format!("{}.blob", request.resource.content_hash));
-        let complete = blob.exists() && Self::blob_matches(&directory, &request.resource);
-        if !complete && blob.exists() {
-            Self::discard_corrupt_state(&directory, &request.resource, "")?;
+        let complete = verify_cached_blob(&directory, &blob, &request.resource)?;
+        if let Some(progress) = checkpoint.filter(|progress| progress.complete && complete) {
+            return Ok(progress);
         }
-        let mut active = 0;
-        for entry in fs::read_dir(&directory)? {
-            if entry?
-                .path()
-                .extension()
-                .is_some_and(|extension| extension == "part")
-            {
-                active += 1;
+        // If publication linked the blob before a crash, it can supply the
+        // recovered completion even after the part file has been reclaimed.
+        Self::discard_upload(&directory, &upload)?;
+        if !complete {
+            let mut active = 0;
+            for entry in fs::read_dir(&directory)? {
+                if entry?.path().extension().is_some_and(|ext| ext == "part") {
+                    active += 1;
+                }
             }
-        }
-        if !complete && active >= MAX_ACTIVE_UPLOADS {
-            return Err(TransferError::Capacity);
+            if active >= MAX_ACTIVE_UPLOADS {
+                return Err(TransferError::Capacity);
+            }
+            // The empty file holds no confirmed data. The checkpoint's
+            // directory sync makes its name durable with the declaration.
+            OpenOptions::new().write(true).create_new(true).open(part)?;
         }
         let progress = TransferProgress {
             upload_id: upload,
@@ -658,18 +668,6 @@ impl ResourceTransferPort for FileResourceStore {
             confirmed_chunks: Vec::new(),
             complete,
         };
-        if !complete {
-            let part = directory.join(format!("{}.part", progress.upload_id));
-            if part.exists() {
-                regular_file(&part)?;
-            } else {
-                OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(part)?
-                    .sync_all()?;
-            }
-        }
         Self::save(
             &directory,
             &Checkpoint {
@@ -777,14 +775,23 @@ impl ResourceTransferPort for FileResourceStore {
             checkpoint.progress.resource.content_hash
         ));
         // A crash after publishing but before saving the checkpoint is replayable.
-        if blob.exists() {
-            verify_file(&blob, &checkpoint.progress.resource)?;
+        if verify_cached_blob(&directory, &blob, &checkpoint.progress.resource)? {
             if part.exists() {
                 regular_file(&part)?;
                 fs::remove_file(part)?;
             }
         } else {
-            verify_file(&part, &checkpoint.progress.resource)?;
+            if let Err(error) = verify_file(&part, &checkpoint.progress.resource) {
+                if matches!(
+                    error,
+                    TransferError::Conflict | TransferError::Invalid | TransferError::Unknown
+                ) {
+                    // Nothing can repair already confirmed wrong bytes. The
+                    // next prepare must request them again from the source.
+                    Self::discard_upload(&directory, upload)?;
+                }
+                return Err(error);
+            }
             // Hard-link publishes without replacing any preexisting immutable blob.
             fs::hard_link(&part, &blob)?;
             sync_directory(&directory)?;
@@ -806,10 +813,14 @@ impl ResourceTransferPort for FileResourceStore {
         if length == 0 || length > MAX_RESOURCE_CHUNK_BYTES {
             return Err(TransferError::Invalid);
         }
-        let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
-        let path = self.directory(binding)?.join(format!("{hash}.blob"));
-        regular_file(&path)?;
-        let mut file = File::open(path)?;
+        let mut file = {
+            let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
+            let directory = self.partition_path(binding)?;
+            existing_directory(&directory)?;
+            let path = directory.join(format!("{hash}.blob"));
+            regular_file(&path)?;
+            File::open(path)?
+        };
         let total_length = file.metadata()?.len();
         if offset > total_length || (offset == total_length && total_length != 0) {
             return Err(TransferError::Invalid);
@@ -902,12 +913,75 @@ fn sync_directory(path: &Path) -> Result<(), TransferError> {
     Ok(())
 }
 
+fn resumable_part(path: &Path, progress: &TransferProgress) -> Result<bool, TransferError> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => metadata,
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let length = progress.resource.length;
+    let chunk_size = MAX_RESOURCE_CHUNK_BYTES as u64;
+    let count = length.div_ceil(chunk_size);
+    let minimum_length = progress
+        .confirmed_chunks
+        .last()
+        .map_or(0, |last| ((u64::from(*last) + 1) * chunk_size).min(length));
+    Ok(progress.chunk_size == MAX_RESOURCE_CHUNK_BYTES
+        && metadata.len() >= minimum_length
+        && metadata.len() <= length
+        && progress
+            .confirmed_chunks
+            .iter()
+            .all(|index| u64::from(*index) < count)
+        && progress
+            .confirmed_chunks
+            .windows(2)
+            .all(|pair| pair[0] < pair[1]))
+}
+
+fn verify_cached_blob(
+    directory: &Path,
+    path: &Path,
+    resource: &ResourceRefDto,
+) -> Result<bool, TransferError> {
+    match regular_file(path) {
+        Ok(()) => {
+            let mut file = File::open(path)?;
+            let length = file.metadata()?.len();
+            if length <= MAX_RESOURCE_BYTES
+                && checksum(&mut file)?.to_hex().as_str() == resource.content_hash
+            {
+                // The digest identifies the blob independently of a peer's
+                // declared length. A conflicting declaration must not evict it.
+                return if length == resource.length {
+                    Ok(true)
+                } else {
+                    Err(TransferError::Conflict)
+                };
+            }
+        }
+        Err(TransferError::Unknown) => return Ok(false),
+        Err(TransferError::Invalid) => {}
+        Err(error) => return Err(error),
+    }
+    fs::remove_file(path)?;
+    sync_directory(directory)?;
+    Ok(false)
+}
+
 fn verify_file(path: &Path, resource: &ResourceRefDto) -> Result<(), TransferError> {
     regular_file(path)?;
     let mut file = File::open(path)?;
-    if file.metadata()?.len() != resource.length {
+    if file.metadata()?.len() != resource.length
+        || checksum(&mut file)?.to_hex().as_str() != resource.content_hash
+    {
         return Err(TransferError::Conflict);
     }
+    Ok(())
+}
+
+fn checksum(file: &mut File) -> Result<blake3::Hash, TransferError> {
     let mut hash = blake3::Hasher::new();
     let mut buffer = vec![0; 64 * 1024];
     loop {
@@ -917,10 +991,7 @@ fn verify_file(path: &Path, resource: &ResourceRefDto) -> Result<(), TransferErr
         }
         hash.update(&buffer[..read]);
     }
-    if hash.finalize().to_hex().as_str() != resource.content_hash {
-        return Err(TransferError::Conflict);
-    }
-    Ok(())
+    Ok(hash.finalize())
 }
 
 #[cfg(test)]

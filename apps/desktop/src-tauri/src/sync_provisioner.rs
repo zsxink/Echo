@@ -132,7 +132,7 @@ pub struct NativeSyncProvisioner {
     // resources on every cycle, so without this cache a 512-deep backlog
     // re-sends `prepare` for the whole queue each round (a guaranteed 429) and
     // re-reads each blob twice to re-derive BLAKE3.
-    uploaded_resources: Mutex<HashSet<(SyncBinding, String)>>,
+    uploaded_resources: Mutex<HashMap<SyncBinding, HashSet<SharedResourceManifest>>>,
     // The HTTP host and the sync worker must share one store instance: its
     // mutex serializes cleanup against in-flight prepare/write/complete calls.
     resource_stores: Mutex<HashMap<SyncBinding, Weak<FileResourceStore>>>,
@@ -329,7 +329,7 @@ impl NativeSyncProvisioner {
             publication_notifications: tests::host_publication::PublicationNotifications::default(),
             host_seen_checkpoint: Mutex::new(None),
             local_wakes: Mutex::new(None),
-            uploaded_resources: Mutex::new(HashSet::new()),
+            uploaded_resources: Mutex::new(HashMap::new()),
             transfer_telemetry: Mutex::new(Arc::new(Mutex::new(TransferTelemetry::default()))),
             resource_stores: Mutex::new(HashMap::new()),
             #[cfg(test)]
@@ -386,18 +386,13 @@ impl NativeSyncProvisioner {
     /// Mark a resource as uploaded for this session. A poisoned lock only means
     /// some other thread panicked; the cache is an optimization, so recovering
     /// the inner value is correct here.
-    fn remember_uploaded(&self, binding: SyncBinding, content_hash: &str) {
+    fn remember_uploaded(&self, binding: SyncBinding, resource: &SharedResourceManifest) {
         self.uploaded_resources
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert((binding, content_hash.to_owned()));
-    }
-
-    fn is_uploaded(&self, binding: SyncBinding, content_hash: &str) -> bool {
-        self.uploaded_resources
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&(binding, content_hash.to_owned()))
+            .entry(binding)
+            .or_default()
+            .insert(resource.clone());
     }
 
     fn host_identity(&self, root: LibraryRootId) -> Result<HostIdentity, SyncRuntimeError> {

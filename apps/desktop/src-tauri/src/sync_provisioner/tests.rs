@@ -624,7 +624,10 @@ impl echo_core::application::ports::PublicationCheckpointPort for ObservePullBef
 struct CountingResources {
     inner: FileResourceStore,
     prepares: Arc<std::sync::atomic::AtomicUsize>,
+    prepare_hook: PrepareHook,
 }
+
+type PrepareHook = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 impl ResourceTransferPort for CountingResources {
     fn prepare(
@@ -633,6 +636,10 @@ impl ResourceTransferPort for CountingResources {
         request: &PrepareResource,
     ) -> Result<TransferProgress, TransferError> {
         self.prepares.fetch_add(1, Ordering::Relaxed);
+        let hook = self.prepare_hook.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
         self.inner.prepare(owner, request)
     }
 
@@ -732,6 +739,7 @@ struct LanMergeFixture {
     endpoint: Url,
     resources: Arc<FileResourceStore>,
     host_prepares: Arc<std::sync::atomic::AtomicUsize>,
+    host_prepare_hook: PrepareHook,
     host_pulls: Arc<std::sync::atomic::AtomicUsize>,
     checkpoint: Arc<ObservePullBeforePush>,
     server: tokio::task::JoinHandle<std::io::Result<()>>,
@@ -803,6 +811,7 @@ impl LanMergeFixture {
             .unwrap();
         let token = "temporary-loopback-test-token-123456789";
         let host_prepares = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let host_prepare_hook = Arc::new(Mutex::new(None));
         let host_pulls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let api = HostApiState::new(
             binding,
@@ -817,6 +826,7 @@ impl LanMergeFixture {
             checkpoint.clone(),
         )
         .unwrap()
+        .with_batch_ledger(host.clone())
         .with_authorization(host.clone())
         .with_snapshots(host.clone())
         .with_resources(Arc::new(CountingResources {
@@ -829,6 +839,7 @@ impl LanMergeFixture {
             )
             .unwrap(),
             prepares: Arc::clone(&host_prepares),
+            prepare_hook: Arc::clone(&host_prepare_hook),
         }));
         let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let certificate_der = certificate.cert.der().to_vec();
@@ -884,6 +895,7 @@ impl LanMergeFixture {
             endpoint,
             resources,
             host_prepares,
+            host_prepare_hook,
             host_pulls,
             checkpoint,
             server,

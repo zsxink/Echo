@@ -47,6 +47,9 @@ impl<'a> ConfirmHostMutation<'a> {
         candidate: &MutationCandidate,
         changed_at_ms: Option<u64>,
     ) -> Result<StagedConfirmation, Error> {
+        if let Some(published) = self.ledger.published_confirmation(binding, candidate)? {
+            return Ok(published);
+        }
         let staged = {
             let _phase = SyncPhaseTimer::new(
                 "stage_confirmation_at",

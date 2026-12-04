@@ -5,6 +5,28 @@
 #[allow(clippy::wildcard_imports)] // 拆分自单文件：继承父模块导入域
 use super::*;
 
+use echo_sync::replica::{next_push_batch, push_prepared_batch, ReplicaSyncError};
+
+const PEER_PUSH_BATCH_SIZE: usize = 64;
+
+pub(super) fn load_peer_identity(
+    binding: SyncBinding,
+    root: LibraryRootId,
+    device: DeviceId,
+) -> Result<PeerIdentity, SyncRuntimeError> {
+    let stored = OsSecureStore
+        .get(&peer_identity_handle(binding, root)?)
+        .map_err(|_| SyncRuntimeError::Unconfigured)?;
+    let identity: PeerIdentity =
+        serde_json::from_slice(stored.expose()).map_err(|_| SyncRuntimeError::Unconfigured)?;
+    if identity.binding != binding || identity.local_root != root || identity.local_device != device
+    {
+        return Err(SyncRuntimeError::Unconfigured);
+    }
+    validate_peer_endpoint(&identity.endpoint)?;
+    Ok(identity)
+}
+
 /// Drop the binding's transfer partition only after a fully successful merge
 /// cycle. A failed or cancelled cycle keeps the checkpoint, `.part` and
 /// verified `.blob` files so the next cycle resumes instead of re-downloading
@@ -31,25 +53,14 @@ impl NativeSyncProvisioner {
     pub(super) fn synchronize_peer(
         &self,
         root: LibraryRootId,
+        binding: SyncBinding,
+        device: DeviceId,
         cancelled: &Arc<AtomicBool>,
     ) -> Result<(), SyncRuntimeError> {
-        let configuration = self
-            .database
-            .current_sync_configuration()
-            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
-            .ok_or(SyncRuntimeError::Unconfigured)?;
-        let stored = OsSecureStore
-            .get(&peer_identity_handle(configuration.binding, root)?)
-            .map_err(|_| SyncRuntimeError::Unconfigured)?;
-        let identity: PeerIdentity =
-            serde_json::from_slice(stored.expose()).map_err(|_| SyncRuntimeError::Unconfigured)?;
-        if identity.binding != configuration.binding
-            || identity.local_root != root
-            || identity.local_device != configuration.local_device
-        {
-            return Err(SyncRuntimeError::Unconfigured);
+        if cancelled.load(Ordering::Acquire) {
+            return Err(SyncRuntimeError::Busy);
         }
-        validate_peer_endpoint(&identity.endpoint)?;
+        let identity = load_peer_identity(binding, root, device)?;
         let client = LanClient::new(&identity.host_certificate_der, identity.bearer_token)
             .map_err(|_| SyncRuntimeError::Unconfigured)?;
         let peer = ProvisionedPeer {
@@ -87,7 +98,7 @@ impl NativeSyncProvisioner {
         self.uploaded_resources
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|(binding, _)| *binding != peer.binding);
+            .remove(&peer.binding);
         result
     }
 
@@ -135,80 +146,63 @@ impl NativeSyncProvisioner {
             database: self.database.as_ref(),
             root,
         };
+        // Catch up before selecting local work. This also retires mutations
+        // already published by the host before a lost response or disconnect.
+        let mut checkpoint = self
+            .pull_host_changes(client, peer, endpoint, &queue)
+            .await?;
+        let mut previous_attempt: Option<(MutationId, CommitCheckpoint, bool)> = None;
+        let mut published_before_push = false;
         loop {
-            let pending_before = queue
-                .pending_local_mutations(1)
-                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
-                .first()
-                .map(|mutation| mutation.mutation_id);
-            // Merge the complete host history before publishing local
-            // additions. With nothing local to publish the ordering cannot
-            // matter, and this pull is the redundant half of an idle cycle:
-            // `synchronize_once` pulls after pushing, and the closing pull
-            // covers anything that landed after it. Skipping it drops a steady
-            // idle cycle from three pulls to one.
-            if pending_before.is_some() {
-                self.pull_host_changes(client, peer, endpoint, &queue)
-                    .await?;
-            }
-            self.publish_remote_resources(client, peer, endpoint, root, resources)
-                .await?;
-            self.upload_pending_resources(client, peer, endpoint, root)
-                .await?;
-            let before = queue
-                .replica_checkpoint(peer.host_device_id)
-                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-            let pushed = self
-                .prepared_incremental_cycle(client, peer, endpoint, &queue)
-                .await?;
-            self.publish_remote_resources(client, peer, endpoint, root, resources)
-                .await?;
-            let pending_after = queue
-                .pending_local_mutations(1)
-                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-            if pending_after.is_empty() {
-                // A cycle that pushed nothing already applied the post-push
-                // head, which is what the closing pull would re-read. A
-                // saturated page or a dropped ACK is what still needs it.
-                if pushed {
-                    self.pull_host_changes(client, peer, endpoint, &queue)
-                        .await?;
-                    self.publish_remote_resources(client, peer, endpoint, root, resources)
-                        .await?;
-                }
+            let candidates =
+                next_push_batch(&queue, PEER_PUSH_BATCH_SIZE).map_err(map_replica_sync_error)?;
+            let Some(first) = candidates.first() else {
                 break;
-            }
-            // A terminally rejected mutation is removed from the pending queue
-            // even when the host commit checkpoint does not change. Treat that
-            // as progress so the next mutation can continue its origin chain.
-            if pending_before != pending_after.first().map(|mutation| mutation.mutation_id) {
-                continue;
-            }
-            let after = queue
-                .replica_checkpoint(peer.host_device_id)
-                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-            if after == before {
-                if let Some(mutation) = pending_after.first() {
-                    tracing::warn!(
-                        target: "echo_desktop::sync",
-                        mutation_id = ?mutation.mutation_id,
-                        origin_device_id = ?mutation.origin_device_id,
-                        origin_seq = mutation.origin_seq,
-                        previous_mutation_id = ?mutation.previous_mutation_id,
-                        host_checkpoint = after.sequence.as_u64(),
-                        "peer sync made no progress; host did not accept the pending mutation"
-                    );
+            };
+            let retrying_reanchor = match previous_attempt {
+                Some((head, before, can_retry))
+                    if head == first.mutation_id && before == checkpoint =>
+                {
+                    if !can_retry {
+                        tracing::warn!(
+                            target: "echo_desktop::sync",
+                            mutation_id = ?first.mutation_id,
+                            origin_device_id = ?first.origin_device_id,
+                            origin_seq = first.origin_seq,
+                            previous_mutation_id = ?first.previous_mutation_id,
+                            host_checkpoint = checkpoint.sequence.as_u64(),
+                            "peer sync made no progress; host did not accept the pending mutation"
+                        );
+                        return Err(SyncRuntimeError::SyncPredecessorPending);
+                    }
+                    true
                 }
-                return Err(SyncRuntimeError::SyncPredecessorPending);
+                _ => false,
+            };
+            if !published_before_push {
+                self.publish_remote_resources(client, peer, endpoint, root, resources)
+                    .await?;
+                published_before_push = true;
             }
+
+            // Use one immutable selection for upload and push. Concurrent
+            // local writes become eligible only after their resources are staged.
+            self.upload_resources_for(client, peer, endpoint, root, &candidates)
+                .await?;
+            let report = push_prepared_batch(client, endpoint, peer.binding, &queue, &candidates)
+                .await
+                .map_err(map_replica_sync_error)?;
+            previous_attempt = Some((
+                first.mutation_id,
+                checkpoint,
+                report.origin_reanchored && !retrying_reanchor,
+            ));
+            checkpoint = self
+                .pull_host_changes(client, peer, endpoint, &queue)
+                .await?;
         }
-        if let Err(error) = resources.cleanup_completed(peer.binding) {
-            tracing::warn!(
-                target: "echo_desktop::sync",
-                %error,
-                "completed transfer resource cleanup failed"
-            );
-        }
+        self.publish_remote_resources(client, peer, endpoint, root, resources)
+            .await?;
         self.reconcile_remote_delete_isolations(root);
         Ok(())
     }
@@ -226,25 +220,30 @@ impl NativeSyncProvisioner {
         peer: &ProvisionedPeer,
         endpoint: &Url,
         queue: &ScopedLocalQueue<'_>,
-    ) -> Result<(), SyncRuntimeError> {
+    ) -> Result<CommitCheckpoint, SyncRuntimeError> {
+        let mut checkpoint = queue
+            .replica_checkpoint(peer.host_device_id)
+            .map_err(|_| SyncRuntimeError::SyncLocalStateFailed)?;
+        if checkpoint.binding != peer.binding {
+            return Err(SyncRuntimeError::SyncBindingMismatch);
+        }
         loop {
-            let checkpoint = queue
-                .replica_checkpoint(peer.host_device_id)
-                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-            let page = client
-                .pull_commits(
+            let (page, has_more) = client
+                .pull_commits_with_more(
                     endpoint,
                     checkpoint.sequence.as_u64(),
                     checkpoint.digest,
-                    512,
+                    echo_sync::protocol::MAX_PAGE_SIZE,
                     Duration::ZERO,
                 )
                 .await
                 .map_err(map_sync_client_error)?;
             if page.binding != peer.binding {
-                return Err(SyncRuntimeError::LibraryUnavailable);
+                return Err(SyncRuntimeError::SyncBindingMismatch);
             }
-            let finished = page.entries.is_empty();
+            if page.entries.is_empty() {
+                return Ok(checkpoint);
+            }
             let database = Arc::clone(&self.database);
             let scan_deps = Arc::clone(&self.scan_deps);
             let catalog_changed = Arc::clone(&self.pending_catalog_changed);
@@ -253,22 +252,23 @@ impl NativeSyncProvisioner {
             // Directory recovery, validation and fsync can outlive an idle
             // HTTP connection. Keep the executor polling its transport tasks
             // while the writer completes the page before requesting the next.
-            tokio::task::spawn_blocking(move || {
+            let applied = tokio::task::spawn_blocking(move || {
                 let prepared = PreparedRemoteApply {
                     database: database.as_ref(),
                     scan_deps: &scan_deps,
                     root,
                     host,
-                    changed: AtomicBool::new(false),
                     catalog_changed: &catalog_changed,
                 };
                 LanClient::apply_commit_page(&page, host, &prepared)
             })
             .await
-            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
-            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-            if finished {
-                return Ok(());
+            .map_err(|_| SyncRuntimeError::WorkerFailed)?
+            .map_err(map_sync_client_error)?;
+            checkpoint.sequence = applied.sequence;
+            checkpoint.digest = applied.digest;
+            if !has_more {
+                return Ok(checkpoint);
             }
         }
     }
@@ -325,6 +325,9 @@ impl NativeSyncProvisioner {
                 }
                 page = &mut watch => {
                     let page = page.map_err(map_sync_client_error)?;
+                    if page.binding != peer.binding {
+                        return Err(SyncRuntimeError::SyncBindingMismatch);
+                    }
                     if page.entries.is_empty() && started.elapsed() < wait / 2 {
                         // The host answered long before the budget: it does not
                         // hold the page. Report the missing capability so the
@@ -341,75 +344,26 @@ impl NativeSyncProvisioner {
             }
         }
     }
+}
 
-    /// Run one push/pull cycle whose pull page is applied by `PreparedRemoteApply`.
-    ///
-    /// Returns whether the cycle submitted anything to the host — an accepted or
-    /// rejected mutation grows the host log under our own ACK, and a saturated
-    /// page leaves more to read — which is what tells the caller a closing pull
-    /// is still required.
-    async fn prepared_incremental_cycle(
-        &self,
-        client: &LanClient,
-        peer: &ProvisionedPeer,
-        endpoint: &Url,
-        queue: &ScopedLocalQueue<'_>,
-    ) -> Result<bool, SyncRuntimeError> {
-        // A push can append commits while the batch uploads. `synchronize_once`
-        // pulls and applies the resulting page itself, so no second prefetch is
-        // needed to stage it.
-        let prepared = PreparedRemoteApply {
-            database: self.database.as_ref(),
-            scan_deps: &self.scan_deps,
-            root: queue.root,
-            host: peer.host_device_id,
-            changed: std::sync::atomic::AtomicBool::new(false),
-            catalog_changed: &self.pending_catalog_changed,
-        };
-        let result = echo_sync::replica::synchronize_once(
-            client,
-            endpoint,
-            peer.binding,
-            peer.host_device_id,
-            queue,
-            &prepared,
-            512,
-        )
-        .await;
-        match result {
-            Ok(report) => Ok(report.mutations_confirmed > 0
-                || report.mutations_rejected > 0
-                || report.pull_may_continue),
-            Err(_) if prepared.changed.load(Ordering::Relaxed) => {
-                // Apply newly accepted commits before selecting another push
-                // batch, so accepted local mutations are not uploaded twice.
-                self.pull_host_changes(client, peer, endpoint, queue)
-                    .await?;
-                Ok(true)
-            }
-            Err(error) => Err(match error {
-                echo_sync::replica::ReplicaSyncError::Client(error) => map_sync_client_error(error),
-                echo_sync::replica::ReplicaSyncError::Core(error) => {
-                    // A local ledger failure is not a missing music directory.
-                    // Collapsing it into `LibraryUnavailable` used to leave the
-                    // user with a wrong instruction and no log line at all, so
-                    // the actual cause was unrecoverable after the fact.
-                    tracing::warn!(
-                        target: "echo_desktop::sync",
-                        %error,
-                        "local sync ledger failed during a peer cycle"
-                    );
-                    SyncRuntimeError::SyncLocalStateFailed
-                }
-                other => {
-                    tracing::warn!(
-                        target: "echo_desktop::sync",
-                        error = %other,
-                        "peer sync cycle failed"
-                    );
-                    SyncRuntimeError::SyncProtocolFailed
-                }
-            }),
+fn map_replica_sync_error(error: ReplicaSyncError) -> SyncRuntimeError {
+    match error {
+        ReplicaSyncError::Client(error) => map_sync_client_error(error),
+        ReplicaSyncError::Core(error) => {
+            tracing::warn!(
+                target: "echo_desktop::sync",
+                %error,
+                "local sync ledger failed during a peer cycle"
+            );
+            SyncRuntimeError::SyncLocalStateFailed
+        }
+        other => {
+            tracing::warn!(
+                target: "echo_desktop::sync",
+                error = %other,
+                "peer sync cycle failed"
+            );
+            SyncRuntimeError::SyncProtocolFailed
         }
     }
 }

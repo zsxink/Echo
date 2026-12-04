@@ -519,7 +519,9 @@ fn maintenance_repairs_previously_acked_tags_without_new_commits_or_file_changes
             database.pending_local_mutations(32).unwrap().len(),
             queue.len()
         );
+        let writes = database.subscribe_writes();
         assert_eq!(database.repair_published_song_projections(root).unwrap(), 0);
+        assert!(writes.try_recv().is_err());
     }
 }
 

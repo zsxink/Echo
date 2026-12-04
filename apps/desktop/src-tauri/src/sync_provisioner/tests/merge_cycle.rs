@@ -63,6 +63,11 @@ async fn native_merge_pulls_host_before_uploading_and_preserves_local_song() {
         .unwrap();
 
     assert!(fixture.checkpoint.observed.load(Ordering::Relaxed));
+    assert_eq!(
+        fixture.host_pulls.load(Ordering::Relaxed),
+        2,
+        "the host reports the final page, so a successful push needs no closing probe"
+    );
     for (database, root) in [
         (&fixture.host, fixture.host_root),
         (&fixture.replica, fixture.root),
@@ -121,6 +126,85 @@ async fn native_merge_pulls_host_before_uploading_and_preserves_local_song() {
         2
     );
     assert_eq!(std::fs::read(sentinel).unwrap(), b"keep local audio");
+}
+
+#[tokio::test]
+async fn a_song_added_during_upload_waits_for_its_own_resource_batch() {
+    use echo_core::domain::entities::Song;
+    use echo_core::domain::ids::{RelativeMediaPath, Revision, SongId};
+
+    let fixture = LanMergeFixture::new().await;
+    fixture
+        .provisioner
+        .enroll_peer_snapshot(&fixture.client, &fixture.peer, &fixture.endpoint)
+        .await
+        .unwrap();
+
+    let save = |database: &SqliteDatabase, root, path: &Path, id, filename: &str| {
+        let relative = format!("media/{filename}.flac");
+        let bytes = filename.as_bytes();
+        std::fs::write(path.join(&relative), bytes).unwrap();
+        let mut song = Song::new(
+            id,
+            root,
+            RelativeMediaPath::new(&relative).unwrap(),
+            Revision::INITIAL,
+        );
+        song.apply_scan_facts(
+            blake3::hash(bytes).to_hex().to_string(),
+            bytes.len() as u64,
+            1,
+            echo_core::domain::media::AudioFormat::Flac,
+        );
+        let manifest = SharedResourceManifest::new(
+            SharedResourceKind::Audio,
+            echo_core::domain::sync::ResourceDigest::from_bytes(*blake3::hash(bytes).as_bytes()),
+            bytes.len() as u64,
+            "audio/flac".into(),
+            &relative,
+        )
+        .unwrap();
+        database
+            .set_local_sync_resources(ObjectKey::Song(id), vec![manifest])
+            .unwrap();
+        SongRepository::upsert(database, &song).unwrap();
+    };
+    let root = fixture.root;
+    let path = fixture.directory.path().join("peer");
+    let first = SongId::new();
+    save(&fixture.replica, root, &path, first, "first");
+    let second = SongId::new();
+    let replica = Arc::clone(&fixture.replica);
+    *fixture.host_prepare_hook.lock().unwrap() = Some(Box::new(move || {
+        save(&replica, root, &path, second, "second");
+    }));
+
+    fixture
+        .provisioner
+        .merge_peer_library(
+            &fixture.client,
+            &fixture.peer,
+            &fixture.endpoint,
+            &fixture.resources,
+            root,
+        )
+        .await
+        .unwrap();
+
+    assert!(
+        fixture.host_prepare_hook.lock().unwrap().is_none(),
+        "upload hook must run"
+    );
+    for song in [first, second] {
+        assert!(SongRepository::by_id(fixture.host.as_ref(), song)
+            .unwrap()
+            .is_some());
+    }
+    assert!(fixture
+        .replica
+        .pending_local_mutations(64)
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]
@@ -224,11 +308,7 @@ async fn library_durability_replica_cycle_sends_original_saved_playlist() {
 }
 
 #[tokio::test]
-/// A steady idle cycle must reach the host once, not three times. The catch-up
-/// pull that used to open every cycle was redundant with the pull inside
-/// `synchronize_once`, and the closing pull only exists for cycles that pushed
-/// something. Empty pages are free individually and expensive in aggregate:
-/// this is the per-cycle tax a fallback (5 s) peer paid 12 times a minute.
+/// A caught-up peer reads one host page and leaves the local writer idle.
 async fn an_idle_cycle_reaches_the_host_exactly_once() {
     let fixture = LanMergeFixture::new().await;
     fixture
@@ -246,9 +326,11 @@ async fn an_idle_cycle_reaches_the_host_exactly_once() {
         SongRepository::by_id(fixture.replica.as_ref(), fixture.host_song)
             .unwrap()
             .is_some(),
-        "dropping the opening pull must not drop the host's commits"
+        "the first cycle materializes the host's existing catalog"
     );
     let after_warmup = fixture.host_pulls.load(Ordering::Relaxed);
+    let (sender, wakes) = std::sync::mpsc::channel();
+    fixture.replica.register_sync_waker(sender);
     fixture
         .provisioner
         .merge_peer_library(
@@ -264,6 +346,10 @@ async fn an_idle_cycle_reaches_the_host_exactly_once() {
         fixture.host_pulls.load(Ordering::Relaxed) - after_warmup,
         1,
         "a caught-up cycle reads one commit page, not one per phase"
+    );
+    assert!(
+        wakes.try_recv().is_err(),
+        "an idle replica cycle must not schedule another cycle through the writer"
     );
 }
 
@@ -340,7 +426,7 @@ async fn native_pull_drains_more_than_one_commit_page_without_losing_local_work(
 }
 
 #[tokio::test]
-#[ignore = "real LAN host rate limit makes 513 uploads take several minutes"]
+#[ignore = "large loopback fixture exercises disk-backed sync and is run separately"]
 async fn native_merge_drains_more_than_512_local_additions() {
     use echo_core::application::ports::PlaylistRepository;
     use echo_core::domain::ids::PlaylistId;

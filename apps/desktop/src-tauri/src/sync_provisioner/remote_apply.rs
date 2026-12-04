@@ -55,9 +55,6 @@ pub(super) struct PreparedRemoteApply<'a> {
     pub(super) scan_deps: &'a echo_core::application::scan::ScanDeps,
     pub(super) root: LibraryRootId,
     pub(super) host: DeviceId,
-    /// Set when the page no longer matches the authenticated host, so the
-    /// caller re-pulls instead of treating it as a durable conflict.
-    pub(super) changed: std::sync::atomic::AtomicBool,
     pub(super) catalog_changed: &'a AtomicBool,
 }
 
@@ -72,8 +69,6 @@ impl RemoteApplyPort for PreparedRemoteApply<'_> {
         // Only the provisioned host may advance this replica's cursor; Core
         // separately proves the anchor and the commit chain.
         if peer_device_id != self.host || anchor.binding != binding {
-            self.changed
-                .store(true, std::sync::atomic::Ordering::Relaxed);
             return Err(echo_core::error::Error::conflict(
                 "remote apply does not match the authenticated host",
             ));

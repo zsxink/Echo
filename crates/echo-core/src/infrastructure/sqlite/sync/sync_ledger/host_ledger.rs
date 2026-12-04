@@ -5,6 +5,7 @@ use super::*;
 
 #[allow(clippy::wildcard_imports)]
 use super::host_ledger_apply::*;
+use crate::application::ports::HostCommitPageReader;
 use crate::logging::SyncPhaseTimer;
 
 /// The single "plan → directory commit → SQLite projection" tail that every
@@ -41,12 +42,17 @@ fn commit_confirmation(
 type ConfiguredBinding = (String, String, i64, String, Option<String>);
 
 struct PublicationRow {
+    checkpoint: CommitCheckpoint,
     sequence: i64,
     previous_digest: Vec<u8>,
-    commit_digest: Vec<u8>,
     publication_state: String,
     origin_device: String,
     stage_operation: Option<uuid::Uuid>,
+}
+
+fn candidate_digest(candidate: &MutationCandidate) -> Result<blake3::Hash, Error> {
+    let payload = serde_json::to_vec(candidate).map_err(storage)?;
+    Ok(blake3::hash(&payload))
 }
 
 fn validated_host_binding(
@@ -91,29 +97,28 @@ fn stage_candidate_at(
     configured: &ConfiguredBinding,
     candidate: &MutationCandidate,
     changed_at_ms: Option<u64>,
-    pending_predecessor_floor: Option<i64>,
     batch_operation: Option<uuid::Uuid>,
 ) -> Result<StagedConfirmation, Error> {
     validate_candidate_payload(candidate)?;
-    let candidate = candidate.clone();
-    let payload = serde_json::to_vec(&candidate).map_err(storage)?;
-    let payload_digest = blake3::hash(&payload).to_hex().to_string();
+    let payload_digest = candidate_digest(candidate)?.to_hex();
     let origin = candidate.origin_device_id.as_uuid().to_string();
 
     ensure_origin_authorized(tx, &origin, &configured.0)?;
 
-    if let Some(staged) = prior_confirmation(tx, &origin, &candidate, &payload_digest)? {
+    if let Some(staged) = prior_confirmation(tx, &origin, candidate, payload_digest.as_str())? {
         return Ok(staged);
     }
-    let candidate = normalize_member_alias_object(tx, candidate)?;
+    let candidate = normalize_member_alias_object(tx, candidate.clone())?;
     let submitted_resources = candidate.resource_refs.clone();
     let (candidate, song_alias) = super::super::song_aliases::normalize(tx, candidate)?;
 
     // The independent checkpoint is published outside this transaction.
-    // Admit only one unpublished commit so a later request cannot advance
-    // the durable checkpoint past its predecessor after a crash/failure.
-    // Exact inbox retries above remain available to finish publication.
-    ensure_no_pending_predecessor(tx, pending_predecessor_floor)?;
+    // Single confirmations check for pending predecessors here so inbox
+    // retries above can still finish publication. The batch caller already
+    // checked once before staging the first entry in the same transaction.
+    if batch_operation.is_none() {
+        ensure_no_pending_predecessor(tx, None)?;
+    }
 
     let (kind, object_uuid) = object_identity(candidate.object);
     let (already_deleted, current, current_changed_at_ms) = load_confirmed_object(tx, &candidate)?;
@@ -298,15 +303,8 @@ impl HostCommitLedgerPort for SqliteDatabase {
                         |row| row.get(0),
                     )
                     .map_err(storage)?;
-                let staged = stage_candidate_at(
-                    &tx,
-                    binding,
-                    &configured,
-                    &candidate,
-                    changed_at_ms,
-                    Some(first_sequence),
-                    None,
-                )?;
+                let staged =
+                    stage_candidate_at(&tx, binding, &configured, &candidate, changed_at_ms, None)?;
                 commit_confirmation(
                     control,
                     tx,
@@ -316,6 +314,65 @@ impl HostCommitLedgerPort for SqliteDatabase {
                 )?;
                 Ok(staged)
             })
+    }
+
+    fn published_confirmation(
+        &self,
+        binding: SyncBinding,
+        candidate: &MutationCandidate,
+    ) -> Result<Option<StagedConfirmation>, Error> {
+        let origin = candidate.origin_device_id.as_uuid().to_string();
+        let id = candidate.mutation_id.as_uuid().to_string();
+        let library = binding.library_id.as_uuid().to_string();
+        let authority = binding.authority_id.as_uuid().to_string();
+        let epoch = i64::try_from(binding.epoch.as_u64()).map_err(storage)?;
+        let receipt = self.with_reader(|connection| {
+            let tx = connection.unchecked_transaction().map_err(storage)?;
+            let receipt: Option<(String, String, i64, Vec<u8>)> = tx
+                .query_row(
+                    "SELECT i.payload_digest, i.outcome_json, c.commit_seq, c.commit_digest
+                 FROM sync_inbox i
+                 JOIN sync_commits c ON c.commit_seq=i.commit_seq
+                     AND c.origin_device_id=i.origin_device_id AND c.mutation_id=i.mutation_id
+                 JOIN sync_binding b ON b.singleton=1 AND b.role='host'
+                     AND b.local_root_uuid IS NOT NULL AND b.library_id=c.library_id
+                     AND b.authority_id=c.authority_id AND b.epoch=c.epoch
+                 WHERE i.origin_device_id=?1 AND i.mutation_id=?2
+                     AND c.publication_state='published'
+                     AND c.library_id=?3 AND c.authority_id=?4 AND c.epoch=?5",
+                    params![origin, id, library, authority, epoch],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .optional()
+                .map_err(storage)?;
+            if let Some((_, _, sequence, _)) = receipt.as_ref() {
+                ensure_origin_authorized(&tx, &origin, &library)?;
+                ensure_no_pending_predecessor(&tx, Some(*sequence))?;
+            }
+            Ok(receipt)
+        })?;
+        let Some((payload_digest, outcome, sequence, digest)) = receipt else {
+            return Ok(None);
+        };
+        validate_candidate_payload(candidate)?;
+        if candidate_digest(candidate)?.to_hex().as_str() != payload_digest {
+            return Err(Error::conflict(
+                "mutation identity was reused with different content",
+            ));
+        }
+        let staged: StagedConfirmation = serde_json::from_str(&outcome).map_err(storage)?;
+        if staged.mutation_id != candidate.mutation_id
+            || !staged.checkpoint.is_some_and(|checkpoint| {
+                checkpoint.binding == binding
+                    && i64::try_from(checkpoint.sequence.as_u64()).ok() == Some(sequence)
+                    && checkpoint.digest.as_slice() == digest
+            })
+        {
+            return Err(Error::conflict(
+                "published mutation receipt does not match the ledger",
+            ));
+        }
+        Ok(Some(staged))
     }
 
     fn mark_published(&self, checkpoint: CommitCheckpoint) -> Result<(), Error> {
@@ -370,8 +427,8 @@ impl HostCommitLedgerPort for SqliteDatabase {
 
     fn pending_publications(&self, limit: usize) -> Result<Vec<StagedConfirmation>, Error> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        self.writer.run(move |connection| {
-            let mut statement = connection.prepare("SELECT i.outcome_json FROM sync_inbox i JOIN sync_commits c ON c.mutation_id=i.mutation_id AND c.origin_device_id=i.origin_device_id WHERE c.publication_state='pending' ORDER BY c.commit_seq LIMIT ?1").map_err(storage)?;
+        self.with_reader(|connection| {
+            let mut statement = connection.prepare_cached("SELECT i.outcome_json FROM sync_inbox i JOIN sync_commits c ON c.mutation_id=i.mutation_id AND c.origin_device_id=i.origin_device_id WHERE c.publication_state='pending' ORDER BY c.commit_seq LIMIT ?1").map_err(storage)?;
             let rows = statement.query_map(params![limit], |row| row.get::<_, String>(0)).map_err(storage)?;
             rows.map(|row| serde_json::from_str(&row.map_err(storage)?).map_err(storage)).collect()
         })
@@ -384,6 +441,20 @@ impl HostCommitLedgerPort for SqliteDatabase {
         expected_digest: [u8; 32],
         limit: usize,
     ) -> Result<Vec<PublishedCommit>, Error> {
+        self.published_commit_page(binding, after, expected_digest, limit, usize::MAX)
+            .map(|(commits, _)| commits)
+    }
+}
+
+impl HostCommitPageReader for SqliteDatabase {
+    fn published_commit_page(
+        &self,
+        binding: SyncBinding,
+        after: CommitSeq,
+        expected_digest: [u8; 32],
+        limit: usize,
+        max_bytes: usize,
+    ) -> Result<(Vec<PublishedCommit>, bool), Error> {
         if limit == 0 || limit > 512 {
             return Err(Error::validation(
                 crate::error::Subject::Other,
@@ -425,10 +496,17 @@ impl HostCommitLedgerPort for SqliteDatabase {
             let mut statement = tx.prepare("SELECT commit_seq, previous_digest, commit_digest, canonical_json FROM sync_commits WHERE commit_seq>?1 AND publication_state='published' AND library_id=?2 AND authority_id=?3 AND epoch=?4 ORDER BY commit_seq LIMIT ?5").map_err(storage)?;
             let rows = statement.query_map(params![after_i64, binding.library_id.as_uuid().to_string(), binding.authority_id.as_uuid().to_string(), i64::try_from(binding.epoch.as_u64()).map_err(storage)?, i64::try_from(limit).map_err(storage)?], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, Vec<u8>>(2)?, row.get::<_, String>(3)?))).map_err(storage)?;
             let mut commits = Vec::new();
+            let mut retained_bytes = 0usize;
+            let mut byte_limited = false;
             let mut expected_sequence = after_i64;
             let mut previous = expected_digest;
             for row in rows {
                 let (sequence, previous_bytes, digest_bytes, canonical_json) = row.map_err(storage)?;
+                retained_bytes = retained_bytes.saturating_add(canonical_json.len());
+                if !commits.is_empty() && retained_bytes > max_bytes {
+                    byte_limited = true;
+                    break;
+                }
                 expected_sequence = expected_sequence.checked_add(1).ok_or_else(|| Error::InvariantViolation { why: "published sequence overflow".to_owned() })?;
                 let previous_digest: [u8; 32] = previous_bytes.as_slice().try_into().map_err(|_| Error::InvariantViolation { why: "invalid previous digest in commit log".to_owned() })?;
                 let digest: [u8; 32] = digest_bytes.as_slice().try_into().map_err(|_| Error::InvariantViolation { why: "invalid digest in commit log".to_owned() })?;
@@ -447,20 +525,34 @@ impl HostCommitLedgerPort for SqliteDatabase {
             }
             drop(statement);
             tx.commit().map_err(storage)?;
-            Ok(commits)
+            let more = byte_limited || commits.len() == limit;
+            Ok((commits, more))
         })
     }
 }
 
-impl HostBatchConfirmationPort for SqliteDatabase {
-    fn stage_confirmation_batch(
+impl SqliteDatabase {
+    fn stage_ordered_batch(
         &self,
         binding: SyncBinding,
         entries: &[BatchConfirmationEntry],
-    ) -> Result<Vec<StagedConfirmation>, Error> {
+        fresh_peer: bool,
+    ) -> Result<Option<Vec<StagedConfirmation>>, Error> {
         if entries.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Some(Vec::new()));
         }
+        // Re-anchoring can keep mutation IDs and change their envelopes. Bind
+        // the directory operation to the complete body of this attempt.
+        let batch_content = serde_json::to_vec(
+            &entries
+                .iter()
+                .map(|entry| (&entry.candidate, entry.changed_at_ms))
+                .collect::<Vec<_>>(),
+        )
+        .map_err(storage)?;
+        let batch_key = blake3::hash(&batch_content).to_hex();
+        let operation =
+            super::super::durability::identity("host-confirmation-batch", batch_key.as_str());
         let control = self.library_control();
         let entries = entries.to_vec();
         let batch_size = entries.len();
@@ -487,34 +579,31 @@ impl HostBatchConfirmationPort for SqliteDatabase {
                 // Every row staged inside this transaction has a sequence at or
                 // above the floor, so only a genuinely older unpublished commit
                 // blocks the batch.
-                ensure_no_pending_predecessor(&tx, Some(first_sequence))?;
-                // The operation identity covers the whole staged envelope, not just
-                // the mutation ids: a local rebase may retry the same ids with new
-                // origin sequences or payloads, and that retry must never reuse the
-                // previous batch's saved directory after-image.
-                let batch_content = serde_json::to_vec(
-                    &entries
-                        .iter()
-                        .map(|entry| (&entry.candidate, entry.changed_at_ms))
-                        .collect::<Vec<_>>(),
-                )
-                .map_err(storage)?;
-                let batch_key = blake3::hash(&batch_content).to_hex().to_string();
-                let operation =
-                    super::super::durability::identity("host-confirmation-batch", &batch_key);
+                match ensure_no_pending_predecessor(&tx, Some(first_sequence)) {
+                    Err(Error::Unavailable { .. }) if fresh_peer => return Ok(None),
+                    other => other?,
+                }
                 let mut staged = Vec::with_capacity(entries.len());
                 for entry in &entries {
+                    // Replays can span earlier, noncontiguous publications. Leave them to
+                    // the individual receipt path, rolling back any uncommitted prefix.
+                    if fresh_peer && tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM sync_inbox WHERE origin_device_id=?1 AND mutation_id=?2)",
+                        params![entry.candidate.origin_device_id.as_uuid().to_string(), entry.candidate.mutation_id.as_uuid().to_string()],
+                        |row| row.get::<_, bool>(0),
+                    ).map_err(storage)? {
+                        return Ok(None);
+                    }
                     let outcome = stage_candidate_at(
                         &tx,
                         binding,
                         &configured,
                         &entry.candidate,
                         entry.changed_at_ms,
-                        Some(first_sequence),
                         Some(operation),
                     )?;
                     let needs_rebase = outcome.checkpoint.is_none()
-                        && outcome.outcome_json.contains("OutOfOrderPredecessor");
+                        && (fresh_peer || outcome.outcome_json.contains("OutOfOrderPredecessor"));
                     staged.push(outcome);
                     // Re-anchoring rewrites the remaining local chain, so the rest
                     // of this batch must be staged on the next attempt.
@@ -543,8 +632,27 @@ impl HostBatchConfirmationPort for SqliteDatabase {
                         entries: &processed_entries,
                     },
                 )?;
-                Ok(staged)
+                Ok(Some(staged))
             })
+    }
+}
+
+impl HostBatchConfirmationPort for SqliteDatabase {
+    fn stage_confirmation_batch(
+        &self,
+        binding: SyncBinding,
+        entries: &[BatchConfirmationEntry],
+    ) -> Result<Vec<StagedConfirmation>, Error> {
+        self.stage_ordered_batch(binding, entries, false)?
+            .ok_or_else(|| Error::conflict("unexpected replay in local batch"))
+    }
+
+    fn stage_fresh_peer_batch(
+        &self,
+        binding: SyncBinding,
+        entries: &[BatchConfirmationEntry],
+    ) -> Result<Option<Vec<StagedConfirmation>>, Error> {
+        self.stage_ordered_batch(binding, entries, true)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -572,51 +680,53 @@ impl HostBatchConfirmationPort for SqliteDatabase {
             let authority = binding.authority_id.as_uuid().to_string();
             let epoch = i64::try_from(binding.epoch.as_u64()).map_err(storage)?;
             let mut rows = Vec::with_capacity(checkpoints.len());
+            let mut statement = tx.prepare_cached(
+                "SELECT c.previous_digest, c.publication_state, c.origin_device_id, i.outcome_json
+                 FROM sync_commits c
+                 LEFT JOIN sync_inbox i ON c.publication_state='pending'
+                     AND c.mutation_id=i.mutation_id AND c.origin_device_id=i.origin_device_id
+                 WHERE c.commit_seq=?1 AND c.commit_digest=?2 AND c.library_id=?3 AND c.authority_id=?4 AND c.epoch=?5",
+            ).map_err(storage)?;
             for checkpoint in &checkpoints {
                 let sequence = i64::try_from(checkpoint.sequence.as_u64()).map_err(storage)?;
-                let row: Option<(Vec<u8>, Vec<u8>, String, String)> = tx
+                let row: Option<(Vec<u8>, String, String, Option<String>)> = statement
                     .query_row(
-                        "SELECT previous_digest, commit_digest, publication_state, origin_device_id FROM sync_commits WHERE commit_seq=?1 AND commit_digest=?2 AND library_id=?3 AND authority_id=?4 AND epoch=?5",
                         params![sequence, checkpoint.digest.as_slice(), library, authority, epoch],
                         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                     )
                     .optional()
                     .map_err(storage)?;
-                let Some((previous_digest, commit_digest, publication_state, origin_device)) = row
+                let Some((previous_digest, publication_state, origin_device, stage_json)) = row
                 else {
                     return Err(Error::conflict(
                         "publication checkpoint does not match a staged commit",
                     ));
                 };
-                let stage_json: Option<String> = tx
-                    .query_row(
-                        "SELECT i.outcome_json FROM sync_inbox i JOIN sync_commits c ON c.mutation_id=i.mutation_id AND c.origin_device_id=i.origin_device_id WHERE c.commit_seq=?1",
-                        params![sequence],
-                        |row| row.get(0),
-                    )
-                    .optional()
-                    .map_err(storage)?;
                 let stage_operation = stage_json
                     .as_deref()
                     .and_then(|raw| serde_json::from_str::<StagedConfirmation>(raw).ok())
                     .and_then(|staged| {
-                        serde_json::from_str::<serde_json::Value>(&staged.outcome_json).ok()
-                    })
-                    .and_then(|value| {
-                        value
-                            .get("batch_operation")
-                            .and_then(serde_json::Value::as_str)
-                            .and_then(|value| uuid::Uuid::parse_str(value).ok())
+                        let value: serde_json::Value = serde_json::from_str(&staged.outcome_json).ok()?;
+                        match value.get("batch_operation") {
+                            Some(operation) => uuid::Uuid::parse_str(operation.as_str()?).ok(),
+                            // A single remote confirmation is recovered by the
+                            // same batch publisher after a host restart.
+                            None => Some(super::super::durability::identity(
+                                "host-confirmation",
+                                &staged.mutation_id.as_uuid().to_string(),
+                            )),
+                        }
                     });
                 rows.push(PublicationRow {
+                    checkpoint: *checkpoint,
                     sequence,
                     previous_digest,
-                    commit_digest,
                     publication_state,
                     origin_device,
                     stage_operation,
                 });
             }
+            drop(statement);
             for pair in rows.windows(2) {
                 if pair[1].sequence != pair[0].sequence.saturating_add(1) {
                     return Err(Error::conflict(
@@ -669,7 +779,7 @@ impl HostBatchConfirmationPort for SqliteDatabase {
                 return Err(Error::conflict("publication predecessor digest mismatch"));
             }
             for pair in pending.windows(2) {
-                if pair[1].previous_digest != pair[0].commit_digest {
+                if pair[1].previous_digest != pair[0].checkpoint.digest {
                     return Err(Error::conflict("publication batch digest chain mismatch"));
                 }
             }
@@ -683,15 +793,13 @@ impl HostBatchConfirmationPort for SqliteDatabase {
             let sync_work = pending
                 .iter()
                 .any(|row| row.origin_device != local_device);
-            for row in pending {
-                tx.execute(
-                    "UPDATE sync_commits SET publication_state='published' WHERE commit_seq=?1 AND publication_state!='published'",
-                    params![row.sequence],
-                )
-                .map_err(storage)?;
-            }
-            let root = super::super::durability::active_root(&tx)?;
             let last_sequence = pending.last().map_or(first_sequence, |row| row.sequence);
+            tx.execute(
+                "UPDATE sync_commits SET publication_state='published' WHERE commit_seq BETWEEN ?1 AND ?2 AND publication_state='pending'",
+                params![first_sequence, last_sequence],
+            )
+            .map_err(storage)?;
+            let root = super::super::durability::active_root(&tx)?;
             let operation = super::super::durability::identity(
                 "host-published-batch",
                 &format!(
@@ -703,21 +811,8 @@ impl HostBatchConfirmationPort for SqliteDatabase {
             );
             let items: Vec<(CommitCheckpoint, Option<uuid::Uuid>)> = pending
                 .iter()
-                .map(|row| {
-                    let checkpoint = checkpoints
-                        .iter()
-                        .find(|checkpoint| {
-                            i64::try_from(checkpoint.sequence.as_u64()).ok() == Some(row.sequence)
-                        })
-                        .copied()
-                        .ok_or_else(|| {
-                            Error::InvariantViolation {
-                                why: "publication batch checkpoint is missing".to_owned(),
-                            }
-                        })?;
-                    Ok((checkpoint, row.stage_operation))
-                })
-                .collect::<Result<_, Error>>()?;
+                .map(|row| (row.checkpoint, row.stage_operation))
+                .collect();
             super::super::durability::commit_publication_batch_projection(
                 control, tx, root, operation, items,
             )?;

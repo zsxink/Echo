@@ -130,7 +130,9 @@ fn terminal_rejections_repair_a_legacy_local_origin_cursor_gap() {
         .unwrap();
 
     assert_eq!(database.advance_rejected_local_mutations().unwrap(), 1);
+    let writes = database.subscribe_writes();
     assert_eq!(database.advance_rejected_local_mutations().unwrap(), 0);
+    assert!(writes.try_recv().is_err());
     let cursor: (i64, String) = database
         .writer
         .run(|connection| {

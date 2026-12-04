@@ -29,7 +29,7 @@ mod commit_routes;
 use commit_routes::pull_commits;
 
 mod mutation_routes;
-use mutation_routes::submit_mutation;
+use mutation_routes::{submit_mutation, submit_mutation_batch};
 
 mod resource_routes;
 use resource_routes::{complete_resource, download_resource, prepare_resource, upload_chunk};
@@ -61,11 +61,14 @@ pub struct HostApiState {
     pairing_window: Arc<Mutex<(Instant, u16)>>,
     pairing_approvals: Arc<Mutex<()>>,
     request_windows: Arc<Mutex<HashMap<DeviceId, (Instant, u16)>>>,
+    mutation_batch_windows: Arc<Mutex<HashMap<DeviceId, (Instant, u16)>>>,
     /// Resource chunks are sized in bytes, not requests, so they are budgeted
     /// apart from the control traffic. Sharing one window meant a bulk upload
     /// could spend the whole allowance and answer the peer's long-poll with
     /// 429 for the rest of the minute.
     resource_windows: Arc<Mutex<HashMap<DeviceId, (Instant, u16)>>>,
+    page_reader: Option<Arc<dyn echo_core::application::ports::HostCommitPageReader>>,
+    batch_ledger: Option<Arc<dyn echo_core::application::ports::HostBatchConfirmationPort>>,
     ledger: Arc<dyn HostCommitLedgerPort>,
     checkpoint: Arc<dyn PublicationCheckpointPort>,
     authorization: Option<Arc<dyn HostPeerAuthorizationPort>>,
@@ -121,7 +124,10 @@ impl HostApiState {
             pairing_window: Arc::new(Mutex::new((Instant::now(), 0))),
             pairing_approvals: Arc::new(Mutex::new(())),
             request_windows: Arc::new(Mutex::new(HashMap::new())),
+            mutation_batch_windows: Arc::new(Mutex::new(HashMap::new())),
             resource_windows: Arc::new(Mutex::new(HashMap::new())),
+            page_reader: None,
+            batch_ledger: None,
             ledger,
             checkpoint,
             authorization: None,
@@ -129,6 +135,26 @@ impl HostApiState {
             resources: None,
             now_ms: Arc::new(system_now_ms),
         })
+    }
+
+    /// Bound persisted commit reads by the wire page budget.
+    #[must_use]
+    pub fn with_page_reader(
+        mut self,
+        reader: Arc<dyn echo_core::application::ports::HostCommitPageReader>,
+    ) -> Self {
+        self.page_reader = Some(reader);
+        self
+    }
+
+    /// Enable transactional confirmation of fresh peer mutations.
+    #[must_use]
+    pub fn with_batch_ledger(
+        mut self,
+        ledger: Arc<dyn echo_core::application::ports::HostBatchConfirmationPort>,
+    ) -> Self {
+        self.batch_ledger = Some(ledger);
+        self
     }
 
     /// Replace the host wall clock. Only tests need this; the default reads
@@ -440,6 +466,12 @@ pub fn host_router(state: HostApiState) -> Router {
             post(confirm_pairing).layer(DefaultBodyLimit::max(8 * 1024)),
         )
         .route("/v1/mutations", post(submit_mutation))
+        .route(
+            "/v1/mutations/batch",
+            post(submit_mutation_batch).layer(DefaultBodyLimit::max(
+                crate::protocol::MAX_MUTATION_BATCH_BYTES,
+            )),
+        )
         .route("/v1/commits", get(pull_commits))
         .route(
             "/v1/snapshots",
@@ -845,7 +877,7 @@ fn authenticated_device(headers: &HeaderMap, peers: &[(DeviceId, [u8; 32])]) -> 
     })
 }
 
-/// Per-device request budgets, one window each for the two traffic classes.
+/// Per-device request budgets, one window per traffic class.
 ///
 /// Control traffic is timing-sensitive: a peer holds a long-poll and re-issues
 /// it every budget (~25 s), so a minute of `429` there reads as an outage and
@@ -853,6 +885,9 @@ fn authenticated_device(headers: &HeaderMap, peers: &[(DeviceId, [u8; 32])]) -> 
 /// chunk carries `MAX_RESOURCE_CHUNK_BYTES`, so a request-counted allowance is
 /// really a bandwidth cap and belongs in its own window.
 const CONTROL_REQUESTS_PER_WINDOW: u16 = 120;
+/// Each batch is capped at eight mutations. A full local outbox can drain
+/// without consuming the slots needed for pulling updates or long-polling.
+const MUTATION_BATCH_REQUESTS_PER_WINDOW: u16 = 120;
 /// `900 * 4 MiB / 60 s` ≈ 60 MiB/s, above what the Wi-Fi links this feature
 /// targets sustain, so the transport — not the limiter — is the constraint.
 const RESOURCE_REQUESTS_PER_WINDOW: u16 = 900;
@@ -860,6 +895,14 @@ const REQUEST_WINDOW: Duration = Duration::from_secs(60);
 
 fn allow_request(state: &HostApiState, device: DeviceId) -> bool {
     allow_request_in(&state.request_windows, device, CONTROL_REQUESTS_PER_WINDOW)
+}
+
+fn allow_mutation_batch_request(state: &HostApiState, device: DeviceId) -> bool {
+    allow_request_in(
+        &state.mutation_batch_windows,
+        device,
+        MUTATION_BATCH_REQUESTS_PER_WINDOW,
+    )
 }
 
 fn allow_resource_request(state: &HostApiState, device: DeviceId) -> bool {

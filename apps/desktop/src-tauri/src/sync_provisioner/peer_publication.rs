@@ -16,6 +16,16 @@ impl NativeSyncProvisioner {
             .database
             .pending_peer_resource_sets(root)
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+        let clean_cache = resources
+            .has_cached_transfers(binding)
+            .unwrap_or_else(|error| {
+                tracing::warn!(
+                    target: "echo_desktop::sync",
+                    %error,
+                    "could not inspect transfer cache"
+                );
+                false
+            });
         // Recover cache cleanup left behind by an earlier partial failure.
         // Keep hashes still awaiting publication; every other resource already
         // declared in the library has an authoritative local copy.
@@ -25,20 +35,22 @@ impl NativeSyncProvisioner {
                 .entry(target.manifest.digest.to_hex())
                 .or_default() += 1;
         }
-        let published_hashes: Vec<String> = self
-            .database
-            .local_library_resource_manifests(root)
-            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
-            .into_iter()
-            .map(|manifest| manifest.digest.to_hex())
-            .filter(|hash| !pending_hashes.contains_key(hash))
-            .collect();
-        if let Err(error) = resources.cleanup_resources(binding, &published_hashes) {
-            tracing::warn!(
-                target: "echo_desktop::sync",
-                %error,
-                "previously published transfer resource cleanup failed"
-            );
+        if clean_cache {
+            let published_hashes: Vec<String> = self
+                .database
+                .local_library_resource_manifests(root)
+                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
+                .into_iter()
+                .map(|manifest| manifest.digest.to_hex())
+                .filter(|hash| !pending_hashes.contains_key(hash))
+                .collect();
+            if let Err(error) = resources.cleanup_resources(binding, &published_hashes) {
+                tracing::warn!(
+                    target: "echo_desktop::sync",
+                    %error,
+                    "previously published transfer resource cleanup failed"
+                );
+            }
         }
         for chunk in sets.chunks(RESOURCE_PUBLICATION_BATCH_OBJECTS) {
             let mut published_in_chunk = false;
@@ -95,6 +107,18 @@ impl NativeSyncProvisioner {
                 self.notify_publication_batch(root);
             }
         }
+        if !clean_cache {
+            return Ok(());
+        }
+        self.clean_host_transfer_cache(resources, binding, root)
+    }
+
+    fn clean_host_transfer_cache(
+        &self,
+        resources: &FileResourceStore,
+        binding: SyncBinding,
+        root: LibraryRootId,
+    ) -> Result<(), SyncRuntimeError> {
         let local_owner = DeviceId::from_uuid(self.database.current_device_id().as_uuid());
         if let Err(error) = resources.cleanup_owner(binding, local_owner) {
             tracing::warn!(
@@ -318,10 +342,7 @@ impl NativeSyncProvisioner {
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
         let mut page = if let Some((token, index)) = progress {
             match client.pull_snapshot_page(endpoint, &token, index).await {
-                Err(ClientError::HostRejected(status))
-                    if status == reqwest::StatusCode::CONFLICT
-                        || status == reqwest::StatusCode::GONE =>
-                {
+                Err(error) if expired_snapshot(&error) => {
                     // The host no longer retains this frozen session. Drop
                     // only its incomplete local staging; confirmed state and
                     // durable local edits are never reset by enrollment retry.
@@ -343,31 +364,37 @@ impl NativeSyncProvisioner {
             // Stage catalog pages before downloading audio: the frozen host
             // snapshot expires after 15 minutes, while media transfer can take
             // longer. Publication downloads from the durable merged manifests.
-            let applied =
-                LanClient::apply_snapshot_page(&page, peer.host_device_id, self.database.as_ref())
-                    .map_err(|error| match error {
-                        ClientError::RemoteApply(echo_core::error::Error::Conflict {
-                            what,
-                            ..
-                        }) if what == "snapshot object identity belongs to another local root" => {
-                            SyncRuntimeError::LibraryConflict
-                        }
-                        error => {
-                            tracing::error!(
-                                target: "echo_desktop::sync",
-                                page_index = page.page_index,
-                                error = %error,
-                                "failed to apply remote library snapshot page"
-                            );
-                            SyncRuntimeError::LibraryUnavailable
-                        }
-                    })?;
+            let host = peer.host_device_id;
+            let database = Arc::clone(&self.database);
+            let token = page.snapshot_token.clone();
+            let page_index = page.page_index;
+            let applied = tokio::task::spawn_blocking(move || {
+                LanClient::apply_snapshot_page(&page, host, database.as_ref())
+            })
+            .await
+            .map_err(|_| SyncRuntimeError::WorkerFailed)?
+            .map_err(|error| match error {
+                ClientError::RemoteApply(echo_core::error::Error::Conflict { what, .. })
+                    if what == "snapshot object identity belongs to another local root" =>
+                {
+                    SyncRuntimeError::LibraryConflict
+                }
+                error => {
+                    tracing::error!(
+                        target: "echo_desktop::sync",
+                        page_index,
+                        error = %error,
+                        "failed to apply remote library snapshot page"
+                    );
+                    SyncRuntimeError::LibraryUnavailable
+                }
+            })?;
             let Some(index) = applied.next_page_index else {
                 self.pending_catalog_changed.store(true, Ordering::Release);
                 break;
             };
             page = client
-                .pull_snapshot_page(endpoint, &page.snapshot_token, index)
+                .pull_snapshot_page(endpoint, &token, index)
                 .await
                 .map_err(map_sync_client_error)?;
         }
@@ -376,6 +403,7 @@ impl NativeSyncProvisioner {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) async fn upload_pending_resources(
         &self,
         client: &LanClient,
@@ -387,22 +415,50 @@ impl NativeSyncProvisioner {
             database: self.database.as_ref(),
             root,
         };
+        let mutations = queue
+            .pending_local_mutations(512)
+            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+        self.upload_resources_for(client, peer, endpoint, root, &mutations)
+            .await
+    }
+
+    pub(super) async fn upload_resources_for(
+        &self,
+        client: &LanClient,
+        peer: &ProvisionedPeer,
+        endpoint: &Url,
+        root: LibraryRootId,
+        mutations: &[MutationCandidate],
+    ) -> Result<(), SyncRuntimeError> {
+        // Two upload streams per session, mirroring the download side. Each
+        // declaration keeps its own ordered chunk sequence. The host may need
+        // a separate completion for the same bytes declared at another path.
+        let pending: Vec<&SharedResourceManifest> = {
+            let guard = self
+                .uploaded_resources
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let uploaded = guard.get(&peer.binding);
+            let mut seen = HashSet::new();
+            let pending = mutations
+                .iter()
+                .flat_map(|mutation| &mutation.resource_refs)
+                .filter(|resource| {
+                    uploaded.is_none_or(|uploaded| !uploaded.contains(*resource))
+                        && seen.insert(*resource)
+                })
+                .collect();
+            drop(guard);
+            pending
+        };
+        if pending.is_empty() {
+            return Ok(());
+        }
         let library = self
             .database
             .by_id(root)
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
             .ok_or(SyncRuntimeError::LibraryUnavailable)?;
-        let mutations = queue
-            .pending_local_mutations(512)
-            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-        // Two upload streams per session, mirroring the download side. Each
-        // resource is read directly from the library and keeps its own ordered
-        // chunk sequence; only distinct resources overlap.
-        let pending: Vec<&SharedResourceManifest> = mutations
-            .iter()
-            .flat_map(|mutation| &mutation.resource_refs)
-            .filter(|resource| !self.is_uploaded(peer.binding, &resource.digest.to_hex()))
-            .collect();
         observe_transfer(&self.telemetry(), |telemetry| {
             for resource in &pending {
                 telemetry.declare_upload(&ResourceRefDto::from(*resource));
@@ -438,19 +494,13 @@ impl NativeSyncProvisioner {
             binding: peer.binding,
             resource: ResourceRefDto::from(resource),
         };
-        let sources = local_resource_candidates(self.database.as_ref(), library, resource)?;
-        if sources.is_empty() {
-            tracing::warn!(
-                target: "echo_desktop::sync",
-                content_hash = %content_hash,
-                "local resource is unavailable; upload deferred"
-            );
-            return Ok(());
-        }
         let expected_hash = content_hash.clone();
-        let expected_length = resource.length;
+        let database = Arc::clone(&self.database);
+        let library = library.clone();
+        let manifest = resource.clone();
         let source = tokio::task::spawn_blocking(move || {
-            verified_local_resource(sources, &expected_hash, expected_length)
+            let sources = local_resource_candidates(database.as_ref(), &library, &manifest)?;
+            verified_local_resource(sources, &expected_hash, manifest.length)
         })
         .await
         .map_err(|_| SyncRuntimeError::WorkerFailed)??;
@@ -458,7 +508,7 @@ impl NativeSyncProvisioner {
             tracing::warn!(
                 target: "echo_desktop::sync",
                 content_hash = %content_hash,
-                "local resource changed since indexing; upload deferred"
+                "local resource is missing or changed since indexing; upload deferred"
             );
             return Ok(());
         };
@@ -468,7 +518,7 @@ impl NativeSyncProvisioner {
             .map_err(map_sync_client_error)?;
         observe_transfer(&self.telemetry(), |telemetry| telemetry.upload(&progress));
         if progress.complete {
-            self.remember_uploaded(peer.binding, &content_hash);
+            self.remember_uploaded(peer.binding, resource);
             return Ok(());
         }
         let chunks = resource.length.div_ceil(MAX_RESOURCE_CHUNK_BYTES as u64);
@@ -481,14 +531,16 @@ impl NativeSyncProvisioner {
             let length =
                 usize::try_from((resource.length - offset).min(MAX_RESOURCE_CHUNK_BYTES as u64))
                     .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-            let bytes = source
-                .seek(SeekFrom::Start(offset))
-                .and_then(|_| {
-                    let mut bytes = vec![0; length];
-                    source.read_exact(&mut bytes)?;
-                    Ok(bytes)
-                })
-                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+            let (file, bytes) = tokio::task::spawn_blocking(move || {
+                source.seek(SeekFrom::Start(offset))?;
+                let mut bytes = vec![0; length];
+                source.read_exact(&mut bytes)?;
+                Ok::<_, std::io::Error>((source, bytes))
+            })
+            .await
+            .map_err(|_| SyncRuntimeError::WorkerFailed)?
+            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+            source = file;
             progress = client
                 .upload_resource_chunk(endpoint, peer.binding, &progress, index, bytes)
                 .await
@@ -500,7 +552,39 @@ impl NativeSyncProvisioner {
             .await
             .map_err(map_sync_client_error)?;
         observe_transfer(&self.telemetry(), |telemetry| telemetry.upload(&progress));
-        self.remember_uploaded(peer.binding, &content_hash);
+        self.remember_uploaded(peer.binding, resource);
         Ok(())
+    }
+}
+
+fn expired_snapshot(error: &ClientError) -> bool {
+    use reqwest::StatusCode;
+    match error {
+        ClientError::HostRejected(StatusCode::GONE | StatusCode::CONFLICT) => true,
+        ClientError::HostRejectedCode(StatusCode::GONE, code) => {
+            code == "snapshot_expired_or_unknown"
+        }
+        ClientError::HostRejectedCode(StatusCode::CONFLICT, code) => code == "snapshot_unavailable",
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod snapshot_errors {
+    use super::*;
+    #[test]
+    fn only_expired_or_missing_snapshots_restart_enrollment() {
+        use reqwest::StatusCode;
+        assert!(expired_snapshot(&ClientError::HostRejectedCode(
+            StatusCode::GONE,
+            "snapshot_expired_or_unknown".into()
+        )));
+        assert!(expired_snapshot(&ClientError::HostRejected(
+            StatusCode::CONFLICT
+        )));
+        assert!(!expired_snapshot(&ClientError::HostRejectedCode(
+            StatusCode::CONFLICT,
+            "library_binding_mismatch".into()
+        )));
     }
 }

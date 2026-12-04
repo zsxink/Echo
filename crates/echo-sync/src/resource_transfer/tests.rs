@@ -154,6 +154,25 @@ fn wrong_complete_hash_and_retried_different_bytes_never_publish() {
         store.download(request.binding, &request.resource.content_hash, 0, 8),
         Err(TransferError::Unknown)
     ));
+    let retry = store.prepare(owner, &request).unwrap();
+    assert!(retry.confirmed_chunks.is_empty());
+    let bytes = b"expected";
+    store
+        .write_chunk(
+            request.binding,
+            owner,
+            &retry.upload_id,
+            0,
+            blake3::hash(bytes).to_hex().as_str(),
+            bytes,
+        )
+        .unwrap();
+    assert!(
+        store
+            .complete(request.binding, owner, &retry.upload_id)
+            .unwrap()
+            .complete
+    );
 }
 
 #[test]

@@ -99,73 +99,25 @@ pub async fn synchronize_once(
     if !(1..=512).contains(&limit) {
         return Err(ReplicaSyncError::InvalidOutcome);
     }
-    let mut mutations_confirmed = 0;
-    let mut mutations_rejected = 0;
-    let mut push_may_continue;
-    // At most one re-anchor per cycle: the host's position is read from its own
-    // rejection, the pending events are re-sequenced onto it, and the same batch
-    // is offered again. A second divergence in one cycle would mean the host is
-    // not the authority it claims to be, so it surfaces instead of looping.
-    let mut reanchored = false;
-    loop {
-        let candidates = ledger_step("pending_batch", next_push_batch(queue, limit))?;
-        push_may_continue = candidates.len() == limit;
-        let mut anchor = None;
-        for candidate in &candidates {
-            let mutation = mutation_dto(
-                binding,
-                candidate,
-                ledger_step(
-                    "change_time",
-                    queue.local_mutation_changed_at_ms(candidate.mutation_id),
-                )?,
-            );
-            let ack = client.submit_mutation(endpoint, &mutation).await?;
-            if ack.confirmation.mutation_id != candidate.mutation_id {
-                return Err(ReplicaSyncError::WrongMutationAck);
-            }
-            let outcome: MutationOutcome = serde_json::from_str(&ack.confirmation.outcome_json)
-                .map_err(|_| ReplicaSyncError::InvalidOutcome)?;
-            if outcome.accepted {
-                if ack.confirmation.checkpoint.is_none() {
-                    return Err(ReplicaSyncError::InvalidOutcome);
-                }
-                mutations_confirmed += 1;
-                continue;
-            }
-            if ack.confirmation.checkpoint.is_some() {
-                return Err(ReplicaSyncError::InvalidOutcome);
-            }
-            if outcome.reason.as_deref() == Some("OutOfOrderPredecessor") {
-                // The host names the last event it confirmed. When our head does
-                // not continue that position, the chain itself is broken (a
-                // rebuilt database, a rebound library root, a migration that
-                // retired older events) and no amount of retrying fixes it.
-                anchor = reanchor_target(candidate, &outcome);
-                break;
-            }
-            ledger_step(
-                "reject",
-                queue.reject_local_mutation(candidate.mutation_id, ack.confirmation.outcome_json),
-            )?;
-            mutations_rejected += 1;
-        }
-        let Some(anchor) = anchor else {
-            break;
-        };
-        if reanchored {
-            break;
-        }
-        ledger_step("reanchor", queue.rebase_local_chain(anchor))?;
-        reanchored = true;
+    let candidates = next_push_batch(queue, limit)?;
+    let mut pushed = push_prepared_batch(client, endpoint, binding, queue, &candidates).await?;
+    let mut push_may_continue =
+        candidates.len() == limit || pushed.known_work_remains(candidates.len());
+    if pushed.origin_reanchored {
+        let repaired = next_push_batch(queue, limit)?;
+        let retried = push_prepared_batch(client, endpoint, binding, queue, &repaired).await?;
+        push_may_continue = repaired.len() == limit
+            || retried.known_work_remains(repaired.len())
+            || retried.origin_reanchored;
+        pushed.mutations_confirmed += retried.mutations_confirmed;
+        pushed.mutations_rejected += retried.mutations_rejected;
     }
-
     let checkpoint = ledger_step("checkpoint", queue.replica_checkpoint(host_device_id))?;
     if checkpoint.binding != binding {
         return Err(ReplicaSyncError::WrongBinding);
     }
-    let page = client
-        .pull_commits(
+    let (page, pull_may_continue) = client
+        .pull_commits_with_more(
             endpoint,
             checkpoint.sequence.as_u64(),
             checkpoint.digest,
@@ -176,18 +128,85 @@ pub async fn synchronize_once(
     if page.binding != binding {
         return Err(ReplicaSyncError::WrongBinding);
     }
-    let pull_may_continue = page.entries.len() == limit;
     let commits_applied = page.entries.len();
     let applied = LanClient::apply_commit_page(&page, host_device_id, remote_apply)?;
     Ok(ReplicaSyncReport {
-        mutations_confirmed,
-        mutations_rejected,
+        mutations_confirmed: pushed.mutations_confirmed,
+        mutations_rejected: pushed.mutations_rejected,
         commits_applied,
         checkpoint: applied.sequence,
         digest: applied.digest,
         push_may_continue,
         pull_may_continue,
     })
+}
+
+/// Progress of an ordered push. Accepted events leave the local queue on pull.
+#[derive(Debug, Default)]
+pub struct ReplicaPushReport {
+    pub mutations_confirmed: usize,
+    pub mutations_rejected: usize,
+    pub origin_reanchored: bool,
+}
+
+impl ReplicaPushReport {
+    const fn known_work_remains(&self, submitted: usize) -> bool {
+        self.mutations_confirmed + self.mutations_rejected < submitted
+    }
+}
+
+/// Push exactly the candidates whose resources the caller prepared. Fresh local
+/// edits remain queued for the next batch, including during a re-anchor.
+pub async fn push_prepared_batch(
+    client: &LanClient,
+    endpoint: &Url,
+    binding: SyncBinding,
+    queue: &dyn LocalSyncQueuePort,
+    candidates: &[MutationCandidate],
+) -> Result<ReplicaPushReport, ReplicaSyncError> {
+    let mut report = ReplicaPushReport::default();
+    for chunk in candidates.chunks(crate::protocol::MAX_MUTATION_BATCH) {
+        let mutations = chunk
+            .iter()
+            .map(|candidate| {
+                let changed_at = ledger_step(
+                    "change_time",
+                    queue.local_mutation_changed_at_ms(candidate.mutation_id),
+                )?;
+                Ok(mutation_dto(binding, candidate, changed_at))
+            })
+            .collect::<Result<Vec<_>, ReplicaSyncError>>()?;
+        let replies = client.submit_mutation_batch(endpoint, &mutations).await?;
+        for (candidate, ack) in chunk.iter().zip(replies) {
+            let outcome: MutationOutcome = serde_json::from_str(&ack.confirmation.outcome_json)
+                .map_err(|_| ReplicaSyncError::InvalidOutcome)?;
+            if outcome.accepted {
+                report.mutations_confirmed += 1;
+                continue;
+            }
+            if outcome.reason.as_deref() == Some("OutOfOrderPredecessor") {
+                // Pull an accepted prefix before renumbering the remaining
+                // pending rows: its IDs already have durable host receipts.
+                if report.mutations_confirmed == 0 {
+                    if let Some(anchor) = reanchor_target(candidate, &outcome) {
+                        ledger_step("reanchor", queue.rebase_local_chain(anchor))?;
+                        report.origin_reanchored = true;
+                    }
+                }
+            } else {
+                ledger_step(
+                    "reject",
+                    queue.reject_local_mutation(
+                        candidate.mutation_id,
+                        ack.confirmation.outcome_json,
+                    ),
+                )?;
+                report.mutations_rejected += 1;
+            }
+            return Ok(report);
+        }
+    }
+    Ok(report)
 }
 
 /// Select the next push batch, repairing any cursor gap first.
@@ -201,12 +220,12 @@ pub async fn synchronize_once(
 /// `OutOfOrderPredecessor` at the identical place on every cycle and never
 /// reaches the events behind it. Repair before reading the batch, which is what
 /// the host-side confirmation loop does for its own ledger.
-fn next_push_batch(
+pub fn next_push_batch(
     queue: &dyn LocalSyncQueuePort,
     limit: usize,
-) -> Result<Vec<MutationCandidate>, Error> {
-    queue.advance_rejected_local_mutations()?;
-    queue.pending_local_mutations(limit)
+) -> Result<Vec<MutationCandidate>, ReplicaSyncError> {
+    ledger_step("advance_rejected", queue.advance_rejected_local_mutations())?;
+    ledger_step("pending_batch", queue.pending_local_mutations(limit))
 }
 
 fn mutation_dto(

@@ -171,6 +171,17 @@ pub trait HostCommitLedgerPort: Send + Sync {
         self.stage_confirmation(binding, candidate)
     }
 
+    /// Return the exact receipt when the candidate has already been durably
+    /// published. Pending work must be resumed through the normal confirmation
+    /// path. Implementations must recheck the active binding and authorization.
+    fn published_confirmation(
+        &self,
+        _binding: SyncBinding,
+        _candidate: &MutationCandidate,
+    ) -> Result<Option<StagedConfirmation>, Error> {
+        Ok(None)
+    }
+
     fn mark_published(&self, checkpoint: CommitCheckpoint) -> Result<(), Error>;
 
     fn pending_publications(&self, limit: usize) -> Result<Vec<StagedConfirmation>, Error>;
@@ -184,6 +195,20 @@ pub trait HostCommitLedgerPort: Send + Sync {
     ) -> Result<Vec<PublishedCommit>, Error>;
 }
 
+/// Host storage that bounds both the number of commits and the volume read
+/// from its persistent log while building a transport page.
+pub trait HostCommitPageReader: Send + Sync {
+    /// Return the available prefix and whether the next read might yield more.
+    fn published_commit_page(
+        &self,
+        binding: SyncBinding,
+        after: CommitSeq,
+        expected_digest: [u8; 32],
+        limit: usize,
+        max_bytes: usize,
+    ) -> Result<(Vec<PublishedCommit>, bool), Error>;
+}
+
 /// One local mutation and the edit time frozen on the sender's queue. A batch
 /// keeps these adjacent so the ledger can apply the same arbitration rule as a
 /// single confirmation without re-reading mutable queue rows.
@@ -193,9 +218,18 @@ pub struct BatchConfirmationEntry {
     pub changed_at_ms: Option<u64>,
 }
 
-/// Durable host ledger operations used by the local baseline drain. Incoming
-/// HTTP confirmations keep the single-entry [`HostCommitLedgerPort`] path.
+/// Ordered staging and publication for local baselines and fresh peer batches.
 pub trait HostBatchConfirmationPort: Send + Sync {
+    /// Stage new peer entries together, stopping on the first rejection. Return
+    /// None without effects when an existing receipt or publication needs replay.
+    fn stage_fresh_peer_batch(
+        &self,
+        _binding: SyncBinding,
+        _entries: &[BatchConfirmationEntry],
+    ) -> Result<Option<Vec<StagedConfirmation>>, Error> {
+        Ok(None)
+    }
+
     /// Stage every entry in one SQLite transaction and persist one complete
     /// directory after-image for the whole batch. Returns the outcomes in input
     /// order; an `OutOfOrderPredecessor` stops the batch at that entry.

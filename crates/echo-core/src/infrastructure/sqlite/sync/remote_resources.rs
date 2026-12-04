@@ -618,40 +618,60 @@ impl SqliteDatabase {
     /// local asset index already completed. File facts and local overlays stay
     /// under their existing publication and mutation guards.
     pub fn repair_published_song_projections(&self, root: LibraryRootId) -> Result<usize, Error> {
+        const REPAIRS: &str = "SELECT s.uuid,v.payload_json FROM songs s
+         JOIN sync_object_versions v ON v.object_type='song' AND v.object_uuid=s.uuid
+         JOIN sync_binding b ON b.local_root_uuid=s.library_root_uuid AND b.singleton=1
+         WHERE s.library_root_uuid=?1 AND s.availability='available' AND v.is_tombstone=0
+           AND v.payload_json IS NOT NULL
+           AND NOT EXISTS(SELECT 1 FROM sync_song_aliases a WHERE a.alias_song_uuid=s.uuid)
+           AND NOT EXISTS(SELECT 1 FROM sync_mutations m WHERE m.object_type='song'
+             AND (m.object_uuid=s.uuid OR m.object_uuid IN
+               (SELECT a.alias_song_uuid FROM sync_song_aliases a WHERE a.canonical_song_uuid=s.uuid))
+             AND m.status='pending')
+           AND NOT EXISTS(SELECT 1 FROM sync_local_delete_intents d
+             WHERE d.object_type='song' AND d.object_uuid=s.uuid AND d.state='open')
+           AND EXISTS(SELECT 1 FROM sync_remote_resource_locations l
+             JOIN sync_remote_publications p ON p.operation_uuid=l.operation_uuid
+             WHERE l.local_root_uuid=s.library_root_uuid AND l.object_type='song'
+               AND l.object_uuid=s.uuid AND p.completed=1)
+           AND (s.title IS NOT json_extract(v.payload_json,'$.title')
+             OR s.artist IS NOT json_extract(v.payload_json,'$.artist')
+             OR s.album IS NOT json_extract(v.payload_json,'$.album')
+             OR s.duration_ms IS NOT CAST(json_extract(v.payload_json,'$.duration_ms') AS INTEGER)
+             OR s.added_at IS NOT CAST(json_extract(v.payload_json,'$.added_at') AS INTEGER))";
+
+        let root = root.to_string();
+        let needs_repair = self.with_reader(|connection| {
+            connection
+                .prepare_cached(REPAIRS)
+                .and_then(|mut statement| statement.exists(params![root]))
+                .map_err(storage)
+        })?;
+        if !needs_repair {
+            return Ok(0);
+        }
         self.writer.run(move |connection| {
-            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(storage)?;
-            let root = root.to_string();
+            let tx = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(storage)?;
             let rows = {
-                let mut statement = tx.prepare(
-                    "SELECT s.uuid,v.payload_json FROM songs s
-                     JOIN sync_object_versions v ON v.object_type='song' AND v.object_uuid=s.uuid
-                     JOIN sync_binding b ON b.local_root_uuid=s.library_root_uuid AND b.singleton=1
-                     WHERE s.library_root_uuid=?1 AND s.availability='available' AND v.is_tombstone=0
-                       AND v.payload_json IS NOT NULL
-                       AND NOT EXISTS(SELECT 1 FROM sync_song_aliases a WHERE a.alias_song_uuid=s.uuid)
-                       AND NOT EXISTS(SELECT 1 FROM sync_mutations m WHERE m.object_type='song'
-                         AND (m.object_uuid=s.uuid OR m.object_uuid IN
-                           (SELECT a.alias_song_uuid FROM sync_song_aliases a WHERE a.canonical_song_uuid=s.uuid))
-                         AND m.status='pending')
-                       AND NOT EXISTS(SELECT 1 FROM sync_local_delete_intents d
-                         WHERE d.object_type='song' AND d.object_uuid=s.uuid AND d.state='open')
-                       AND EXISTS(SELECT 1 FROM sync_remote_resource_locations l
-                         JOIN sync_remote_publications p ON p.operation_uuid=l.operation_uuid
-                         WHERE l.local_root_uuid=s.library_root_uuid AND l.object_type='song'
-                           AND l.object_uuid=s.uuid AND p.completed=1)
-                       AND (s.title IS NOT json_extract(v.payload_json,'$.title')
-                         OR s.artist IS NOT json_extract(v.payload_json,'$.artist')
-                         OR s.album IS NOT json_extract(v.payload_json,'$.album')
-                         OR s.duration_ms IS NOT CAST(json_extract(v.payload_json,'$.duration_ms') AS INTEGER)
-                         OR s.added_at IS NOT CAST(json_extract(v.payload_json,'$.added_at') AS INTEGER))",
-                ).map_err(storage)?;
-                let rows = statement.query_map(params![root], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))
-                    .map_err(storage)?.collect::<Result<Vec<_>,_>>().map_err(storage)?;
+                // A new commit or local edit can invalidate the read above.
+                let mut statement = tx.prepare_cached(REPAIRS).map_err(storage)?;
+                let rows = statement
+                    .query_map(params![root], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })
+                    .map_err(storage)?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(storage)?;
                 rows
             };
-            for (song,payload) in &rows {
+            for (song, payload) in &rows {
                 super::projection::repair_confirmed_song_tags(
-                    &tx, song, &serde_json::from_str(payload).map_err(storage)?, &root,
+                    &tx,
+                    song,
+                    &serde_json::from_str(payload).map_err(storage)?,
+                    &root,
                 )?;
             }
             tx.commit().map_err(storage)?;
@@ -747,55 +767,70 @@ impl SqliteDatabase {
         peer_authored_only: bool,
     ) -> Result<PendingRemoteResourceSets, Error> {
         self.with_reader(|connection| {
-            let bound: Option<String> = connection.query_row("SELECT local_root_uuid FROM sync_binding WHERE singleton=1",[],|row| row.get(0)).optional().map_err(storage)?.flatten();
-            if bound.as_deref()!=Some(root.to_string().as_str()) { return Err(Error::conflict("remote resources root is not bound")); }
-            let query = if peer_authored_only {
-                "SELECT DISTINCT m.object_type,m.object_uuid FROM sync_resource_manifests m
-                 WHERE NOT (m.object_type='song' AND EXISTS (
-                   SELECT 1 FROM sync_song_aliases a WHERE a.alias_song_uuid=m.object_uuid))
-                   AND EXISTS (SELECT 1 FROM sync_object_versions v
-                   JOIN sync_commits c ON c.commit_seq=v.commit_seq
-                   WHERE v.object_type=m.object_type AND v.object_uuid=m.object_uuid
-                     AND v.is_tombstone=0 AND (
-                       c.origin_device_id <> (SELECT value FROM device_state WHERE key='device_id')
-                       OR EXISTS(SELECT 1 FROM sync_remote_resource_locations l
-                         JOIN sync_remote_publications p ON p.operation_uuid=l.operation_uuid
-                         WHERE l.local_root_uuid=?1 AND l.object_type=m.object_type
-                           AND l.object_uuid=m.object_uuid AND p.completed=1)))
-                   AND NOT EXISTS(SELECT 1 FROM sync_mutations local
-                     WHERE local.object_type=m.object_type AND local.object_uuid=m.object_uuid
-                       AND local.status='pending')
-                 ORDER BY m.object_type,m.object_uuid"
-            } else {
-                "SELECT DISTINCT m.object_type,m.object_uuid FROM sync_resource_manifests m
-                 WHERE NOT (m.object_type='song' AND EXISTS (
-                   SELECT 1 FROM sync_song_aliases a WHERE a.alias_song_uuid=m.object_uuid))
-                   AND EXISTS (SELECT 1 FROM sync_object_versions v
-                     WHERE v.object_type=m.object_type AND v.object_uuid=m.object_uuid
-                       AND v.is_tombstone=0)
-                 ORDER BY m.object_type,m.object_uuid"
-            };
-            let mut statement=connection.prepare(query).map_err(storage)?;
-            let mut rows = if peer_authored_only {
-                statement.query(params![root.to_string()])
-            } else {
-                statement.query([])
-            }.map_err(storage)?;
-            let mut pending=Vec::new();
+            let root = root.to_string();
+            let bound: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sync_binding WHERE singleton=1 AND local_root_uuid=?1)",
+                [&root], |row| row.get(0),
+            ).map_err(storage)?;
+            if !bound {
+                return Err(Error::conflict("remote resources root is not bound"));
+            }
+            // Select only objects with at least one unsatisfied declaration.
+            // For these objects return every declaration: the publication
+            // journal validates and finishes the entire resource set.
+            let mut statement = connection.prepare_cached(
+                "WITH pending AS (
+                    SELECT DISTINCT m.object_type,m.object_uuid
+                    FROM sync_resource_manifests m
+                    JOIN sync_object_versions v
+                      ON v.object_type=m.object_type AND v.object_uuid=m.object_uuid
+                    WHERE v.is_tombstone=0
+                      AND NOT (m.object_type='song' AND EXISTS (
+                        SELECT 1 FROM sync_song_aliases a WHERE a.alias_song_uuid=m.object_uuid))
+                      AND NOT EXISTS (
+                        SELECT 1 FROM sync_remote_resource_locations l
+                        JOIN sync_remote_publications p ON p.operation_uuid=l.operation_uuid
+                        WHERE l.local_root_uuid=?1 AND l.object_type=m.object_type
+                          AND l.object_uuid=m.object_uuid AND l.library_relative_path=m.library_relative_path
+                          AND l.content_hash=m.content_hash AND p.completed=1)
+                      AND (NOT ?2 OR (
+                        EXISTS (SELECT 1 FROM sync_commits c WHERE c.commit_seq=v.commit_seq AND (
+                          c.origin_device_id <> (SELECT value FROM device_state WHERE key='device_id')
+                          OR EXISTS (SELECT 1 FROM sync_remote_resource_locations l
+                            JOIN sync_remote_publications p ON p.operation_uuid=l.operation_uuid
+                            WHERE l.local_root_uuid=?1 AND l.object_type=m.object_type
+                              AND l.object_uuid=m.object_uuid AND p.completed=1)))
+                        AND NOT EXISTS (SELECT 1 FROM sync_mutations local
+                          WHERE local.object_type=m.object_type AND local.object_uuid=m.object_uuid
+                            AND local.status='pending')))
+                )
+                SELECT m.ref_kind,m.content_hash,m.byte_length,m.media_type,m.library_relative_path,
+                       m.object_type,m.object_uuid,l.content_hash
+                FROM pending
+                JOIN sync_resource_manifests m
+                  ON m.object_type=pending.object_type AND m.object_uuid=pending.object_uuid
+                LEFT JOIN (sync_remote_resource_locations l
+                           JOIN sync_remote_publications p ON p.operation_uuid=l.operation_uuid)
+                  ON l.local_root_uuid=?1 AND l.object_type=m.object_type
+                    AND l.object_uuid=m.object_uuid AND l.library_relative_path=m.library_relative_path
+                ORDER BY m.object_type,m.object_uuid,m.library_relative_path,m.ref_kind,m.content_hash",
+            ).map_err(storage)?;
+            let mut rows = statement.query(params![root, peer_authored_only]).map_err(storage)?;
+            let mut pending = PendingRemoteResourceSets::new();
             while let Some(row) = rows.next().map_err(storage)? {
-                let kind: String = row.get(0).map_err(storage)?;
-                let id: String = row.get(1).map_err(storage)?;
-                let object=parse_object(&kind,&id)?;
-                let resources=sync_manifests::load(connection,&kind,&id)?;
-                let mut ready=true;
-                let mut targets=Vec::new();
-                for manifest in resources {
-                    let previous: Option<(Vec<u8>,bool)>=connection.query_row("SELECT l.content_hash,p.completed FROM sync_remote_resource_locations l JOIN sync_remote_publications p ON p.operation_uuid=l.operation_uuid WHERE l.local_root_uuid=?1 AND l.object_type=?2 AND l.object_uuid=?3 AND l.library_relative_path=?4",params![root.to_string(),kind,id,manifest.relative_path.as_str()],|row| Ok((row.get(0)?,row.get(1)?))).optional().map_err(storage)?;
-                    let expected_old_digest=previous.as_ref().map(|(digest,_)| digest_from_bytes(digest)).transpose()?;
-                    ready &= previous.is_some_and(|(digest,complete)| complete && digest.as_slice()==manifest.digest.as_bytes().as_slice());
-                    targets.push(RemoteResourceTarget { manifest,expected_old_digest });
+                let kind: String = row.get(5).map_err(storage)?;
+                let id: String = row.get(6).map_err(storage)?;
+                let object = parse_object(&kind, &id)?;
+                let previous: Option<Vec<u8>> = row.get(7).map_err(storage)?;
+                let target = RemoteResourceTarget {
+                    manifest: sync_manifests::decode_manifest(row)?,
+                    expected_old_digest: previous.as_deref().map(digest_from_bytes).transpose()?,
+                };
+                if let Some((_, targets)) = pending.last_mut().filter(|(last, _)| *last == object) {
+                    targets.push(target);
+                } else {
+                    pending.push((object, vec![target]));
                 }
-                if !ready && !targets.is_empty() { pending.push((object,targets)); }
             }
             Ok(pending)
         })

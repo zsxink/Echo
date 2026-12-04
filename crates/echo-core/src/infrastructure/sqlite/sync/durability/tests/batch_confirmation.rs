@@ -877,3 +877,98 @@ fn staged_batch_is_recovered_through_the_batch_publication_path() {
     );
     assert!(f.db.pending_publications(512).unwrap().is_empty());
 }
+
+#[test]
+fn recovering_single_confirmation_publishes_only_its_retained_ledger() {
+    let f = fixture();
+    let plane = plane(&f);
+    f.db.configure_library_control(plane.clone());
+    let candidate = candidate(&f, 1, None);
+    let checkpoint =
+        f.db.stage_confirmation_at(f.b_binding, &candidate, Some(100))
+            .unwrap()
+            .checkpoint
+            .unwrap();
+
+    let pending = f.db.pending_publications(512).unwrap();
+    let secure_checkpoint = RecordingCheckpoint::default();
+    assert_eq!(
+        ConfirmHostMutationBatch::new(&f.db, &secure_checkpoint)
+            .publish_staged(&pending)
+            .unwrap(),
+        1
+    );
+    let operation = identity(
+        "host-published-batch",
+        &format!("{}:1:1", f.b_binding.library_id.as_uuid()),
+    );
+    let publication = plane.read_operation(f.b, operation).unwrap().unwrap();
+    assert!(publication.batch.records.is_empty());
+    assert_eq!(publication.batch.state.len(), 1);
+    assert_eq!(
+        publication.batch.state[0].payload["publication"],
+        "published"
+    );
+    assert_eq!(*secure_checkpoint.0.lock().unwrap(), [checkpoint]);
+}
+
+/// Compare the wire protocol's legacy and batched host paths with real
+/// directory transactions. Timings exclude fixture creation and peer setup.
+#[test]
+#[ignore = "manual disk-backed host confirmation measurement"]
+fn measure_fresh_peer_confirmation_batches() {
+    use crate::application::sync::ConfirmHostMutation;
+
+    for width in [1usize, 8, 8, 1] {
+        let f = fixture();
+        f.db.configure_library_control(plane(&f));
+        let peer = DeviceId::new();
+        f.db.authorize_sync_peer(f.b_binding, peer, "peer".into(), "test-token".into())
+            .unwrap();
+        let checkpoint = RecordingCheckpoint::default();
+        let mut previous = None;
+        let entries: Vec<_> = (1..=32)
+            .map(|seq| {
+                let mut candidate = candidate(&f, seq, previous);
+                candidate.origin_device_id = peer;
+                previous = Some(candidate.mutation_id);
+                BatchConfirmationEntry {
+                    candidate,
+                    changed_at_ms: Some(seq),
+                }
+            })
+            .collect();
+        let timer = std::time::Instant::now();
+        for chunk in entries.chunks(width) {
+            if width == 1 {
+                let entry = &chunk[0];
+                ConfirmHostMutation::new(&f.db, &checkpoint)
+                    .execute_at(f.b_binding, &entry.candidate, entry.changed_at_ms)
+                    .unwrap();
+            } else {
+                let staged =
+                    f.db.stage_fresh_peer_batch(f.b_binding, chunk)
+                        .unwrap()
+                        .unwrap();
+                ConfirmHostMutationBatch::new(&f.db, &checkpoint)
+                    .publish_staged(&staged)
+                    .unwrap();
+            }
+        }
+        let elapsed = timer.elapsed();
+        let advances = checkpoint.0.lock().unwrap().len();
+        assert_eq!(advances, entries.len() / width);
+        let commits =
+            f.db.published_commits_after(
+                f.b_binding,
+                crate::domain::sync::CommitSeq::GENESIS,
+                [0; 32],
+                64,
+            )
+            .unwrap();
+        assert_eq!(commits.len(), entries.len());
+        eprintln!(
+            "32 peer edits, batch size {width}: {advances} checkpoint advances in {elapsed:.3?}"
+        );
+    }
+}

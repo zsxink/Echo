@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::library::LibraryRelativePath;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SharedResourceKind {
     Audio,
@@ -41,7 +41,7 @@ impl ResourceDigest {
 
 /// Library-authorized immutable resource metadata. It contains no absolute
 /// path, user credential or machine-local cache key.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub struct SharedResourceManifest {
     pub kind: SharedResourceKind,
     pub digest: ResourceDigest,

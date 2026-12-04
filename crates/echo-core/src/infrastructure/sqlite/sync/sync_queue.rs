@@ -33,16 +33,17 @@ impl SqliteDatabase {
             ).map_err(storage)?;
             let rows = statement.query_map([], |row| row.get::<_, String>(0)).map_err(storage)?;
             let mut count = 0;
-            let mut resources = std::collections::BTreeMap::new();
+            let mut seen = std::collections::HashSet::new();
+            let mut resources = Vec::new();
             for row in rows {
                 count += 1;
                 let declarations: Vec<crate::domain::sync::SharedResourceManifest> =
                     serde_json::from_str(&row.map_err(storage)?).map_err(storage)?;
                 for resource in declarations {
-                    resources.entry(resource.digest.to_hex()).or_insert(resource);
+                    if seen.insert(resource.clone()) { resources.push(resource); }
                 }
             }
-            Ok((count, resources.into_values().collect()))
+            Ok((count, resources))
         })
     }
 
@@ -108,6 +109,28 @@ impl LocalSyncQueuePort for SqliteDatabase {
     }
 
     fn advance_rejected_local_mutations(&self) -> Result<usize, Error> {
+        // Most cycles have no rejected successor. Check it with an indexed
+        // lookup so idle repair never joins the single writer's queue.
+        let can_advance = self.with_reader(|connection| {
+            connection
+                .query_row(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM device_state d
+                        LEFT JOIN sync_origin_cursors c ON c.origin_device_id=d.value
+                        JOIN sync_mutations m ON m.origin_device_id=d.value
+                            AND m.origin_seq=COALESCE(c.origin_seq,0)+1
+                            AND m.previous_mutation_id IS c.last_mutation_id
+                        WHERE d.key='device_id' AND m.status='rejected'
+                            AND m.local_root_uuid=(SELECT local_root_uuid FROM sync_active_context WHERE singleton=1)
+                    )",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )
+                .map_err(storage)
+        })?;
+        if !can_advance {
+            return Ok(0);
+        }
         self.writer.run(|connection| {
             let tx = connection
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -119,48 +142,43 @@ impl LocalSyncQueuePort for SqliteDatabase {
                     |row| row.get(0),
                 )
                 .map_err(storage)?;
-            let mut cursor: Option<(i64, Option<String>)> = tx
+            let (mut sequence, mut predecessor): (i64, Option<String>) = tx
                 .query_row(
                     "SELECT origin_seq,last_mutation_id FROM sync_origin_cursors WHERE origin_device_id=?1",
                     params![local_device],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()
-                .map_err(storage)?;
-            let mut statement = tx
-                .prepare(
-                    "SELECT mutation_id,origin_seq,previous_mutation_id FROM sync_mutations WHERE origin_device_id=?1 AND local_root_uuid=(SELECT local_root_uuid FROM sync_active_context WHERE singleton=1) AND status='rejected' ORDER BY origin_seq",
-                )
-                .map_err(storage)?;
-            let rejected = statement
-                .query_map(params![local_device], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                    ))
-                })
                 .map_err(storage)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(storage)?;
-            drop(statement);
+                .unwrap_or_default();
 
             let mut advanced = 0;
-            for (mutation_id, sequence, predecessor) in rejected {
-                let expected_sequence = cursor
-                    .as_ref()
-                    .map_or(1, |(sequence, _)| sequence.saturating_add(1));
-                let expected_predecessor = cursor.as_ref().and_then(|(_, id)| id.as_deref());
-                if sequence != expected_sequence || predecessor.as_deref() != expected_predecessor {
-                    continue;
+            {
+                let mut statement = tx
+                    .prepare_cached(
+                        "SELECT mutation_id,origin_seq,previous_mutation_id FROM sync_mutations WHERE origin_device_id=?1 AND local_root_uuid=(SELECT local_root_uuid FROM sync_active_context WHERE singleton=1) AND status='rejected' AND origin_seq>?2 ORDER BY origin_seq",
+                    )
+                    .map_err(storage)?;
+                let mut rows = statement.query(params![local_device, sequence]).map_err(storage)?;
+                while let Some(row) = rows.next().map_err(storage)? {
+                    let next_sequence: i64 = row.get(1).map_err(storage)?;
+                    let previous_mutation_id: Option<String> = row.get(2).map_err(storage)?;
+                    if Some(next_sequence) != sequence.checked_add(1)
+                        || previous_mutation_id != predecessor
+                    {
+                        break;
+                    }
+                    sequence = next_sequence;
+                    predecessor = Some(row.get(0).map_err(storage)?);
+                    advanced += 1;
                 }
+            }
+            if advanced != 0 {
                 tx.execute(
                     "INSERT INTO sync_origin_cursors(origin_device_id,origin_seq,last_mutation_id) VALUES(?1,?2,?3) ON CONFLICT(origin_device_id) DO UPDATE SET origin_seq=excluded.origin_seq,last_mutation_id=excluded.last_mutation_id",
-                    params![local_device, sequence, mutation_id],
+                    params![local_device, sequence, predecessor],
                 )
                 .map_err(storage)?;
-                cursor = Some((sequence, Some(mutation_id)));
-                advanced += 1;
             }
             tx.commit().map_err(storage)?;
             Ok(advanced)

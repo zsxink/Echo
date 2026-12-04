@@ -1,5 +1,6 @@
 //! HTTPS-only client for submitting host mutations.
 
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use crate::pairing::{
@@ -10,7 +11,7 @@ use crate::pairing::{
 use crate::protocol::{
     commit_digest, validate_mutation, validate_resource, validate_snapshot_page, CommitPageDto,
     MutationAck, MutationDto, ProtocolError, SnapshotPageDto, MAX_COMMIT_BYTES, MAX_COMMIT_WAIT_MS,
-    MAX_PAGE_SIZE, MAX_SYNC_PAGE_BYTES, PROTOCOL_VERSION,
+    MAX_MUTATION_BATCH, MAX_PAGE_SIZE, MAX_SYNC_PAGE_BYTES, PROTOCOL_VERSION,
 };
 use crate::resource_transfer::{
     PrepareResource, ResourceTransferPort, TransferProgress, MAX_RESOURCE_BYTES,
@@ -40,10 +41,13 @@ mod tests;
 #[path = "client_tls.rs"]
 mod tls;
 
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+
 #[derive(Clone)]
 pub struct LanClient {
     http: Client,
     bearer_token: String,
+    legacy_mutation_url: Arc<OnceLock<Url>>,
 }
 
 #[derive(Debug)]
@@ -106,13 +110,18 @@ impl LanClient {
         let http = Client::builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(15))
+            .timeout(REQUEST_TIMEOUT)
             .connect_timeout(Duration::from_secs(5))
+            .pool_idle_timeout(Duration::from_secs(10))
             .no_proxy()
             .use_preconfigured_tls(tls)
             .build()
             .map_err(ClientError::Transport)?;
-        Ok(Self { http, bearer_token })
+        Ok(Self {
+            http,
+            bearer_token,
+            legacy_mutation_url: Arc::default(),
+        })
     }
 
     /// Submit a validated mutation to the HTTPS host endpoint.
@@ -125,19 +134,9 @@ impl LanClient {
         endpoint: &Url,
         mutation: &MutationDto,
     ) -> Result<MutationAck, ClientError> {
-        if endpoint.scheme() != "https"
-            || endpoint.username() != ""
-            || endpoint.password().is_some()
-        {
-            return Err(ClientError::InvalidEndpoint);
-        }
+        let url = sync_url(endpoint, "/v1/mutations")?;
         validate_mutation(mutation).map_err(ClientError::InvalidMutation)?;
-        let mut url = endpoint.clone();
-        let path = format!("{}/v1/mutations", endpoint.path().trim_end_matches('/'));
-        url.set_path(&path);
-        url.set_query(None);
-        url.set_fragment(None);
-        let response = send_sync_request(
+        let response = send_replayable_request(
             self.http
                 .post(url)
                 .bearer_auth(&self.bearer_token)
@@ -150,6 +149,63 @@ impl LanClient {
         let ack: MutationAck = read_bounded_json(response).await?;
         validate_mutation_ack(&ack, mutation)?;
         Ok(ack)
+    }
+
+    /// Submit a bounded, ordered batch to the host in one HTTPS request.
+    ///
+    /// The returned acknowledgements stop at the first rejection, if any.
+    /// Older hosts use the single-mutation route in the same order.
+    ///
+    /// # Errors
+    /// Rejects invalid batch sizes, mutations, endpoints, or acknowledgements
+    /// and propagates transport and host failures. A failed response may follow
+    /// durable partial progress; retry with the same mutation identities.
+    pub async fn submit_mutation_batch(
+        &self,
+        endpoint: &Url,
+        mutations: &[MutationDto],
+    ) -> Result<Vec<MutationAck>, ClientError> {
+        let url = sync_url(endpoint, "/v1/mutations/batch")?;
+        if !(1..=MAX_MUTATION_BATCH).contains(&mutations.len()) {
+            return Err(ClientError::InvalidMutation(
+                ProtocolError::InvalidMutationBatchSize(mutations.len()),
+            ));
+        }
+        for mutation in mutations {
+            validate_mutation(mutation).map_err(ClientError::InvalidMutation)?;
+        }
+        if self.legacy_mutation_url.get() != Some(&url) {
+            let response = send_replayable_request(
+                self.http
+                    .post(url.clone())
+                    .bearer_auth(&self.bearer_token)
+                    // Each confirmation may still need to persist its own checkpoint.
+                    .timeout(REQUEST_TIMEOUT * u32::try_from(mutations.len()).unwrap_or(u32::MAX))
+                    .json(mutations),
+            )
+            .await?;
+            match response.status() {
+                StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
+                    let _ = self.legacy_mutation_url.set(url);
+                }
+                status if status.is_success() => {
+                    let acks: Vec<MutationAck> = read_bounded_json(response).await?;
+                    validate_batch_acks(&acks, mutations)?;
+                    return Ok(acks);
+                }
+                _ => return Err(host_rejected(response).await),
+            }
+        }
+        let mut acks = Vec::with_capacity(mutations.len());
+        for mutation in mutations {
+            let ack = self.submit_mutation(endpoint, mutation).await?;
+            let rejected = ack.confirmation.checkpoint.is_none();
+            acks.push(ack);
+            if rejected {
+                break;
+            }
+        }
+        Ok(acks)
     }
 
     /// Fetch and validate a page following the supplied commit checkpoint.
@@ -170,6 +226,24 @@ impl LanClient {
         limit: usize,
         wait: Duration,
     ) -> Result<CommitPageDto, ClientError> {
+        self.pull_commits_with_more(endpoint, after, previous_digest, limit, wait)
+            .await
+            .map(|(page, _)| page)
+    }
+
+    /// Fetch a validated page and report whether another immediate pull may find entries.
+    /// Older hosts omit the continuation hint, so drain them until an empty page.
+    ///
+    /// # Errors
+    /// Returns the same endpoint, transport and validation failures as [`Self::pull_commits`].
+    pub async fn pull_commits_with_more(
+        &self,
+        endpoint: &Url,
+        after: u64,
+        previous_digest: [u8; 32],
+        limit: usize,
+        wait: Duration,
+    ) -> Result<(CommitPageDto, bool), ClientError> {
         if endpoint.scheme() != "https"
             || endpoint.username() != ""
             || endpoint.password().is_some()
@@ -198,13 +272,18 @@ impl LanClient {
             // margin covers the host's final recheck and response encoding.
             request = request.timeout(wait + Duration::from_secs(5));
         }
-        let response = send_sync_request(request).await?;
+        let response = send_replayable_request(request).await?;
         if !response.status().is_success() {
             return Err(host_rejected(response).await);
         }
+        let at_head = response
+            .headers()
+            .get(crate::protocol::MORE_COMMITS_HEADER)
+            .is_some_and(|value| value == "0");
         let page: CommitPageDto = read_bounded_json(response).await?;
         validate_commit_page(&page, after, previous_digest)?;
-        Ok(page)
+        let more = !page.entries.is_empty() && !at_head;
+        Ok((page, more))
     }
 
     /// Create a fixed host snapshot and fetch its first page.
@@ -294,7 +373,7 @@ impl LanClient {
         if request.resource.length > MAX_RESOURCE_BYTES {
             return Err(ClientError::InvalidResponseBody);
         }
-        let url = resource_url(endpoint, "/v1/resources/prepare")?;
+        let url = sync_url(endpoint, "/v1/resources/prepare")?;
         let response = send_sync_request(
             self.http
                 .post(url)
@@ -332,7 +411,7 @@ impl LanClient {
             return Err(ClientError::InvalidResponseBody);
         }
         let hash = blake3::hash(&bytes).to_hex().to_string();
-        let url = resource_url(
+        let url = sync_url(
             endpoint,
             &format!("/v1/resources/{}/chunks/{index}", progress.upload_id),
         )?;
@@ -366,7 +445,7 @@ impl LanClient {
         progress: &TransferProgress,
     ) -> Result<TransferProgress, ClientError> {
         validate_transfer_progress(progress, &progress.resource)?;
-        let url = resource_url(
+        let url = sync_url(
             endpoint,
             &format!("/v1/resources/{}/complete", progress.upload_id),
         )?;
@@ -408,7 +487,7 @@ impl LanClient {
         if length == 0 {
             return Err(ClientError::InvalidResponseBody);
         }
-        let url = resource_url(
+        let url = sync_url(
             endpoint,
             &format!("/v1/resources/{}", resource.content_hash),
         )?;
@@ -603,7 +682,25 @@ impl LanClient {
     }
 }
 
-fn resource_url(endpoint: &Url, path: &str) -> Result<Url, ClientError> {
+fn validate_batch_acks(acks: &[MutationAck], mutations: &[MutationDto]) -> Result<(), ClientError> {
+    let Some((last, preceding)) = acks.split_last() else {
+        return Err(ClientError::InvalidResponseBody);
+    };
+    if acks.len() > mutations.len()
+        || (acks.len() < mutations.len() && last.confirmation.checkpoint.is_some())
+        || preceding
+            .iter()
+            .any(|ack| ack.confirmation.checkpoint.is_none())
+    {
+        return Err(ClientError::InvalidResponseBody);
+    }
+    for (ack, mutation) in acks.iter().zip(mutations) {
+        validate_mutation_ack(ack, mutation)?;
+    }
+    Ok(())
+}
+
+fn sync_url(endpoint: &Url, path: &str) -> Result<Url, ClientError> {
     if !valid_endpoint(endpoint) {
         return Err(ClientError::InvalidEndpoint);
     }
@@ -620,6 +717,24 @@ fn binding_header(binding: echo_core::domain::sync::SyncBinding) -> Result<Strin
 
 // Sync operations carry stable mutation IDs, snapshot tokens or chunk identities.
 // Retry explicit throttling only; pairing and transport failures are not replayed.
+async fn send_replayable_request(
+    request: reqwest::RequestBuilder,
+) -> Result<reqwest::Response, ClientError> {
+    let retry = request
+        .try_clone()
+        .ok_or(ClientError::InvalidResponseBody)?;
+    match send_sync_request(request).await {
+        Err(ClientError::Transport(error))
+            if error.is_request() && !error.is_connect() && !error.is_timeout() =>
+        {
+            // A stale pooled connection can close just as a peer resumes from
+            // local disk work. GETs and identity-keyed mutations can be replayed.
+            send_sync_request(retry).await
+        }
+        result => result,
+    }
+}
+
 async fn send_sync_request(
     request: reqwest::RequestBuilder,
 ) -> Result<reqwest::Response, ClientError> {

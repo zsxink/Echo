@@ -164,7 +164,7 @@ pub(super) fn record_inbox_outcome(
 ) -> Result<(), Error> {
     let serialized = serde_json::to_string(staged).map_err(storage)?;
     tx.execute(
-        "INSERT INTO sync_inbox(origin_device_id, mutation_id, payload_digest, outcome_json, commit_seq, received_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(origin_device_id, mutation_id) DO UPDATE SET outcome_json=excluded.outcome_json, commit_seq=excluded.commit_seq, received_at=excluded.received_at",
+        "INSERT INTO sync_inbox(origin_device_id, mutation_id, payload_digest, outcome_json, commit_seq, received_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(origin_device_id, mutation_id) DO UPDATE SET payload_digest=excluded.payload_digest, outcome_json=excluded.outcome_json, commit_seq=excluded.commit_seq, received_at=excluded.received_at",
         params![origin, candidate.mutation_id.as_uuid().to_string(), payload_digest, serialized, commit_seq, now_ms()],
     )
     .map_err(storage)?;

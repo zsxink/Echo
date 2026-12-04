@@ -15,7 +15,7 @@ use hyper::service::Service;
 
 use super::*;
 
-use crate::protocol::MutationAck;
+use crate::protocol::{MutationAck, MAX_MUTATION_BATCH, MAX_MUTATION_BATCH_BYTES};
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
@@ -27,6 +27,7 @@ struct Ledger {
     commits: Mutex<Vec<PublishedCommit>>,
     /// Arbitration times the server handed to the ledger, in order.
     changed_at: Mutex<Vec<Option<u64>>>,
+    reject: Mutex<Option<MutationId>>,
 }
 
 impl HostCommitLedgerPort for Ledger {
@@ -63,6 +64,13 @@ impl HostCommitLedgerPort for Ledger {
         changed_at_ms: Option<u64>,
     ) -> Result<StagedConfirmation, Error> {
         self.changed_at.lock().unwrap().push(changed_at_ms);
+        if *self.reject.lock().unwrap() == Some(candidate.mutation_id) {
+            return Ok(StagedConfirmation {
+                mutation_id: candidate.mutation_id,
+                outcome_json: r#"{"accepted":false,"reason":"InvalidPayload"}"#.to_owned(),
+                checkpoint: None,
+            });
+        }
         self.stage_confirmation(binding, candidate)
     }
 
@@ -594,6 +602,125 @@ async fn publication_failure_can_retry_same_mutation_and_only_ack_after_publicat
         assert_eq!(ack.confirmation, staged);
     }
     assert_eq!(fixture.ledger.published.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
+async fn batch_accepts_a_large_ordered_prefix_and_stops_on_rejection() {
+    let fixture = Fixture::new();
+    let mut first = fixture.mutation.clone();
+    first.payload =
+        serde_json::json!({"favorite": true, "padding": "x".repeat(MAX_MUTATION_BYTES / 2)});
+    let mut rejected = first.clone();
+    rejected.mutation_id = MutationId::new();
+    rejected.origin_seq = 2;
+    rejected.previous_mutation_id = Some(first.mutation_id);
+    let mut skipped = fixture.mutation.clone();
+    skipped.mutation_id = MutationId::new();
+    skipped.origin_seq = 3;
+    skipped.previous_mutation_id = Some(rejected.mutation_id);
+    *fixture.ledger.reject.lock().unwrap() = Some(rejected.mutation_id);
+    let expected_ids = [first.mutation_id, rejected.mutation_id];
+    let body = serde_json::to_string(&[first, rejected, skipped]).unwrap();
+    assert!(body.len() > MAX_MUTATION_BYTES);
+    for _ in 0..2 {
+        let response = fixture
+            .request("POST", "/v1/mutations/batch", Some(TOKEN), body.clone())
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let acks: Vec<MutationAck> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            acks.iter()
+                .map(|ack| ack.confirmation.mutation_id)
+                .collect::<Vec<_>>(),
+            expected_ids,
+        );
+        assert!(acks[0].confirmation.checkpoint.is_some());
+        assert!(acks[1].confirmation.checkpoint.is_none());
+    }
+    assert_eq!(fixture.ledger.changed_at.lock().unwrap().len(), 4);
+    assert_eq!(fixture.ledger.published.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
+async fn batch_enforces_authentication_count_and_size_limits() {
+    let fixture = Fixture::new();
+    let mut wrong_device = fixture.mutation.clone();
+    wrong_device.origin_device_id = DeviceId::new();
+    assert_error(
+        fixture
+            .request(
+                "POST",
+                "/v1/mutations/batch",
+                Some(TOKEN),
+                serde_json::to_string(&[wrong_device]).unwrap(),
+            )
+            .await,
+        StatusCode::FORBIDDEN,
+        "origin_device_mismatch",
+    )
+    .await;
+    let oversized = " ".repeat(MAX_MUTATION_BATCH_BYTES + 1);
+    for (token, status) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(TOKEN), StatusCode::PAYLOAD_TOO_LARGE),
+    ] {
+        assert_eq!(
+            fixture
+                .request("POST", "/v1/mutations/batch", token, oversized.clone())
+                .await
+                .status(),
+            status,
+        );
+    }
+    let too_many = vec![fixture.mutation.clone(); MAX_MUTATION_BATCH + 1];
+    for entries in [&[][..], too_many.as_slice()] {
+        assert_error(
+            fixture
+                .request(
+                    "POST",
+                    "/v1/mutations/batch",
+                    Some(TOKEN),
+                    serde_json::to_string(entries).unwrap(),
+                )
+                .await,
+            StatusCode::BAD_REQUEST,
+            "invalid_mutation_batch_size",
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn mutation_batches_and_control_requests_use_separate_rate_limits() {
+    let fixture = Fixture::new();
+    for _ in 1..MUTATION_BATCH_REQUESTS_PER_WINDOW {
+        assert!(allow_mutation_batch_request(&fixture.state, fixture.device));
+    }
+    let body = serde_json::to_string(&[&fixture.mutation, &fixture.mutation]).unwrap();
+    let response = fixture
+        .request("POST", "/v1/mutations/batch", Some(TOKEN), body.clone())
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_error(
+        fixture
+            .request("POST", "/v1/mutations/batch", Some(TOKEN), body)
+            .await,
+        StatusCode::TOO_MANY_REQUESTS,
+        "rate_limited",
+    )
+    .await;
+    assert_eq!(
+        fixture.submit(&fixture.mutation).await.status(),
+        StatusCode::OK
+    );
+    for _ in 1..CONTROL_REQUESTS_PER_WINDOW {
+        assert!(allow_request(&fixture.state, fixture.device));
+    }
+    assert!(!allow_request(&fixture.state, fixture.device));
+    assert!(allow_resource_request(&fixture.state, fixture.device));
 }
 
 #[tokio::test]

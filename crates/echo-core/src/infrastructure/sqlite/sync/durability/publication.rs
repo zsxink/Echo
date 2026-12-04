@@ -5,7 +5,8 @@ use crate::domain::{
     ids::LibraryRootId,
     library::{
         durability::{
-            ChangeOrigin, CommitStatus, DurableStateChange, LibraryBatch, StateKey, StateNamespace,
+            ChangeOrigin, CommitStatus, DurableStateChange, LibraryBatch, StateKey, StateKind,
+            StateNamespace,
         },
         LibraryId,
     },
@@ -15,6 +16,7 @@ use crate::error::Error;
 use crate::infrastructure::sqlite::support::storage;
 use rusqlite::{params, Connection};
 use serde_json::Value;
+use std::collections::hash_map::{Entry, HashMap};
 
 // The full exporter and the focused capture retain exactly the same after-image.
 pub(super) const LEDGER_PAYLOAD: &str = "json_object('schema','echo.sync.commit.v1','sequence',commit_seq,'library',library_id,'authority',authority_id,'epoch',epoch,'author',origin_device_id,'mutation_id',mutation_id,'body',json(canonical_json),'original_body',canonical_json,'created_at',created_at,'previous_digest',lower(hex(previous_digest)),'digest',lower(hex(commit_digest)),'publication',publication_state)";
@@ -68,30 +70,45 @@ pub(super) fn capture_batch(
         let Some(operation) = operation else {
             return Ok(None);
         };
-        if !saved_operations.contains_key(operation) {
-            if directory
-                .operation_status(root, *operation)?
-                .is_none_or(|outcome| outcome.status == CommitStatus::NotSaved)
-            {
-                return Ok(None);
+        let saved = match saved_operations.entry(*operation) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                if directory
+                    .operation_status(root, *operation)?
+                    .is_none_or(|outcome| outcome.status == CommitStatus::NotSaved)
+                {
+                    return Ok(None);
+                }
+                let Some(saved) = directory.read_operation(root, *operation)? else {
+                    return Ok(None);
+                };
+                if saved.batch.library_id != library
+                    || saved.batch.origin != ChangeOrigin::HostConfirmation
+                {
+                    return Ok(None);
+                }
+                let mut ledgers = HashMap::new();
+                for state in saved.batch.state {
+                    if state.kind == StateKind::SyncLedger
+                        && ledgers.insert(state.id, state).is_some()
+                    {
+                        return Ok(None);
+                    }
+                }
+                entry.insert(ledgers)
             }
-            let Some(saved) = directory.read_operation(root, *operation)? else {
-                return Ok(None);
-            };
-            saved_operations.insert(*operation, saved.batch);
-        }
-        let saved = &saved_operations[operation];
-        if saved.library_id != library || saved.origin != ChangeOrigin::HostConfirmation {
-            return Ok(None);
-        }
+        };
         let current = current_ledger(connection, *checkpoint)?;
         if verify_ledger(&current, *checkpoint).is_err() {
             return Ok(None);
         }
-        let Some(state) = saved_ledger(saved, &current)? else {
+        let Some(previous) = saved.get(&current.id) else {
             return Ok(None);
         };
-        states.push(state);
+        if !matches_staged(previous, &current)? {
+            return Ok(None);
+        }
+        states.push(current);
     }
     Ok(Some(states))
 }
@@ -104,15 +121,25 @@ fn saved_ledger(
     let Some(previous) = matching.next() else {
         return Ok(None);
     };
-    if matching.next().is_some() || previous.kind != current.kind || previous.id != current.id {
+    if matching.next().is_some() {
         return Ok(None);
+    }
+    Ok(matches_staged(previous, current)?.then(|| current.clone()))
+}
+
+fn matches_staged(
+    previous: &DurableStateChange,
+    current: &DurableStateChange,
+) -> Result<bool, Error> {
+    if previous.key != current.key || previous.kind != current.kind || previous.id != current.id {
+        return Ok(false);
     }
     previous.validate()?;
     let mut expected = previous.clone();
     expected.payload["publication"] = current.payload["publication"].clone();
     // Exact equality covers original bytes/digest, sequence, author, resources,
     // predecessor and every other retained field, not SQL before/after equality.
-    Ok((expected == *current).then(|| current.clone()))
+    Ok(expected == *current)
 }
 
 fn verify_ledger(state: &DurableStateChange, checkpoint: CommitCheckpoint) -> Result<(), Error> {
@@ -148,8 +175,9 @@ fn current_ledger(
         "SELECT {LEDGER_PAYLOAD} FROM sync_commits WHERE commit_seq=?1 AND library_id=?2 AND authority_id=?3 AND epoch=?4 AND commit_digest=?5"
     );
     let raw: String = connection
+        .prepare_cached(&query)
+        .map_err(storage)?
         .query_row(
-            &query,
             params![
                 checkpoint.sequence.as_u64(),
                 checkpoint.binding.library_id.as_uuid().to_string(),
@@ -194,11 +222,16 @@ pub(super) fn matches_saved_batch(
     if batch.library_id != library || batch.origin != ChangeOrigin::HostConfirmation {
         return Ok(false);
     }
+    let mut ledgers = HashMap::new();
+    for state in &batch.state {
+        if state.kind == StateKind::SyncLedger && ledgers.insert(state.id, state).is_some() {
+            return Ok(false);
+        }
+    }
     for (checkpoint, _) in checkpoints {
         let current = current_ledger(connection, *checkpoint)?;
         verify_ledger(&current, *checkpoint)?;
-        let mut matching = batch.state.iter().filter(|state| state.key == current.key);
-        if matching.next() != Some(&current) || matching.next().is_some() {
+        if ledgers.get(&current.id).copied() != Some(&current) {
             return Ok(false);
         }
     }

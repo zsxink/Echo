@@ -1,7 +1,7 @@
 use super::*;
 use crate::application::ports::{
-    HostCommitLedgerPort, HostPeerAuthorizationPort, HostSnapshotPort, PublicationCheckpointPort,
-    StagedConfirmation,
+    HostCommitLedgerPort, HostCommitPageReader, HostPeerAuthorizationPort, HostSnapshotPort,
+    PublicationCheckpointPort, StagedConfirmation,
 };
 use crate::application::sync::ConfirmHostMutation;
 use crate::domain::sync::{
@@ -88,6 +88,91 @@ impl PublicationCheckpointPort for Checkpoint {
         drop(published);
         Ok(())
     }
+}
+
+#[test]
+fn lost_peer_batch_ack_recovers_without_publishing_twice() {
+    use crate::application::ports::{BatchConfirmationEntry, HostBatchConfirmationPort};
+    use crate::application::sync::ConfirmHostMutationBatch;
+    let (_directory, database, binding) = host();
+    let peer = DeviceId::new();
+    database
+        .authorize_sync_peer(binding, peer, "Peer".into(), "peer-secret".into())
+        .unwrap();
+    let first = candidate(peer);
+    let second = next(&first);
+    let entries: Vec<_> = [first, second]
+        .into_iter()
+        .map(|candidate| BatchConfirmationEntry {
+            candidate,
+            changed_at_ms: Some(42),
+        })
+        .collect();
+    let staged = database
+        .stage_fresh_peer_batch(binding, &entries)
+        .unwrap()
+        .unwrap();
+    assert_eq!(staged.len(), 2);
+    assert!(database
+        .stage_fresh_peer_batch(binding, &entries)
+        .unwrap()
+        .is_none());
+    let checkpoint = Checkpoint::default();
+    ConfirmHostMutationBatch::new(&database, &checkpoint)
+        .publish_staged(&staged)
+        .unwrap();
+    assert_eq!(checkpoint.published.lock().unwrap().len(), 1);
+    assert!(database
+        .stage_fresh_peer_batch(binding, &entries)
+        .unwrap()
+        .is_none());
+    for (entry, expected) in entries.iter().zip(staged) {
+        assert_eq!(
+            ConfirmHostMutation::new(&database, &checkpoint)
+                .execute_at(binding, &entry.candidate, entry.changed_at_ms)
+                .unwrap(),
+            expected
+        );
+    }
+    assert_eq!(
+        database
+            .published_commits_after(binding, CommitSeq::GENESIS, [0; 32], 10)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(checkpoint.published.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn byte_limited_commit_page_resumes_from_its_last_digest() {
+    let (_directory, database, binding) = host();
+    let checkpoint = Checkpoint::default();
+    let confirm = ConfirmHostMutation::new(&database, &checkpoint);
+    let first = local_candidate(&database);
+    let second = next(&first);
+    let first = confirm
+        .execute(binding, &first)
+        .unwrap()
+        .checkpoint
+        .unwrap();
+    let second = confirm
+        .execute(binding, &second)
+        .unwrap()
+        .checkpoint
+        .unwrap();
+    let (page, more) = database
+        .published_commit_page(binding, CommitSeq::GENESIS, [0; 32], 512, 1)
+        .unwrap();
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].digest, first.digest);
+    assert!(more);
+    let (tail, more) = database
+        .published_commit_page(binding, page[0].sequence, page[0].digest, 512, 1)
+        .unwrap();
+    assert_eq!(tail.len(), 1);
+    assert_eq!(tail[0].digest, second.digest);
+    assert!(!more);
 }
 
 #[test]
@@ -186,9 +271,19 @@ fn earlier_published_mutation_retry_preserves_monotone_platform_checkpoint() {
     let confirm = ConfirmHostMutation::new(&database, &checkpoint);
     let accepted = confirm.execute(binding, &first).unwrap();
     let later = confirm.execute(binding, &next(&first)).unwrap();
-    // A platform checkpoint implements the monotone high-water contract, even
-    // when an older accepted inbox receipt is retried after later publication.
+    let writes = database.subscribe_writes();
+    // The caller may have lost the original ACK. A second reply should come
+    // from the durable receipt even if the checkpoint store is now unavailable.
+    *checkpoint.fail_once.lock().unwrap() = true;
     assert_eq!(confirm.execute(binding, &first).unwrap(), accepted);
+    assert!(*checkpoint.fail_once.lock().unwrap());
+    assert!(writes.try_recv().is_err());
+    let mut different_body = first;
+    different_body.payload["title"] = "reused identity".into();
+    assert!(matches!(
+        confirm.execute(binding, &different_body),
+        Err(Error::Conflict { .. })
+    ));
     assert_eq!(
         checkpoint.published.lock().unwrap().last().copied(),
         later.checkpoint
@@ -395,6 +490,10 @@ fn revoked_peer_cannot_replay_accepted_inbox_result() {
             .unwrap(),
         1
     );
+    assert!(matches!(
+        ConfirmHostMutation::new(&database, &checkpoint).execute(binding, &first),
+        Err(Error::Conflict { .. })
+    ));
     assert_eq!(
         database
             .published_commits_after(binding, CommitSeq::GENESIS, [0; 32], 10)

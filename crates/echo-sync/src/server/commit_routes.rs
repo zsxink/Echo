@@ -48,10 +48,11 @@ pub(super) async fn pull_commits(
     let Ok(anchor_digest) = parse_digest(&query.previous_digest) else {
         return api_error(StatusCode::BAD_REQUEST, "invalid_anchor_digest");
     };
-    let mut page = match read_commit_page(&state, query.after, anchor_digest, query.limit).await {
-        Ok(page) => page,
-        Err((status, message)) => return api_error(status, message),
-    };
+    let (mut page, mut more) =
+        match read_commit_page(&state, query.after, anchor_digest, query.limit).await {
+            Ok(page) => page,
+            Err((status, message)) => return api_error(status, message),
+        };
     // Holding an empty page open is the peer's only timely way to learn about
     // commits published by another device: the host cannot push to a
     // listening-less peer. The held request already consumed its rate-limit
@@ -69,16 +70,21 @@ pub(super) async fn pull_commits(
             if !peer_is_currently_authorized(&state, device).await {
                 return api_error(StatusCode::UNAUTHORIZED, "unauthorized");
             }
-            page = match read_commit_page(&state, query.after, anchor_digest, query.limit).await {
-                Ok(page) => page,
-                Err((status, message)) => return api_error(status, message),
-            };
+            (page, more) =
+                match read_commit_page(&state, query.after, anchor_digest, query.limit).await {
+                    Ok(page) => page,
+                    Err((status, message)) => return api_error(status, message),
+                };
             if !page.entries.is_empty() {
                 break;
             }
         }
     }
-    authorized_response(&state, device, (StatusCode::OK, Json(page)).into_response()).await
+    let headers = [(
+        crate::protocol::MORE_COMMITS_HEADER,
+        if more { "1" } else { "0" },
+    )];
+    authorized_response(&state, device, (headers, Json(page)).into_response()).await
 }
 
 /// Read one bounded commit page after the peer's checkpoint. The page build
@@ -91,14 +97,25 @@ async fn read_commit_page(
     after: u64,
     anchor_digest: [u8; 32],
     limit: usize,
-) -> Result<CommitPageDto, (StatusCode, &'static str)> {
+) -> Result<(CommitPageDto, bool), (StatusCode, &'static str)> {
     let ledger = Arc::clone(&state.ledger);
+    let reader = state.page_reader.clone();
     let binding = state.binding;
     match tokio::task::spawn_blocking(move || {
         let after = echo_core::domain::sync::CommitSeq::from_u64(after);
-        let commits = ledger
-            .published_commits_after(binding, after, anchor_digest, limit)
-            .map_err(|_| ())?;
+        let (commits, mut more) = if let Some(reader) = reader {
+            reader
+                .published_commit_page(binding, after, anchor_digest, limit, MAX_SYNC_PAGE_BYTES)
+                .map_err(|_| ())?
+        } else {
+            let commits = ledger
+                .published_commits_after(binding, after, anchor_digest, limit)
+                .map_err(|_| ())?;
+            let more = commits.len() >= limit;
+            (commits, more)
+        };
+        // A full ledger read may have a successor. A byte-capped response must
+        // always be continued even if it contains fewer than the requested rows.
         let mut page = CommitPageDto {
             binding,
             anchor_sequence: after,
@@ -134,12 +151,13 @@ async fn read_commit_page(
                 if page.entries.is_empty() {
                     return Err(());
                 }
+                more = true;
                 break;
             }
             encoded_len += extra;
             page.entries.push(entry);
         }
-        Ok::<_, ()>(page)
+        Ok::<_, ()>((page, more))
     })
     .await
     {
