@@ -8,8 +8,10 @@ use crate::domain::library::{
     DeviceId, FavoriteRecord, HybridLogicalClock, OverrideRecord, PlayStatsRecord,
     PlaylistItemRecord, PlaylistRecord, PortableRecord, PortableRecordEnvelope,
 };
+use crate::domain::sync::ObjectKey;
 use crate::error::Error;
 use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 #[path = "projection_rebuild.rs"]
@@ -290,6 +292,28 @@ pub fn export_library_records(
     connection: &Connection,
     root: LibraryRootId,
 ) -> Result<Vec<PortableRecordEnvelope>, Error> {
+    export_library_records_scoped(connection, root, None)
+}
+
+/// Focused variant for host confirmation. `None` is byte-for-byte the full
+/// exporter above; `Some` restricts records to the objects touched by the
+/// confirmation batch. A batch touching the library root cannot be scoped
+/// safely, so it falls back to the full export.
+pub fn export_library_records_scoped(
+    connection: &Connection,
+    root: LibraryRootId,
+    objects: Option<&[ObjectKey]>,
+) -> Result<Vec<PortableRecordEnvelope>, Error> {
+    let scope = match objects {
+        Some(objects) => RecordScope::from_objects(connection, objects)?,
+        None => None,
+    };
+    if scope
+        .as_ref()
+        .is_some_and(|scope| scope.songs.is_empty() && scope.playlists.is_empty())
+    {
+        return Ok(Vec::new());
+    }
     let raw_device: String = connection
         .query_row(
             "SELECT value FROM device_state WHERE key='device_id'",
@@ -299,77 +323,116 @@ pub fn export_library_records(
         .map_err(storage)?;
     let device = DeviceId::from_uuid(uuid::Uuid::parse_str(&raw_device).map_err(storage)?);
     let mut records = Vec::new();
-    export_songs(connection, root, device, &mut records)?;
-    let mut statement=connection.prepare("SELECT uuid,display_name,created_at,revision,hlc_wall_secs,hlc_counter FROM playlists WHERE library_root_uuid=?1 ORDER BY uuid").map_err(storage)?;
-    let rows = statement
-        .query_map([root.to_string()], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, u64>(2)?,
-                row.get::<_, u64>(3)?,
-                row.get::<_, u64>(4)?,
-                row.get::<_, u32>(5)?,
-            ))
-        })
-        .map_err(storage)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(storage)?;
-    for (id, name, created_at, revision, wall, counter) in rows {
-        push(
-            &mut records,
-            PortableRecord::Playlist(PlaylistRecord {
-                playlist_uuid: uuid::Uuid::parse_str(&id).map_err(storage)?,
-                display_name: name,
-                created_at: Some(created_at),
-                cover_asset: None,
-                revision: Revision::from_u64(revision),
-                updated_by_device_id: device,
-                hlc: HybridLogicalClock::new(wall, counter),
-            }),
-        )?;
-    }
-    let mut statement=connection.prepare("SELECT ps.member_uuid,ps.playlist_uuid,ps.song_uuid,ps.position,ps.added_at,ps.member_revision FROM playlist_songs ps JOIN playlists p ON p.uuid=ps.playlist_uuid WHERE p.library_root_uuid=?1 ORDER BY ps.playlist_uuid,ps.position").map_err(storage)?;
-    let rows = statement
-        .query_map([root.to_string()], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, u64>(3)?,
-                row.get::<_, u64>(4)?,
-                row.get::<_, u64>(5)?,
-            ))
-        })
-        .map_err(storage)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(storage)?;
-    for (id, playlist, song, position, added_at, revision) in rows {
-        push(
-            &mut records,
-            PortableRecord::PlaylistItem(PlaylistItemRecord {
-                item_uuid: uuid::Uuid::parse_str(&id).map_err(storage)?,
-                playlist_uuid: uuid::Uuid::parse_str(&playlist).map_err(storage)?,
-                song_uuid: uuid::Uuid::parse_str(&song).map_err(storage)?,
-                position,
-                added_at: Some(added_at),
-                revision: Revision::from_u64(revision),
-                updated_by_device_id: device,
-                hlc: HybridLogicalClock::default(),
-            }),
-        )?;
-    }
-    export_overrides(connection, root, device, &mut records)?;
+    export_songs(
+        connection,
+        root,
+        device,
+        scope.as_ref().map(|scope| &scope.songs),
+        &mut records,
+    )?;
+    export_playlists(
+        connection,
+        root,
+        device,
+        scope.as_ref().map(|scope| &scope.playlists),
+        &mut records,
+    )?;
+    export_playlist_items(
+        connection,
+        root,
+        device,
+        scope.as_ref().map(|scope| &scope.playlists),
+        &mut records,
+    )?;
+    export_overrides(
+        connection,
+        root,
+        device,
+        scope.as_ref().map(|scope| &scope.songs),
+        &mut records,
+    )?;
     Ok(records)
+}
+
+#[derive(Default)]
+struct RecordScope {
+    songs: BTreeSet<String>,
+    playlists: BTreeSet<String>,
+}
+
+impl RecordScope {
+    fn from_objects(connection: &Connection, objects: &[ObjectKey]) -> Result<Option<Self>, Error> {
+        let mut scope = Self::default();
+        if objects
+            .iter()
+            .any(|object| matches!(object, ObjectKey::LibraryRoot(_)))
+        {
+            return Ok(None);
+        }
+        for object in objects {
+            match object {
+                ObjectKey::Song(id)
+                | ObjectKey::Favorite(id)
+                | ObjectKey::Override(id)
+                | ObjectKey::PlayStats(id) => {
+                    scope.songs.insert(id.to_string());
+                }
+                ObjectKey::Playlist(id) => {
+                    scope.playlists.insert(id.to_string());
+                }
+                ObjectKey::PlaylistItem(id) => {
+                    // Resolve the owning playlist so its complete membership is
+                    // exported; a deleted item has no row and needs no record.
+                    let playlist: Option<String> = connection
+                        .query_row(
+                            "SELECT playlist_uuid FROM playlist_songs WHERE member_uuid=?1",
+                            [id.to_string()],
+                            |row| row.get(0),
+                        )
+                        .optional()
+                        .map_err(storage)?;
+                    if let Some(playlist) = playlist {
+                        scope.playlists.insert(playlist);
+                    }
+                }
+                ObjectKey::LibraryRoot(_) => unreachable!(),
+            }
+        }
+        // A playlist commit carries its complete membership, and its member
+        // song rows use the existing song exporter so the focused batch remains
+        // replayable without assuming an earlier song batch preceded it.
+        let playlists: Vec<String> = scope.playlists.iter().cloned().collect();
+        for playlist in playlists {
+            let mut statement = connection
+                .prepare(
+                    "SELECT song_uuid FROM playlist_songs WHERE playlist_uuid=?1 ORDER BY position",
+                )
+                .map_err(storage)?;
+            let songs = statement
+                .query_map([playlist], |row| row.get::<_, String>(0))
+                .map_err(storage)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(storage)?;
+            scope.songs.extend(songs);
+        }
+        Ok(Some(scope))
+    }
 }
 
 fn export_songs(
     connection: &Connection,
     root: LibraryRootId,
     device: DeviceId,
+    songs: Option<&BTreeSet<String>>,
     records: &mut Vec<PortableRecordEnvelope>,
 ) -> Result<(), Error> {
+    if songs.is_some_and(BTreeSet::is_empty) {
+        return Ok(());
+    }
     for mut song in super::all_songs_in_root(connection, root)? {
+        if songs.is_some_and(|songs| !songs.contains(&song.id().to_string())) {
+            continue;
+        }
         // Rescue and sync confirmation export portable logical paths, while
         // completed publication declarations retain their local version path.
         if let Some(logical) =
@@ -426,12 +489,103 @@ fn export_songs(
     Ok(())
 }
 
+fn export_playlists(
+    connection: &Connection,
+    root: LibraryRootId,
+    device: DeviceId,
+    playlists: Option<&BTreeSet<String>>,
+    records: &mut Vec<PortableRecordEnvelope>,
+) -> Result<(), Error> {
+    let mut statement=connection.prepare("SELECT uuid,display_name,created_at,revision,hlc_wall_secs,hlc_counter FROM playlists WHERE library_root_uuid=?1 ORDER BY uuid").map_err(storage)?;
+    let rows = statement
+        .query_map([root.to_string()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, u64>(2)?,
+                row.get::<_, u64>(3)?,
+                row.get::<_, u64>(4)?,
+                row.get::<_, u32>(5)?,
+            ))
+        })
+        .map_err(storage)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage)?;
+    for (id, name, created_at, revision, wall, counter) in rows {
+        if playlists.is_some_and(|playlists| !playlists.contains(&id)) {
+            continue;
+        }
+        push(
+            records,
+            PortableRecord::Playlist(PlaylistRecord {
+                playlist_uuid: uuid::Uuid::parse_str(&id).map_err(storage)?,
+                display_name: name,
+                created_at: Some(created_at),
+                cover_asset: None,
+                revision: Revision::from_u64(revision),
+                updated_by_device_id: device,
+                hlc: HybridLogicalClock::new(wall, counter),
+            }),
+        )?;
+    }
+    Ok(())
+}
+
+fn export_playlist_items(
+    connection: &Connection,
+    root: LibraryRootId,
+    device: DeviceId,
+    playlists: Option<&BTreeSet<String>>,
+    records: &mut Vec<PortableRecordEnvelope>,
+) -> Result<(), Error> {
+    let mut statement=connection.prepare("SELECT ps.member_uuid,ps.playlist_uuid,ps.song_uuid,ps.position,ps.added_at,ps.member_revision FROM playlist_songs ps JOIN playlists p ON p.uuid=ps.playlist_uuid WHERE p.library_root_uuid=?1 ORDER BY ps.playlist_uuid,ps.position").map_err(storage)?;
+    let rows = statement
+        .query_map([root.to_string()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, u64>(3)?,
+                row.get::<_, u64>(4)?,
+                row.get::<_, u64>(5)?,
+            ))
+        })
+        .map_err(storage)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage)?;
+    for (id, playlist, song, position, added_at, revision) in rows {
+        // A playlist edit retains every member: the focused batch carries the
+        // whole playlist membership, not only the changed item.
+        if playlists.is_some_and(|playlists| !playlists.contains(&playlist)) {
+            continue;
+        }
+        push(
+            records,
+            PortableRecord::PlaylistItem(PlaylistItemRecord {
+                item_uuid: uuid::Uuid::parse_str(&id).map_err(storage)?,
+                playlist_uuid: uuid::Uuid::parse_str(&playlist).map_err(storage)?,
+                song_uuid: uuid::Uuid::parse_str(&song).map_err(storage)?,
+                position,
+                added_at: Some(added_at),
+                revision: Revision::from_u64(revision),
+                updated_by_device_id: device,
+                hlc: HybridLogicalClock::default(),
+            }),
+        )?;
+    }
+    Ok(())
+}
+
 fn export_overrides(
     connection: &Connection,
     root: LibraryRootId,
     device: DeviceId,
+    songs: Option<&BTreeSet<String>>,
     records: &mut Vec<PortableRecordEnvelope>,
 ) -> Result<(), Error> {
+    if songs.is_some_and(BTreeSet::is_empty) {
+        return Ok(());
+    }
     let mut statement=connection.prepare("SELECT o.song_uuid,o.title,o.artist,o.album,o.lyrics_text,o.revision,o.hlc_wall_secs,o.hlc_counter FROM song_overrides o JOIN songs s ON s.uuid=o.song_uuid WHERE s.library_root_uuid=?1 ORDER BY o.song_uuid").map_err(storage)?;
     let rows = statement
         .query_map(params![root.to_string()], |row| {
@@ -450,6 +604,9 @@ fn export_overrides(
         .collect::<Result<Vec<_>, _>>()
         .map_err(storage)?;
     for (id, title, artist, album, lyrics_text, revision, wall, counter) in rows {
+        if songs.is_some_and(|songs| !songs.contains(&id)) {
+            continue;
+        }
         push(
             records,
             PortableRecord::Override(OverrideRecord {

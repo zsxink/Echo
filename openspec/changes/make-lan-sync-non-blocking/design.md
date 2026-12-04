@@ -357,6 +357,19 @@ Core 早已把严格与非严格分开：
 
 **验收**：一个周期尚未结束时，已提交批次在短窗口内更新歌曲与计数；前批成功、后批失败仍刷新；连续批次最终不丢；每批通知次数不随对象数增长；SQL 事务次数保持每批一次。吞吐验收沿用下文性能验收协议，并保留改造前后同机同负载对照。
 
+### D16. 主机确认只捕获本批增量，资源校验不做重复读取
+
+**现状（实测）**：主机确认 `stage_confirmation_batch` 目前以 `PreparedCapture::default()` 进入全量捕获回退：每批都导出整库曲目、收藏、播放统计、覆盖与全部同步状态（`export_library_records` + `enrich_recovery_batch` → `export_sync_state`）。Mac 主机实测 608 个确认批共写入 5.10 GB operation 文件，典型批只有约 1.9 条 mutation，但每批 `records=1851`、`state=9171`，最大单批 15.9 MB；确认成本随曲库规模而不是本批变更数增长。从设备侧另有一条独立热路径：`FileResourceStore::verify_complete` 先在锁内对整文件做一次 BLAKE3，扫描目录内全部检查点 JSON 后再对同一文件做一次完整 BLAKE3；`complete` 还已对分片做过分片哈希。一个 8 文件、约 300 MiB 的批次在下载后仍耗时约 1–2 分钟，重复整文件读取/哈希是已测候选之一。
+
+**选择**：
+
+1. 为现有导出器增加可选作用域，而不是复制一份导出逻辑：`export_library_records_scoped` 与 `export_sync_state_scoped` 在全量路径上保持字节级相同，在主机确认路径上只导出本批新增提交影响的对象。作用域由本批新 `sync_commits` 的序列下界与本批实际处理的 `(origin_device_id, mutation_id)` 组成。
+2. 记录只导出受影响对象：歌曲类对象导出 Song/Favorite/PlayStats/Override；歌单对象导出 Playlist，并导出该歌单的全部 PlaylistItem（不是只导出变化的成员）；受影响歌单中的歌曲行沿用既有导出器。任何受影响对象是 `LibraryRoot`、上下文非活动/已归档、或作用域无法完整构造时，整批回退到既有全量捕获，不改变恢复语义。
+3. 状态只导出本批新增的 ledger、confirmed、alias、conflict、receipt、origin cursor 与相关 mutation 事实；必须保留 `complete_confirmations` 的 v1→v2 升级与 receipt 的 `scoped_fact` 处理。`mark_published_batch` 依赖已保存 stage 批中的每一条 ledger 事实，因此增量批必须包含每个新提交的完整 ledger after-image，并与 `publication::capture_batch` 的逐字段检查一致。
+4. 资源校验只做低风险复用：`verify_complete` 在确认完成检查点存在后不再对同一文件做第二次整文件哈希（首次哈希与检查点读取已在同一把锁内完成）；`publish_cached_peer_resources` 把每对象一次的 `cleanup_resources` 合并为每批一次，哈希集合与调用结果不变。本 change 不增加跨调用的验证缓存，避免把外部篡改检测变成信任假设。
+
+**验收**：同一确认批的 records 只包含受影响对象且数量不随曲库规模增长；以增量批重放重建的数据库与全量捕获重放逐行一致；`mark_published_batch`、重试与损坏资源重传测试保持绿。安装版计时确认下载后发布与主机确认的实际占比后，再决定是否继续做发布流水线优化（15.5）。
+
 ### 性能验收
 
 使用变更前与变更后的打包版，在同一对设备、相同网络、磁盘、曲库快照、缓存条件与前台操作节奏下对照。至少覆盖 Windows 从设备，分别运行已有绑定的纯元数据积压和包含多个发布批次的媒体积压。每轮还原相同起点，每种负载至少运行 5 次。记录页数、对象数、字节数和缓存状态，并采集新版同步关闭时的前台对照。

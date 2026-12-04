@@ -42,6 +42,7 @@ impl NativeSyncProvisioner {
         }
         for chunk in sets.chunks(RESOURCE_PUBLICATION_BATCH_OBJECTS) {
             let mut published_in_chunk = false;
+            let mut cleanup_hashes = Vec::new();
             for (object, targets) in chunk {
                 let database = Arc::clone(&self.database);
                 if let Err(error) = publish_remote_resource_set(
@@ -66,25 +67,27 @@ impl NativeSyncProvisioner {
                     continue;
                 }
                 published_in_chunk = true;
-                let mut published_hashes = Vec::new();
                 for target in targets {
                     let hash = target.manifest.digest.to_hex();
                     if let Some(remaining) = pending_hashes.get_mut(&hash) {
                         *remaining -= 1;
                         if *remaining == 0 {
                             pending_hashes.remove(&hash);
-                            published_hashes.push(hash);
+                            cleanup_hashes.push(hash);
                         }
                     }
                 }
-                if let Err(error) = resources.cleanup_resources(binding, &published_hashes) {
+                self.pending_catalog_changed.store(true, Ordering::Release);
+            }
+            // One directory scan per published chunk instead of one per object.
+            if !cleanup_hashes.is_empty() {
+                if let Err(error) = resources.cleanup_resources(binding, &cleanup_hashes) {
                     tracing::warn!(
                         target: "echo_desktop::sync",
                         %error,
                         "published transfer resource cleanup failed"
                     );
                 }
-                self.pending_catalog_changed.store(true, Ordering::Release);
             }
             if published_in_chunk {
                 // Notify committed work before attempting the next chunk; later
@@ -138,6 +141,7 @@ impl NativeSyncProvisioner {
             .by_id(root)
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
             .ok_or(SyncRuntimeError::LibraryUnavailable)?;
+        let database = Arc::clone(&self.database);
         // Publish in bounded object batches. Within a batch every resource is
         // staged before any object is published, two resources at a time: the
         // design's "two resource streams per session". Downloading one resource
@@ -172,7 +176,7 @@ impl NativeSyncProvisioner {
             let binding = peer.binding;
             self.publish_device_batch(
                 self.publication.clone(),
-                database,
+                Arc::clone(&database),
                 store,
                 binding,
                 root,

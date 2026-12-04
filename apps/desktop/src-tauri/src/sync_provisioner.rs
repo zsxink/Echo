@@ -47,8 +47,8 @@ mod host_recovery;
 #[path = "sync_provisioner/pairing_store.rs"]
 mod pairing_store;
 #[path = "sync_provisioner/publication_notification.rs"]
-pub(crate) mod publication_notification;
-pub(crate) use publication_notification::PublicationNotification;
+pub mod publication_notification;
+pub use publication_notification::PublicationNotification;
 #[path = "sync_provisioner/saved_state.rs"]
 mod saved_state;
 use pairing_store::DurableHostPairing;
@@ -326,7 +326,7 @@ impl NativeSyncProvisioner {
             pending_catalog_changed: Arc::new(AtomicBool::new(false)),
             publication_notifier: None,
             #[cfg(test)]
-            publication_notifications: Default::default(),
+            publication_notifications: tests::host_publication::PublicationNotifications::default(),
             host_seen_checkpoint: Mutex::new(None),
             local_wakes: Mutex::new(None),
             uploaded_resources: Mutex::new(HashSet::new()),

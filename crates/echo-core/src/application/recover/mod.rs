@@ -29,8 +29,7 @@
 //!
 //! Recovery is repeatable: re-running it is a no-op once every operation has
 //! reached a terminal state, so the unique terminal state, the reserved UUID,
-//! the absence of orphan final files, duplicates and ghost records all hold
-//! across any number of recoveries.
+//! and the absence of orphan files, duplicates and ghosts hold across runs.
 
 use std::collections::HashMap;
 

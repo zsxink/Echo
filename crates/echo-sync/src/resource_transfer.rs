@@ -544,6 +544,7 @@ impl ResourceTransferPort for FileResourceStore {
             Self::discard_corrupt_state(&directory, resource, "")?;
             return Err(content_verification_error(TransferError::Unknown));
         }
+        let verified = fs::metadata(&blob)?;
 
         // Upload identities include the owner and the complete declaration. A
         // blob alone cannot prove that a durable completion checkpoint exists.
@@ -593,7 +594,14 @@ impl ResourceTransferPort for FileResourceStore {
         if !completed {
             return Err(TransferError::Unknown);
         }
-        verify_file(&blob, resource).map_err(content_verification_error)
+        // The blob was hashed under this store lock above. A metadata check
+        // catches replacement or truncation during the checkpoint scan without
+        // re-reading every byte a second time.
+        let after = fs::metadata(&blob)?;
+        if after.len() != verified.len() || after.modified().ok() != verified.modified().ok() {
+            return Err(content_verification_error(TransferError::Unknown));
+        }
+        Ok(())
     }
 
     fn prepare(

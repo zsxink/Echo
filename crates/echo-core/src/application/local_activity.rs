@@ -277,7 +277,7 @@ impl ActivityClosure<'_> {
                     target: "echo::shutdown",
                     operation = "activity_drain",
                     phase = "drain_timeout",
-                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                     activity_kinds = ?kinds,
                     "library activity drain timed out; exiting with operations still admitted"
                 );
@@ -298,6 +298,7 @@ impl ActivityClosure<'_> {
         self.permanent = true;
     }
     /// Keep admission closed after a drain, whether or not it completed.
+    #[must_use]
     pub fn seal(mut self, timeout: Duration) -> DrainOutcome {
         let outcome = self.drain(timeout);
         self.permanent = true;

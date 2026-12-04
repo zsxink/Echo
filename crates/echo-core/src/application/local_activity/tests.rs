@@ -31,7 +31,7 @@ fn admitted_thread_can_nest_while_closing_and_drain_waits() {
     release.send(()).unwrap();
     closing.drain(Duration::from_secs(5));
     worker.join().unwrap();
-    closing.seal(Duration::from_secs(5));
+    let _ = closing.seal(Duration::from_secs(5));
     assert!(gate.enter(ActivityKind::Scan).is_err());
 }
 

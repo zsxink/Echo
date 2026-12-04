@@ -1,5 +1,8 @@
 //! One directory-first commit/retry/error path for full and focused LAN capture.
-use super::{enrich_recovery_batch, page::RemotePage, publication, resource};
+use super::{
+    capture_host_confirmation_delta, enrich_recovery_batch, page::RemotePage, publication,
+    resource, HostConfirmationCapture,
+};
 use crate::application::ports::{
     ControlPlanePort, LibraryDurabilityPort, LibraryWriteSession, ProjectionReplayMode,
     RemoteResourcePublication,
@@ -27,6 +30,7 @@ struct PreparedCapture<'a> {
     publication_batch: Option<Vec<(CommitCheckpoint, Option<Uuid>)>>,
     resource_publication: Option<RemoteResourcePublication>,
     remote_page: Option<RemotePage<'a>>,
+    host_confirmation: Option<HostConfirmationCapture<'a>>,
     /// Batch size for captures whose rows live only in SQL (generic
     /// projections). Set by [`commit_projection_batch`].
     batch_size: Option<usize>,
@@ -79,6 +83,7 @@ impl PreparedCapture<'_> {
             publication_batch,
             resource_publication,
             remote_page,
+            host_confirmation,
             ..
         } = self;
         let focused_batch = publication_batch
@@ -116,6 +121,10 @@ impl PreparedCapture<'_> {
             )?,
             _ => None,
         };
+        let focused_host = match host_confirmation.as_ref() {
+            Some(capture) => capture_host_confirmation_delta(connection, root, capture)?,
+            None => None,
+        };
         if let Some(states) = focused_batch {
             batch.state.extend(states);
         } else if let Some(ledger) = focused {
@@ -126,6 +135,9 @@ impl PreparedCapture<'_> {
                 .push(resource::capture(connection, root, publication.operation)?);
         } else if let Some(page) = focused_page {
             batch = page;
+        } else if let Some(delta) = focused_host {
+            batch.records = delta.records;
+            batch.state.extend(delta.state);
         } else {
             batch.records = durability_backfill::export_library_records(connection, root)?;
             enrich_recovery_batch(connection, root, &mut batch)?;
@@ -151,29 +163,6 @@ pub(crate) fn commit_projection(
         origin,
         operation,
         PreparedCapture::default(),
-    )
-}
-
-/// Batch variant of [`commit_projection`]: the rows live only in SQL, so the
-/// caller supplies the batch size for the directory-commit timing event.
-pub(crate) fn commit_projection_batch(
-    control: Option<Arc<dyn ControlPlanePort>>,
-    tx: Transaction<'_>,
-    root: LibraryRootId,
-    origin: ChangeOrigin,
-    operation: Uuid,
-    batch_size: usize,
-) -> Result<(), Error> {
-    commit_prepared_projection(
-        control,
-        tx,
-        root,
-        origin,
-        operation,
-        PreparedCapture {
-            batch_size: Some(batch_size),
-            ..PreparedCapture::default()
-        },
     )
 }
 
@@ -254,6 +243,51 @@ pub(crate) fn commit_publication_batch_projection(
         operation,
         PreparedCapture {
             publication_batch: Some(checkpoints),
+            ..PreparedCapture::default()
+        },
+    )
+}
+
+/// Persist one host-confirmation stage using only the batch's incremental
+/// after-image; the full capture remains the fallback inside `build`.
+pub(crate) fn commit_host_confirmation_projection(
+    control: Option<Arc<dyn ControlPlanePort>>,
+    tx: Transaction<'_>,
+    root: LibraryRootId,
+    operation: Uuid,
+    capture: HostConfirmationCapture<'_>,
+) -> Result<(), Error> {
+    commit_prepared_projection(
+        control,
+        tx,
+        root,
+        ChangeOrigin::HostConfirmation,
+        operation,
+        PreparedCapture {
+            host_confirmation: Some(capture),
+            ..PreparedCapture::default()
+        },
+    )
+}
+
+/// Batch variant of [`commit_host_confirmation_projection`].
+pub(crate) fn commit_host_confirmation_batch_projection(
+    control: Option<Arc<dyn ControlPlanePort>>,
+    tx: Transaction<'_>,
+    root: LibraryRootId,
+    operation: Uuid,
+    capture: HostConfirmationCapture<'_>,
+) -> Result<(), Error> {
+    let batch_size = capture.entries.len();
+    commit_prepared_projection(
+        control,
+        tx,
+        root,
+        ChangeOrigin::HostConfirmation,
+        operation,
+        PreparedCapture {
+            host_confirmation: Some(capture),
+            batch_size: Some(batch_size),
             ..PreparedCapture::default()
         },
     )

@@ -20,16 +20,21 @@ fn commit_confirmation(
     control: Option<std::sync::Arc<dyn crate::application::ports::ControlPlanePort>>,
     tx: rusqlite::Transaction<'_>,
     mutation: MutationId,
+    first_sequence: u64,
+    entries: &[(DeviceId, MutationId)],
 ) -> Result<(), Error> {
     let root = super::super::durability::active_root(&tx)?;
     let operation =
         super::super::durability::identity("host-confirmation", &mutation.as_uuid().to_string());
-    super::super::durability::commit_projection(
+    super::super::durability::commit_host_confirmation_projection(
         control,
         tx,
         root,
-        crate::domain::library::durability::ChangeOrigin::HostConfirmation,
         operation,
+        super::super::durability::HostConfirmationCapture {
+            first_sequence,
+            entries,
+        },
     )
 }
 
@@ -286,16 +291,29 @@ impl HostCommitLedgerPort for SqliteDatabase {
                     .transaction_with_behavior(TransactionBehavior::Immediate)
                     .map_err(storage)?;
                 let configured = validated_host_binding(&tx, binding)?;
+                let first_sequence: i64 = tx
+                    .query_row(
+                        "SELECT COALESCE(MAX(commit_seq), 0) + 1 FROM sync_commits",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .map_err(storage)?;
                 let staged = stage_candidate_at(
                     &tx,
                     binding,
                     &configured,
                     &candidate,
                     changed_at_ms,
-                    None,
+                    Some(first_sequence),
                     None,
                 )?;
-                commit_confirmation(control, tx, candidate.mutation_id)?;
+                commit_confirmation(
+                    control,
+                    tx,
+                    candidate.mutation_id,
+                    u64::try_from(first_sequence).map_err(storage)?,
+                    &[(candidate.origin_device_id, candidate.mutation_id)],
+                )?;
                 Ok(staged)
             })
     }
@@ -505,13 +523,25 @@ impl HostBatchConfirmationPort for SqliteDatabase {
                     }
                 }
                 let root = super::super::durability::active_root(&tx)?;
-                super::super::durability::commit_projection_batch(
+                let processed_entries = entries
+                    .iter()
+                    .take(staged.len())
+                    .map(|entry| {
+                        (
+                            entry.candidate.origin_device_id,
+                            entry.candidate.mutation_id,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                super::super::durability::commit_host_confirmation_batch_projection(
                     control,
                     tx,
                     root,
-                    crate::domain::library::durability::ChangeOrigin::HostConfirmation,
                     operation,
-                    batch_size,
+                    super::super::durability::HostConfirmationCapture {
+                        first_sequence: u64::try_from(first_sequence).map_err(storage)?,
+                        entries: &processed_entries,
+                    },
                 )?;
                 Ok(staged)
             })

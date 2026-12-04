@@ -69,6 +69,15 @@ impl SyncCyclePort for UninterruptibleCyclePort {
 
 #[test]
 fn shutdown_returns_within_a_bound_while_a_cycle_ignores_cancellation() {
+    struct ReleaseOnDrop(Option<mpsc::Sender<()>>);
+    impl Drop for ReleaseOnDrop {
+        fn drop(&mut self) {
+            if let Some(release) = self.0.take() {
+                let _ = release.send(());
+            }
+        }
+    }
+
     let directory = tempfile::tempdir().unwrap();
     let database = Arc::new(SqliteDatabase::open(directory.path().join("echo.sqlite")).unwrap());
     let root = LibraryRootId::new();
@@ -95,14 +104,6 @@ fn shutdown_returns_within_a_bound_while_a_cycle_ignores_cancellation() {
     let (release, resume) = mpsc::channel();
     // Always unblock the fake cycle when a test assertion panics, so a broken
     // shutdown cannot leave the test process hanging in runtime destruction.
-    struct ReleaseOnDrop(Option<mpsc::Sender<()>>);
-    impl Drop for ReleaseOnDrop {
-        fn drop(&mut self) {
-            if let Some(release) = self.0.take() {
-                let _ = release.send(());
-            }
-        }
-    }
     let release = ReleaseOnDrop(Some(release));
     let cycle_port = Arc::new(UninterruptibleCyclePort {
         entered: Arc::clone(&entered),

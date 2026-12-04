@@ -258,7 +258,9 @@ fn closed_admission_retries_are_silent_after_the_first_failure() {
     for _ in 0..10 {
         // Force only the scheduler deadlines; the recorder still executes its
         // real retry decision and admission path on every poll.
-        *recorder.next_retry.lock().unwrap() = Instant::now() - Duration::from_secs(1);
+        *recorder.next_retry.lock().unwrap() = Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .expect("one second fits in an Instant");
         recorder.retry_after.lock().unwrap().clear();
         recorder.retry_pending().unwrap();
     }

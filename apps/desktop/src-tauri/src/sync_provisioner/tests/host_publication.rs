@@ -58,8 +58,8 @@ fn commit_peer_song(
     (checkpoint, candidate.mutation_id)
 }
 
-pub(crate) struct PublicationNotifications {
-    pub(crate) batches: Arc<Mutex<Vec<(LibraryRootId, String)>>>,
+pub struct PublicationNotifications {
+    pub batches: Arc<Mutex<Vec<(LibraryRootId, String)>>>,
 }
 
 impl Default for PublicationNotifications {
@@ -76,7 +76,7 @@ impl PublicationNotifications {
     }
 }
 
-pub(crate) fn record_publication_notification(
+pub fn record_publication_notification(
     notifications: &PublicationNotifications,
     root: LibraryRootId,
     batch_id: &str,
@@ -336,7 +336,7 @@ fn cached_host_publication_notifies_once_per_successful_chunk_not_per_object() {
     runtime.registry.register(root, &root_path);
     LibraryRepository::upsert(
         database.as_ref(),
-        &LibraryRoot::new(root, root_path.clone(), true, true),
+        &LibraryRoot::new(root, root_path, true, true),
     )
     .unwrap();
     let binding = head(1, 1).binding;

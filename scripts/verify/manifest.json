@@ -5398,6 +5398,138 @@
       "delegatedTo": "workspace-test"
     },
     {
+      "id": "LD-R13-S01",
+      "title": "读取恢复状态不校验物化字节",
+      "command": "cargo test -p echo-desktop --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "recovery_status_reads_the_head_without_recovery_writes_or_projection"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R13-S02",
+      "title": "同步周期不触发严格恢复",
+      "command": "cargo test -p echo-app --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "sync_cycle_catch_up_skips_strict_recovery_while_explicit_recovery_audits_bytes"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R13-S03",
+      "title": "播放计数上报不触发严格恢复",
+      "command": "cargo test -p echo-desktop --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "playback_count_proof_uses_incremental_replay_without_auditing_materialized_bytes"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R13-S04",
+      "title": "主机确认不触发严格恢复",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "host_confirmation_advances_projection_without_auditing_materialized_bytes"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R13-S05",
+      "title": "严格恢复仍由启动与显式恢复承担",
+      "command": "cargo test -p echo-core --all-features && cargo test -p echo-app --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "replay_cache_strict_recovery_still_audits_materialized_bytes"
+        },
+        {
+          "kind": "rust",
+          "target": "sync_cycle_catch_up_skips_strict_recovery_while_explicit_recovery_audits_bytes"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R13-S06",
+      "title": "只读查询不改变资料库状态",
+      "command": "cargo test -p echo-desktop --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "recovery_status_reads_the_head_without_recovery_writes_or_projection"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R13-S07",
+      "title": "重放缓存命中时不重读快照分片",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "replay_cache_readonly_replay_reuses_the_verified_coverage_image"
+        },
+        {
+          "kind": "rust",
+          "target": "replay_cache_operation_status_does_not_reread_the_coverage_shards"
+        },
+        {
+          "kind": "rust",
+          "target": "replay_cache_catch_up_reuses_the_cached_replay_and_refreshes_it"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R13-S08",
+      "title": "复用的重放结果与完整重读等价",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "replay_cache_compaction_publishes_the_baseline_a_full_reread_returns"
+        },
+        {
+          "kind": "rust",
+          "target": "replay_cache_published_coverage_anchor_invalidates_the_cached_replay"
+        },
+        {
+          "kind": "rust",
+          "target": "replay_cache_changed_journal_invalidates_the_cached_replay"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R13-S09",
+      "title": "只读重放不因缓存获得写能力",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "replay_cache_readonly_replay_takes_no_write_lock_and_writes_nothing"
+        },
+        {
+          "kind": "rust",
+          "target": "replay_cache_strict_recovery_still_audits_materialized_bytes"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
       "id": "LE-R01-S01",
       "title": "切换全部歌曲",
       "command": "cargo test -p echo-core --all-features",

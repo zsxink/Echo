@@ -19,12 +19,24 @@ use crate::domain::ids::LibraryRootId;
 use crate::domain::library::durability::{
     DurableStateChange, LibraryBatch, StateKey, StateKind, StateNamespace, StateTarget,
 };
+use crate::domain::sync::{DeviceId, MutationId};
 use crate::error::Error;
+use std::collections::{BTreeSet, HashSet};
 
 // Full rescue and focused inbound pages must retain byte-equivalent SQL facts.
 const CONFIRMED_PAYLOAD: &str = "json_object('schema','echo.sync.confirmed.v1','object_type',object_type,'object_uuid',object_uuid,'version',object_version,'sequence',commit_seq,'payload',CASE WHEN payload_json IS NULL THEN NULL ELSE json(payload_json) END,'tombstone',json(CASE WHEN is_tombstone=1 THEN 'true' ELSE 'false' END),'changed_at_ms',changed_at_ms)";
 const RECEIPT_PAYLOAD: &str = "json_object('schema','echo.sync.receipt.v1','author',origin_device_id,'mutation_id',mutation_id,'payload_digest',payload_digest,'outcome',json(outcome_json),'original_outcome',outcome_json,'received_at',received_at,'sequence',commit_seq)";
 const PEER_CURSOR_PAYLOAD: &str = "json_object('schema','echo.sync.peer-cursor.v1','peer',peer_device_id,'sequence',applied_commit_seq,'digest',lower(hex(applied_digest)))";
+
+/// The exact slice of a host-confirmation batch that its focused capture must
+/// preserve. `first_sequence` is the first commit sequence this batch can
+/// allocate; `entries` are the candidates actually processed by the saved
+/// stage operation (including terminal rejections and already-deleted rows,
+/// whose origin receipts/cursors still advance).
+pub(crate) struct HostConfirmationCapture<'a> {
+    pub first_sequence: u64,
+    pub entries: &'a [(DeviceId, MutationId)],
+}
 
 /// Capture only immutable allocations created after the verified planning baseline.
 pub(crate) fn capture_local_object_mutation(
@@ -145,15 +157,44 @@ pub(crate) fn export_sync_state(
     connection: &Connection,
     root: LibraryRootId,
 ) -> Result<Vec<DurableStateChange>, Error> {
+    export_sync_state_scoped(connection, root, None)
+}
+
+/// Focused host-confirmation variant. `None` is the full exporter; `Some`
+/// keeps only state created by the given commit range and processed entries,
+/// while still running the same receipt/confirmation completion logic.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn export_sync_state_scoped(
+    connection: &Connection,
+    root: LibraryRootId,
+    confirmation: Option<&HostConfirmationCapture<'_>>,
+) -> Result<Vec<DurableStateChange>, Error> {
     let root_string = root.to_string();
-    let mut state = super::super::durability_backfill::export_playback_events(connection, root)?;
+    let mut state = if confirmation.is_some() {
+        Vec::new()
+    } else {
+        super::super::durability_backfill::export_playback_events(connection, root)?
+    };
     // Every mutation keeps its exact original body, author, predecessor, frozen
     // time and revision, including terminal outcomes. A new author cannot send it.
-    for payload in values(
-        connection,
-        "SELECT json_object('schema','echo.sync.mutation.v1','mutation_id',mutation_id,'author',origin_device_id,'sequence',origin_seq,'predecessor',previous_mutation_id,'object_type',object_type,'object_uuid',object_uuid,'operation',operation,'revision',local_revision,'base_version',base_object_version,'payload',json(payload_json),'payload_digest',payload_digest,'original_body',payload_json,'original_resources_body',resource_refs_json,'status',status,'outcome',CASE WHEN outcome_json IS NULL THEN NULL ELSE json(outcome_json) END,'changed_at_ms',created_at,'resources',json(resource_refs_json)) FROM sync_mutations WHERE local_root_uuid=?1 ORDER BY origin_device_id,origin_seq,mutation_id",
-        &root_string,
-    )? {
+    let mutation_payload = "json_object('schema','echo.sync.mutation.v1','mutation_id',mutation_id,'author',origin_device_id,'sequence',origin_seq,'predecessor',previous_mutation_id,'object_type',object_type,'object_uuid',object_uuid,'operation',operation,'revision',local_revision,'base_version',base_object_version,'payload',json(payload_json),'payload_digest',payload_digest,'original_body',payload_json,'original_resources_body',resource_refs_json,'status',status,'outcome',CASE WHEN outcome_json IS NULL THEN NULL ELSE json(outcome_json) END,'changed_at_ms',created_at,'resources',json(resource_refs_json))";
+    let mutations = match confirmation {
+        Some(confirmation) => values_for_entries(
+            connection,
+            &format!(
+                "SELECT {mutation_payload} FROM sync_mutations WHERE (origin_device_id,mutation_id) IN (VALUES {{}}) ORDER BY origin_device_id,origin_seq,mutation_id"
+            ),
+            confirmation.entries,
+        )?,
+        None => values(
+            connection,
+            &format!(
+                "SELECT {mutation_payload} FROM sync_mutations WHERE local_root_uuid=?1 ORDER BY origin_device_id,origin_seq,mutation_id"
+            ),
+            &root_string,
+        )?,
+    };
+    for payload in mutations {
         // These historical rows have no freeze-time binding column. Never
         // infer one from today's selected context or credentials.
         state.extend(facts::mutation(
@@ -171,7 +212,15 @@ pub(crate) fn export_sync_state(
         "context_root=?1"
     };
     let context_namespace = facts::context_namespace(connection, &root_string, active)?;
-    for (kind, namespace, query) in context_queries(prefix, scope) {
+    let queries: Vec<(StateKind, &'static str, String)> = confirmation.map_or_else(
+        || context_queries(prefix, scope).into_iter().collect(),
+        |confirmation| {
+            scoped_context_queries(prefix, scope, confirmation.first_sequence)
+                .into_iter()
+                .collect()
+        },
+    );
+    for (kind, namespace, query) in queries {
         for payload in values(connection, &query, &root_string)? {
             let namespace_scope = if namespace == "commit" {
                 StateNamespace::Bound {
@@ -187,36 +236,249 @@ pub(crate) fn export_sync_state(
             state.push(fact);
         }
     }
-    complete_confirmations(&mut state)?;
-    // Physical associations only become ready after verified publication. The
-    // full publication also preserves pending claims and their retained bytes.
-    for payload in values(
-        connection,
-        &format!(
-            "SELECT {} FROM sync_remote_publications WHERE local_root_uuid=?1 ORDER BY operation_uuid",
-            resource::PAYLOAD
-        ),
-        &root_string,
-    )? {
-        state.push(resource::from_payload(root, payload)?);
+    if let Some(confirmation) = confirmation {
+        // Receipts are keyed by the processed entries, not by commit sequence:
+        // terminal rejections never allocate a commit but still need evidence.
+        for payload in values_for_entries(
+            connection,
+            &format!(
+                "SELECT {RECEIPT_PAYLOAD} FROM sync_inbox WHERE (origin_device_id,mutation_id) IN (VALUES {{}}) ORDER BY origin_device_id,mutation_id"
+            ),
+            confirmation.entries,
+        )? {
+            let namespace_scope = context_namespace
+                .clone()
+                .unwrap_or(StateNamespace::LegacyEvidence { source_root: root });
+            state.push(scoped_fact(namespace_scope, "receipt", payload)?);
+        }
+        // Origin cursors advance for every processed entry, including terminal
+        // rejections and already-deleted rows that never allocate a commit.
+        let origins = confirmation
+            .entries
+            .iter()
+            .map(|(author, _)| author.as_uuid().to_string())
+            .collect::<BTreeSet<_>>();
+        if !origins.is_empty() {
+            for payload in values_for_ids(
+                connection,
+                &format!(
+                    "SELECT json_object('schema','echo.sync.origin-cursor.v1','author',origin_device_id,'sequence',origin_seq,'mutation_id',last_mutation_id) FROM {prefix}sync_origin_cursors WHERE {scope} AND origin_device_id IN ({{}}) ORDER BY origin_device_id"
+                ),
+                &root_string,
+                &origins,
+            )? {
+                state.push(scoped_fact(
+                    context_namespace
+                        .clone()
+                        .unwrap_or(StateNamespace::LegacyEvidence { source_root: root }),
+                    "origin",
+                    payload,
+                )?);
+            }
+        }
     }
-    for payload in values(
-        connection,
-        "SELECT json_object('schema','echo.sync.local-origin.v1','author',origin_device_id,'sequence',origin_seq,'mutation_id',last_mutation_id) FROM sync_local_origin_cursors WHERE local_root_uuid=?1 ORDER BY origin_device_id",
-        &root_string,
-    )? {
-        let target = StateTarget::LocalOriginCursor {
-            author: crate::domain::sync::DeviceId::from_uuid(parse_uuid(&payload, "author")?),
-        };
-        state.push(DurableStateChange::scoped(
-            StateKey {
-                namespace: StateNamespace::LegacyEvidence { source_root: root },
-                target,
-            },
-            payload,
-        )?);
+    complete_confirmations(&mut state)?;
+    if confirmation.is_none() {
+        // Physical associations only become ready after verified publication. The
+        // full publication also preserves pending claims and their retained bytes.
+        for payload in values(
+            connection,
+            &format!(
+                "SELECT {} FROM sync_remote_publications WHERE local_root_uuid=?1 ORDER BY operation_uuid",
+                resource::PAYLOAD
+            ),
+            &root_string,
+        )? {
+            state.push(resource::from_payload(root, payload)?);
+        }
+        for payload in values(
+            connection,
+            "SELECT json_object('schema','echo.sync.local-origin.v1','author',origin_device_id,'sequence',origin_seq,'mutation_id',last_mutation_id) FROM sync_local_origin_cursors WHERE local_root_uuid=?1 ORDER BY origin_device_id",
+            &root_string,
+        )? {
+            let target = StateTarget::LocalOriginCursor {
+                author: crate::domain::sync::DeviceId::from_uuid(parse_uuid(&payload, "author")?),
+            };
+            state.push(DurableStateChange::scoped(
+                StateKey {
+                    namespace: StateNamespace::LegacyEvidence { source_root: root },
+                    target,
+                },
+                payload,
+            )?);
+        }
     }
     Ok(state)
+}
+
+pub(crate) struct HostConfirmationDelta {
+    pub records: Vec<crate::domain::library::PortableRecordEnvelope>,
+    pub state: Vec<DurableStateChange>,
+}
+
+/// Capture exactly the SQL after-image a host confirmation batch needs.
+///
+/// Returning `None` means the caller must use the existing full capture. This
+/// happens for inactive/archived contexts, contexts without a bound namespace,
+/// and any batch touching the library root (whose record cannot be scoped to a
+/// subset).
+pub(crate) fn capture_host_confirmation_delta(
+    connection: &Connection,
+    root: LibraryRootId,
+    capture: &HostConfirmationCapture<'_>,
+) -> Result<Option<HostConfirmationDelta>, Error> {
+    let root_string = root.to_string();
+    let active: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_active_context WHERE singleton=1 AND local_root_uuid=?1)",
+            [&root_string],
+            |row| row.get(0),
+        )
+        .map_err(storage)?;
+    if !active || sync_namespace(connection, &root_string)?.is_none() {
+        return Ok(None);
+    }
+    let mut statement = connection
+        .prepare(
+            "SELECT json_object('object_type',object_type,'object_uuid',object_uuid) FROM sync_object_versions WHERE commit_seq >= ?1",
+        )
+        .map_err(storage)?;
+    let rows = statement
+        .query_map(
+            [i64::try_from(capture.first_sequence).map_err(storage)?],
+            |row| row.get::<_, String>(0),
+        )
+        .map_err(storage)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage)?;
+    let mut objects = Vec::with_capacity(rows.len());
+    let mut unique = HashSet::with_capacity(rows.len());
+    for raw in rows {
+        let payload: Value = serde_json::from_str(&raw).map_err(storage)?;
+        let object = facts::object(&payload)?;
+        if matches!(object, crate::domain::sync::ObjectKey::LibraryRoot(_)) {
+            // Root-level projections may include any descendant; only the full
+            // exporter can prove completeness.
+            return Ok(None);
+        }
+        if unique.insert(object) {
+            objects.push(object);
+        }
+    }
+    let records = super::super::durability_backfill::export_library_records_scoped(
+        connection,
+        root,
+        Some(&objects),
+    )?;
+    let state = export_sync_state_scoped(connection, root, Some(capture))?;
+    Ok(Some(HostConfirmationDelta { records, state }))
+}
+
+fn scoped_context_queries(
+    prefix: &str,
+    scope: &str,
+    first_sequence: u64,
+) -> [(StateKind, &'static str, String); 5] {
+    [
+        (
+            StateKind::Confirmed,
+            "object",
+            format!(
+                "SELECT {CONFIRMED_PAYLOAD} FROM {prefix}sync_object_versions WHERE {scope} AND commit_seq >= {first_sequence} ORDER BY object_type,object_uuid"
+            ),
+        ),
+        (
+            StateKind::Alias,
+            "song-alias",
+            format!(
+                "SELECT json_object('schema','echo.sync.song-alias.v1','alias',alias_song_uuid,'canonical',canonical_song_uuid,'sequence',commit_seq) FROM {prefix}sync_song_aliases WHERE {scope} AND commit_seq >= {first_sequence} ORDER BY alias_song_uuid"
+            ),
+        ),
+        (
+            StateKind::Alias,
+            "member-alias",
+            format!(
+                "SELECT json_object('schema','echo.sync.member-alias.v1','playlist',playlist_uuid,'alias',alias_member_uuid,'canonical',canonical_member_uuid,'sequence',commit_seq) FROM {prefix}sync_member_aliases WHERE {scope} AND commit_seq >= {first_sequence} ORDER BY playlist_uuid,alias_member_uuid"
+            ),
+        ),
+        (
+            StateKind::SyncLedger,
+            "commit",
+            format!(
+                "SELECT {} FROM {prefix}sync_commits WHERE {scope} AND commit_seq >= {first_sequence} ORDER BY commit_seq",
+                publication::LEDGER_PAYLOAD
+            ),
+        ),
+        (
+            StateKind::Conflict,
+            "conflict",
+            format!(
+                "SELECT json_object('schema','echo.sync.conflict.v1','id',conflict_id,'object_type',object_type,'object_uuid',object_uuid,'replaced_version',replaced_version,'accepted_version',accepted_version,'replaced',json(replaced_payload_json),'accepted',json(accepted_payload_json),'resolved_at',resolved_at) FROM {prefix}sync_conflicts WHERE {scope} AND accepted_version >= {first_sequence} ORDER BY conflict_id"
+            ),
+        ),
+    ]
+}
+
+fn values_for_entries(
+    connection: &Connection,
+    template: &str,
+    entries: &[(DeviceId, MutationId)],
+) -> Result<Vec<Value>, Error> {
+    let unique = entries
+        .iter()
+        .map(|(author, mutation)| (author.as_uuid().to_string(), mutation.as_uuid().to_string()))
+        .collect::<BTreeSet<_>>();
+    let pairs = unique.into_iter().collect::<Vec<_>>();
+    let mut values = Vec::new();
+    for chunk in pairs.chunks(300) {
+        let placeholders = chunk.iter().map(|_| "(?,?)").collect::<Vec<_>>().join(",");
+        let sql = template.replace("{}", &placeholders);
+        let params = chunk
+            .iter()
+            .flat_map(|(author, mutation)| [author.clone(), mutation.clone()])
+            .collect::<Vec<_>>();
+        let mut statement = connection.prepare(&sql).map_err(storage)?;
+        let rows = statement
+            .query_map(rusqlite::params_from_iter(params), |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(storage)?;
+        values.extend(
+            rows.map(|row| serde_json::from_str(&row.map_err(storage)?).map_err(storage))
+                .collect::<Result<Vec<_>, Error>>()?,
+        );
+    }
+    Ok(values)
+}
+
+fn values_for_ids(
+    connection: &Connection,
+    template: &str,
+    root: &str,
+    ids: &BTreeSet<String>,
+) -> Result<Vec<Value>, Error> {
+    let ids = ids.iter().cloned().collect::<Vec<_>>();
+    let mut values = Vec::new();
+    for chunk in ids.chunks(800) {
+        let placeholders = std::iter::repeat_n("?", chunk.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = template.replace("{}", &placeholders);
+        let mut params = Vec::with_capacity(chunk.len() + 1);
+        params.push(root.to_owned());
+        params.extend(chunk.iter().cloned());
+        let mut statement = connection.prepare(&sql).map_err(storage)?;
+        let rows = statement
+            .query_map(rusqlite::params_from_iter(params), |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(storage)?;
+        values.extend(
+            rows.map(|row| serde_json::from_str(&row.map_err(storage)?).map_err(storage))
+                .collect::<Result<Vec<_>, Error>>()?,
+        );
+    }
+    Ok(values)
 }
 
 fn context_queries(prefix: &str, scope: &str) -> [(StateKind, &'static str, String); 8] {
@@ -352,8 +614,9 @@ fn complete_confirmations(states: &mut [DurableStateChange]) -> Result<(), Error
 }
 
 pub(crate) use commit::{
-    apply_resource_projection, apply_resource_projection_batch, commit_projection,
-    commit_projection_batch, commit_publication_batch_projection, commit_publication_projection,
+    apply_resource_projection, apply_resource_projection_batch,
+    commit_host_confirmation_batch_projection, commit_host_confirmation_projection,
+    commit_projection, commit_publication_batch_projection, commit_publication_projection,
     commit_remote_page_projection, commit_resource_projection, commit_resource_transition,
 };
 

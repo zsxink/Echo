@@ -7,10 +7,9 @@ use std::sync::Arc;
 
 use echo_core::domain::ids::LibraryRootId;
 
-pub(crate) type PublicationNotification =
-    Arc<dyn Fn(LibraryRootId, String) + Send + Sync + 'static>;
+pub type PublicationNotification = Arc<dyn Fn(LibraryRootId, String) + Send + Sync + 'static>;
 
-pub(crate) fn sync_batch_notification(
+pub const fn sync_batch_notification(
     root: LibraryRootId,
     batch_id: String,
 ) -> crate::commands::LibraryInvalidated {

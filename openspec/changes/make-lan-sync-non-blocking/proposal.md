@@ -21,6 +21,7 @@
 - **缩短同步对本地写者的占用**：媒体目录提交在 SQLite 写事务及单写者执行队列之外完成，发布结果按有界批次落库，目录保留逐对象恢复粒度。远端元数据提交页的纯链校验在进入写队列前完成，事务内复核当前绑定、游标与重放记录，并原子提交数据和游标。
 - **验证同步吞吐与前台响应**：以相同负载对比打包版变更前后的同步耗时、写者排队及占用，并测量同步期间的收藏、曲库查询与播放表现。
 - **每批同步提交立即驱动界面刷新**：媒体批次发布成功后发送批级资料库失效通知，周期尚未结束即可刷新已提交歌曲与计数；后续失败不吞通知，周期结束刷新保留为兜底。性能优化先补齐安装版分段计时，再依据下载后发布、哈希与目录提交的实际占比决定后续范围。
+- **主机确认只捕获本批增量，资源校验不重复读取**：主机确认的目录提交只导出本批新增提交影响的记录与状态，不再按整库规模重写 operation 文件；无法证明完备时回退既有全量捕获。资源完成校验复用首次整文件哈希，缓存发布把逐对象清理合并为逐批清理。
 - **设置界面只挂载已激活面板**：未激活的设置面板不再被挂载，避免无关面板的查询拖累打开设置的速度。
 - **只读重放、增量追赶与操作状态查询复用已有重放缓存**：目录提交前的状态查询、目录提交后的投影与同步周期的增量追赶不再每次重新读取覆盖快照与材料化检查点的全部分片；复用既有重放缓存及其 `transactions_fingerprint` 失效条件，不新增信任假设，复用的重放结果与重新完整重读等价。快照压缩（`WINDOW=32`）的耗时作为关联调查项先计时证实，再按判定规则决定纳入本 change 还是单独提案。
 - **退出不再无限等待已准入的操作**：退出时等待已准入的本地操作释放必须有上限，超时后照常退出并记录仍在进行的操作。正常退出中断同步是安全的（已有断点续传，且退出保留 `enabled` 意图），不应以进程退不出去为代价。
@@ -54,6 +55,7 @@
 - **Rust / IPC 与运行时服务**：`apps/desktop/src-tauri/src/commands.rs`（`library_recovery_status`）、`src/sync_commands.rs`（`sync_conflicts`）、`crates/echo-desktop/src/runtime/services/recovery.rs`；批级资料库失效通知接入既有 `library://invalidated` 事件与前端统一失效入口。
 - **Rust / Core**：`crates/echo-core/src/application/library_recovery.rs`（`catch_up`）、`src/infrastructure/filesystem/durability.rs`（`recover` / `catch_up_projection` / `begin_edit`）、`src/infrastructure/filesystem/durability/verified_files.rs`（Windows 分支的祖先目录复用）、`src/infrastructure/sqlite/sync/sync_queue.rs`（`advance_rejected_local_mutations`）、SQLite 的媒体发布、目录持久化边界、单写者计时与远端页应用（`sync_apply.rs`）、主机确认路径（`sqlite/sync/durability/commit.rs` 的 `project_directory_head`、`sqlite/sync/sync_ledger/host_ledger.rs`）。
 - **Rust / 播放统计**：`crates/echo-desktop/src/runtime/player/recorder.rs`（`CorePlaybackRecorder::attempt` 的两处 `directory.recover` 改为增量追赶）。
+- **Rust / 主机确认与资源传输**：`crates/echo-core/src/infrastructure/sqlite/durability_backfill.rs`（记录导出的可选对象作用域）、`src/infrastructure/sqlite/sync/durability.rs` 与 `durability/commit.rs`（主机确认增量状态捕获与回退）、`crates/echo-sync/src/resource_transfer.rs`（资源完成校验复用首次哈希）、`apps/desktop/src-tauri/src/sync_provisioner/peer_publication.rs`（逐批资源清理）。
 - **前端**：`apps/desktop/src/features/settings/SettingsView.tsx`（面板挂载）、`src/features/settings/LibraryRecoveryStatus.tsx`、`src/features/sync/SyncConflictsPanel.tsx`。
 - **Rust / 退出流程**：`apps/desktop/src-tauri/src/shutdown.rs`（`stop_producers` 的调用顺序）、`crates/echo-desktop/src/runtime/services/mod.rs`（`AppServices::shutdown`）、`crates/echo-core/src/application/local_activity.rs`（准入持有者的种类与 `drain` 的超时）、`crates/echo-core/src/application/root_switch.rs`（`activate` 的同一关闭顺序）、`crates/echo-desktop/src/runtime/trash_worker.rs`（准入关闭后的重复告警）。
 - **协议与兼容性**：不改线格式、协议版本、数据库 schema 与迁移；既有绑定、检查点与账本继续复用。
