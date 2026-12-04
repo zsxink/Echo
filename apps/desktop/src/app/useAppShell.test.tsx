@@ -165,6 +165,7 @@ async function settle() {
 
 it("refreshes committed batches while sync is still running and keeps the cycle-final fallback", async () => {
   vi.useFakeTimers();
+  const stopLibraryEvents = startLibraryEvents();
   try {
     echo.setInvoke("sync_status", syncStatus());
     echo.setInvoke("library_status", {
@@ -180,7 +181,6 @@ it("refreshes committed batches while sync is still running and keeps the cycle-
     echo.setInvoke("library_counts", { all: 3, favorites: 0, recent: 0, artists: 1, albums: 1 });
     const countReads = () =>
       vi.mocked(invoke).mock.calls.filter(([command]) => command === "library_counts").length;
-    const stopLibraryEvents = startLibraryEvents();
     renderHook(() => useAppShell());
     await settle();
     setLibraryRootId("root-a");
@@ -214,6 +214,7 @@ it("refreshes committed batches while sync is still running and keeps the cycle-
     });
     expect(countReads()).toBe(before + 3);
   } finally {
+    stopLibraryEvents();
     setLibraryRootId(null);
     vi.useRealTimers();
   }
