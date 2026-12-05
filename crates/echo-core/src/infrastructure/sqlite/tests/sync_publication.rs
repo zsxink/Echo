@@ -602,3 +602,346 @@ fn sync_wakeup_only_follows_first_remote_publication() {
         "snapshot session writes cannot self-wake"
     );
 }
+
+/// The publication watermark's own key. Kept in the test so a rename of the
+/// production key shows up here instead of silently passing.
+fn watermark_key(database: &SqliteDatabase, binding: SyncBinding) -> String {
+    let root: String = database
+        .with_reader(|connection| {
+            connection
+                .query_row(
+                    "SELECT local_root_uuid FROM sync_active_context WHERE singleton=1",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(super::super::support::storage)
+        })
+        .unwrap();
+    format!(
+        "host_published_seq:{}:{}:{}:{}",
+        root,
+        binding.library_id.as_uuid(),
+        binding.authority_id.as_uuid(),
+        i64::try_from(binding.epoch.as_u64()).unwrap()
+    )
+}
+
+fn stored_watermark(database: &SqliteDatabase, binding: SyncBinding) -> Option<i64> {
+    let key = watermark_key(database, binding);
+    database
+        .with_reader(move |connection| {
+            connection
+                .query_row(
+                    "SELECT value FROM sync_state WHERE key=?1",
+                    rusqlite::params![key],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(super::super::support::storage)
+        })
+        .unwrap()
+        .and_then(|raw| raw.parse::<i64>().ok())
+}
+
+/// The prefix length the two index-only boundary probes agree on. The
+/// production check skips the full predecessor scan exactly when the stored
+/// watermark equals this value.
+fn observed_prefix(database: &SqliteDatabase, binding: SyncBinding) -> i64 {
+    database
+        .with_reader(move |connection| {
+            let first_unpublished: Option<i64> = connection
+                .query_row(
+                    "SELECT MIN(commit_seq) FROM sync_commits WHERE publication_state='pending'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(super::super::support::storage)?;
+            let newest_published: i64 = connection
+                .query_row(
+                    "SELECT COALESCE(MAX(commit_seq),0) FROM sync_commits WHERE publication_state='published' AND library_id=?1 AND authority_id=?2 AND epoch=?3",
+                    rusqlite::params![
+                        binding.library_id.as_uuid().to_string(),
+                        binding.authority_id.as_uuid().to_string(),
+                        i64::try_from(binding.epoch.as_u64()).unwrap()
+                    ],
+                    |row| row.get(0),
+                )
+                .map_err(super::super::support::storage)?;
+            Ok(first_unpublished.map_or(newest_published, |first| {
+                first.saturating_sub(1).min(newest_published)
+            }))
+        })
+        .unwrap()
+}
+
+fn force_watermark(database: &SqliteDatabase, binding: SyncBinding, value: Option<i64>) {
+    let key = watermark_key(database, binding);
+    database
+        .writer
+        .run(move |connection| {
+            value.map_or_else(
+                || {
+                    connection
+                        .execute("DELETE FROM sync_state WHERE key=?1", rusqlite::params![key])
+                        .map_err(super::super::support::storage)
+                },
+                |value| {
+                    connection
+                        .execute(
+                            "INSERT INTO sync_state(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                            rusqlite::params![key, value.to_string()],
+                        )
+                        .map_err(super::super::support::storage)
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn steady_state_publication_reuses_the_watermark_instead_of_rescanning_the_prefix() {
+    let (_directory, database, binding) = host();
+    let checkpoint = Checkpoint::default();
+    let confirm = ConfirmHostMutation::new(&database, &checkpoint);
+    let mut candidate = local_candidate(&database);
+    for expected in 1..=8u64 {
+        let staged = confirm.execute(binding, &candidate).unwrap();
+        assert_eq!(
+            staged.checkpoint.unwrap().sequence,
+            CommitSeq::from_u64(expected)
+        );
+        // Agreement with both index-only boundaries is exactly what lets the
+        // next publication skip the O(n) predecessor scan.
+        assert_eq!(
+            stored_watermark(&database, binding),
+            Some(i64::try_from(expected).unwrap())
+        );
+        assert_eq!(
+            observed_prefix(&database, binding),
+            i64::try_from(expected).unwrap()
+        );
+        candidate = next(&candidate);
+    }
+}
+
+#[test]
+fn an_optimistic_watermark_never_publishes_over_an_unpublished_predecessor() {
+    let (_directory, database, binding) = host();
+    let (first, second) = two_staged(&database, binding);
+    // A hole below a published row, plus a watermark that claims the whole
+    // prefix is published. The boundary probes must disagree with it and fall
+    // back to the scan, which refuses the publication.
+    database
+        .writer
+        .run(|connection| {
+            connection
+                .execute(
+                    "UPDATE sync_commits SET publication_state='pending' WHERE commit_seq=1",
+                    [],
+                )
+                .map_err(super::super::support::storage)?;
+            Ok(())
+        })
+        .unwrap();
+    force_watermark(&database, binding, Some(2));
+    assert!(database.mark_published(second.checkpoint.unwrap()).is_err());
+    assert_eq!(
+        database.pending_publications(10).unwrap(),
+        [first.clone(), second.clone()]
+    );
+    // Repairing the hole re-proves the prefix by scanning once and backfills.
+    database.mark_published(first.checkpoint.unwrap()).unwrap();
+    assert_eq!(stored_watermark(&database, binding), Some(1));
+    database.mark_published(second.checkpoint.unwrap()).unwrap();
+    assert_eq!(stored_watermark(&database, binding), Some(2));
+    assert!(database.pending_publications(10).unwrap().is_empty());
+}
+
+#[test]
+fn a_missing_or_pessimistic_watermark_falls_back_to_the_scan_and_backfills() {
+    let (_directory, database, binding) = host();
+    let (_, second) = two_staged(&database, binding);
+    // Nothing stored at all: the scan proves the prefix and backfills it.
+    force_watermark(&database, binding, None);
+    database.mark_published(second.checkpoint.unwrap()).unwrap();
+    assert_eq!(stored_watermark(&database, binding), Some(2));
+    // A watermark that under-reports the prefix is never trusted as-is either.
+    force_watermark(&database, binding, Some(0));
+    let chained = database
+        .with_reader(|connection| {
+            let body: String = connection
+                .query_row(
+                    "SELECT canonical_json FROM sync_commits WHERE commit_seq=2",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(super::super::support::storage)?;
+            let body: serde_json::Value =
+                serde_json::from_str(&body).map_err(super::super::support::storage)?;
+            serde_json::from_value::<MutationCandidate>(body["mutation"].clone())
+                .map_err(super::super::support::storage)
+        })
+        .unwrap();
+    let third = MutationCandidate {
+        origin_seq: chained.origin_seq + 1,
+        previous_mutation_id: Some(chained.mutation_id),
+        ..candidate(chained.origin_device_id)
+    };
+    let third = database.stage_confirmation(binding, &third).unwrap();
+    database.mark_published(third.checkpoint.unwrap()).unwrap();
+    assert_eq!(stored_watermark(&database, binding), Some(3));
+}
+
+#[test]
+fn the_watermark_is_namespaced_per_binding_and_never_applies_to_another_epoch() {
+    let (_directory, database, binding) = host();
+    let (_, second) = two_staged(&database, binding);
+    force_watermark(&database, binding, Some(2));
+    let next_epoch = SyncBinding {
+        epoch: Epoch::from_u64(2),
+        ..binding
+    };
+    // A different epoch has its own key, so its watermark is absent and the
+    // scan — which rejects the foreign-epoch rows below — decides.
+    assert_eq!(stored_watermark(&database, next_epoch), None);
+    assert!(database.mark_published(second.checkpoint.unwrap()).is_ok());
+    assert_eq!(stored_watermark(&database, next_epoch), None);
+}
+
+#[test]
+fn publication_boundary_probes_stay_index_only_as_the_log_grows() {
+    let (_directory, database, _binding) = host();
+    let plan = database
+        .with_reader(|connection| {
+            let mut plans = Vec::new();
+            for sql in [
+                "SELECT MIN(commit_seq) FROM sync_commits WHERE publication_state='pending'",
+                "SELECT COALESCE(MAX(commit_seq),0) FROM sync_commits WHERE publication_state='published' AND library_id='library' AND authority_id='authority' AND epoch=1",
+            ] {
+                let mut statement = connection
+                    .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                    .map_err(super::super::support::storage)?;
+                let rows = statement
+                    .query_map([], |row| row.get::<_, String>(3))
+                    .map_err(super::super::support::storage)?;
+                for row in rows {
+                    plans.push(row.map_err(super::super::support::storage)?);
+                }
+            }
+            Ok(plans)
+        })
+        .unwrap();
+    assert_eq!(plan.len(), 2, "{plan:?}");
+    for entry in &plan {
+        assert!(
+            entry.contains("USING INDEX")
+                || entry.contains("USING COVERING INDEX")
+                || entry.contains("USING INTEGER PRIMARY KEY"),
+            "boundary probe must stay an index probe: {entry}"
+        );
+        assert!(
+            !entry.starts_with("SCAN sync_commits"),
+            "boundary probe must not scan the commit log: {entry}"
+        );
+    }
+}
+
+/// Regression gate for D30. The publication prefix check must not grow with
+/// the commit log: at 100,000 published commits it has to stay orders of
+/// magnitude below the predecessor scan it replaces (26.5 ms in the design's
+/// release-build measurement). The assertion is a ratio against the scan
+/// measured in the same build, so it stays meaningful on slow runners.
+#[test]
+#[ignore = "run explicitly: seeds 100k synthetic commits into a temp SQLite"]
+fn publication_prefix_check_stays_constant_at_100k_commits() {
+    use std::time::{Duration, Instant};
+    const N: i64 = 100_000;
+    let (_directory, database, binding) = host();
+    let library = binding.library_id.as_uuid().to_string();
+    let authority = binding.authority_id.as_uuid().to_string();
+    let epoch = i64::try_from(binding.epoch.as_u64()).unwrap();
+    database
+        .writer
+        .run({
+            let library = library.clone();
+            let authority = authority.clone();
+            move |connection| {
+                connection
+                    .execute_batch(&format!(
+                        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<{N})
+                         INSERT INTO sync_commits(commit_seq, library_id, authority_id, epoch, origin_device_id, mutation_id, canonical_json, previous_digest, commit_digest, publication_state, created_at)
+                         SELECT i, '{library}', '{authority}', {epoch}, 'device', 'mutation-' || i, '{{}}', zeroblob(32), randomblob(32), 'published', 1 FROM n;
+                         ANALYZE;",
+                    ))
+                    .map_err(super::super::support::storage)?;
+                Ok(())
+            }
+        })
+        .unwrap();
+    let key = watermark_key(&database, binding);
+    let (watermark, scan) = database
+        .with_reader(move |connection| {
+            let mut watermark_samples = Vec::with_capacity(50);
+            let mut scan_samples = Vec::with_capacity(10);
+            for _ in 0..50 {
+                let started = Instant::now();
+                let _: Option<String> = connection
+                    .query_row(
+                        "SELECT value FROM sync_state WHERE key=?1",
+                        rusqlite::params![key.clone()],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(super::super::support::storage)?;
+                let first_unpublished: Option<i64> = connection
+                    .query_row(
+                        "SELECT MIN(commit_seq) FROM sync_commits WHERE publication_state='pending'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .map_err(super::super::support::storage)?;
+                let newest_published: i64 = connection
+                    .query_row(
+                        "SELECT COALESCE(MAX(commit_seq),0) FROM sync_commits WHERE publication_state='published' AND library_id=?1 AND authority_id=?2 AND epoch=?3",
+                        rusqlite::params![library.clone(), authority.clone(), epoch],
+                        |row| row.get(0),
+                    )
+                    .map_err(super::super::support::storage)?;
+                let observed = first_unpublished.map_or(newest_published, |first| {
+                    first.saturating_sub(1).min(newest_published)
+                });
+                watermark_samples.push(started.elapsed());
+                assert_eq!(observed, N);
+            }
+            for _ in 0..10 {
+                let started = Instant::now();
+                let _: (i64, i64) = connection
+                    .query_row(
+                        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN publication_state!='published' OR library_id!=?2 OR authority_id!=?3 OR epoch!=?4 THEN 1 ELSE 0 END),0) FROM sync_commits WHERE commit_seq<?1",
+                        rusqlite::params![N + 1, library.clone(), authority.clone(), epoch],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .map_err(super::super::support::storage)?;
+                scan_samples.push(started.elapsed());
+            }
+            watermark_samples.sort_unstable();
+            scan_samples.sort_unstable();
+            Ok((
+                watermark_samples[watermark_samples.len() / 2],
+                scan_samples[scan_samples.len() / 2],
+            ))
+        })
+        .unwrap();
+    eprintln!(
+        "prefix check at {N} commits: watermark p50 {watermark:?} vs predecessor scan p50 {scan:?}"
+    );
+    assert!(
+        watermark < scan / 50,
+        "prefix check must not grow with the log: {watermark:?} vs {scan:?}"
+    );
+    assert!(
+        watermark < Duration::from_millis(1),
+        "prefix check must stay O(1): {watermark:?}"
+    );
+}

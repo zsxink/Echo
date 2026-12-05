@@ -55,6 +55,101 @@ fn candidate_digest(candidate: &MutationCandidate) -> Result<blake3::Hash, Error
     Ok(blake3::hash(&payload))
 }
 
+/// Namespace of the durable publication watermark. The local root is part of
+/// the key so `detach_lan_sync_context`'s `DELETE FROM sync_state WHERE key
+/// LIKE '%<root>%'` invalidates it together with the rest of the context.
+fn published_prefix_key(root: &str, library: &str, authority: &str, epoch: i64) -> String {
+    format!("host_published_seq:{root}:{library}:{authority}:{epoch}")
+}
+
+fn write_published_prefix(
+    tx: &rusqlite::Transaction<'_>,
+    key: &str,
+    prefix: i64,
+) -> Result<(), Error> {
+    tx.execute(
+        "INSERT INTO sync_state(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        params![key, prefix.to_string()],
+    )
+    .map_err(storage)?;
+    Ok(())
+}
+
+/// Length of the proven "every commit at or below this sequence is published
+/// under this binding" prefix, for a publication that wants to advance to
+/// `sequence`.
+///
+/// The invariant itself is unchanged; only the way it is established is. It
+/// used to be re-proved by scanning every predecessor row inside the
+/// publication write transaction, which is O(n) per publication and O(n²)
+/// across a log of n commits. The watermark stores the already-proven prefix
+/// length in the existing `sync_state` KV table (no migration) and is
+/// cross-checked against the two index-only O(1) boundaries of a contiguous
+/// published prefix: the lowest unpublished sequence and the highest published
+/// one. A missing or disagreeing watermark (new epoch, rebind, rebuilt
+/// projection, truncated log, an unpublished hole below a published row) falls
+/// back to the original scan once and backfills only what that scan proved, so
+/// the watermark can save repeated work but can never be more optimistic than
+/// the scan it replaces.
+fn resolve_published_prefix(
+    tx: &rusqlite::Transaction<'_>,
+    root: &str,
+    library: &str,
+    authority: &str,
+    epoch: i64,
+    sequence: i64,
+) -> Result<i64, Error> {
+    let key = published_prefix_key(root, library, authority, epoch);
+    let stored: Option<i64> = tx
+        .prepare_cached("SELECT value FROM sync_state WHERE key=?1")
+        .map_err(storage)?
+        .query_row(params![key], |row| row.get::<_, String>(0))
+        .optional()
+        .map_err(storage)?
+        .and_then(|raw| raw.parse::<i64>().ok());
+    // `publication_state` is constrained to exactly these two values, so both
+    // boundaries are single index probes on `sync_commits_publication`.
+    let first_unpublished: Option<i64> = tx
+        .prepare_cached(
+            "SELECT MIN(commit_seq) FROM sync_commits WHERE publication_state='pending'",
+        )
+        .map_err(storage)?
+        .query_row([], |row| row.get(0))
+        .map_err(storage)?;
+    let newest_published: i64 = tx
+        .prepare_cached(
+            "SELECT COALESCE(MAX(commit_seq),0) FROM sync_commits WHERE publication_state='published' AND library_id=?1 AND authority_id=?2 AND epoch=?3",
+        )
+        .map_err(storage)?
+        .query_row(params![library, authority, epoch], |row| row.get(0))
+        .map_err(storage)?;
+    let observed = first_unpublished.map_or(newest_published, |first| {
+        first.saturating_sub(1).min(newest_published)
+    });
+    if stored == Some(observed) {
+        return Ok(observed);
+    }
+    let (predecessors, invalid): (i64, i64) = tx
+        .prepare_cached(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN publication_state!='published' OR library_id!=?2 OR authority_id!=?3 OR epoch!=?4 THEN 1 ELSE 0 END),0) FROM sync_commits WHERE commit_seq<?1",
+        )
+        .map_err(storage)?
+        .query_row(params![sequence, library, authority, epoch], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .map_err(storage)?;
+    if predecessors != sequence - 1 || invalid != 0 {
+        return Err(Error::conflict(
+            "publication requires a continuous published predecessor prefix",
+        ));
+    }
+    // Backfill only the prefix this scan proved, never the observed maximum:
+    // rows above `sequence` may exist and be published without this call
+    // having re-verified the chain that leads to them.
+    write_published_prefix(tx, &key, sequence - 1)?;
+    Ok(sequence - 1)
+}
+
 fn validated_host_binding(
     tx: &rusqlite::Transaction<'_>,
     binding: SyncBinding,
@@ -397,12 +492,16 @@ impl HostCommitLedgerPort for SqliteDatabase {
             // Validate and update in the same writer transaction, including on
             // exact retries. Neither a missing nor an unpublished predecessor
             // may be bypassed, even when repairing an older ledger.
-            let (predecessors, invalid): (i64, i64) = tx.query_row(
-                "SELECT COUNT(*), COALESCE(SUM(CASE WHEN publication_state!='published' OR library_id!=?2 OR authority_id!=?3 OR epoch!=?4 THEN 1 ELSE 0 END),0) FROM sync_commits WHERE commit_seq<?1",
-                params![sequence, library, authority, epoch],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            ).map_err(storage)?;
-            if predecessors != sequence - 1 || invalid != 0 {
+            let root = super::super::durability::active_root(&tx)?;
+            let prefix = resolve_published_prefix(
+                &tx,
+                &root.to_string(),
+                &library,
+                &authority,
+                epoch,
+                sequence,
+            )?;
+            if prefix < sequence - 1 {
                 return Err(Error::conflict("publication requires a continuous published predecessor prefix"));
             }
             let expected_previous: Vec<u8> = if sequence == 1 {
@@ -418,7 +517,11 @@ impl HostCommitLedgerPort for SqliteDatabase {
             ).map_err(storage)?;
             let sync_work = publication_state != "published" && origin_device != local_device;
             tx.execute("UPDATE sync_commits SET publication_state='published' WHERE commit_seq=?1 AND publication_state!='published'", params![sequence]).map_err(storage)?;
-            let root = super::super::durability::active_root(&tx)?;
+            write_published_prefix(
+                &tx,
+                &published_prefix_key(&root.to_string(), &library, &authority, epoch),
+                prefix.max(sequence),
+            )?;
             let operation = super::super::durability::identity("host-published",&format!("{}:{}",checkpoint.binding.library_id.as_uuid(),checkpoint.sequence.as_u64()));
             super::super::durability::commit_publication_projection(control,tx,root,operation,checkpoint)?;
             Ok(((), sync_work))
@@ -753,14 +856,16 @@ impl HostBatchConfirmationPort for SqliteDatabase {
             }
             let pending = &rows[first_pending..];
             let first_sequence = pending[0].sequence;
-            let (predecessors, invalid): (i64, i64) = tx
-                .query_row(
-                    "SELECT COUNT(*), COALESCE(SUM(CASE WHEN publication_state!='published' OR library_id!=?2 OR authority_id!=?3 OR epoch!=?4 THEN 1 ELSE 0 END),0) FROM sync_commits WHERE commit_seq<?1",
-                    params![first_sequence, library, authority, epoch],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .map_err(storage)?;
-            if predecessors != first_sequence - 1 || invalid != 0 {
+            let root = super::super::durability::active_root(&tx)?;
+            let prefix = resolve_published_prefix(
+                &tx,
+                &root.to_string(),
+                &library,
+                &authority,
+                epoch,
+                first_sequence,
+            )?;
+            if prefix < first_sequence - 1 {
                 return Err(Error::conflict(
                     "publication requires a continuous published predecessor prefix",
                 ));
@@ -799,7 +904,11 @@ impl HostBatchConfirmationPort for SqliteDatabase {
                 params![first_sequence, last_sequence],
             )
             .map_err(storage)?;
-            let root = super::super::durability::active_root(&tx)?;
+            write_published_prefix(
+                &tx,
+                &published_prefix_key(&root.to_string(), &library, &authority, epoch),
+                prefix.max(last_sequence),
+            )?;
             let operation = super::super::durability::identity(
                 "host-published-batch",
                 &format!(
