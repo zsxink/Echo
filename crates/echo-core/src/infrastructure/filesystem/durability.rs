@@ -555,6 +555,16 @@ pub(in crate::infrastructure::filesystem) fn begin_edit(
             )?;
         }
     }
+    // Publish one materialization checkpoint per bounded group rather than one
+    // per commit. Every publication re-encodes the whole file index into
+    // snapshot leaves and re-verifies the leaves it reuses, so a per-commit
+    // checkpoint made one batch cost `commits × materialized files`. Grouping
+    // bounds that to `commits / WINDOW + 1` publications while keeping the
+    // replay a crash must redo at most one compaction window. The watermark may
+    // lag the journal (LD-01); re-materializing a content-addressed file is
+    // idempotent, so an interrupted group converges on the next pass.
+    let mut pending: Option<(u64, Option<String>)> = None;
+    let mut uncheckpointed = 0_usize;
     for commit in replay
         .commits
         .iter()
@@ -583,11 +593,28 @@ pub(in crate::infrastructure::filesystem) fn begin_edit(
             &mut files,
             hook,
         )?;
+        pending = Some((commit.library_commit_seq, Some(commit.digest.clone())));
+        uncheckpointed += 1;
+        if uncheckpointed >= WINDOW {
+            let (seq, head) = pending.take().expect("a commit was just materialized");
+            write_checkpoint(
+                registry,
+                root,
+                seq,
+                head,
+                &files,
+                &mut durable_snapshot,
+                hook,
+            )?;
+            uncheckpointed = 0;
+        }
+    }
+    if let Some((seq, head)) = pending {
         write_checkpoint(
             registry,
             root,
-            commit.library_commit_seq,
-            Some(commit.digest.clone()),
+            seq,
+            head,
             &files,
             &mut durable_snapshot,
             hook,
