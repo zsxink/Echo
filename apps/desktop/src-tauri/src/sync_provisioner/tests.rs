@@ -734,9 +734,12 @@ struct LanMergeFixture {
     host_song: echo_core::domain::ids::SongId,
     host_mutation: MutationId,
     provisioner: NativeSyncProvisioner,
+    host_provisioner: NativeSyncProvisioner,
     client: LanClient,
     peer: ProvisionedPeer,
     endpoint: Url,
+    host_certificate_der: Vec<u8>,
+    bearer_token: String,
     resources: Arc<FileResourceStore>,
     host_prepares: Arc<std::sync::atomic::AtomicUsize>,
     host_prepare_hook: PrepareHook,
@@ -848,6 +851,37 @@ impl LanMergeFixture {
             PrivatePkcs8KeyDer::from(certificate.key_pair.serialize_der()).into(),
         )
         .unwrap();
+        // Host-role cycles load the host identity from the process-wide local
+        // vault. Point that vault at this fixture's private tempdir and seed
+        // the fixture binding, so the benchmark never reads or writes the
+        // user's real vault.
+        let _ = echo_desktop::platform::sync_security::configure_local_vault(
+            directory.path().join("vault"),
+        );
+        let host_identity = HostIdentity {
+            binding,
+            local_root: host_root,
+            certificate_der: certificate_der.clone(),
+            private_key_der: certificate.key_pair.serialize_der(),
+        };
+        OsSecureStore
+            .set(
+                &identity_handle(binding).expect("host identity handle"),
+                &SecretBytes::new(serde_json::to_vec(&host_identity).unwrap()),
+            )
+            .expect("seed fixture host identity");
+        // The host cycle also opens the independent publication checkpoint.
+        // Seed it to the fixture's published head, mirroring a host that has
+        // already published its baseline.
+        use echo_core::application::ports::PublicationCheckpointPort;
+        let checkpoint_slot = SecurePublicationCheckpoint::initialize_new(binding)
+            .expect("fixture publication checkpoint");
+        let published_head = host
+            .latest_published_sync_checkpoint(binding)
+            .expect("fixture published checkpoint");
+        checkpoint_slot
+            .advance(published_head)
+            .expect("seed fixture publication checkpoint");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = Url::parse(&format!("https://{}/", listener.local_addr().unwrap())).unwrap();
         let server = tokio::spawn(echo_sync::server::serve_tls(
@@ -877,6 +911,23 @@ impl LanMergeFixture {
             replica_runtime.deps,
             ScanSupervisor::new(),
         );
+        // Host-role cycles need a provisioner over the host database. The
+        // fixture's main provisioner is replica-side; this one is used only by
+        // the host-idle benchmark.
+        let host_registry = RootRegistry::new();
+        host_registry.register(host_root, directory.path().join("host"));
+        let host_publication = RemoteResourcePublishDeps {
+            fs: Arc::new(RootConstrainedFileSystem::new(host_registry.clone())),
+            hasher: Arc::new(Blake3ContentHasher::new(host_registry)),
+            journal: host.clone(),
+        };
+        let host_provisioner = NativeSyncProvisioner::new(
+            host.clone(),
+            directory.path().join("host-private"),
+            host_publication,
+            host_runtime.deps.clone(),
+            ScanSupervisor::new(),
+        );
         let resources = Arc::new(
             FileResourceStore::new(directory.path().canonicalize().unwrap().join("resources"))
                 .unwrap(),
@@ -890,9 +941,12 @@ impl LanMergeFixture {
             host_song,
             host_mutation,
             provisioner,
+            host_provisioner,
             client: LanClient::new(&certificate_der, token.into()).unwrap(),
             peer,
             endpoint,
+            host_certificate_der: certificate_der.clone(),
+            bearer_token: token.to_owned(),
             resources,
             host_prepares,
             host_prepare_hook,
@@ -928,3 +982,6 @@ mod batch_publication;
 
 #[path = "tests/saved_state.rs"]
 mod saved_state;
+
+#[path = "tests/performance.rs"]
+mod performance;
