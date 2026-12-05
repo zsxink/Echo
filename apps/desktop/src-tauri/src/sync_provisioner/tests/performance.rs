@@ -449,10 +449,9 @@ async fn caught_up_cycle_benchmark() {
     let cpu_before = process_cpu_time();
     let rss_before = process_rss_bytes();
     for _ in 0..samples {
-        // Production builds a fresh `LanClient` and current-thread runtime per
-        // peer cycle. Build and drop both on a plain thread: a tokio runtime
-        // cannot be dropped from inside an async context, and `spawn_blocking`
-        // threads stay inside the runtime's entered context.
+        // Since D33 production builds one transport per peer identity and
+        // reuses it, so this cost is paid once rather than per cycle. Measure
+        // what a fresh transport costs as the amortized baseline.
         let certificate = fixture.host_certificate_der.clone();
         let token = fixture.bearer_token.clone();
         let setup = std::thread::spawn(move || {

@@ -173,6 +173,10 @@ impl NativeSyncProvisioner {
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
         // Every held peer page must end now that its binding is gone.
         self.notify_host_change();
+        // The stored peer identity is about to be deleted: release its
+        // transport now so neither the bearer token nor a pooled connection
+        // outlives the binding it authenticated.
+        self.invalidate_peer_transport();
         if let Some(binding) = detached_binding {
             let cleared = self.local_resource_store(binding).and_then(|store| {
                 store

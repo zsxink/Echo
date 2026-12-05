@@ -989,6 +989,9 @@ mod merge_cycle;
 #[path = "tests/queue_authorization.rs"]
 mod queue_authorization;
 
+#[path = "tests/peer_transport.rs"]
+mod peer_transport;
+
 #[path = "tests/host_publication.rs"]
 pub mod host_publication;
 

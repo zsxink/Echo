@@ -129,6 +129,13 @@ pub struct NativeSyncProvisioner {
     // to every registered listener, so this channel is independent of the
     // runtime loop's: watching never steals the loop's local-write hints.
     local_wakes: Mutex<Option<LocalWakeChannel>>,
+    // The peer transport shared by every watch and every cycle of the current
+    // peer identity. Rebuilt whenever anything about that identity changes.
+    peer_transport: Mutex<Option<Arc<PeerTransport>>>,
+    /// How many transports this provisioner built. Test-only observation point:
+    /// a steady-state peer must build exactly one.
+    #[cfg(test)]
+    peer_transport_builds: std::sync::atomic::AtomicUsize,
     // Resources this process has verified locally and that the peer has already
     // acknowledged: `prepare` reported the transfer complete, or
     // `complete_resource` succeeded. Every pending mutation re-declares its
@@ -161,6 +168,58 @@ struct LocalWakeChannel {
     _callback: Arc<dyn Fn() + Send + Sync>,
 }
 
+/// The peer side's reusable HTTPS transport: one tokio runtime plus the pinned
+/// client whose connection pool that runtime drives.
+///
+/// A pooled idle connection is owned by the runtime that created it, so a
+/// client is reusable only together with its runtime. Both are therefore kept
+/// for as long as the stored peer identity is unchanged, which lets a steady
+/// watch and cycle reuse one TLS session instead of paying a handshake per
+/// round.
+///
+/// The runtime is multi-threaded on purpose: the sync loop's held watch and a
+/// manual cycle can overlap, and a `current_thread` runtime would serialize
+/// their `block_on` calls — a manual "sync now" would then wait out a 25 s
+/// long-poll budget.
+pub struct PeerTransport {
+    /// Digest of the identity this transport was built from. A change in
+    /// binding, endpoint, pinned certificate or bearer token changes it, and
+    /// the transport is rebuilt rather than reused.
+    fingerprint: [u8; 32],
+    runtime: tokio::runtime::Runtime,
+    client: Arc<LanClient>,
+}
+
+/// Digest the whole stored peer identity, credentials included.
+///
+/// The digest is the cache key, so it must never become a second copy of the
+/// bearer token: hashing keeps the comparison exact without retaining the
+/// secret beyond the client that already holds it.
+fn peer_transport_fingerprint(identity: &PeerIdentity) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    // A plain struct of strings, byte vectors and ids cannot fail to encode.
+    let _ = serde_json::to_writer(&mut hasher, identity);
+    *hasher.finalize().as_bytes()
+}
+
+/// Drop a retired transport off the calling thread.
+///
+/// A tokio runtime cannot be dropped from inside an asynchronous context, and
+/// the invalidation points (detach, re-pair) can run from a command handler
+/// that happens to be inside one.
+fn discard_peer_transport(transport: Arc<PeerTransport>) {
+    if std::thread::Builder::new()
+        .name("echo-lan-sync-transport-drop".into())
+        .spawn(move || drop(transport))
+        .is_err()
+    {
+        tracing::warn!(
+            target: "echo_desktop::sync",
+            "retired peer transport could not be discarded off-thread"
+        );
+    }
+}
+
 // This document is stored only inside the operating system credential store.
 // Never derive Debug or expose it through IPC.
 #[derive(Serialize, Deserialize)]
@@ -171,8 +230,11 @@ struct HostIdentity {
     private_key_der: Vec<u8>,
 }
 
-#[derive(Serialize, Deserialize)]
-struct PeerIdentity {
+// This document is stored only inside the operating system credential store.
+// Never derive Debug or expose it through IPC. `pub(super)` keeps the transport
+// cache's signature expressible; nothing outside this module reads the struct.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PeerIdentity {
     binding: SyncBinding,
     local_root: LibraryRootId,
     local_device: DeviceId,
@@ -329,6 +391,9 @@ impl NativeSyncProvisioner {
             host_seen_checkpoint: Mutex::new(None),
             host_change_signal: Mutex::new(None),
             local_wakes: Mutex::new(None),
+            peer_transport: Mutex::new(None),
+            #[cfg(test)]
+            peer_transport_builds: std::sync::atomic::AtomicUsize::new(0),
             uploaded_resources: Mutex::new(HashMap::new()),
             transfer_telemetry: Mutex::new(Arc::new(Mutex::new(TransferTelemetry::default()))),
             resource_stores: Mutex::new(HashMap::new()),
@@ -621,6 +686,83 @@ impl NativeSyncProvisioner {
         {
             signal.send_modify(|version| *version = version.wrapping_add(1));
         }
+    }
+
+    /// Return the transport for exactly this peer identity, building it on
+    /// first use and rebuilding it whenever anything about the identity
+    /// changed.
+    ///
+    /// The identity is the whole reuse boundary: a rotated bearer token, a
+    /// renewed pinned certificate, a new endpoint, a new binding or a re-pair
+    /// all change the digest, so a client is never shared across bindings and a
+    /// superseded credential never outlives the identity that replaced it.
+    pub(super) fn peer_transport(
+        &self,
+        identity: &PeerIdentity,
+    ) -> Result<Arc<PeerTransport>, SyncRuntimeError> {
+        let fingerprint = peer_transport_fingerprint(identity);
+        let mut cached = self
+            .peer_transport
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(existing) = cached.as_ref() {
+            if existing.fingerprint == fingerprint {
+                return Ok(Arc::clone(existing));
+            }
+        }
+        let client = LanClient::new(
+            &identity.host_certificate_der,
+            identity.bearer_token.clone(),
+        )
+        .map_err(|_| SyncRuntimeError::Unconfigured)?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
+        #[cfg(test)]
+        self.peer_transport_builds
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let transport = Arc::new(PeerTransport {
+            fingerprint,
+            runtime,
+            client: Arc::new(client),
+        });
+        // Replace before discarding so the superseded token is released as soon
+        // as its last in-flight request finishes, never held for a later round.
+        let previous = cached.replace(Arc::clone(&transport));
+        drop(cached);
+        if let Some(previous) = previous {
+            discard_peer_transport(previous);
+        }
+        Ok(transport)
+    }
+
+    /// Drop the cached peer transport. Called whenever the stored identity is
+    /// discarded or replaced, so no connection and no token can outlive it.
+    pub(super) fn invalidate_peer_transport(&self) {
+        let previous = self
+            .peer_transport
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(previous) = previous {
+            discard_peer_transport(previous);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn peer_transport_builds(&self) -> usize {
+        self.peer_transport_builds
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached_peer_transport(&self) -> Option<Arc<PeerTransport>> {
+        self.peer_transport
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     fn local_resource_store(

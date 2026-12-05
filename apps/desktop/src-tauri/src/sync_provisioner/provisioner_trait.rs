@@ -217,6 +217,10 @@ impl SyncProvisioner for NativeSyncProvisioner {
         OsSecureStore
             .set(&handle, &secret)
             .map_err(|_| SyncRuntimeError::Unconfigured)?;
+        // A re-pair replaces the stored identity — new token, possibly a new
+        // pinned certificate, endpoint or binding. Never let a transport built
+        // from the superseded identity serve the next round.
+        self.invalidate_peer_transport();
         let already_bound_to_this_host = current_configuration.as_ref().is_some_and(|current| {
             !current.host && current.binding == host.binding && current.local_root == root
         });
@@ -493,19 +497,14 @@ impl SyncCyclePort for NativeSyncProvisioner {
             configuration.local_root,
             configuration.local_device,
         )?;
+        let transport = self.peer_transport(&identity)?;
         let peer = ProvisionedPeer {
             binding: identity.binding,
             address: identity.endpoint,
             host_device_id: identity.host_device,
         };
-        let executor = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        let client = LanClient::new(&identity.host_certificate_der, identity.bearer_token)
-            .map_err(|_| SyncRuntimeError::Unconfigured)?;
-        executor.block_on(self.watch_peer_commits(
-            &client,
+        transport.runtime.block_on(self.watch_peer_commits(
+            transport.client.as_ref(),
             &peer,
             configuration.local_root,
             cancelled,

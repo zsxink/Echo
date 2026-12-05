@@ -61,8 +61,7 @@ impl NativeSyncProvisioner {
             return Err(SyncRuntimeError::Busy);
         }
         let identity = load_peer_identity(binding, root, device)?;
-        let client = LanClient::new(&identity.host_certificate_der, identity.bearer_token)
-            .map_err(|_| SyncRuntimeError::Unconfigured)?;
+        let transport = self.peer_transport(&identity)?;
         let peer = ProvisionedPeer {
             binding: identity.binding,
             address: identity.endpoint,
@@ -81,11 +80,8 @@ impl NativeSyncProvisioner {
         // requested.
         let resources = self.local_resource_store(peer.binding)?;
         let endpoint = Url::parse(&peer.address).map_err(|_| SyncRuntimeError::InvalidAddress)?;
-        let executor = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        let result = executor.block_on(async {
+        let client = Arc::clone(&transport.client);
+        let result = transport.runtime.block_on(async {
             tokio::select! {
                 biased;
                 () = wait_for_sync_cancel(Arc::clone(cancelled)) => Err(SyncRuntimeError::Busy),
