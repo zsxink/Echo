@@ -53,6 +53,7 @@ impl AppServices {
             !active_root.write_capable(),
             head,
             history.projection_status(root)?,
+            history.strict_audit_outcome(root),
         )
     }
 

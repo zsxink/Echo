@@ -20,11 +20,13 @@
 //! here and stays platform-neutral.
 
 use crate::application::library_recovery::RetryLibraryOperation;
+use crate::application::ports::StrictAuditOutcome;
 use crate::application::recover::RecoverOperations;
 use crate::application::remote_delete::recover_remote_deletes;
 use crate::application::scan::{ScanCancelToken, ScanDeps, ScanSupervisor};
 use crate::domain::ids::LibraryRootId;
 use crate::error::Error;
+use std::sync::Arc;
 
 /// The runtime's readiness for the active root after the pre-ready recovery
 /// step. This is the contract the runtime (task 7.1) waits on before starting
@@ -121,7 +123,13 @@ impl<'a> BootRecovery<'a> {
         self.supervisor.register(root, ScanCancelToken::new())?;
         let result = self.recover_held(root);
         self.supervisor.unregister(root);
-        result
+        let report = result?;
+        // The strict byte audit is deferred past the first screen; start it
+        // now that the scan exclusion is released and IPC may open.
+        if let Some(audit) = self.deferred_audit(root) {
+            audit.start();
+        }
+        Ok(report)
     }
 
     /// Recover `root` while its scan exclusion is already held.
@@ -132,11 +140,20 @@ impl<'a> BootRecovery<'a> {
         // does not depend on the next user edit to retry a saved projection.
         // This is best-effort: the durable directory remains authoritative and
         // the recovery status reports a projection that still needs attention.
+        //
+        // Startup advances the read model incrementally so the first screen is
+        // usable; the strict byte audit that proves already-materialized bytes
+        // continues in the background (D19). Adapters that cannot defer it keep
+        // the pre-ready strict pass.
         if let Some(history) = &self.deps.history {
-            if let Err(error) =
-                RetryLibraryOperation::new(self.deps.control.as_ref(), history.as_ref())
-                    .catch_up(root)
-            {
+            let retry = RetryLibraryOperation::new(self.deps.control.as_ref(), history.as_ref());
+            let deferred = history.defers_strict_audit();
+            let outcome = if deferred {
+                retry.catch_up_incremental(root)
+            } else {
+                retry.catch_up(root)
+            };
+            if let Err(error) = outcome {
                 tracing::warn!(%root, %error, "library projection catch-up remains pending after boot");
             }
         }
@@ -177,13 +194,64 @@ impl<'a> BootRecovery<'a> {
             recovered_operations: report.touched.len(),
         })
     }
+
+    /// The strict byte audit this boot deferred, when the projection adapter
+    /// supports running it off the startup thread.
+    fn deferred_audit(&self, root: LibraryRootId) -> Option<DeferredStrictAudit> {
+        let history = self.deps.history.as_ref()?;
+        if !history.defers_strict_audit() {
+            return None;
+        }
+        Some(DeferredStrictAudit {
+            root,
+            history: Arc::clone(history),
+        })
+    }
+}
+
+/// One strict byte audit queued behind the first screen.
+///
+/// Strict recovery stays the only boundary that audits already-materialized
+/// bytes; startup only moves it off the critical path. A failed audit is
+/// recorded as a diagnosable outcome and never silently dropped.
+struct DeferredStrictAudit {
+    root: LibraryRootId,
+    history: Arc<dyn crate::application::ports::LibraryHistoryPort>,
+}
+
+impl DeferredStrictAudit {
+    fn start(self) {
+        let Self { root, history } = self;
+        history.record_strict_audit(root, StrictAuditOutcome::Pending);
+        let spawned = std::thread::Builder::new()
+            .name("echo-library-strict-audit".to_owned())
+            .spawn(move || {
+                let outcome = match history.strict_audit(root) {
+                    Ok(()) => StrictAuditOutcome::Passed,
+                    Err(error) => {
+                        tracing::warn!(
+                            %root,
+                            code = error.code(),
+                            "deferred strict library audit rejected the directory evidence"
+                        );
+                        StrictAuditOutcome::Failed(error.code().to_owned())
+                    }
+                };
+                history.record_strict_audit(root, outcome);
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%root, %error, "deferred strict library audit could not start");
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::application::delete::DeleteSongs;
-    use crate::application::ports::{LibraryRepository, RootWriteRepository, SongRepository};
+    use crate::application::ports::{
+        LibraryHistoryPort, LibraryRepository, RootWriteRepository, SongRepository,
+    };
     use crate::application::scan::StartScan;
     use crate::application::testing::{scan_fixture::song_by_path, ScanFixture};
     use crate::domain::entities::{Song, SongAvailability};
@@ -210,6 +278,136 @@ mod tests {
         song.record_play();
         SongRepository::upsert(&fixture.database, &song).expect("seed song");
         song.id()
+    }
+
+    /// A projection adapter that defers its strict audit and blocks that audit
+    /// until the test opens the gate. Boot must return before it finishes.
+    #[derive(Default)]
+    struct GatedHistory {
+        calls: std::sync::atomic::AtomicUsize,
+        gate: (std::sync::Mutex<bool>, std::sync::Condvar),
+        outcome: std::sync::Mutex<Option<StrictAuditOutcome>>,
+    }
+
+    impl GatedHistory {
+        fn open(&self) {
+            *self.gate.0.lock().unwrap() = true;
+            self.gate.1.notify_all();
+        }
+
+        fn projected(&self) -> usize {
+            self.calls.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl crate::application::ports::LibraryProjectionPort for GatedHistory {
+        fn projection_status(
+            &self,
+            _: LibraryRootId,
+        ) -> Result<crate::domain::library::durability::LibraryProjectionStatus, Error> {
+            Ok(crate::domain::library::durability::LibraryProjectionStatus::default())
+        }
+        fn read_recovery_records(
+            &self,
+            _: LibraryRootId,
+        ) -> Result<crate::domain::library::durability::LibraryRecoveryRecords, Error> {
+            Ok(crate::domain::library::durability::LibraryRecoveryRecords::default())
+        }
+        fn project_library_commits(
+            &self,
+            _: LibraryRootId,
+            _: &crate::domain::library::durability::LibraryReplay,
+        ) -> Result<(), Error> {
+            let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            let _ = call;
+            Ok(())
+        }
+    }
+
+    impl crate::application::ports::LibraryProjectionVerifiedPort for GatedHistory {
+        fn project_verified_library_suffix(
+            &self,
+            root: LibraryRootId,
+            replay: &crate::domain::library::durability::LibraryReplay,
+        ) -> Result<(), Error> {
+            crate::application::ports::LibraryProjectionPort::project_library_commits(
+                self, root, replay,
+            )
+        }
+    }
+
+    impl crate::application::ports::LibraryHistoryPort for GatedHistory {
+        fn capture_library_history(
+            &self,
+            _: LibraryRootId,
+        ) -> Result<Vec<crate::domain::library::PortableRecordEnvelope>, Error> {
+            Ok(Vec::new())
+        }
+        fn defers_strict_audit(&self) -> bool {
+            true
+        }
+        fn strict_audit(&self, _: LibraryRootId) -> Result<(), Error> {
+            // The deferred audit. Startup must not wait for it.
+            let mut opened = self.gate.0.lock().unwrap();
+            while !*opened {
+                opened = self.gate.1.wait(opened).unwrap();
+            }
+            drop(opened);
+            Ok(())
+        }
+        fn record_strict_audit(&self, _: LibraryRootId, outcome: StrictAuditOutcome) {
+            *self.outcome.lock().unwrap() = Some(outcome);
+        }
+        fn strict_audit_outcome(&self, _: LibraryRootId) -> StrictAuditOutcome {
+            self.outcome.lock().unwrap().clone().unwrap_or_default()
+        }
+    }
+
+    #[test]
+    fn startup_projects_incrementally_and_defers_the_strict_byte_audit() {
+        let fixture = ScanFixture::new();
+        seed_song(&fixture, "歌手/晴天.flac");
+        LibraryRepository::upsert(
+            &fixture.database,
+            &crate::domain::entities::LibraryRoot::new(
+                fixture.root,
+                fixture.fs.root_path(fixture.root).unwrap(),
+                true,
+                true,
+            ),
+        )
+        .expect("activate root");
+        let mut deps = (*fixture.deps).clone();
+        let history = Arc::new(GatedHistory::default());
+        deps.history = Some(history.clone());
+
+        // The strict audit is blocked on its gate, so this returning at all is
+        // the proof that the first screen does not wait for it.
+        let report = BootRecovery::new(&deps, &fixture.supervisor)
+            .run()
+            .expect("boot recovery");
+        assert_eq!(report.state, BootRecoveryState::Recovered);
+        assert_eq!(
+            history.projected(),
+            1,
+            "startup projected exactly once, from the incremental replay"
+        );
+        assert_eq!(
+            history.strict_audit_outcome(fixture.root),
+            StrictAuditOutcome::Pending
+        );
+
+        history.open();
+        for _ in 0..200 {
+            if history.strict_audit_outcome(fixture.root) == StrictAuditOutcome::Passed {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            history.strict_audit_outcome(fixture.root),
+            StrictAuditOutcome::Passed
+        );
     }
 
     #[test]

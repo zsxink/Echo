@@ -283,6 +283,53 @@ impl LibraryHistoryPort for SqliteDatabase {
             Ok(records)
         })
     }
+
+    fn defers_strict_audit(&self) -> bool {
+        true
+    }
+
+    fn strict_audit(&self, root: LibraryRootId) -> Result<(), Error> {
+        let control = self.library_control().ok_or_else(|| {
+            Error::unavailable("library audit", "directory authority is not configured")
+        })?;
+        // Take the SQLite writer before the directory, exactly like an
+        // interactive edit does. The reverse order would deadlock against a
+        // write that already holds the writer and is waiting for the directory.
+        self.writer.run(move |connection| {
+            let durable = control.durability().ok_or_else(|| {
+                Error::unavailable(
+                    "library audit",
+                    "directory commit adapter is not configured",
+                )
+            })?;
+            let replay = durable.recover(root)?;
+            verify_covered_watermark(connection, root, &replay, Some(control.as_ref()))?;
+            super::durability_projection::project_commits(connection, root, &replay)
+        })
+    }
+
+    fn record_strict_audit(
+        &self,
+        root: LibraryRootId,
+        outcome: crate::application::ports::StrictAuditOutcome,
+    ) {
+        self.strict_audits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(root, outcome);
+    }
+
+    fn strict_audit_outcome(
+        &self,
+        root: LibraryRootId,
+    ) -> crate::application::ports::StrictAuditOutcome {
+        self.strict_audits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&root)
+            .cloned()
+            .unwrap_or_default()
+    }
 }
 
 /// Export from one connection/transaction so caller-controlled writer

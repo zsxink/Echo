@@ -139,7 +139,11 @@
 
 ## 18. 冷启动分段与覆盖压缩（D19/D21）
 
-- [ ] 18.1 启动先 `catch_up_incremental` 使首屏可用，严格字节审计转后台/空闲继续；用户显式恢复仍同步严格。验证：`cargo test -p echo-app`（启动不等待严格审计）与 `cargo test -p echo-core --all-features durability`（显式恢复仍严格）。
+- [x] 18.1 启动先 `catch_up_incremental` 使首屏可用，严格字节审计转后台/空闲继续；用户显式恢复仍同步严格。验证：`cargo test -p echo-app`（启动不等待严格审计）与 `cargo test -p echo-core --all-features durability`（显式恢复仍严格）。
+  → `BootRecovery::recover_held` 对支持延迟的适配器改走 `catch_up_incremental`（首屏不再等严格审计），扫描排除释放后把严格审计交给 `echo-library-strict-audit` 线程；不支持延迟的适配器（内存/测试假件）保持启动期同步严格，行为不变。`AppServices::retry_library_projection`（用户显式「重试投影」）仍同步 `catch_up`，严格恢复仍是审计既有字节的唯一边界。
+  → **实施中发现并修掉一个真实死锁**：严格 `recover()` 会持目录写锁（`RootControlPlane::prepare` → `acquire_write` 的进程内 mutex + `echo/write.lock` flock），而交互写入是「先 SQLite 写者、后目录」。把审计直接放后台线程会构成「目录→写者」与「写者→目录」的反向加锁，`runtime::services::tests::lifecycle` 的 6 个用例直接超时（关闭延迟即恢复）。因此审计入口 `LibraryHistoryPort::strict_audit` 在**同一个 `writer.run` 闭包内**先取写者再取目录，加锁顺序与交互写入一致。
+  → 可诊断性：`StrictAuditOutcome`（NotScheduled / Pending / Passed / Failed(code)）记录在适配器里，`LibraryRecoveryStatusDto.strictAudit` 暴露给恢复面板；失败只带稳定错误码，不带路径或载荷。
+  → 验证：新增 `startup_projects_incrementally_and_defers_the_strict_byte_audit`（审计被 gate 阻塞时 `BootRecovery::run` 仍返回、启动期恰好 1 次投影、审计放行后状态转 Passed）；`cargo test --workspace --all-features` 全绿（echo-core 1118 / echo-app 210 / echo-desktop 551 / echo-sync 90）；clippy `-D warnings` 全绿。
 - [ ] 18.2 按 16.1 结论实现覆盖压缩优化（增量发布/后台压缩/调窗口），保持 D13 缓存失效与恢复等价。验证：`cargo test -p echo-core --all-features durability`；压缩耗时基准对照。
 
 ## 19. 协议级批量变更提交与协议版本推进（D22）

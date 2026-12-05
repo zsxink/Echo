@@ -83,6 +83,7 @@ impl SqliteDatabase {
         Ok(Self {
             library_control: Mutex::new(None),
             library_projection_workers: Mutex::new(BTreeMap::new()),
+            strict_audits: Mutex::new(BTreeMap::new()),
             path: path.to_path_buf(),
             writer: SqliteWriteActor::spawn(writer),
             readers: ReaderPool::new(readers),

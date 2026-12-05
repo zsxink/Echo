@@ -1,5 +1,6 @@
 //! User-visible recovery evidence. No database details or original payloads cross IPC.
 use super::library_durability::{LibraryDurabilityOutcomeDto, LibraryDurabilityReasonDto};
+use echo_core::application::ports::StrictAuditOutcome;
 use echo_core::domain::library::durability::{
     LibraryProjectionStatus, ProjectionTarget, ProjectionUnresolvedReason, StateNamespace,
 };
@@ -57,6 +58,45 @@ pub struct LibraryRecoveryStatusDto {
     pub legacy_unverified: bool,
     pub issues: Vec<LibraryRecoveryIssueDto>,
     pub outcome: LibraryDurabilityOutcomeDto,
+    /// The deferred strict byte audit that follows startup's incremental
+    /// catch-up. `failed` carries only the adapter's stable error code.
+    pub strict_audit: StrictAuditDto,
+}
+
+/// Diagnostic state of the background strict byte audit.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StrictAuditDto {
+    pub scheduled: bool,
+    pub pending: bool,
+    pub passed: bool,
+    pub failed_code: Option<String>,
+}
+
+impl From<StrictAuditOutcome> for StrictAuditDto {
+    fn from(outcome: StrictAuditOutcome) -> Self {
+        match outcome {
+            StrictAuditOutcome::NotScheduled => Self::default(),
+            StrictAuditOutcome::Pending => Self {
+                scheduled: true,
+                pending: true,
+                passed: false,
+                failed_code: None,
+            },
+            StrictAuditOutcome::Passed => Self {
+                scheduled: true,
+                pending: false,
+                passed: true,
+                failed_code: None,
+            },
+            StrictAuditOutcome::Failed(code) => Self {
+                scheduled: true,
+                pending: false,
+                passed: false,
+                failed_code: Some(code),
+            },
+        }
+    }
 }
 
 impl LibraryRecoveryStatusDto {
@@ -65,6 +105,7 @@ impl LibraryRecoveryStatusDto {
         read_only: bool,
         head: u64,
         status: LibraryProjectionStatus,
+        strict_audit: StrictAuditOutcome,
     ) -> Result<Self, echo_core::error::Error> {
         let mut issues = Vec::new();
         for issue in status.unresolved {
@@ -121,6 +162,7 @@ impl LibraryRecoveryStatusDto {
             legacy_unverified: head == 0,
             issues,
             outcome,
+            strict_audit: strict_audit.into(),
         })
     }
 }
