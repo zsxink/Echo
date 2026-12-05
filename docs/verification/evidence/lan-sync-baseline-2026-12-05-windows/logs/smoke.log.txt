@@ -1,0 +1,13 @@
+release S8: exit=0 wall=2.3s markers=1
+release S3-known: exit=0 wall=145.7s markers=1
+release S3-warm: exit=0 wall=79.1s markers=1
+release S1: exit=0 wall=260.0s markers=1
+release S1-host: exit=0 wall=16.0s markers=1
+release S2: exit=0 wall=11.3s markers=1
+release S4: exit=0 wall=113.3s markers=1
+release S5: exit=0 wall=4.6s markers=1
+release S6: exit=0 wall=86.5s markers=1
+release S7: exit=0 wall=15.6s markers=1
+
+Baseline artifacts: .tmp/lan-sync-baseline/windows-smoke
+SMOKE_EXIT=0

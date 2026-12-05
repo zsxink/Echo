@@ -3,6 +3,8 @@
 > 状态：测量完成，未实现任何优化。本文只记录可复现的测量方法、原始数据与结论，不构成产品规格；后续优化须另走 OpenSpec propose。
 >
 > 基线代码：分支 `fix/make-lan-sync-non-blocking`，HEAD `f5fb04431ebe974dd8599a981577b0a9b96bb93d`（测量时工作树含未提交的测量代码，见“测量程序”）。所有夹具均为临时目录中的合成资料库，未读取、未改动真实用户资料库或媒体文件。
+>
+> Windows 对照基线：[`lan-sync-performance-baseline-2026-12-05-windows.md`](lan-sync-performance-baseline-2026-12-05-windows.md)。
 
 ## 结论
 
@@ -106,7 +108,7 @@ node scripts/verify/run-lan-sync-baseline.mjs --profile both \
 | `crates/echo-core/tests/lan_sync_path_microbench.rs` | S8 |
 | `crates/echo-desktop/tests/playback_count_performance.rs` | S7 |
 
-这些文件都是 `#[ignore]` 的手动测量代码，不在产品路径上；原始输出仍在 `.tmp/`（gitignore），不随代码提交。本文不构成产品规格。
+这些文件都是 `#[ignore]` 的手动测量代码，不在产品路径上；本报告的原始输出仍在 `.tmp/`（gitignore），不随代码提交。Windows 对照基线为便于复核，提交了原始数据副本，见 `docs/verification/evidence/lan-sync-baseline-2026-12-05-windows/`。本文不构成产品规格。
 
 ## 规格阈值对照
 

@@ -1,0 +1,59 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "-p",
+    "echo-app",
+    "--bin",
+    "Echo",
+    "--release",
+    "--",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1",
+    "performance::idle_cpu_benchmark"
+  ],
+  "env": {
+    "ECHO_SYNC_PERF_IDLE_SECONDS": "60"
+  },
+  "status": 0,
+  "signal": null,
+  "wall_ms": 138851,
+  "stdout": "\nrunning 1 test\ntest sync_provisioner::tests::performance::idle_cpu_benchmark ... ECHO_SYNC_PERF {\"arch\":\"x86_64\",\"platform\":\"windows\",\"scenario\":\"S1\",\"seconds\":60,\"sync_off\":{\"cpu_ms\":15.625,\"cpu_percent_single_core\":0.026041666666666668,\"machine_loopback_input_bytes\":null,\"machine_loopback_output_bytes\":null,\"rss_bytes\":23207936,\"rss_delta_bytes\":40960},\"sync_on\":{\"cpu_ms\":46.875,\"cpu_percent_single_core\":0.078125,\"host_commit_ledger_reads\":123,\"machine_loopback_input_bytes\":null,\"machine_loopback_output_bytes\":null,\"rss_bytes\":23396352,\"rss_delta_bytes\":188416,\"watch_cycles\":3}}\nok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 195 filtered out; finished in 136.13s\n\n",
+  "stderr": "    Finished `release` profile [optimized] target(s) in 2.42s\n     Running unittests src\\main.rs (target\\release\\deps\\Echo-ba2e2a68319faee3.exe)\n",
+  "profile": "release",
+  "scenario": "S1",
+  "stats": {
+    "real_s": null,
+    "user_s": null,
+    "system_s": null,
+    "max_rss_bytes": null
+  },
+  "markers": [
+    {
+      "arch": "x86_64",
+      "platform": "windows",
+      "scenario": "S1",
+      "seconds": 60,
+      "sync_off": {
+        "cpu_ms": 15.625,
+        "cpu_percent_single_core": 0.026041666666666668,
+        "machine_loopback_input_bytes": null,
+        "machine_loopback_output_bytes": null,
+        "rss_bytes": 23207936,
+        "rss_delta_bytes": 40960
+      },
+      "sync_on": {
+        "cpu_ms": 46.875,
+        "cpu_percent_single_core": 0.078125,
+        "host_commit_ledger_reads": 123,
+        "machine_loopback_input_bytes": null,
+        "machine_loopback_output_bytes": null,
+        "rss_bytes": 23396352,
+        "rss_delta_bytes": 188416,
+        "watch_cycles": 3
+      }
+    }
+  ],
+  "loopback": null
+}

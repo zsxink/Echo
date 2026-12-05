@@ -1,0 +1,47 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "-p",
+    "echo-app",
+    "--bin",
+    "Echo",
+    "--release",
+    "--",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1",
+    "performance::first_snapshot_pagination_benchmark"
+  ],
+  "env": {
+    "ECHO_SYNC_PERF_SNAPSHOT_SONGS": "64"
+  },
+  "status": 0,
+  "signal": null,
+  "wall_ms": 86481,
+  "stdout": "\nrunning 1 test\ntest sync_provisioner::tests::performance::first_snapshot_pagination_benchmark ... ECHO_SYNC_PERF {\"arch\":\"x86_64\",\"host_songs\":64,\"objects\":64,\"page_json_bytes\":41161,\"page_size\":128,\"pages\":1,\"platform\":\"windows\",\"replica_enrollment_complete\":true,\"scenario\":\"S6\",\"wall_ms\":162.2326}\nok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 195 filtered out; finished in 83.87s\n\n",
+  "stderr": "    Finished `release` profile [optimized] target(s) in 2.30s\n     Running unittests src\\main.rs (target\\release\\deps\\Echo-ba2e2a68319faee3.exe)\n",
+  "profile": "release",
+  "scenario": "S6",
+  "stats": {
+    "real_s": null,
+    "user_s": null,
+    "system_s": null,
+    "max_rss_bytes": null
+  },
+  "markers": [
+    {
+      "arch": "x86_64",
+      "host_songs": 64,
+      "objects": 64,
+      "page_json_bytes": 41161,
+      "page_size": 128,
+      "pages": 1,
+      "platform": "windows",
+      "replica_enrollment_complete": true,
+      "scenario": "S6",
+      "wall_ms": 162.2326
+    }
+  ],
+  "loopback": null
+}

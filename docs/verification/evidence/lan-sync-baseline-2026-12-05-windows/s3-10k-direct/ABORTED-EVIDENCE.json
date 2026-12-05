@@ -1,0 +1,33 @@
+{
+  "run": "S3-10k direct (aborted)",
+  "reason": "scripts/verify/run-lan-sync-baseline.mjs enforces a 60-minute spawnSync timeout per command; the S3-10k scenario exceeded it. The same cargo test was then invoked directly with the same env and no timeout, but was still inside the first sample after ~1h52m and was stopped.",
+  "command": "cargo test -p echo-core --test lan_sync_durability_performance --release -- --ignored --nocapture --test-threads=1",
+  "env": {
+    "ECHO_SYNC_PERF_COMMITS": "142",
+    "ECHO_SYNC_PERF_RECORDS": "70",
+    "ECHO_SYNC_PERF_SAMPLES": "2",
+    "ECHO_SYNC_PERF_SCALE": "near-linear-10k"
+    ,
+    "ECHO_SYNC_PERF_ONLY": "strict,read_only,materialize"
+  },
+  "process": {
+    "name": "lan_sync_durability_performance-c0374a52f6c84d4c",
+    "pid": 4160,
+    "started_local": "2026-12-05 15:33:27",
+    "observed_local": "2026-12-05 17:25:28",
+    "elapsed_seconds_approx": 6721,
+    "cpu_total_seconds": 6508.40625,
+    "user_mode_seconds": 1781.0625,
+    "kernel_mode_seconds": 4746.0,
+    "read_bytes": 373276230,
+    "write_bytes": 163414240,
+    "working_set_bytes": 38768640
+  },
+  "temp_evidence": {
+    "first_temp_dir": "%USERPROFILE%/AppData/Local/Temp/.tmpbuwR3x (2026-12-05 15:33)",
+    "next_temp_dir": "%USERPROFILE%/AppData/Local/Temp/.tmpvF5L0g (2026-12-05 16:35)",
+    "note": "Timestamp pattern is consistent with ~62 minutes spent building the 9,940-record fixture before the first measurement copy; the first strict sample then ran until the process was stopped at 17:25."
+  },
+  "marker": null,
+  "outcome": "no ECHO_SYNC_PERF line was emitted; no S3-10k JSON artifact exists"
+}

@@ -1,0 +1,11 @@
+
+running 1 test
+test playback_count_benchmark ... ECHO_SYNC_PERF {"arch":"x86_64","platform":"windows","retry_batch":{"durable_transactions_written":16,"injected_failed_commits":16,"items":16,"pending_after":0,"pending_after_second_pass":0,"per_item_ms":524.97063125,"play_count_delta":16,"play_count_delta_after_second_pass":0,"second_pass_ms":1.4165,"wall_ms":8399.5301},"scenario":"S7","single_play_count_delta":10,"single_record":{"max_ms":401.9692,"mean_ms":350.32000000000005,"min_ms":310.9801,"p50_ms":347.7617,"p95_ms":401.9692,"samples":10},"single_transactions_written":[1,1,1,1,1,1,1,1,1,1]}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.00s
+
+
+--- stderr ---
+    Finished `release` profile [optimized] target(s) in 1.26s
+     Running tests\playback_count_performance.rs (target\release\deps\playback_count_performance-a1266044236c3372.exe)

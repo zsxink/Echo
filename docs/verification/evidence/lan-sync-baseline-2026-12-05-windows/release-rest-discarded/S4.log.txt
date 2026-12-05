@@ -1,0 +1,11 @@
+
+running 1 test
+test sync_provisioner::tests::performance::remote_apply_benchmark ... ECHO_SYNC_PERF {"apply_batches":[{"apply_journal_bytes_written":10155,"batch":1,"deferred_catch_up_ms":1654.1564,"deferred_journal_bytes_written":8558,"durable_transactions_written":1,"host_commit_page_requests":2,"replica_head_after_apply":2,"replica_head_before":1,"wall_ms":691.9761},{"apply_journal_bytes_written":67562,"batch":8,"deferred_catch_up_ms":8089.4332,"deferred_journal_bytes_written":67130,"durable_transactions_written":1,"host_commit_page_requests":2,"replica_head_after_apply":3,"replica_head_before":2,"wall_ms":876.3261},{"apply_journal_bytes_written":527900,"batch":64,"deferred_catch_up_ms":54411.1874,"deferred_journal_bytes_written":528221,"durable_transactions_written":1,"host_commit_page_requests":2,"replica_head_after_apply":4,"replica_head_before":3,"wall_ms":2879.7868}],"arch":"x86_64","platform":"windows","scenario":"S4","subsequent_local_publish":{"durable_transactions_written":1,"wall_ms":19254.584300000002},"watch_apply":{"max_ms":4519.7667,"mean_ms":4202.366533333333,"min_ms":3836.1789000000003,"p50_ms":4251.1539999999995,"p95_ms":4519.7667,"samples":3},"watch_apply_follow_up":{"max_ms":14072.8395,"mean_ms":13765.943333333335,"min_ms":13349.5906,"p50_ms":13875.3999,"p95_ms":14072.8395,"samples":3},"watch_latency":{"max_ms":12843.4276,"mean_ms":12672.0437,"min_ms":12334.9011,"p50_ms":12837.802399999999,"p95_ms":12843.4276,"samples":3}}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 195 filtered out; finished in 1027.57s
+
+
+--- stderr ---
+    Finished `release` profile [optimized] target(s) in 18.71s
+     Running unittests src\main.rs (target\release\deps\Echo-ba2e2a68319faee3.exe)

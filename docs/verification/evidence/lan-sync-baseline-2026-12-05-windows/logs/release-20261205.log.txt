@@ -1,0 +1,35 @@
+release S8: exit=0 wall=8.9s markers=1
+release S3-known: exit=0 wall=417.7s markers=1
+release S3-warm: exit=0 wall=95.5s markers=1
+node:internal/child_process:1119
+    result.error = new ErrnoException(result.error, 'spawnSync ' + options.file);
+                   ^
+
+Error: spawnSync cargo ETIMEDOUT
+    at Object.spawnSync (node:internal/child_process:1119:20)
+    at spawnSync (node:child_process:911:24)
+    at run (file:///%USERPROFILE%/Project/Echo/scripts/verify/run-lan-sync-baseline.mjs:128:18)
+    at file:///%USERPROFILE%/Project/Echo/scripts/verify/run-lan-sync-baseline.mjs:351:20
+    at ModuleJob.run (node:internal/modules/esm/module_job:430:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:661:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5) {
+  errno: -4039,
+  code: 'ETIMEDOUT',
+  syscall: 'spawnSync cargo',
+  path: 'cargo',
+  spawnargs: [
+    'test',
+    '-p',
+    'echo-core',
+    '--test',
+    'lan_sync_durability_performance',
+    '--release',
+    '--',
+    '--ignored',
+    '--nocapture',
+    '--test-threads=1'
+  ]
+}
+
+Node.js v24.14.0
+RELEASE_EXIT=1

@@ -1,0 +1,104 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "-p",
+    "echo-app",
+    "--bin",
+    "Echo",
+    "--release",
+    "--",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1",
+    "performance::remote_apply_benchmark"
+  ],
+  "env": {
+    "ECHO_SYNC_PERF_APPLY_BATCHES": "1,8,64",
+    "ECHO_SYNC_PERF_WATCH_SAMPLES": "3"
+  },
+  "status": 0,
+  "signal": null,
+  "wall_ms": 126450,
+  "stdout": "\nrunning 1 test\ntest sync_provisioner::tests::performance::remote_apply_benchmark ... ECHO_SYNC_PERF {\"apply_batches\":[{\"apply_journal_bytes_written\":10146,\"batch\":1,\"deferred_catch_up_ms\":240.2721,\"deferred_journal_bytes_written\":8549,\"durable_transactions_written\":1,\"host_commit_page_requests\":2,\"replica_head_after_apply\":2,\"replica_head_before\":1,\"wall_ms\":84.038},{\"apply_journal_bytes_written\":67547,\"batch\":8,\"deferred_catch_up_ms\":1179.7230000000002,\"deferred_journal_bytes_written\":67467,\"durable_transactions_written\":1,\"host_commit_page_requests\":2,\"replica_head_after_apply\":3,\"replica_head_before\":2,\"wall_ms\":114.2277},{\"apply_journal_bytes_written\":527891,\"batch\":64,\"deferred_catch_up_ms\":6997.6648,\"deferred_journal_bytes_written\":529583,\"durable_transactions_written\":1,\"host_commit_page_requests\":2,\"replica_head_after_apply\":4,\"replica_head_before\":3,\"wall_ms\":326.67810000000003}],\"arch\":\"x86_64\",\"platform\":\"windows\",\"scenario\":\"S4\",\"subsequent_local_publish\":{\"durable_transactions_written\":1,\"wall_ms\":2363.6594999999998},\"watch_apply\":{\"max_ms\":559.2218,\"mean_ms\":526.5946333333334,\"min_ms\":487.9101,\"p50_ms\":532.652,\"p95_ms\":559.2218,\"samples\":3},\"watch_apply_follow_up\":{\"max_ms\":1668.9991,\"mean_ms\":1661.2636000000002,\"min_ms\":1653.9947000000002,\"p50_ms\":1660.797,\"p95_ms\":1668.9991,\"samples\":3},\"watch_latency\":{\"max_ms\":1534.7759,\"mean_ms\":1505.854033333333,\"min_ms\":1482.2711,\"p50_ms\":1500.5150999999998,\"p95_ms\":1534.7759,\"samples\":3}}\nok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 195 filtered out; finished in 123.71s\n\n",
+  "stderr": "    Finished `release` profile [optimized] target(s) in 2.43s\n     Running unittests src\\main.rs (target\\release\\deps\\Echo-ba2e2a68319faee3.exe)\n",
+  "profile": "release",
+  "scenario": "S4",
+  "stats": {
+    "real_s": null,
+    "user_s": null,
+    "system_s": null,
+    "max_rss_bytes": null
+  },
+  "markers": [
+    {
+      "apply_batches": [
+        {
+          "apply_journal_bytes_written": 10146,
+          "batch": 1,
+          "deferred_catch_up_ms": 240.2721,
+          "deferred_journal_bytes_written": 8549,
+          "durable_transactions_written": 1,
+          "host_commit_page_requests": 2,
+          "replica_head_after_apply": 2,
+          "replica_head_before": 1,
+          "wall_ms": 84.038
+        },
+        {
+          "apply_journal_bytes_written": 67547,
+          "batch": 8,
+          "deferred_catch_up_ms": 1179.7230000000002,
+          "deferred_journal_bytes_written": 67467,
+          "durable_transactions_written": 1,
+          "host_commit_page_requests": 2,
+          "replica_head_after_apply": 3,
+          "replica_head_before": 2,
+          "wall_ms": 114.2277
+        },
+        {
+          "apply_journal_bytes_written": 527891,
+          "batch": 64,
+          "deferred_catch_up_ms": 6997.6648,
+          "deferred_journal_bytes_written": 529583,
+          "durable_transactions_written": 1,
+          "host_commit_page_requests": 2,
+          "replica_head_after_apply": 4,
+          "replica_head_before": 3,
+          "wall_ms": 326.67810000000003
+        }
+      ],
+      "arch": "x86_64",
+      "platform": "windows",
+      "scenario": "S4",
+      "subsequent_local_publish": {
+        "durable_transactions_written": 1,
+        "wall_ms": 2363.6594999999998
+      },
+      "watch_apply": {
+        "max_ms": 559.2218,
+        "mean_ms": 526.5946333333334,
+        "min_ms": 487.9101,
+        "p50_ms": 532.652,
+        "p95_ms": 559.2218,
+        "samples": 3
+      },
+      "watch_apply_follow_up": {
+        "max_ms": 1668.9991,
+        "mean_ms": 1661.2636000000002,
+        "min_ms": 1653.9947000000002,
+        "p50_ms": 1660.797,
+        "p95_ms": 1668.9991,
+        "samples": 3
+      },
+      "watch_latency": {
+        "max_ms": 1534.7759,
+        "mean_ms": 1505.854033333333,
+        "min_ms": 1482.2711,
+        "p50_ms": 1500.5150999999998,
+        "p95_ms": 1534.7759,
+        "samples": 3
+      }
+    }
+  ],
+  "loopback": null
+}

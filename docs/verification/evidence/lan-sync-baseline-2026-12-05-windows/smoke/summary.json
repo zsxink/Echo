@@ -1,0 +1,563 @@
+{
+  "platform": "win32",
+  "release": "10.0.26300",
+  "hostname": "<windows-host>",
+  "arch": "x64",
+  "node": "v24.14.0",
+  "os_version": null,
+  "kernel": "3.6.6-1cdd4371.x86_64",
+  "cpu": null,
+  "cpu_count": null,
+  "memory_bytes": null,
+  "cargo": "cargo 1.98.1 (797e8a9bc 2026-08-05)",
+  "git_head": "b38e77c6ccb242c3ac7f74646452c0e9d69084b5",
+  "git_branch": "fix/make-lan-sync-non-blocking",
+  "git_dirty": false,
+  "generated_at": "2026-12-05T00:53:07.354Z",
+  "profiles": [
+    "release"
+  ],
+  "scenarios": [
+    {
+      "profile": "release",
+      "id": "S8",
+      "status": 0,
+      "wall_ms": 2346,
+      "stats": {
+        "real_s": null,
+        "user_s": null,
+        "system_s": null,
+        "max_rss_bytes": null
+      },
+      "markers": [
+        {
+          "arch": "x86_64",
+          "iterations": 200,
+          "platform": "windows",
+          "rows": [
+            {
+              "max_ms": 0.1617,
+              "mean_ms": 0.12795150000000002,
+              "min_ms": 0.12439999999999998,
+              "op": "symlink_metadata",
+              "p50_ms": 0.1262,
+              "p95_ms": 0.13660000000000003,
+              "samples": 200
+            },
+            {
+              "max_ms": 0.20980000000000001,
+              "mean_ms": 0.17095700000000014,
+              "min_ms": 0.16620000000000001,
+              "op": "canonicalize",
+              "p50_ms": 0.1685,
+              "p95_ms": 0.1809,
+              "samples": 200
+            },
+            {
+              "max_ms": 0.16019999999999998,
+              "mean_ms": 0.12768100000000002,
+              "min_ms": 0.1242,
+              "op": "metadata",
+              "p50_ms": 0.12589999999999998,
+              "p95_ms": 0.1361,
+              "samples": 200
+            },
+            {
+              "max_ms": 0.1564,
+              "mean_ms": 0.13075749999999997,
+              "min_ms": 0.1266,
+              "op": "file_open",
+              "p50_ms": 0.129,
+              "p95_ms": 0.1427,
+              "samples": 200
+            },
+            {
+              "max_ms": 1.4081000000000001,
+              "mean_ms": 1.223369,
+              "min_ms": 1.1788,
+              "op": "resolve_relative_3_level",
+              "p50_ms": 1.2093,
+              "p95_ms": 1.3153,
+              "samples": 200
+            },
+            {
+              "max_ms": 2.0972999999999997,
+              "mean_ms": 1.879362499999999,
+              "min_ms": 1.7941,
+              "op": "resolve_relative_5_level",
+              "p50_ms": 1.8674,
+              "p95_ms": 1.9759,
+              "samples": 200
+            }
+          ],
+          "scenario": "S8"
+        }
+      ],
+      "loopback": null
+    },
+    {
+      "profile": "release",
+      "id": "S3-known",
+      "status": 0,
+      "wall_ms": 145668,
+      "stats": {
+        "real_s": null,
+        "user_s": null,
+        "system_s": null,
+        "max_rss_bytes": null
+      },
+      "markers": [
+        {
+          "arch": "x86_64",
+          "commits": 142,
+          "head_sequence": 142,
+          "materialized_fixture": false,
+          "materialized_tree": null,
+          "measurements": [
+            {
+              "distribution": {
+                "max_ms": 54532.967399999994,
+                "mean_ms": 54532.967399999994,
+                "min_ms": 54532.967399999994,
+                "p50_ms": 54532.967399999994,
+                "p95_ms": 54532.967399999994,
+                "samples": 1
+              },
+              "operation": "strict_recover"
+            },
+            {
+              "distribution": {
+                "max_ms": 1088.4352,
+                "mean_ms": 1088.4352,
+                "min_ms": 1088.4352,
+                "p50_ms": 1088.4352,
+                "p95_ms": 1088.4352,
+                "samples": 1
+              },
+              "operation": "projection_replay_read_only"
+            },
+            {
+              "distribution": {
+                "max_ms": 71714.8282,
+                "mean_ms": 71714.8282,
+                "min_ms": 71714.8282,
+                "p50_ms": 71714.8282,
+                "p95_ms": 71714.8282,
+                "samples": 1
+              },
+              "operation": "projection_replay_materialize"
+            }
+          ],
+          "only": "strict,read_only,materialize",
+          "platform": "windows",
+          "record_pad_bytes": 11000,
+          "records": 1420,
+          "scale": "known-1.7k",
+          "scenario": "S3",
+          "tree": {
+            "bytes": 16361826,
+            "files": 286,
+            "transaction_dirs": 142
+          }
+        }
+      ],
+      "loopback": null
+    },
+    {
+      "profile": "release",
+      "id": "S3-warm",
+      "status": 0,
+      "wall_ms": 79094,
+      "stats": {
+        "real_s": null,
+        "user_s": null,
+        "system_s": null,
+        "max_rss_bytes": null
+      },
+      "markers": [
+        {
+          "arch": "x86_64",
+          "commits": 142,
+          "head_sequence": 142,
+          "materialized_fixture": false,
+          "materialized_tree": {
+            "bytes": 33362529,
+            "files": 3091,
+            "transaction_dirs": 142
+          },
+          "measurements": [
+            {
+              "distribution": {
+                "max_ms": 2231.1508999999996,
+                "mean_ms": 2231.1508999999996,
+                "min_ms": 2231.1508999999996,
+                "p50_ms": 2231.1508999999996,
+                "p95_ms": 2231.1508999999996,
+                "samples": 1
+              },
+              "operation": "strict_recover_materialized"
+            }
+          ],
+          "only": "warm_strict",
+          "platform": "windows",
+          "record_pad_bytes": 11000,
+          "records": 1420,
+          "scale": "known-1.7k-warm",
+          "scenario": "S3",
+          "tree": {
+            "bytes": 16361826,
+            "files": 286,
+            "transaction_dirs": 142
+          }
+        }
+      ],
+      "loopback": null
+    },
+    {
+      "profile": "release",
+      "id": "S1",
+      "status": 0,
+      "wall_ms": 260048,
+      "stats": {
+        "real_s": null,
+        "user_s": null,
+        "system_s": null,
+        "max_rss_bytes": null
+      },
+      "markers": [
+        {
+          "arch": "x86_64",
+          "platform": "windows",
+          "scenario": "S1",
+          "seconds": 5,
+          "sync_off": {
+            "cpu_ms": 31.25,
+            "cpu_percent_single_core": 0.625,
+            "machine_loopback_input_bytes": null,
+            "machine_loopback_output_bytes": null,
+            "rss_bytes": 23982080,
+            "rss_delta_bytes": 20480
+          },
+          "sync_on": {
+            "cpu_ms": 31.25,
+            "cpu_percent_single_core": 0.625,
+            "host_commit_ledger_reads": 11,
+            "machine_loopback_input_bytes": null,
+            "machine_loopback_output_bytes": null,
+            "rss_bytes": 24231936,
+            "rss_delta_bytes": 249856,
+            "watch_cycles": 1
+          }
+        }
+      ],
+      "loopback": null
+    },
+    {
+      "profile": "release",
+      "id": "S1-host",
+      "status": 0,
+      "wall_ms": 15984,
+      "stats": {
+        "real_s": null,
+        "user_s": null,
+        "system_s": null,
+        "max_rss_bytes": null
+      },
+      "markers": [
+        {
+          "arch": "x86_64",
+          "cpu_ms": 78.125,
+          "cpu_percent_single_core": 1.5625,
+          "cycle": {
+            "max_ms": 43.1785,
+            "mean_ms": 43.1785,
+            "min_ms": 43.1785,
+            "p50_ms": 43.1785,
+            "p95_ms": 43.1785,
+            "samples": 1
+          },
+          "cycles": 1,
+          "platform": "windows",
+          "rss_bytes": 22446080,
+          "rss_delta_bytes": 225280,
+          "scenario": "S1-host",
+          "seconds": 5
+        }
+      ],
+      "loopback": null
+    },
+    {
+      "profile": "release",
+      "id": "S2",
+      "status": 0,
+      "wall_ms": 11311,
+      "stats": {
+        "real_s": null,
+        "user_s": null,
+        "system_s": null,
+        "max_rss_bytes": null
+      },
+      "markers": [
+        {
+          "arch": "x86_64",
+          "cycle": {
+            "max_ms": 24.8659,
+            "mean_ms": 23.562260000000002,
+            "min_ms": 22.1268,
+            "p50_ms": 23.4959,
+            "p95_ms": 24.8659,
+            "samples": 5
+          },
+          "cycle_cpu_ms_per_cycle": 40.625,
+          "cycle_cpu_total_ms": 203.125,
+          "cycle_setup": {
+            "max_ms": 0.0941,
+            "mean_ms": 0.05518000000000001,
+            "min_ms": 0.0405,
+            "p50_ms": 0.0425,
+            "p95_ms": 0.0941,
+            "samples": 5
+          },
+          "cycles": 5,
+          "durable_journal_bytes_written": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "durable_transactions_written": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "host_commit_ledger_reads": [
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "platform": "windows",
+          "replica_head_sequences": [
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "rss_delta_bytes": 122880,
+          "scenario": "S2"
+        }
+      ],
+      "loopback": null
+    },
+    {
+      "profile": "release",
+      "id": "S4",
+      "status": 0,
+      "wall_ms": 113287,
+      "stats": {
+        "real_s": null,
+        "user_s": null,
+        "system_s": null,
+        "max_rss_bytes": null
+      },
+      "markers": [
+        {
+          "apply_batches": [
+            {
+              "apply_journal_bytes_written": 10122,
+              "batch": 1,
+              "deferred_catch_up_ms": 222.80089999999998,
+              "deferred_journal_bytes_written": 8525,
+              "durable_transactions_written": 1,
+              "host_commit_page_requests": 2,
+              "replica_head_after_apply": 2,
+              "replica_head_before": 1,
+              "wall_ms": 81.2226
+            },
+            {
+              "apply_journal_bytes_written": 67502,
+              "batch": 8,
+              "deferred_catch_up_ms": 1061.3621,
+              "deferred_journal_bytes_written": 67090,
+              "durable_transactions_written": 1,
+              "host_commit_page_requests": 2,
+              "replica_head_after_apply": 3,
+              "replica_head_before": 2,
+              "wall_ms": 104.9348
+            },
+            {
+              "apply_journal_bytes_written": 527921,
+              "batch": 64,
+              "deferred_catch_up_ms": 6480.4717,
+              "deferred_journal_bytes_written": 529092,
+              "durable_transactions_written": 1,
+              "host_commit_page_requests": 2,
+              "replica_head_after_apply": 4,
+              "replica_head_before": 3,
+              "wall_ms": 318.7961
+            }
+          ],
+          "arch": "x86_64",
+          "platform": "windows",
+          "scenario": "S4",
+          "subsequent_local_publish": {
+            "durable_transactions_written": 1,
+            "wall_ms": 2094.238
+          },
+          "watch_apply": {
+            "max_ms": 462.7542,
+            "mean_ms": 462.7542,
+            "min_ms": 462.7542,
+            "p50_ms": 462.7542,
+            "p95_ms": 462.7542,
+            "samples": 1
+          },
+          "watch_apply_follow_up": {
+            "max_ms": 1505.0878,
+            "mean_ms": 1505.0878,
+            "min_ms": 1505.0878,
+            "p50_ms": 1505.0878,
+            "p95_ms": 1505.0878,
+            "samples": 1
+          },
+          "watch_latency": {
+            "max_ms": 1410.2041000000002,
+            "mean_ms": 1410.2041000000002,
+            "min_ms": 1410.2041000000002,
+            "p50_ms": 1410.2041000000002,
+            "p95_ms": 1410.2041000000002,
+            "samples": 1
+          }
+        }
+      ],
+      "loopback": null
+    },
+    {
+      "profile": "release",
+      "id": "S5",
+      "status": 0,
+      "wall_ms": 4618,
+      "stats": {
+        "real_s": null,
+        "user_s": null,
+        "system_s": null,
+        "max_rss_bytes": null
+      },
+      "markers": [
+        {
+          "arch": "x86_64",
+          "chunk_bytes": 4194304,
+          "connection_note": "one LanClient reqwest pool per fixture; TLS handshakes are not exposed by the client",
+          "platform": "windows",
+          "scenario": "S5",
+          "transfers": [
+            {
+              "bytes": 8388608,
+              "chunks": 2,
+              "download_complete": true,
+              "download_mb_per_second": 67.79856368742828,
+              "download_ms": 117.99659999999999,
+              "download_requests": 3,
+              "label": "medium",
+              "upload_complete": true,
+              "upload_mb_per_second": 68.4024939549296,
+              "upload_ms": 116.95479999999999,
+              "upload_requests": 4
+            },
+            {
+              "bytes": 33554432,
+              "chunks": 8,
+              "download_complete": true,
+              "download_mb_per_second": 82.05025116351102,
+              "download_ms": 390.00489999999996,
+              "download_requests": 9,
+              "label": "large",
+              "upload_complete": true,
+              "upload_mb_per_second": 85.09140146070027,
+              "upload_ms": 376.06620000000004,
+              "upload_requests": 10
+            }
+          ]
+        }
+      ],
+      "loopback": null
+    },
+    {
+      "profile": "release",
+      "id": "S6",
+      "status": 0,
+      "wall_ms": 86481,
+      "stats": {
+        "real_s": null,
+        "user_s": null,
+        "system_s": null,
+        "max_rss_bytes": null
+      },
+      "markers": [
+        {
+          "arch": "x86_64",
+          "host_songs": 64,
+          "objects": 64,
+          "page_json_bytes": 41161,
+          "page_size": 128,
+          "pages": 1,
+          "platform": "windows",
+          "replica_enrollment_complete": true,
+          "scenario": "S6",
+          "wall_ms": 162.2326
+        }
+      ],
+      "loopback": null
+    },
+    {
+      "profile": "release",
+      "id": "S7",
+      "status": 0,
+      "wall_ms": 15626,
+      "stats": {
+        "real_s": null,
+        "user_s": null,
+        "system_s": null,
+        "max_rss_bytes": null
+      },
+      "markers": [
+        {
+          "arch": "x86_64",
+          "platform": "windows",
+          "retry_batch": {
+            "durable_transactions_written": 16,
+            "injected_failed_commits": 16,
+            "items": 16,
+            "pending_after": 0,
+            "pending_after_second_pass": 0,
+            "per_item_ms": 431.9092125,
+            "play_count_delta": 16,
+            "play_count_delta_after_second_pass": 0,
+            "second_pass_ms": 1.3117,
+            "wall_ms": 6910.5474
+          },
+          "scenario": "S7",
+          "single_play_count_delta": 2,
+          "single_record": {
+            "max_ms": 316.0974,
+            "mean_ms": 315.2492,
+            "min_ms": 314.401,
+            "p50_ms": 314.401,
+            "p95_ms": 316.0974,
+            "samples": 2
+          },
+          "single_transactions_written": [
+            1,
+            1
+          ]
+        }
+      ],
+      "loopback": null
+    }
+  ]
+}

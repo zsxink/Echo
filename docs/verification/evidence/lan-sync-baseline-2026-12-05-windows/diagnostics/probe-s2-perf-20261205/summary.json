@@ -1,0 +1,90 @@
+{
+  "platform": "win32",
+  "release": "10.0.26300",
+  "hostname": "<windows-host>",
+  "arch": "x64",
+  "node": "v24.14.0",
+  "os_version": null,
+  "kernel": "3.6.6-1cdd4371.x86_64",
+  "cpu": null,
+  "cpu_count": null,
+  "memory_bytes": null,
+  "cargo": "cargo 1.98.1 (797e8a9bc 2026-08-05)",
+  "git_head": "b38e77c6ccb242c3ac7f74646452c0e9d69084b5",
+  "git_branch": "fix/make-lan-sync-non-blocking",
+  "git_dirty": false,
+  "generated_at": "2026-12-05T04:30:30.921Z",
+  "profiles": [
+    "release"
+  ],
+  "scenarios": [
+    {
+      "profile": "release",
+      "id": "S2",
+      "status": 0,
+      "wall_ms": 92660,
+      "stats": {
+        "real_s": null,
+        "user_s": null,
+        "system_s": null,
+        "max_rss_bytes": null
+      },
+      "markers": [
+        {
+          "arch": "x86_64",
+          "cycle": {
+            "max_ms": 216.1034,
+            "mean_ms": 198.80362,
+            "min_ms": 193.0936,
+            "p50_ms": 194.0759,
+            "p95_ms": 216.1034,
+            "samples": 5
+          },
+          "cycle_cpu_ms_per_cycle": 346.875,
+          "cycle_cpu_total_ms": 1734.375,
+          "cycle_setup": {
+            "max_ms": 0.4452,
+            "mean_ms": 0.33676000000000006,
+            "min_ms": 0.2364,
+            "p50_ms": 0.34190000000000004,
+            "p95_ms": 0.4452,
+            "samples": 5
+          },
+          "cycles": 5,
+          "durable_journal_bytes_written": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "durable_transactions_written": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "host_commit_ledger_reads": [
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "platform": "windows",
+          "replica_head_sequences": [
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "rss_delta_bytes": 184320,
+          "scenario": "S2"
+        }
+      ],
+      "loopback": null
+    }
+  ]
+}

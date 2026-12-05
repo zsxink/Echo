@@ -1,0 +1,92 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "-p",
+    "echo-core",
+    "--test",
+    "lan_sync_durability_performance",
+    "--release",
+    "--",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "env": {
+    "ECHO_SYNC_PERF_COMMITS": "142",
+    "ECHO_SYNC_PERF_RECORDS": "10",
+    "ECHO_SYNC_PERF_RECORD_PAD_BYTES": "11000",
+    "ECHO_SYNC_PERF_SAMPLES": "1",
+    "ECHO_SYNC_PERF_SCALE": "known-1.7k",
+    "ECHO_SYNC_PERF_ONLY": "strict,read_only,materialize"
+  },
+  "status": 0,
+  "signal": null,
+  "wall_ms": 145668,
+  "stdout": "\nrunning 1 test\ntest durability_recovery_benchmark ... ECHO_SYNC_PERF {\"arch\":\"x86_64\",\"commits\":142,\"head_sequence\":142,\"materialized_fixture\":false,\"materialized_tree\":null,\"measurements\":[{\"distribution\":{\"max_ms\":54532.967399999994,\"mean_ms\":54532.967399999994,\"min_ms\":54532.967399999994,\"p50_ms\":54532.967399999994,\"p95_ms\":54532.967399999994,\"samples\":1},\"operation\":\"strict_recover\"},{\"distribution\":{\"max_ms\":1088.4352,\"mean_ms\":1088.4352,\"min_ms\":1088.4352,\"p50_ms\":1088.4352,\"p95_ms\":1088.4352,\"samples\":1},\"operation\":\"projection_replay_read_only\"},{\"distribution\":{\"max_ms\":71714.8282,\"mean_ms\":71714.8282,\"min_ms\":71714.8282,\"p50_ms\":71714.8282,\"p95_ms\":71714.8282,\"samples\":1},\"operation\":\"projection_replay_materialize\"}],\"only\":\"strict,read_only,materialize\",\"platform\":\"windows\",\"record_pad_bytes\":11000,\"records\":1420,\"scale\":\"known-1.7k\",\"scenario\":\"S3\",\"tree\":{\"bytes\":16361826,\"files\":286,\"transaction_dirs\":142}}\nok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 144.38s\n\n",
+  "stderr": "    Finished `release` profile [optimized] target(s) in 0.95s\n     Running tests\\lan_sync_durability_performance.rs (target\\release\\deps\\lan_sync_durability_performance-c0374a52f6c84d4c.exe)\n",
+  "profile": "release",
+  "scenario": "S3-known",
+  "stats": {
+    "real_s": null,
+    "user_s": null,
+    "system_s": null,
+    "max_rss_bytes": null
+  },
+  "markers": [
+    {
+      "arch": "x86_64",
+      "commits": 142,
+      "head_sequence": 142,
+      "materialized_fixture": false,
+      "materialized_tree": null,
+      "measurements": [
+        {
+          "distribution": {
+            "max_ms": 54532.967399999994,
+            "mean_ms": 54532.967399999994,
+            "min_ms": 54532.967399999994,
+            "p50_ms": 54532.967399999994,
+            "p95_ms": 54532.967399999994,
+            "samples": 1
+          },
+          "operation": "strict_recover"
+        },
+        {
+          "distribution": {
+            "max_ms": 1088.4352,
+            "mean_ms": 1088.4352,
+            "min_ms": 1088.4352,
+            "p50_ms": 1088.4352,
+            "p95_ms": 1088.4352,
+            "samples": 1
+          },
+          "operation": "projection_replay_read_only"
+        },
+        {
+          "distribution": {
+            "max_ms": 71714.8282,
+            "mean_ms": 71714.8282,
+            "min_ms": 71714.8282,
+            "p50_ms": 71714.8282,
+            "p95_ms": 71714.8282,
+            "samples": 1
+          },
+          "operation": "projection_replay_materialize"
+        }
+      ],
+      "only": "strict,read_only,materialize",
+      "platform": "windows",
+      "record_pad_bytes": 11000,
+      "records": 1420,
+      "scale": "known-1.7k",
+      "scenario": "S3",
+      "tree": {
+        "bytes": 16361826,
+        "files": 286,
+        "transaction_dirs": 142
+      }
+    }
+  ],
+  "loopback": null
+}
