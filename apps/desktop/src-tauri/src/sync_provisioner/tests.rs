@@ -1,7 +1,7 @@
 use super::*;
 use echo_core::application::ports::{
-    HostCommitLedgerPort, HostSnapshotPort, RemoteApplyPort, RemoteCommit,
-    ReplicaSnapshotApplyPort, ReplicaSnapshotPage, SongRepository,
+    HostCommitLedgerPort, HostSnapshotPort, PublicationCheckpointPort, RemoteApplyPort,
+    RemoteCommit, ReplicaSnapshotApplyPort, ReplicaSnapshotPage, SongRepository,
 };
 use echo_core::application::root_switch::derive_root_id;
 use echo_core::domain::sync::{
@@ -734,7 +734,9 @@ struct LanMergeFixture {
     host_song: echo_core::domain::ids::SongId,
     host_mutation: MutationId,
     provisioner: NativeSyncProvisioner,
-    host_provisioner: NativeSyncProvisioner,
+    /// Built only by [`LanMergeFixture::new_for_host_role`]; `None` for the
+    /// common replica-only fixture.
+    host_provisioner: Option<NativeSyncProvisioner>,
     client: LanClient,
     peer: ProvisionedPeer,
     endpoint: Url,
@@ -755,8 +757,19 @@ impl Drop for LanMergeFixture {
 }
 
 impl LanMergeFixture {
-    #[allow(clippy::too_many_lines)]
+    /// Replica-side fixture. Does not touch the process-wide secure vault.
     async fn new() -> Self {
+        Self::build(false).await
+    }
+
+    /// Host-role fixture for the S1-host benchmark. This is the only path that
+    /// configures the process-wide vault and seeds host identity/checkpoint.
+    async fn new_for_host_role() -> Self {
+        Self::build(true).await
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn build(host_role: bool) -> Self {
         use echo_core::infrastructure::filesystem::{
             Blake3ContentHasher, RootConstrainedFileSystem, RootRegistry,
         };
@@ -852,36 +865,40 @@ impl LanMergeFixture {
         )
         .unwrap();
         // Host-role cycles load the host identity from the process-wide local
-        // vault. Point that vault at this fixture's private tempdir and seed
-        // the fixture binding, so the benchmark never reads or writes the
-        // user's real vault.
-        let _ = echo_desktop::platform::sync_security::configure_local_vault(
-            directory.path().join("vault"),
-        );
-        let host_identity = HostIdentity {
-            binding,
-            local_root: host_root,
-            certificate_der: certificate_der.clone(),
-            private_key_der: certificate.key_pair.serialize_der(),
-        };
-        OsSecureStore
-            .set(
-                &identity_handle(binding).expect("host identity handle"),
-                &SecretBytes::new(serde_json::to_vec(&host_identity).unwrap()),
-            )
-            .expect("seed fixture host identity");
-        // The host cycle also opens the independent publication checkpoint.
-        // Seed it to the fixture's published head, mirroring a host that has
-        // already published its baseline.
-        use echo_core::application::ports::PublicationCheckpointPort;
-        let checkpoint_slot = SecurePublicationCheckpoint::initialize_new(binding)
-            .expect("fixture publication checkpoint");
-        let published_head = host
-            .latest_published_sync_checkpoint(binding)
-            .expect("fixture published checkpoint");
-        checkpoint_slot
-            .advance(published_head)
-            .expect("seed fixture publication checkpoint");
+        // vault. Only the host-role fixture configures it, and it uses a
+        // stable per-process temp root: the vault root can only be set once
+        // per process and must outlive any single fixture's tempdir.
+        if host_role {
+            static TEST_VAULT: std::sync::Once = std::sync::Once::new();
+            TEST_VAULT.call_once(|| {
+                let vault = std::env::temp_dir()
+                    .join(format!("echo-sync-perf-vault-{}", std::process::id()));
+                let _ = echo_desktop::platform::sync_security::configure_local_vault(vault);
+            });
+            let host_identity = HostIdentity {
+                binding,
+                local_root: host_root,
+                certificate_der: certificate_der.clone(),
+                private_key_der: certificate.key_pair.serialize_der(),
+            };
+            OsSecureStore
+                .set(
+                    &identity_handle(binding).expect("host identity handle"),
+                    &SecretBytes::new(serde_json::to_vec(&host_identity).unwrap()),
+                )
+                .expect("seed fixture host identity");
+            // The host cycle also opens the independent publication checkpoint.
+            // Seed it to the fixture's published head, mirroring a host that
+            // has already published its baseline.
+            let checkpoint_slot = SecurePublicationCheckpoint::initialize_new(binding)
+                .expect("fixture publication checkpoint");
+            let published_head = host
+                .latest_published_sync_checkpoint(binding)
+                .expect("fixture published checkpoint");
+            checkpoint_slot
+                .advance(published_head)
+                .expect("seed fixture publication checkpoint");
+        }
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = Url::parse(&format!("https://{}/", listener.local_addr().unwrap())).unwrap();
         let server = tokio::spawn(echo_sync::server::serve_tls(
@@ -914,20 +931,24 @@ impl LanMergeFixture {
         // Host-role cycles need a provisioner over the host database. The
         // fixture's main provisioner is replica-side; this one is used only by
         // the host-idle benchmark.
-        let host_registry = RootRegistry::new();
-        host_registry.register(host_root, directory.path().join("host"));
-        let host_publication = RemoteResourcePublishDeps {
-            fs: Arc::new(RootConstrainedFileSystem::new(host_registry.clone())),
-            hasher: Arc::new(Blake3ContentHasher::new(host_registry)),
-            journal: host.clone(),
+        let host_provisioner = if host_role {
+            let host_registry = RootRegistry::new();
+            host_registry.register(host_root, directory.path().join("host"));
+            let host_publication = RemoteResourcePublishDeps {
+                fs: Arc::new(RootConstrainedFileSystem::new(host_registry.clone())),
+                hasher: Arc::new(Blake3ContentHasher::new(host_registry)),
+                journal: host.clone(),
+            };
+            Some(NativeSyncProvisioner::new(
+                host.clone(),
+                directory.path().join("host-private"),
+                host_publication,
+                host_runtime.deps.clone(),
+                ScanSupervisor::new(),
+            ))
+        } else {
+            None
         };
-        let host_provisioner = NativeSyncProvisioner::new(
-            host.clone(),
-            directory.path().join("host-private"),
-            host_publication,
-            host_runtime.deps.clone(),
-            ScanSupervisor::new(),
-        );
         let resources = Arc::new(
             FileResourceStore::new(directory.path().canonicalize().unwrap().join("resources"))
                 .unwrap(),

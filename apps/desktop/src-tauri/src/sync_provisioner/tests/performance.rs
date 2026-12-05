@@ -14,6 +14,9 @@
 //! ```
 
 #![allow(clippy::wildcard_imports)]
+// The baseline reports human-readable percentages and rates from integer
+// counters; f64 has ample range for these measurement magnitudes.
+#![allow(clippy::cast_precision_loss)]
 
 use super::tests::*;
 use std::time::{Duration, Instant};
@@ -66,11 +69,11 @@ fn process_cpu_time() -> Option<Duration> {
             let hours: f64 = parts.remove(0).parse().ok()?;
             let minutes: f64 = parts.remove(0).parse().ok()?;
             let seconds: f64 = parts.remove(0).parse().ok()?;
-            hours * 3600.0 + minutes * 60.0 + seconds
+            hours.mul_add(3600.0, minutes.mul_add(60.0, seconds))
         } else {
             let minutes: f64 = parts.first()?.parse().ok()?;
             let seconds: f64 = parts.get(1)?.parse().ok()?;
-            minutes * 60.0 + seconds
+            minutes.mul_add(60.0, seconds)
         };
         Some(Duration::from_secs_f64(seconds))
     }
@@ -209,6 +212,7 @@ fn loopback_bytes() -> Option<(u64, u64)> {
     }
 }
 
+#[allow(clippy::needless_pass_by_value)]
 fn marker(value: serde_json::Value) {
     println!("{MARKER}{value}");
 }
@@ -332,7 +336,7 @@ async fn idle_cpu_benchmark() {
             "rss_bytes": idle_rss,
             "rss_delta_bytes": idle_rss
                 .zip(idle_rss_before)
-                .map(|(after, before)| after as i64 - before as i64),
+                .map(|(after, before)| after.cast_signed() - before.cast_signed()),
             // Machine-wide loopback counters: other processes share the
             // interface, so these are an upper bound, not sync attribution.
             "machine_loopback_input_bytes": idle_network.map(|value| value.0),
@@ -345,7 +349,7 @@ async fn idle_cpu_benchmark() {
             "rss_bytes": watch_rss,
             "rss_delta_bytes": watch_rss
                 .zip(watch_rss_before)
-                .map(|(after, before)| after as i64 - before as i64),
+                .map(|(after, before)| after.cast_signed() - before.cast_signed()),
             "machine_loopback_input_bytes": watch_network.map(|value| value.0),
             "machine_loopback_output_bytes": watch_network.map(|value| value.1),
             "watch_cycles": watch_cycles,
@@ -367,10 +371,13 @@ async fn host_idle_benchmark() {
     use crate::sync_runtime::SyncCyclePort;
 
     let seconds = setting("ECHO_SYNC_PERF_IDLE_SECONDS", 60);
-    let fixture = LanMergeFixture::new().await;
-    // One warm-up cycle: first-cycle cache/store initialization is not idle cost.
-    fixture
+    let fixture = LanMergeFixture::new_for_host_role().await;
+    let host_provisioner = fixture
         .host_provisioner
+        .as_ref()
+        .expect("host-role fixture builds a host provisioner");
+    // One warm-up cycle: first-cycle cache/store initialization is not idle cost.
+    host_provisioner
         .sync_now(SyncRole::Host)
         .expect("warm-up host cycle");
 
@@ -381,8 +388,7 @@ async fn host_idle_benchmark() {
     let mut cycles = 0usize;
     while started.elapsed() < Duration::from_secs(seconds as u64) {
         let cycle_started = Instant::now();
-        fixture
-            .host_provisioner
+        host_provisioner
             .sync_now(SyncRole::Host)
             .expect("idle host cycle");
         cycle_wall.push(cycle_started.elapsed());
@@ -410,7 +416,7 @@ async fn host_idle_benchmark() {
         "rss_bytes": rss,
         "rss_delta_bytes": rss
             .zip(rss_before)
-            .map(|(after, before)| after as i64 - before as i64),
+            .map(|(after, before)| after.cast_signed() - before.cast_signed()),
     }));
 }
 
@@ -507,7 +513,7 @@ async fn caught_up_cycle_benchmark() {
             .map(|value| value.as_secs_f64() * 1_000.0 / samples as f64),
         "rss_delta_bytes": rss
             .zip(rss_before)
-            .map(|(after, before)| after as i64 - before as i64),
+            .map(|(after, before)| after.cast_signed() - before.cast_signed()),
         "durable_transactions_written": transactions,
         "durable_journal_bytes_written": journal_bytes,
         "host_commit_ledger_reads": pulls,
@@ -520,6 +526,7 @@ async fn caught_up_cycle_benchmark() {
 /// watch wake-up latency (host publication -> peer observes the page).
 #[tokio::test]
 #[ignore = "manual LAN sync baseline measurement"]
+#[allow(clippy::too_many_lines)]
 async fn remote_apply_benchmark() {
     use echo_core::application::playlist::durable::DurableLibraryEdits;
     use echo_core::domain::ids::SongId;
@@ -632,7 +639,7 @@ async fn remote_apply_benchmark() {
     for _ in 0..setting("ECHO_SYNC_PERF_WATCH_SAMPLES", 3) {
         let cancelled = Arc::new(AtomicBool::new(false));
         let published_at = Arc::new(Mutex::new(None::<Instant>));
-        let publisher_at = Arc::clone(&published_at);
+        let instant_cell = Arc::clone(&published_at);
         let ((), outcome) = tokio::join!(
             async {
                 tokio::time::sleep(Duration::from_millis(250)).await;
@@ -647,7 +654,7 @@ async fn remote_apply_benchmark() {
                 );
                 previous = mutation;
                 sequence += 1;
-                *publisher_at
+                *instant_cell
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(committed);
             },

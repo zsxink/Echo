@@ -13,6 +13,10 @@
 //!   -- --ignored --nocapture --test-threads=1
 //! ```
 
+// The baseline reports rates from integer counters; f64 has ample range for
+// these measurement magnitudes.
+#![allow(clippy::cast_precision_loss)]
+
 use echo_core::application::ports::{
     ControlPlanePort, LibraryDurabilityPort, LibraryWriteSessionPort, ProjectionReplayMode,
 };
@@ -63,7 +67,10 @@ fn seed_records(
                     song_uuid: song,
                     revision: Revision::INITIAL,
                     updated_by_device_id: device,
-                    hlc: HybridLogicalClock::new(1_700_000_000, serial as u32),
+                    hlc: HybridLogicalClock::new(
+                        1_700_000_000,
+                        u32::try_from(serial).expect("fixture serial fits u32"),
+                    ),
                     media_path: LibraryRelativePath::new(&format!(
                         "media/artist-{:03}/song-{serial:05}.flac",
                         serial % 100
@@ -153,7 +160,10 @@ fn copy_tree(source: &Path, destination: &Path) {
         } else if file_type.is_file() {
             std::fs::copy(entry.path(), target).unwrap();
         } else {
-            panic!("fixture copy refuses non-file entry {:?}", entry.path());
+            panic!(
+                "fixture copy refuses non-file entry {}",
+                entry.path().display()
+            );
         }
     }
 }
@@ -181,8 +191,7 @@ fn tree_stats(root: &Path) -> TreeStats {
     let mut bytes = 0;
     walk(&root.join("echo"), &mut files, &mut bytes);
     let transactions = std::fs::read_dir(root.join("echo/transactions"))
-        .map(|entries| entries.filter_map(Result::ok).count())
-        .unwrap_or(0);
+        .map_or(0, |entries| entries.filter_map(Result::ok).count());
     TreeStats {
         files,
         bytes,

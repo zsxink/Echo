@@ -13,6 +13,10 @@
 //! `ECHO_SYNC_PERF_ITERATIONS`). The JSON rows are the raw evidence the
 //! baseline report consumes.
 
+// The benchmark reports microsecond rates from integer counters; f64 has
+// ample range for these measurement magnitudes.
+#![allow(clippy::cast_precision_loss)]
+
 use echo_core::domain::ids::{LibraryRootId, RelativeMediaPath};
 use echo_core::infrastructure::filesystem::RootRegistry;
 use std::path::{Path, PathBuf};

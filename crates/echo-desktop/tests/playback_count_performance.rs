@@ -3,6 +3,10 @@
 //! Measurement-only integration test. It builds a private synthetic library in
 //! a temp directory and never touches a user library or real media.
 
+// The benchmark reports rates from integer counters; f64 has ample range for
+// these measurement magnitudes.
+#![allow(clippy::cast_precision_loss)]
+
 use echo_core::application::ports::{ControlPlanePort, LibraryProjectionPort};
 use echo_core::domain::entities::LibraryRoot;
 use echo_core::domain::ids::{LibraryRootId, PlaybackSessionId, Revision, SongId};
@@ -69,7 +73,10 @@ impl Fixture {
                     artist: None,
                     album: None,
                     revision: Revision::from_u64(1),
-                    hlc: HybridLogicalClock::new(1, index as u32),
+                    hlc: HybridLogicalClock::new(
+                        1,
+                        u32::try_from(index).expect("fixture index fits u32"),
+                    ),
                     updated_by_device_id: routed.deps.device_id.current_device_id(),
                 })
             })
@@ -142,6 +149,7 @@ fn setting(name: &str, default: usize) -> usize {
 
 #[test]
 #[ignore = "manual LAN sync baseline measurement"]
+#[allow(clippy::too_many_lines)]
 fn playback_count_benchmark() {
     let single_samples = setting("ECHO_SYNC_PERF_SAMPLES", 10).max(1);
     let batch_items = setting("ECHO_SYNC_PERF_PLAYBACK_BATCH", 16).max(2);
