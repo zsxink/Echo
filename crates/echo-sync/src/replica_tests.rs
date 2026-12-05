@@ -26,6 +26,17 @@ impl LocalSyncQueuePort for RecordingQueue {
         Err(Error::conflict("stop the cycle before any transport"))
     }
 
+    fn pending_local_mutations_with_change_time(
+        &self,
+        _limit: usize,
+    ) -> Result<Vec<QueuedMutation>, Error> {
+        self.calls
+            .lock()
+            .expect("call log")
+            .push("pending_local_mutations_with_change_time");
+        Err(Error::conflict("stop the cycle before any transport"))
+    }
+
     fn reject_local_mutation(
         &self,
         _mutation_id: MutationId,
@@ -51,7 +62,7 @@ fn push_batch_repairs_a_rejected_cursor_gap_before_reading() {
         *queue.calls.lock().expect("call log"),
         [
             "advance_rejected_local_mutations",
-            "pending_local_mutations"
+            "pending_local_mutations_with_change_time"
         ],
         "the cursor must be repaired before the batch is selected"
     );
@@ -180,4 +191,93 @@ fn host_rejection_body_parses_into_a_re_anchor_position() {
         "the adapter must read the key `echo-core` actually writes"
     );
     assert_eq!(reanchor_target(&candidate(1, None), &drifted), None);
+}
+
+/// A queue that answers a whole batch and records every call. Selecting 64
+/// candidates must cost exactly one repair plus one selection — never one
+/// lookup per candidate for the frozen edit time.
+#[derive(Default)]
+struct CountingQueue {
+    calls: Mutex<Vec<&'static str>>,
+}
+
+impl LocalSyncQueuePort for CountingQueue {
+    fn advance_rejected_local_mutations(&self) -> Result<usize, Error> {
+        self.calls
+            .lock()
+            .expect("call log")
+            .push("advance_rejected_local_mutations");
+        Ok(0)
+    }
+
+    fn pending_local_mutations(&self, _limit: usize) -> Result<Vec<MutationCandidate>, Error> {
+        self.calls
+            .lock()
+            .expect("call log")
+            .push("pending_local_mutations");
+        Ok(Vec::new())
+    }
+
+    fn pending_local_mutations_with_change_time(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<QueuedMutation>, Error> {
+        self.calls
+            .lock()
+            .expect("call log")
+            .push("pending_local_mutations_with_change_time");
+        Ok((0..limit)
+            .map(|index| QueuedMutation {
+                candidate: MutationCandidate {
+                    resource_refs: Vec::new(),
+                    mutation_id: MutationId::new(),
+                    origin_device_id: DeviceId::new(),
+                    origin_seq: u64::try_from(index + 1).unwrap(),
+                    previous_mutation_id: None,
+                    object: echo_core::domain::sync::ObjectKey::Song(
+                        echo_core::domain::ids::SongId::new(),
+                    ),
+                    base_object_version: None,
+                    payload: serde_json::json!({}),
+                },
+                changed_at_ms: Some(1_000 + u64::try_from(index).unwrap()),
+            })
+            .collect())
+    }
+
+    fn reject_local_mutation(
+        &self,
+        _mutation_id: MutationId,
+        _outcome_json: String,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn replica_checkpoint(&self, _host_device_id: DeviceId) -> Result<CommitCheckpoint, Error> {
+        Err(Error::conflict("unused"))
+    }
+}
+
+#[test]
+fn selecting_a_batch_costs_one_repair_and_one_selection_for_any_batch_size() {
+    for limit in [1usize, 8, 64] {
+        let queue = CountingQueue::default();
+        let batch = next_push_batch(&queue, limit).unwrap();
+        assert_eq!(batch.len(), limit);
+        assert_eq!(
+            *queue.calls.lock().expect("call log"),
+            [
+                "advance_rejected_local_mutations",
+                "pending_local_mutations_with_change_time"
+            ],
+            "a {limit}-candidate batch must not issue per-candidate lookups"
+        );
+        for (index, queued) in batch.iter().enumerate() {
+            assert_eq!(
+                queued.changed_at_ms,
+                Some(1_000 + u64::try_from(index).unwrap()),
+                "the frozen edit time must travel with the candidate"
+            );
+        }
+    }
 }

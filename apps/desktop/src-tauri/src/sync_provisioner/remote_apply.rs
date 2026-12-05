@@ -138,15 +138,28 @@ impl LocalSyncQueuePort for ScopedLocalQueue<'_> {
         &self,
         limit: usize,
     ) -> Result<Vec<MutationCandidate>, echo_core::error::Error> {
-        let mutations = self.database.pending_local_mutations(limit)?;
-        for mutation in &mutations {
-            ensure_candidate_root(self.database, self.root, mutation).map_err(|_| {
+        Ok(self
+            .pending_local_mutations_with_change_time(limit)?
+            .into_iter()
+            .map(|queued| queued.candidate)
+            .collect())
+    }
+
+    fn pending_local_mutations_with_change_time(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<echo_core::application::ports::QueuedMutation>, echo_core::error::Error> {
+        let queued = self
+            .database
+            .pending_local_mutations_with_change_time(limit)?;
+        for entry in &queued {
+            ensure_candidate_root(self.database, self.root, &entry.candidate).map_err(|_| {
                 echo_core::error::Error::conflict(
                     "local mutation is outside the bound library root",
                 )
             })?;
         }
-        Ok(mutations)
+        Ok(queued)
     }
     fn reject_local_mutation(
         &self,
@@ -184,18 +197,6 @@ impl LocalSyncQueuePort for ScopedLocalQueue<'_> {
             ));
         }
         self.database.rebase_local_chain(anchor)
-    }
-
-    /// Forwarded explicitly: the trait default returns `None`, which is
-    /// indistinguishable from "this adapter keeps no edit time". The host then
-    /// falls back to the payload's legacy HLC and every replica edit compares
-    /// as zero, so the newest edit loses to the host's current value on every
-    /// push — a silent rollback rather than an error.
-    fn local_mutation_changed_at_ms(
-        &self,
-        mutation_id: MutationId,
-    ) -> Result<Option<u64>, echo_core::error::Error> {
-        self.database.local_mutation_changed_at_ms(mutation_id)
     }
 }
 

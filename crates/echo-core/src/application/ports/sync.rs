@@ -255,6 +255,20 @@ pub trait HostPeerAuthorizationPort: Send + Sync {
     ) -> Result<bool, Error>;
 }
 
+/// One queued local event together with the edit time frozen when it was
+/// enqueued.
+///
+/// `changed_at_ms` is the LWW arbitration clock and travels on the wire as
+/// `changed_at_ms`. It MUST stay the value frozen at enqueue time: recomputing
+/// it at push time makes the host's older value win forever. Selecting it in
+/// the same statement as the candidate is what removes the per-candidate
+/// lookup from the push path.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct QueuedMutation {
+    pub candidate: MutationCandidate,
+    pub changed_at_ms: Option<u64>,
+}
+
 /// Durable local replica work and its host checkpoint. Rejected mutations are
 /// terminal queue outcomes; they remain in history but no longer block the
 /// device's later origin-chain entries.
@@ -264,6 +278,14 @@ pub trait LocalSyncQueuePort: Send + Sync {
     fn advance_rejected_local_mutations(&self) -> Result<usize, Error>;
 
     fn pending_local_mutations(&self, limit: usize) -> Result<Vec<MutationCandidate>, Error>;
+
+    /// The same selection as [`Self::pending_local_mutations`], carrying each
+    /// event's frozen edit time. Push paths MUST use this instead of looking the
+    /// time up per candidate: one statement answers the whole batch.
+    fn pending_local_mutations_with_change_time(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<QueuedMutation>, Error>;
 
     /// Re-anchor the pending origin chain of the active library root onto the
     /// host's authoritative position.
@@ -282,11 +304,6 @@ pub trait LocalSyncQueuePort: Send + Sync {
             "sync origin chain",
             "adapter cannot re-anchor a pending origin chain",
         ))
-    }
-
-    /// Original edit time frozen with the local mutation, if the adapter stores it.
-    fn local_mutation_changed_at_ms(&self, _mutation_id: MutationId) -> Result<Option<u64>, Error> {
-        Ok(None)
     }
 
     fn reject_local_mutation(

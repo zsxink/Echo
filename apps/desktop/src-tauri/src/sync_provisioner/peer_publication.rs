@@ -416,7 +416,7 @@ impl NativeSyncProvisioner {
             root,
         };
         let mutations = queue
-            .pending_local_mutations(512)
+            .pending_local_mutations_with_change_time(512)
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
         self.upload_resources_for(client, peer, endpoint, root, &mutations)
             .await
@@ -428,7 +428,7 @@ impl NativeSyncProvisioner {
         peer: &ProvisionedPeer,
         endpoint: &Url,
         root: LibraryRootId,
-        mutations: &[MutationCandidate],
+        mutations: &[echo_core::application::ports::QueuedMutation],
     ) -> Result<(), SyncRuntimeError> {
         // Two upload streams per session, mirroring the download side. Each
         // declaration keeps its own ordered chunk sequence. The host may need
@@ -442,7 +442,7 @@ impl NativeSyncProvisioner {
             let mut seen = HashSet::new();
             let pending = mutations
                 .iter()
-                .flat_map(|mutation| &mutation.resource_refs)
+                .flat_map(|queued| &queued.candidate.resource_refs)
                 .filter(|resource| {
                     uploaded.is_none_or(|uploaded| !uploaded.contains(*resource))
                         && seen.insert(*resource)

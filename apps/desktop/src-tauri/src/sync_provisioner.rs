@@ -542,21 +542,23 @@ impl NativeSyncProvisioner {
         let confirm = ConfirmHostMutationBatch::new(self.database.as_ref(), checkpoint.as_ref());
         let mut reanchored = false;
         loop {
-            let mutations = self
+            // One statement returns the batch with each event's frozen edit
+            // time; a per-event lookup here would be 512 queries per page.
+            let queued = self
                 .database
-                .pending_local_mutations(512)
+                .pending_local_mutations_with_change_time(512)
                 .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-            let batch_size = mutations.len();
+            let batch_size = queued.len();
             let mut entries = Vec::with_capacity(batch_size);
-            for mutation in mutations {
-                ensure_candidate_root(self.database.as_ref(), configuration.local_root, &mutation)?;
-                let changed_at_ms = self
-                    .database
-                    .local_mutation_changed_at_ms(mutation.mutation_id)
-                    .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+            for entry in queued {
+                ensure_candidate_root(
+                    self.database.as_ref(),
+                    configuration.local_root,
+                    &entry.candidate,
+                )?;
                 entries.push(BatchConfirmationEntry {
-                    candidate: mutation,
-                    changed_at_ms,
+                    candidate: entry.candidate,
+                    changed_at_ms: entry.changed_at_ms,
                 });
             }
             let staged = confirm

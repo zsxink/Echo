@@ -201,19 +201,26 @@ fn scoped_queue_forwards_re_anchoring_and_the_local_change_time() {
     let queued = queue.pending_local_mutations(512).unwrap();
     assert!(!queued.is_empty(), "the wrapper must see the pending chain");
 
-    let changed_at = queue
-        .local_mutation_changed_at_ms(queued[0].mutation_id)
-        .unwrap();
+    let with_time = queue.pending_local_mutations_with_change_time(512).unwrap();
     assert_eq!(
-        changed_at,
-        database
-            .local_mutation_changed_at_ms(queued[0].mutation_id)
-            .unwrap(),
-        "the edit time must reach the host through the wrapper"
+        with_time.len(),
+        queued.len(),
+        "the timed selection must cover the same pending chain"
     );
-    assert!(
-        changed_at.is_some(),
-        "a queued mutation always froze its change time"
+    for (timed, plain) in with_time.iter().zip(&queued) {
+        assert_eq!(timed.candidate, *plain);
+        assert!(
+            timed.changed_at_ms.is_some(),
+            "a queued mutation always froze its change time"
+        );
+    }
+    assert_eq!(
+        with_time[0].changed_at_ms,
+        database
+            .pending_local_mutations_with_change_time(512)
+            .unwrap()[0]
+            .changed_at_ms,
+        "the edit time must reach the host through the wrapper"
     );
 
     let anchor = OriginAnchor {

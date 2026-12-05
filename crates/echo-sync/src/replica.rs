@@ -2,7 +2,7 @@
 
 #![allow(clippy::missing_errors_doc)]
 
-use echo_core::application::ports::{LocalSyncQueuePort, RemoteApplyPort};
+use echo_core::application::ports::{LocalSyncQueuePort, QueuedMutation, RemoteApplyPort};
 use echo_core::domain::sync::{
     CommitSeq, DeviceId, MutationCandidate, MutationId, OriginAnchor, SyncBinding,
 };
@@ -162,22 +162,20 @@ pub async fn push_prepared_batch(
     endpoint: &Url,
     binding: SyncBinding,
     queue: &dyn LocalSyncQueuePort,
-    candidates: &[MutationCandidate],
+    candidates: &[QueuedMutation],
 ) -> Result<ReplicaPushReport, ReplicaSyncError> {
     let mut report = ReplicaPushReport::default();
     for chunk in candidates.chunks(crate::protocol::MAX_MUTATION_BATCH) {
+        // The frozen edit time travelled with the candidate from the selection
+        // statement; looking it up per candidate here would be one query per
+        // event and would still have to return the enqueue-time value.
         let mutations = chunk
             .iter()
-            .map(|candidate| {
-                let changed_at = ledger_step(
-                    "change_time",
-                    queue.local_mutation_changed_at_ms(candidate.mutation_id),
-                )?;
-                Ok(mutation_dto(binding, candidate, changed_at))
-            })
-            .collect::<Result<Vec<_>, ReplicaSyncError>>()?;
+            .map(|queued| mutation_dto(binding, &queued.candidate, queued.changed_at_ms))
+            .collect::<Vec<_>>();
         let replies = client.submit_mutation_batch(endpoint, &mutations).await?;
-        for (candidate, ack) in chunk.iter().zip(replies) {
+        for (queued, ack) in chunk.iter().zip(replies) {
+            let candidate = &queued.candidate;
             let outcome: MutationOutcome = serde_json::from_str(&ack.confirmation.outcome_json)
                 .map_err(|_| ReplicaSyncError::InvalidOutcome)?;
             if outcome.accepted {
@@ -223,9 +221,12 @@ pub async fn push_prepared_batch(
 pub fn next_push_batch(
     queue: &dyn LocalSyncQueuePort,
     limit: usize,
-) -> Result<Vec<MutationCandidate>, ReplicaSyncError> {
+) -> Result<Vec<QueuedMutation>, ReplicaSyncError> {
     ledger_step("advance_rejected", queue.advance_rejected_local_mutations())?;
-    ledger_step("pending_batch", queue.pending_local_mutations(limit))
+    ledger_step(
+        "pending_batch",
+        queue.pending_local_mutations_with_change_time(limit),
+    )
 }
 
 fn mutation_dto(

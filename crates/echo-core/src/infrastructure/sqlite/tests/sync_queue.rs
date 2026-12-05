@@ -567,3 +567,56 @@ fn unchanged_reupsert_does_not_mint_another_candidate_or_advance_the_revision() 
     assert_eq!(after[1].origin_seq, 2);
     assert_eq!(after[1].previous_mutation_id, Some(after[0].mutation_id));
 }
+
+#[test]
+fn the_timed_selection_carries_the_frozen_enqueue_time_for_the_whole_batch() {
+    let (_directory, database, root) = database();
+    let id = SongId::new();
+    let song = Song::new(
+        id,
+        root,
+        RelativeMediaPath::new("song.flac").unwrap(),
+        Revision::INITIAL,
+    );
+    SongRepository::upsert(&database, &song).unwrap();
+    for index in 0..64 {
+        SongRepository::set_favorite(&database, id, index % 2 == 0).unwrap();
+    }
+    let plain = database.pending_local_mutations(64).unwrap();
+    let timed = database
+        .pending_local_mutations_with_change_time(64)
+        .unwrap();
+    assert_eq!(timed.len(), 64);
+    for (timed, plain) in timed.iter().zip(&plain) {
+        assert_eq!(timed.candidate, *plain);
+        assert!(timed.changed_at_ms.is_some());
+    }
+    // The value is the one frozen at enqueue, read straight from the row — not
+    // the moment of this selection.
+    let frozen: Vec<i64> = database
+        .with_reader(|connection| {
+            let mut statement = connection
+                .prepare(
+                    "SELECT created_at FROM sync_mutations WHERE status='pending' ORDER BY origin_seq LIMIT 64",
+                )
+                .map_err(crate::infrastructure::sqlite::support::storage)?;
+            let rows = statement
+                .query_map([], |row| row.get::<_, i64>(0))
+                .map_err(crate::infrastructure::sqlite::support::storage)?;
+            rows.map(|row| row.map_err(crate::infrastructure::sqlite::support::storage))
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(
+        timed
+            .iter()
+            .map(|entry| i64::try_from(entry.changed_at_ms.unwrap()).unwrap())
+            .collect::<Vec<_>>(),
+        frozen
+    );
+    // Re-selecting must not move the clock forward.
+    let again = database
+        .pending_local_mutations_with_change_time(64)
+        .unwrap();
+    assert_eq!(again, timed);
+}

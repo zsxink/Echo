@@ -161,15 +161,15 @@ impl NativeSyncProvisioner {
             };
             let retrying_reanchor = match previous_attempt {
                 Some((head, before, can_retry))
-                    if head == first.mutation_id && before == checkpoint =>
+                    if head == first.candidate.mutation_id && before == checkpoint =>
                 {
                     if !can_retry {
                         tracing::warn!(
                             target: "echo_desktop::sync",
-                            mutation_id = ?first.mutation_id,
-                            origin_device_id = ?first.origin_device_id,
-                            origin_seq = first.origin_seq,
-                            previous_mutation_id = ?first.previous_mutation_id,
+                            mutation_id = ?first.candidate.mutation_id,
+                            origin_device_id = ?first.candidate.origin_device_id,
+                            origin_seq = first.candidate.origin_seq,
+                            previous_mutation_id = ?first.candidate.previous_mutation_id,
                             host_checkpoint = checkpoint.sequence.as_u64(),
                             "peer sync made no progress; host did not accept the pending mutation"
                         );
@@ -193,7 +193,7 @@ impl NativeSyncProvisioner {
                 .await
                 .map_err(map_replica_sync_error)?;
             previous_attempt = Some((
-                first.mutation_id,
+                first.candidate.mutation_id,
                 checkpoint,
                 report.origin_reanchored && !retrying_reanchor,
             ));
