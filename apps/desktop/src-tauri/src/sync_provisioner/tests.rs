@@ -891,6 +891,8 @@ impl LanMergeFixture {
     }
 }
 
+#[path = "tests/batch_confirmation.rs"]
+mod batch_confirmation;
 #[path = "tests/blocking_apply.rs"]
 mod blocking_apply;
 #[path = "tests/embedded_resources.rs"]
@@ -908,3 +910,6 @@ mod missing_publications;
 
 #[path = "tests/cache_cleanup.rs"]
 mod cache_cleanup;
+
+#[path = "tests/batch_publication.rs"]
+mod batch_publication;

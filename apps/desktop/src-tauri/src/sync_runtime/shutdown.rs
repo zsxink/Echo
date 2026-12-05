@@ -1,7 +1,6 @@
 //! Exit-only fence, serialized with every producer admission.
 use super::{
-    LibraryRootId, Ordering, RestoreRetryWorker, SyncRuntime, SyncRuntimeError, SyncSessionIntent,
-    SyncStatus,
+    LibraryRootId, Ordering, RestoreRetryWorker, SyncRuntime, SyncRuntimeError, SyncStatus,
 };
 
 pub(super) enum RestoreRetryProgress {
@@ -100,6 +99,11 @@ impl SyncRuntime {
     /// Permanently fence producer admission before stopping the current session.
     /// A failed cleanup keeps the fence set; calling shutdown again retries cleanup.
     /// Ordinary `stop` remains restartable and does not set this fence.
+    ///
+    /// Graceful exit is not a user action: it only stops the in-process workers
+    /// and leaves the persisted session intent untouched, so an `enabled`
+    /// binding restores automatically on the next launch. Explicit `stop`,
+    /// `pause` and `leave_sync` remain the only writers of `stopped`/`paused`.
     pub fn shutdown(&self) -> Result<SyncStatus, SyncRuntimeError> {
         let transition = self
             .transition
@@ -109,17 +113,6 @@ impl SyncRuntime {
         // A retry worker may be waiting for `transition`. Wake and detach it
         // before stop_inner, then join only after releasing that same mutex.
         let retry = self.take_restore_retry();
-        let persisted = self
-            .database
-            .current_sync_configuration()
-            .map_err(|_| SyncRuntimeError::LibraryUnavailable)
-            .and_then(|configuration| {
-                if configuration.is_some() {
-                    self.persist_session_intent(SyncSessionIntent::Stopped)
-                } else {
-                    Ok(())
-                }
-            });
         let stopped = self.stop_inner();
         drop(transition);
         let joined = retry.map_or(Ok(()), |worker| {
@@ -130,7 +123,6 @@ impl SyncRuntime {
         });
         stopped?;
         joined?;
-        persisted?;
         Ok(self.status())
     }
 

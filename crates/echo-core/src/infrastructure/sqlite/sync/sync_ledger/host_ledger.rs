@@ -32,6 +32,225 @@ fn commit_confirmation(
     )
 }
 
+type ConfiguredBinding = (String, String, i64, String, Option<String>);
+
+struct PublicationRow {
+    sequence: i64,
+    previous_digest: Vec<u8>,
+    commit_digest: Vec<u8>,
+    publication_state: String,
+    origin_device: String,
+    stage_operation: Option<uuid::Uuid>,
+}
+
+fn validated_host_binding(
+    tx: &rusqlite::Transaction<'_>,
+    binding: SyncBinding,
+) -> Result<ConfiguredBinding, Error> {
+    let configured: ConfiguredBinding = tx
+        .query_row(
+            "SELECT library_id, authority_id, epoch, role, local_root_uuid FROM sync_binding WHERE singleton = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+        )
+        .optional()
+        .map_err(storage)?
+        .ok_or_else(|| Error::conflict("host sync binding does not match this library"))?;
+    let expected = (
+        binding.library_id.as_uuid().to_string(),
+        binding.authority_id.as_uuid().to_string(),
+        i64::try_from(binding.epoch.as_u64()).map_err(|_| {
+            Error::validation(crate::error::Subject::Other, "epoch", "out of range")
+        })?,
+    );
+    if configured.3 != "host"
+        || configured.4.is_none()
+        || (configured.0.as_str(), configured.1.as_str(), configured.2)
+            != (expected.0.as_str(), expected.1.as_str(), expected.2)
+    {
+        return Err(Error::conflict(
+            "host sync binding does not match this library",
+        ));
+    }
+    Ok(configured)
+}
+
+/// Stage one candidate inside the caller's transaction. The caller owns the
+/// directory commit: the single-confirmation path commits its own operation,
+/// while the baseline batch path stages many candidates and commits once.
+#[allow(clippy::too_many_lines)]
+fn stage_candidate_at(
+    tx: &rusqlite::Transaction<'_>,
+    binding: SyncBinding,
+    configured: &ConfiguredBinding,
+    candidate: &MutationCandidate,
+    changed_at_ms: Option<u64>,
+    pending_predecessor_floor: Option<i64>,
+    batch_operation: Option<uuid::Uuid>,
+) -> Result<StagedConfirmation, Error> {
+    validate_candidate_payload(candidate)?;
+    let candidate = candidate.clone();
+    let payload = serde_json::to_vec(&candidate).map_err(storage)?;
+    let payload_digest = blake3::hash(&payload).to_hex().to_string();
+    let origin = candidate.origin_device_id.as_uuid().to_string();
+
+    ensure_origin_authorized(tx, &origin, &configured.0)?;
+
+    if let Some(staged) = prior_confirmation(tx, &origin, &candidate, &payload_digest)? {
+        return Ok(staged);
+    }
+    let candidate = normalize_member_alias_object(tx, candidate)?;
+    let submitted_resources = candidate.resource_refs.clone();
+    let (candidate, song_alias) = super::super::song_aliases::normalize(tx, candidate)?;
+
+    // The independent checkpoint is published outside this transaction.
+    // Admit only one unpublished commit so a later request cannot advance
+    // the durable checkpoint past its predecessor after a crash/failure.
+    // Exact inbox retries above remain available to finish publication.
+    ensure_no_pending_predecessor(tx, pending_predecessor_floor)?;
+
+    let (kind, object_uuid) = object_identity(candidate.object);
+    let (already_deleted, current, current_changed_at_ms) = load_confirmed_object(tx, &candidate)?;
+    let current = exclude_final_playlist_members(tx, candidate.object, current)?;
+    let cursor = load_origin_cursor(tx, candidate.origin_device_id)?;
+    let cursor = recover_adjacent_terminal_predecessor(tx, &origin, &candidate, cursor)?;
+    let next: i64 = tx
+        .query_row(
+            "SELECT COALESCE(MAX(commit_seq), 0) + 1 FROM sync_commits",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(storage)?;
+    let sequence = CommitSeq::from_u64(u64::try_from(next).map_err(storage)?);
+    let canonical_candidate = exclude_historical_member_aliases(tx, &candidate)?;
+    // Arbitration input: the time frozen when the edit was queued. A
+    // payload-embedded HLC only exists on records written by an earlier
+    // release, so it is a fallback, never the primary source.
+    let candidate_changed_at_ms =
+        changed_at_ms.unwrap_or_else(|| payload_changed_at_ms(&candidate.payload).unwrap_or(0));
+    let decision = confirm_candidate_at(
+        current.as_ref(),
+        cursor,
+        &canonical_candidate,
+        sequence,
+        candidate_changed_at_ms,
+        current_changed_at_ms,
+    );
+
+    if let Err(rejection) = decision {
+        let staged = StagedConfirmation {
+            mutation_id: candidate.mutation_id,
+            outcome_json: rejection_outcome_json(rejection, cursor),
+            checkpoint: None,
+        };
+        // A permanent rejection still consumes a correctly chained
+        // origin event. The replica advances its local cursor when it
+        // records this outcome; keep the host cursor in lockstep so
+        // later events do not remain blocked behind the rejected ID.
+        if terminal_rejection_consumes_origin(rejection) {
+            advance_origin_cursor_for_terminal_rejection(tx, &origin, &candidate, cursor)?;
+        }
+        record_inbox_outcome(tx, &origin, &candidate, &payload_digest, &staged, None)?;
+        return Ok(staged);
+    }
+    let confirmed =
+        decision.map_err(|error| Error::conflict(format!("mutation rejected: {error:?}")))?;
+    if already_deleted {
+        return stage_already_deleted(tx, &origin, &candidate, &payload_digest, &confirmed);
+    }
+    let is_tombstone = candidate.payload == serde_json::json!({"tombstone": true});
+    let previous_digest: Vec<u8> = tx
+        .query_row(
+            "SELECT commit_digest FROM sync_commits ORDER BY commit_seq DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(storage)?
+        .unwrap_or_else(|| vec![0; 32]);
+    if previous_digest.len() != 32 {
+        return Err(Error::InvariantViolation {
+            why: "invalid previous LAN commit digest".to_owned(),
+        });
+    }
+    let previous_digest: [u8; 32] =
+        previous_digest
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::InvariantViolation {
+                why: "invalid previous LAN commit digest".to_owned(),
+            })?;
+    let (canonical_json, commit_digest) = encode_commit(
+        binding,
+        &candidate,
+        &confirmed.object.payload,
+        sequence,
+        previous_digest,
+        &confirmed.aliases,
+        song_alias.as_ref(),
+    )?;
+    tx.execute("INSERT INTO sync_commits(commit_seq, library_id, authority_id, epoch, origin_device_id, mutation_id, canonical_json, previous_digest, commit_digest, publication_state, created_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', ?10)", params![next, configured.0, configured.1, configured.2, origin, candidate.mutation_id.as_uuid().to_string(), canonical_json, previous_digest, commit_digest, now_ms()]).map_err(storage)?;
+    super::super::manifests::replace(tx, kind, &object_uuid, &candidate.resource_refs)?;
+    if let Some((alias, canonical)) = &song_alias {
+        super::super::song_aliases::persist(tx, alias, canonical, next)?;
+        // Differing sidecars/covers remain durable held evidence under
+        // the original alias, even when the canonical song keeps its
+        // first-confirmed resource set.
+        super::super::manifests::replace(tx, "song", alias, &submitted_resources)?;
+    }
+    persist_confirmed_object(
+        tx,
+        &candidate,
+        &confirmed.object,
+        next,
+        is_tombstone,
+        configured.4.as_deref(),
+        confirmed.changed_at_ms,
+    )?;
+    persist_member_aliases(tx, &confirmed.aliases, next)?;
+    if let Some((alias, canonical)) = &song_alias {
+        super::super::song_aliases::project(tx, alias, canonical)?;
+    }
+    tx.execute("INSERT INTO sync_origin_cursors(origin_device_id, origin_seq, last_mutation_id) VALUES(?1, ?2, ?3) ON CONFLICT(origin_device_id) DO UPDATE SET origin_seq=excluded.origin_seq, last_mutation_id=excluded.last_mutation_id", params![origin, i64::try_from(confirmed.origin_cursor.origin_seq).map_err(storage)?, candidate.mutation_id.as_uuid().to_string()]).map_err(storage)?;
+    if let Some(conflict) = confirmed.conflict {
+        tx.execute("INSERT INTO sync_conflicts(conflict_id, object_type, object_uuid, replaced_version, accepted_version, replaced_payload_json, accepted_payload_json, resolved_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)", params![super::super::durability::identity("conflict", &candidate.mutation_id.as_uuid().to_string()).to_string(), kind, object_uuid, i64::try_from(conflict.replaced_version.commit_seq().as_u64()).map_err(storage)?, next, serde_json::to_string(&conflict.replaced_payload).map_err(storage)?, serde_json::to_string(&conflict.accepted_payload).map_err(storage)?]).map_err(storage)?;
+    }
+    let checkpoint = CommitCheckpoint {
+        binding,
+        sequence,
+        digest: commit_digest
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::InvariantViolation {
+                why: "invalid LAN commit digest length".to_owned(),
+            })?,
+    };
+    let outcome_json = batch_operation.map_or_else(
+        || "{\"accepted\":true}".to_owned(),
+        |operation| {
+            serde_json::json!({
+                "accepted": true,
+                "batch_operation": operation.to_string(),
+            })
+            .to_string()
+        },
+    );
+    let staged = StagedConfirmation {
+        mutation_id: candidate.mutation_id,
+        outcome_json,
+        checkpoint: Some(checkpoint),
+    };
+    record_inbox_outcome(
+        tx,
+        &origin,
+        &candidate,
+        &payload_digest,
+        &staged,
+        Some(next),
+    )?;
+    Ok(staged)
+}
+
 impl HostCommitLedgerPort for SqliteDatabase {
     fn stage_confirmation(
         &self,
@@ -46,134 +265,28 @@ impl HostCommitLedgerPort for SqliteDatabase {
     /// The wire timestamp is the arbitration input: every device edits the same
     /// object, so the newest edit has to win. Falling back to the payload's
     /// legacy HLC only serves records written by an earlier release.
-    #[allow(clippy::too_many_lines)]
     fn stage_confirmation_at(
         &self,
         binding: SyncBinding,
         candidate: &MutationCandidate,
         changed_at_ms: Option<u64>,
     ) -> Result<StagedConfirmation, Error> {
-        validate_candidate_payload(candidate)?;
         let candidate = candidate.clone();
         let control = self.library_control();
         self.writer.run(move |connection| {
-            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(storage)?;
-            let configured: Option<(String, String, i64, String, Option<String>)> = tx.query_row(
-                "SELECT library_id, authority_id, epoch, role, local_root_uuid FROM sync_binding WHERE singleton = 1",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
-            ).optional().map_err(storage)?;
-            let expected = (
-                binding.library_id.as_uuid().to_string(),
-                binding.authority_id.as_uuid().to_string(),
-                i64::try_from(binding.epoch.as_u64()).map_err(|_| Error::validation(crate::error::Subject::Other, "epoch", "out of range"))?,
-            );
-            if configured.as_ref().is_none_or(|row| row.3 != "host" || row.4.is_none() || (row.0.as_str(), row.1.as_str(), row.2) != (expected.0.as_str(), expected.1.as_str(), expected.2)) {
-                return Err(Error::conflict("host sync binding does not match this library"));
-            }
-            let payload = serde_json::to_vec(&candidate).map_err(storage)?;
-            let payload_digest = blake3::hash(&payload).to_hex().to_string();
-            let origin = candidate.origin_device_id.as_uuid().to_string();
-
-            ensure_origin_authorized(&tx, &origin, &expected.0)?;
-
-            if let Some(staged) = prior_confirmation(&tx, &origin, &candidate, &payload_digest)? {
-                commit_confirmation(control, tx, candidate.mutation_id)?;
-                return Ok(staged);
-            }
-            let candidate = normalize_member_alias_object(&tx, candidate)?;
-            let submitted_resources = candidate.resource_refs.clone();
-            let (candidate, song_alias) = super::super::song_aliases::normalize(&tx, candidate)?;
-
-
-            // The independent checkpoint is published outside this transaction.
-            // Admit only one unpublished commit so a later request cannot advance
-            // the durable checkpoint past its predecessor after a crash/failure.
-            // Exact inbox retries above remain available to finish publication.
-            ensure_no_pending_predecessor(&tx, None)?;
-
-            let (kind, object_uuid) = object_identity(candidate.object);
-            let (already_deleted, current, current_changed_at_ms) =
-                load_confirmed_object(&tx, &candidate)?;
-            let current = exclude_final_playlist_members(&tx, candidate.object, current)?;
-            let cursor = load_origin_cursor(&tx, candidate.origin_device_id)?;
-            let cursor = recover_adjacent_terminal_predecessor(
+            let tx = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(storage)?;
+            let configured = validated_host_binding(&tx, binding)?;
+            let staged = stage_candidate_at(
                 &tx,
-                &origin,
-                &candidate,
-                cursor,
-            )?;
-            let next: i64 = tx.query_row("SELECT COALESCE(MAX(commit_seq), 0) + 1 FROM sync_commits", [], |row| row.get(0)).map_err(storage)?;
-            let sequence = CommitSeq::from_u64(u64::try_from(next).map_err(storage)?);
-            let canonical_candidate = exclude_historical_member_aliases(&tx, &candidate)?;
-            // Arbitration input: the time frozen when the edit was queued. A
-            // payload-embedded HLC only exists on records written by an earlier
-            // release, so it is a fallback, never the primary source.
-            let candidate_changed_at_ms =
-                changed_at_ms.unwrap_or_else(|| payload_changed_at_ms(&candidate.payload).unwrap_or(0));
-            let decision = confirm_candidate_at(
-                current.as_ref(),
-                cursor,
-                &canonical_candidate,
-                sequence,
-                candidate_changed_at_ms,
-                current_changed_at_ms,
-            );
-
-            if let Err(rejection) = decision {
-                let staged = StagedConfirmation { mutation_id: candidate.mutation_id, outcome_json: rejection_outcome_json(rejection, cursor), checkpoint: None };
-                // A permanent rejection still consumes a correctly chained
-                // origin event. The replica advances its local cursor when it
-                // records this outcome; keep the host cursor in lockstep so
-                // later events do not remain blocked behind the rejected ID.
-                if terminal_rejection_consumes_origin(rejection) {
-                    advance_origin_cursor_for_terminal_rejection(
-                        &tx, &origin, &candidate, cursor,
-                    )?;
-                }
-                record_inbox_outcome(&tx, &origin, &candidate, &payload_digest, &staged, None)?;
-                commit_confirmation(control, tx, candidate.mutation_id)?;
-                return Ok(staged);
-            }
-            let confirmed = decision.map_err(|error| Error::conflict(format!("mutation rejected: {error:?}")))?;
-            if already_deleted {
-                let staged =
-                    stage_already_deleted(&tx, &origin, &candidate, &payload_digest, &confirmed)?;
-                commit_confirmation(control, tx, candidate.mutation_id)?;
-                return Ok(staged);
-            }
-            let is_tombstone = candidate.payload == serde_json::json!({"tombstone": true});
-            let previous_digest: Vec<u8> = tx.query_row("SELECT commit_digest FROM sync_commits ORDER BY commit_seq DESC LIMIT 1", [], |row| row.get(0)).optional().map_err(storage)?.unwrap_or_else(|| vec![0; 32]);
-            if previous_digest.len() != 32 { return Err(Error::InvariantViolation { why: "invalid previous LAN commit digest".to_owned() }); }
-            let previous_digest: [u8; 32] = previous_digest.as_slice().try_into().map_err(|_| Error::InvariantViolation { why: "invalid previous LAN commit digest".to_owned() })?;
-            let (canonical_json, commit_digest) = encode_commit(
                 binding,
+                &configured,
                 &candidate,
-                &confirmed.object.payload,
-                sequence,
-                previous_digest,
-                &confirmed.aliases,
-                song_alias.as_ref(),
+                changed_at_ms,
+                None,
+                None,
             )?;
-            tx.execute("INSERT INTO sync_commits(commit_seq, library_id, authority_id, epoch, origin_device_id, mutation_id, canonical_json, previous_digest, commit_digest, publication_state, created_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', ?10)", params![next, expected.0, expected.1, expected.2, origin, candidate.mutation_id.as_uuid().to_string(), canonical_json, previous_digest, commit_digest, now_ms()]).map_err(storage)?;
-            super::super::manifests::replace(&tx, kind, &object_uuid, &candidate.resource_refs)?;
-            if let Some((alias, canonical)) = &song_alias {
-                super::super::song_aliases::persist(&tx, alias, canonical, next)?;
-                // Differing sidecars/covers remain durable held evidence under
-                // the original alias, even when the canonical song keeps its
-                // first-confirmed resource set.
-                super::super::manifests::replace(&tx, "song", alias, &submitted_resources)?;
-            }
-            persist_confirmed_object(&tx, &candidate, &confirmed.object, next, is_tombstone, configured.as_ref().and_then(|row| row.4.as_deref()), confirmed.changed_at_ms)?;
-            persist_member_aliases(&tx, &confirmed.aliases, next)?;
-            if let Some((alias, canonical)) = &song_alias { super::super::song_aliases::project(&tx, alias, canonical)?; }
-            tx.execute("INSERT INTO sync_origin_cursors(origin_device_id, origin_seq, last_mutation_id) VALUES(?1, ?2, ?3) ON CONFLICT(origin_device_id) DO UPDATE SET origin_seq=excluded.origin_seq, last_mutation_id=excluded.last_mutation_id", params![origin, i64::try_from(confirmed.origin_cursor.origin_seq).map_err(storage)?, candidate.mutation_id.as_uuid().to_string()]).map_err(storage)?;
-            if let Some(conflict) = confirmed.conflict {
-                tx.execute("INSERT INTO sync_conflicts(conflict_id, object_type, object_uuid, replaced_version, accepted_version, replaced_payload_json, accepted_payload_json, resolved_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)", params![super::super::durability::identity("conflict", &candidate.mutation_id.as_uuid().to_string()).to_string(), kind, object_uuid, i64::try_from(conflict.replaced_version.commit_seq().as_u64()).map_err(storage)?, next, serde_json::to_string(&conflict.replaced_payload).map_err(storage)?, serde_json::to_string(&conflict.accepted_payload).map_err(storage)?]).map_err(storage)?;
-            }
-            let checkpoint = CommitCheckpoint { binding, sequence, digest: commit_digest.as_slice().try_into().map_err(|_| Error::InvariantViolation { why: "invalid LAN commit digest length".to_owned() })? };
-            let staged = StagedConfirmation { mutation_id: candidate.mutation_id, outcome_json: "{\"accepted\":true}".to_owned(), checkpoint: Some(checkpoint) };
-            record_inbox_outcome(&tx, &origin, &candidate, &payload_digest, &staged, Some(next))?;
             commit_confirmation(control, tx, candidate.mutation_id)?;
             Ok(staged)
         })
@@ -306,6 +419,254 @@ impl HostCommitLedgerPort for SqliteDatabase {
             drop(statement);
             tx.commit().map_err(storage)?;
             Ok(commits)
+        })
+    }
+}
+
+impl HostBatchConfirmationPort for SqliteDatabase {
+    fn stage_confirmation_batch(
+        &self,
+        binding: SyncBinding,
+        entries: &[BatchConfirmationEntry],
+    ) -> Result<Vec<StagedConfirmation>, Error> {
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
+        let control = self.library_control();
+        let entries = entries.to_vec();
+        self.writer.run(move |connection| {
+            let tx = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(storage)?;
+            let configured = validated_host_binding(&tx, binding)?;
+            let first_sequence: i64 = tx
+                .query_row(
+                    "SELECT COALESCE(MAX(commit_seq), 0) + 1 FROM sync_commits",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(storage)?;
+            // Every row staged inside this transaction has a sequence at or
+            // above the floor, so only a genuinely older unpublished commit
+            // blocks the batch.
+            ensure_no_pending_predecessor(&tx, Some(first_sequence))?;
+            // The operation identity covers the whole staged envelope, not just
+            // the mutation ids: a local rebase may retry the same ids with new
+            // origin sequences or payloads, and that retry must never reuse the
+            // previous batch's saved directory after-image.
+            let batch_content = serde_json::to_vec(
+                &entries
+                    .iter()
+                    .map(|entry| (&entry.candidate, entry.changed_at_ms))
+                    .collect::<Vec<_>>(),
+            )
+            .map_err(storage)?;
+            let batch_key = blake3::hash(&batch_content).to_hex().to_string();
+            let operation =
+                super::super::durability::identity("host-confirmation-batch", &batch_key);
+            let mut staged = Vec::with_capacity(entries.len());
+            for entry in &entries {
+                let outcome = stage_candidate_at(
+                    &tx,
+                    binding,
+                    &configured,
+                    &entry.candidate,
+                    entry.changed_at_ms,
+                    Some(first_sequence),
+                    Some(operation),
+                )?;
+                let needs_rebase = outcome.checkpoint.is_none()
+                    && outcome.outcome_json.contains("OutOfOrderPredecessor");
+                staged.push(outcome);
+                // Re-anchoring rewrites the remaining local chain, so the rest
+                // of this batch must be staged on the next attempt.
+                if needs_rebase {
+                    break;
+                }
+            }
+            let root = super::super::durability::active_root(&tx)?;
+            super::super::durability::commit_projection(
+                control,
+                tx,
+                root,
+                crate::domain::library::durability::ChangeOrigin::HostConfirmation,
+                operation,
+            )?;
+            Ok(staged)
+        })
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn mark_published_batch(&self, checkpoints: &[CommitCheckpoint]) -> Result<(), Error> {
+        if checkpoints.is_empty() {
+            return Ok(());
+        }
+        let binding = checkpoints[0].binding;
+        if checkpoints.iter().any(|entry| entry.binding != binding) {
+            return Err(Error::conflict(
+                "publication batch spans more than one sync binding",
+            ));
+        }
+        let control = self.library_control();
+        let checkpoints = checkpoints.to_vec();
+        self.writer.run_with_sync_wake(move |connection| {
+            let tx = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(storage)?;
+            let library = binding.library_id.as_uuid().to_string();
+            let authority = binding.authority_id.as_uuid().to_string();
+            let epoch = i64::try_from(binding.epoch.as_u64()).map_err(storage)?;
+            let mut rows = Vec::with_capacity(checkpoints.len());
+            for checkpoint in &checkpoints {
+                let sequence = i64::try_from(checkpoint.sequence.as_u64()).map_err(storage)?;
+                let row: Option<(Vec<u8>, Vec<u8>, String, String)> = tx
+                    .query_row(
+                        "SELECT previous_digest, commit_digest, publication_state, origin_device_id FROM sync_commits WHERE commit_seq=?1 AND commit_digest=?2 AND library_id=?3 AND authority_id=?4 AND epoch=?5",
+                        params![sequence, checkpoint.digest.as_slice(), library, authority, epoch],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    )
+                    .optional()
+                    .map_err(storage)?;
+                let Some((previous_digest, commit_digest, publication_state, origin_device)) = row
+                else {
+                    return Err(Error::conflict(
+                        "publication checkpoint does not match a staged commit",
+                    ));
+                };
+                let stage_json: Option<String> = tx
+                    .query_row(
+                        "SELECT i.outcome_json FROM sync_inbox i JOIN sync_commits c ON c.mutation_id=i.mutation_id AND c.origin_device_id=i.origin_device_id WHERE c.commit_seq=?1",
+                        params![sequence],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(storage)?;
+                let stage_operation = stage_json
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<StagedConfirmation>(raw).ok())
+                    .and_then(|staged| {
+                        serde_json::from_str::<serde_json::Value>(&staged.outcome_json).ok()
+                    })
+                    .and_then(|value| {
+                        value
+                            .get("batch_operation")
+                            .and_then(serde_json::Value::as_str)
+                            .and_then(|value| uuid::Uuid::parse_str(value).ok())
+                    });
+                rows.push(PublicationRow {
+                    sequence,
+                    previous_digest,
+                    commit_digest,
+                    publication_state,
+                    origin_device,
+                    stage_operation,
+                });
+            }
+            for pair in rows.windows(2) {
+                if pair[1].sequence != pair[0].sequence.saturating_add(1) {
+                    return Err(Error::conflict(
+                        "publication batch is not a contiguous sequence range",
+                    ));
+                }
+            }
+            // Exact retries may include rows already published. They must be a
+            // prefix of the requested range, never a hole in the middle.
+            let first_pending = rows
+                .iter()
+                .position(|row| row.publication_state != "published")
+                .unwrap_or(rows.len());
+            if first_pending == rows.len() {
+                return Ok(((), false));
+            }
+            if rows[first_pending..]
+                .iter()
+                .any(|row| row.publication_state == "published")
+            {
+                return Err(Error::conflict(
+                    "publication batch contains a published entry after a pending one",
+                ));
+            }
+            let pending = &rows[first_pending..];
+            let first_sequence = pending[0].sequence;
+            let (predecessors, invalid): (i64, i64) = tx
+                .query_row(
+                    "SELECT COUNT(*), COALESCE(SUM(CASE WHEN publication_state!='published' OR library_id!=?2 OR authority_id!=?3 OR epoch!=?4 THEN 1 ELSE 0 END),0) FROM sync_commits WHERE commit_seq<?1",
+                    params![first_sequence, library, authority, epoch],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(storage)?;
+            if predecessors != first_sequence - 1 || invalid != 0 {
+                return Err(Error::conflict(
+                    "publication requires a continuous published predecessor prefix",
+                ));
+            }
+            let expected_previous: Vec<u8> = if first_sequence == 1 {
+                vec![0; 32]
+            } else {
+                tx.query_row(
+                    "SELECT commit_digest FROM sync_commits WHERE commit_seq=?1",
+                    params![first_sequence - 1],
+                    |row| row.get(0),
+                )
+                .map_err(storage)?
+            };
+            if pending[0].previous_digest != expected_previous {
+                return Err(Error::conflict("publication predecessor digest mismatch"));
+            }
+            for pair in pending.windows(2) {
+                if pair[1].previous_digest != pair[0].commit_digest {
+                    return Err(Error::conflict("publication batch digest chain mismatch"));
+                }
+            }
+            let local_device: String = tx
+                .query_row(
+                    "SELECT value FROM device_state WHERE key='device_id'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(storage)?;
+            let sync_work = pending
+                .iter()
+                .any(|row| row.origin_device != local_device);
+            for row in pending {
+                tx.execute(
+                    "UPDATE sync_commits SET publication_state='published' WHERE commit_seq=?1 AND publication_state!='published'",
+                    params![row.sequence],
+                )
+                .map_err(storage)?;
+            }
+            let root = super::super::durability::active_root(&tx)?;
+            let last_sequence = pending.last().map_or(first_sequence, |row| row.sequence);
+            let operation = super::super::durability::identity(
+                "host-published-batch",
+                &format!(
+                    "{}:{}:{}",
+                    binding.library_id.as_uuid(),
+                    first_sequence,
+                    last_sequence
+                ),
+            );
+            let items: Vec<(CommitCheckpoint, Option<uuid::Uuid>)> = pending
+                .iter()
+                .map(|row| {
+                    let checkpoint = checkpoints
+                        .iter()
+                        .find(|checkpoint| {
+                            i64::try_from(checkpoint.sequence.as_u64()).ok() == Some(row.sequence)
+                        })
+                        .copied()
+                        .ok_or_else(|| {
+                            Error::InvariantViolation {
+                                why: "publication batch checkpoint is missing".to_owned(),
+                            }
+                        })?;
+                    Ok((checkpoint, row.stage_operation))
+                })
+                .collect::<Result<_, Error>>()?;
+            super::super::durability::commit_publication_batch_projection(
+                control, tx, root, operation, items,
+            )?;
+            Ok(((), sync_work))
         })
     }
 }

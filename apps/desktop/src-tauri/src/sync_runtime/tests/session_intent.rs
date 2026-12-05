@@ -164,6 +164,39 @@ fn host_start_persists_enabled_intent_before_provisioning() {
     );
 }
 
+/// A library that has never joined or hosted has no `sync_binding` row yet —
+/// provisioning creates it. Persisting the intent first updated zero rows and
+/// surfaced as `LibraryUnavailable` ("当前音乐目录不可用"), so the very first
+/// host start never reached provisioning.
+#[test]
+fn host_start_reaches_provisioning_before_any_binding_exists() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(SqliteDatabase::open(directory.path().join("echo.sqlite")).unwrap());
+    let root = LibraryRootId::new();
+    LibraryRepository::upsert(
+        database.as_ref(),
+        &LibraryRoot::new(root, directory.path().join("library"), true, true),
+    )
+    .unwrap();
+    let provisioner = Arc::new(IntentProvisioner {
+        database: Arc::clone(&database),
+        binding: SyncBinding {
+            library_id: LibraryId::new(),
+            authority_id: AuthorityId::new(),
+            epoch: Epoch::INITIAL,
+        },
+        starts: AtomicUsize::new(0),
+        fail_on_start: true,
+    });
+    let runtime = SyncRuntime::new(Arc::clone(&database), Some(provisioner.clone()), None);
+
+    assert!(matches!(
+        runtime.host_start("192.168.1.5"),
+        Err(SyncRuntimeError::Unconfigured)
+    ));
+    assert_eq!(provisioner.starts.load(Ordering::Acquire), 1);
+}
+
 #[test]
 fn explicit_stop_persists_stopped_intent() {
     let (_directory, database, _provisioner) = runtime_fixture();
@@ -316,6 +349,49 @@ fn process_drop_preserves_enabled_intent() {
             .session_intent,
         SyncSessionIntent::Enabled
     );
+}
+
+/// Graceful exit is not a user stop: the previous `enabled` intent must survive
+/// so the next process restores the session automatically.
+#[test]
+fn shutdown_preserves_enabled_intent_and_relaunch_restores() {
+    let (_directory, database, provisioner) = runtime_fixture();
+    database
+        .set_sync_session_intent(SyncSessionIntent::Enabled)
+        .unwrap();
+    let runtime = SyncRuntime::new(Arc::clone(&database), None, None);
+
+    runtime.shutdown().unwrap();
+
+    assert_eq!(
+        database
+            .current_sync_configuration()
+            .unwrap()
+            .unwrap()
+            .session_intent,
+        SyncSessionIntent::Enabled,
+        "normal exit must preserve the enabled intent"
+    );
+
+    // A fresh process (runtime) restores the session from the same database.
+    let relaunch_provisioner = Arc::new(IntentProvisioner {
+        database: Arc::clone(&database),
+        binding: provisioner.binding,
+        starts: AtomicUsize::new(0),
+        fail_on_start: false,
+    });
+    let relaunched = Arc::new(SyncRuntime::new(
+        Arc::clone(&database),
+        Some(relaunch_provisioner.clone()),
+        Some(Arc::new(ParkedCyclePort)),
+    ));
+    let status = relaunched
+        .restore_saved_session()
+        .unwrap()
+        .expect("enabled intent restores the peer session");
+    assert!(status.enabled);
+    assert_eq!(relaunch_provisioner.starts.load(Ordering::Acquire), 1);
+    relaunched.shutdown().unwrap();
 }
 
 /// Wait until `condition` holds, bounded by a generous deadline. Retry workers
