@@ -87,17 +87,47 @@ pub(super) async fn pull_commits(
     authorized_response(&state, device, (headers, Json(page)).into_response()).await
 }
 
+/// One page as it goes on the wire. The commit bodies are embedded as the exact
+/// `canonical_json` bytes the ledger already verified, so assembling a page
+/// never re-encodes a commit. The shape is byte-compatible with
+/// [`CommitPageDto`], which is what every peer deserializes.
+#[derive(Serialize)]
+struct VerifiedCommitPage {
+    binding: SyncBinding,
+    anchor_sequence: echo_core::domain::sync::CommitSeq,
+    anchor_digest: [u8; 32],
+    entries: Vec<VerifiedCommittedEntry>,
+}
+
+#[derive(Serialize)]
+struct VerifiedCommittedEntry {
+    commit: Box<serde_json::value::RawValue>,
+    digest: [u8; 32],
+}
+
+/// Bytes around a commit body in one serialized entry: `{"commit":` + `,"digest":` + `}`.
+const ENTRY_FRAME_BYTES: usize = 10 + 10 + 1;
+
 /// Read one bounded commit page after the peer's checkpoint. The page build
 /// runs on the blocking pool: the ledger port takes a pooled read connection,
 /// which may queue behind a UI query, and a held long-poll rechecks this every
 /// [`COMMIT_RECHECK_INTERVAL`] on the async runtime. Errors map to the same
 /// host responses as the handler's first read.
+///
+/// The ledger read is the single authoritative check of the page: it proves
+/// sequence continuity, the previous-digest chain and the commit digest over
+/// the stored bytes. This function therefore validates the decoded shape once
+/// (binding, sequence, previous digest, mutation and resource rules) but never
+/// recomputes the digest and never re-encodes a commit — the verified bytes go
+/// on the wire as they are. Dropping the host-side second self-check is a
+/// deliberate trade: a tampered ledger row is now reported by the peer's
+/// digest-chain verification instead of by the host.
 async fn read_commit_page(
     state: &HostApiState,
     after: u64,
     anchor_digest: [u8; 32],
     limit: usize,
-) -> Result<(CommitPageDto, bool), (StatusCode, &'static str)> {
+) -> Result<(VerifiedCommitPage, bool), (StatusCode, &'static str)> {
     let ledger = Arc::clone(&state.ledger);
     let reader = state.page_reader.clone();
     let binding = state.binding;
@@ -116,7 +146,7 @@ async fn read_commit_page(
         };
         // A full ledger read may have a successor. A byte-capped response must
         // always be continued even if it contains fewer than the requested rows.
-        let mut page = CommitPageDto {
+        let mut page = VerifiedCommitPage {
             binding,
             anchor_sequence: after,
             anchor_digest,
@@ -130,22 +160,24 @@ async fn read_commit_page(
             canonical_json,
         } in commits
         {
+            if canonical_json.len() > MAX_COMMIT_BYTES {
+                return Err(());
+            }
             let commit: CommitDto = serde_json::from_str(&canonical_json).map_err(|_| ())?;
             if commit.binding != binding
                 || commit.commit_seq != sequence
                 || commit.previous_digest != previous_digest
                 || validate_mutation(&commit.mutation).is_err()
-                || serde_json::to_vec(&commit).map_err(|_| ())?.len() > MAX_COMMIT_BYTES
                 || commit
                     .resource_refs
                     .iter()
                     .any(|resource| validate_resource(resource).is_err())
-                || commit_digest(&commit).map_err(|_| ())? != digest
             {
                 return Err(());
             }
-            let entry = CommittedEntryDto { commit, digest };
-            let entry_len = serde_json::to_vec(&entry).map_err(|_| ())?.len();
+            let entry_len = canonical_json.len()
+                + serde_json::to_vec(&digest).map_err(|_| ())?.len()
+                + ENTRY_FRAME_BYTES;
             let extra = entry_len + usize::from(!page.entries.is_empty());
             if encoded_len.saturating_add(extra) > MAX_SYNC_PAGE_BYTES {
                 if page.entries.is_empty() {
@@ -155,7 +187,10 @@ async fn read_commit_page(
                 break;
             }
             encoded_len += extra;
-            page.entries.push(entry);
+            page.entries.push(VerifiedCommittedEntry {
+                commit: serde_json::value::RawValue::from_string(canonical_json).map_err(|_| ())?,
+                digest,
+            });
         }
         Ok::<_, ()>((page, more))
     })

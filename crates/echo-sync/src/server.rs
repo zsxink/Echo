@@ -41,10 +41,10 @@ use crate::pairing::{
 };
 
 use crate::protocol::{
-    commit_digest, validate_resource, validate_snapshot_page, CheckpointDto, CommitDto,
-    CommitPageDto, CommittedEntryDto, MemberAliasDto, MutationDto, ProtocolError, ResourceRefDto,
-    SnapshotObjectDto, SnapshotPageDto, SongAliasDto, TypedAliasDto, MAX_COMMIT_BYTES,
-    MAX_COMMIT_WAIT_MS, MAX_MUTATION_BYTES, MAX_PAGE_SIZE, MAX_SYNC_PAGE_BYTES, PROTOCOL_VERSION,
+    validate_resource, validate_snapshot_page, CheckpointDto, CommitDto, MemberAliasDto,
+    MutationDto, ProtocolError, ResourceRefDto, SnapshotObjectDto, SnapshotPageDto, SongAliasDto,
+    TypedAliasDto, MAX_COMMIT_BYTES, MAX_COMMIT_WAIT_MS, MAX_MUTATION_BYTES, MAX_PAGE_SIZE,
+    MAX_SYNC_PAGE_BYTES, PROTOCOL_VERSION,
 };
 use crate::resource_transfer::{
     PrepareResource, ResourceTransferPort, TransferError, MAX_RESOURCE_BYTES,
