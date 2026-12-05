@@ -869,3 +869,50 @@ async fn a_local_write_ends_a_held_watch() {
     let ((), outcome) = joined.expect("a held watch must end on a local write");
     assert_eq!(outcome.unwrap(), WatchOutcome::LocalWrite);
 }
+
+/// The notifier only wakes the waiter; the counter decides whether work is
+/// pending. A permit with nothing behind it must never end a held watch as a
+/// local write, and a write that lands before the watch starts must still be
+/// consumed by the pre-check without holding the connection.
+#[tokio::test]
+async fn a_wake_permit_without_pending_work_never_reports_a_local_write() {
+    use echo_core::application::ports::PlaylistRepository;
+    use echo_core::domain::ids::PlaylistId;
+    let fixture = LanMergeFixture::new().await;
+    pull_replica_to_host_head(&fixture).await;
+
+    // A permit with no local write behind it.
+    let notify = fixture.provisioner.local_wake_notify();
+    notify.notify_one();
+    assert!(
+        !fixture.provisioner.take_local_wake(),
+        "a notifier permit must not be mistaken for pending local work"
+    );
+
+    // A write committed before the watch starts is consumed by the pre-check.
+    PlaylistRepository::create(
+        fixture.replica.as_ref(),
+        PlaylistId::new(),
+        fixture.root,
+        "Local edit",
+    )
+    .unwrap();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(5),
+        fixture.provisioner.watch_peer_commits(
+            &fixture.client,
+            &fixture.peer,
+            fixture.root,
+            cancelled,
+            Duration::from_secs(30),
+        ),
+    )
+    .await
+    .expect("a pending local write must end the watch at once");
+    assert_eq!(outcome.unwrap(), WatchOutcome::LocalWrite);
+    assert!(
+        !fixture.provisioner.take_local_wake(),
+        "the consumed wake-up must not be reported twice"
+    );
+}

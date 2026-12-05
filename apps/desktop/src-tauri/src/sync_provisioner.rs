@@ -5,7 +5,6 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -144,22 +143,18 @@ pub struct NativeSyncProvisioner {
     rejected_scans: std::sync::atomic::AtomicUsize,
 }
 
-/// A registered sync wake-up channel kept alive for the watch. Dropping the
-/// sender would disconnect the listener and let the writer actor prune it.
+/// A registered sync wake-up signal kept alive for the watch.
+///
+/// The counter is the source of truth for "local work is pending"; the notifier
+/// only wakes an async waiter. A long-poll therefore waits on the notifier
+/// instead of polling a channel on a timer, and a wake-up that arrives while
+/// no waiter exists is still counted, so nothing is lost.
 struct LocalWakeChannel {
-    _sender: mpsc::Sender<()>,
-    receiver: mpsc::Receiver<()>,
-}
-
-impl LocalWakeChannel {
-    /// Drain queued wakeups; `true` when at least one was pending.
-    fn drain_pending(&self) -> bool {
-        let mut woke = false;
-        while self.receiver.try_recv().is_ok() {
-            woke = true;
-        }
-        woke
-    }
+    pending: Arc<std::sync::atomic::AtomicUsize>,
+    notify: Arc<tokio::sync::Notify>,
+    /// The writer actor only keeps a weak reference; this one keeps it alive for
+    /// as long as the channel is registered.
+    _callback: Arc<dyn Fn() + Send + Sync>,
 }
 
 // This document is stored only inside the operating system credential store.

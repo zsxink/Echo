@@ -22,6 +22,11 @@ use crate::error::Error;
 type BoxedWrite =
     Box<dyn FnOnce(&mut Connection) -> Result<(Box<dyn Any + Send>, bool), Error> + Send>;
 
+/// An async-friendly sync wake-up. Held weakly so a dropped subscriber prunes
+/// itself on the next fan-out.
+type SyncWakeCallback = Arc<dyn Fn() + Send + Sync>;
+type WeakSyncWakeCallback = std::sync::Weak<dyn Fn() + Send + Sync>;
+
 struct WriteRequest {
     action: BoxedWrite,
     reply: mpsc::Sender<Result<Box<dyn Any + Send>, Error>>,
@@ -35,6 +40,9 @@ pub(super) struct SqliteWriteActor {
     sender: mpsc::Sender<WriteRequest>,
     listeners: Arc<Mutex<Vec<mpsc::Sender<()>>>>,
     sync_listeners: Arc<Mutex<Vec<mpsc::Sender<()>>>>,
+    /// Async wake-ups for the same sync signal. Held weakly so a dropped
+    /// subscriber prunes itself on the next fan-out.
+    sync_wake_callbacks: Arc<Mutex<Vec<WeakSyncWakeCallback>>>,
 }
 
 impl SqliteWriteActor {
@@ -44,6 +52,10 @@ impl SqliteWriteActor {
         let worker_listeners = Arc::clone(&listeners);
         let sync_listeners = Arc::new(Mutex::new(Vec::<mpsc::Sender<()>>::new()));
         let worker_sync_listeners = Arc::clone(&sync_listeners);
+        let sync_wake_callbacks = Arc::new(Mutex::new(Vec::<
+            std::sync::Weak<dyn Fn() + Send + Sync>,
+        >::new()));
+        let worker_sync_wake_callbacks = Arc::clone(&sync_wake_callbacks);
         thread::Builder::new()
             .name("echo-sqlite-writer".to_owned())
             .spawn(move || {
@@ -52,7 +64,11 @@ impl SqliteWriteActor {
                     let watch_sync = !worker_sync_listeners
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .is_empty();
+                        .is_empty()
+                        || !worker_sync_wake_callbacks
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .is_empty();
                     // Outbox ids are an AUTOINCREMENT INTEGER PRIMARY KEY, so
                     // this reads the rightmost B-tree entry rather than scanning
                     // the library. Read committed state around the whole action:
@@ -78,6 +94,15 @@ impl SqliteWriteActor {
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .retain(|listener| listener.send(()).is_ok());
+                            worker_sync_wake_callbacks
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .retain(|callback| {
+                                    callback.upgrade().is_some_and(|callback| {
+                                        callback();
+                                        true
+                                    })
+                                });
                         }
                     }
                     let _ = request.reply.send(result.map(|(value, _)| value));
@@ -88,6 +113,7 @@ impl SqliteWriteActor {
             sender,
             listeners,
             sync_listeners,
+            sync_wake_callbacks,
         }
     }
 
@@ -113,6 +139,17 @@ impl SqliteWriteActor {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(sender);
+    }
+
+    /// The same sync signal as [`Self::register_sync_listener`], delivered
+    /// through a callback instead of a channel. An async waiter can await it
+    /// directly, so a long-poll no longer needs a timer to notice local work.
+    /// The callback must not block: it runs on the writer thread.
+    pub(super) fn register_sync_wake_callback(&self, callback: SyncWakeCallback) {
+        self.sync_wake_callbacks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(Arc::downgrade(&callback));
     }
 
     pub(super) fn run<T: Send + 'static>(

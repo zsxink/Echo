@@ -102,25 +102,45 @@ impl NativeSyncProvisioner {
         result
     }
 
-    /// Register this provisioner's own sync wake-up channel on first use and
-    /// drain whatever queued. The writer actor fans wakeups out to every
+    /// Register this provisioner's own sync wake-up signal on first use and
+    /// return its notifier. The writer actor fans wakeups out to every
     /// listener, so this never consumes the runtime loop's hints.
-    pub(super) fn take_local_wake(&self) -> bool {
+    pub(super) fn local_wake_notify(&self) -> Arc<tokio::sync::Notify> {
         let mut channel = self
             .local_wakes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if channel.is_none() {
-            let (sender, receiver) = mpsc::channel();
-            self.database.register_sync_waker(sender.clone());
+            let pending = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let notify = Arc::new(tokio::sync::Notify::new());
+            let callback_pending = Arc::clone(&pending);
+            let callback_notify = Arc::clone(&notify);
+            let callback: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+                callback_pending.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                callback_notify.notify_one();
+            });
+            self.database
+                .register_sync_wake_callback(Arc::clone(&callback));
             *channel = Some(LocalWakeChannel {
-                _sender: sender,
-                receiver,
+                pending,
+                notify,
+                _callback: callback,
             });
         }
-        channel
+        channel.as_ref().map_or_else(
+            || Arc::new(tokio::sync::Notify::new()),
+            |entry| Arc::clone(&entry.notify),
+        )
+    }
+
+    /// Consume queued wakeups; `true` when at least one was pending.
+    pub(super) fn take_local_wake(&self) -> bool {
+        self.local_wake_notify();
+        self.local_wakes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .is_some_and(LocalWakeChannel::drain_pending)
+            .is_some_and(|entry| entry.pending.swap(0, std::sync::atomic::Ordering::SeqCst) != 0)
     }
 
     pub(super) async fn merge_peer_library(
@@ -298,6 +318,7 @@ impl NativeSyncProvisioner {
         }
         // A local write that committed before the watch started is work too:
         // consume it now instead of holding the connection for the budget.
+        let local_wake = self.local_wake_notify();
         if self.take_local_wake() {
             return Ok(WatchOutcome::LocalWrite);
         }
@@ -310,15 +331,15 @@ impl NativeSyncProvisioner {
             wait,
         ));
         let started = Instant::now();
-        let mut ticker = tokio::time::interval(Duration::from_millis(250));
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 biased;
                 () = wait_for_sync_cancel(Arc::clone(&cancelled)) => {
                     return Err(SyncRuntimeError::Busy);
                 }
-                _ = ticker.tick() => {
+                () = local_wake.notified() => {
+                    // The counter, not the notifier, decides whether work is
+                    // pending: a notifier permit can outlive its wake-up.
                     if self.take_local_wake() {
                         return Ok(WatchOutcome::LocalWrite);
                     }

@@ -226,6 +226,13 @@ impl SqliteDatabase {
         self.writer.register_sync_listener(sender);
     }
 
+    /// Register an async-friendly sync wake-up callback. It fires on the writer
+    /// thread for newly queued local mutations and declared background work, so
+    /// it must not block.
+    pub fn register_sync_wake_callback(&self, callback: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        self.writer.register_sync_wake_callback(callback);
+    }
+
     /// Create a consistent SQLite backup using the SQLite backup API.
     pub fn backup_to(&self, destination: impl AsRef<Path>) -> Result<(), Error> {
         let destination = destination.as_ref().to_path_buf();
