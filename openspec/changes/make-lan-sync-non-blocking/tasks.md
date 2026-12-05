@@ -131,7 +131,10 @@
 
 ## 17. 播放计数合并耐久提交（D20）
 
-- [ ] 17.1 把一批播放计数合并为一次目录提交与一次结果事务，保留 `(session, song)` 幂等、`PlaybackRetryStore` 退避与离线/在线一致。验证：`cargo test -p echo-desktop --all-features recorder`；新增测试断言一批 N 条只产生 1 个耐久事务、重放与重试不重复计数。
+- [x] 17.1 把一批播放计数合并为一次目录提交与一次结果事务，保留 `(session, song)` 幂等、`PlaybackRetryStore` 退避与离线/在线一致。验证：`cargo test -p echo-desktop --all-features recorder`；新增测试断言一批 N 条只产生 1 个耐久事务、重放与重试不重复计数。
+  → `PlaybackEditPort` 由 `record_library_playback` 改为 `record_library_playbacks(&[PlaybackRecordRequest]) -> Vec<bool>`（守住治理门 6 方法上限，未新增方法）；SQLite 与内存实现都在单次 `plan_library_change` 里为整批规划，operation id 由整批 session 集合派生（**单条仍用 session 本身**，保持私有事件与目录提交一对一）。批次内一首歌只允许一个变更（同 song 重复会冲突），应用层 `record_qualified_playbacks` 为多首歌入口，单条入口 `record_qualified_playback` 保持原签名。
+  → recorder 侧 `attempt` 改为 `attempt_batch`：按 `(root, author)` 分组，每组**一次** `replay_projection` 证明已保存事件、**一次** `record_qualified_playbacks`、**一次**验证性 replay；阻断原因（InactiveLibrary / LibraryChanged / EnrollmentPending / AuthorChanged / MissingSong）仍逐条判定并逐条写回退避，`retry_pending` 保持每条独立退避。
+  → 验证：`a_batch_of_listens_is_one_durable_operation_and_retries_without_double_counting`（4 条不同歌曲 ⇒ 目录提交数 `baseline + 1`，每首 play_count=1；同批重放后提交数不变、计数仍为 1、队列清空）。`cargo test -p echo-desktop --all-features recorder` 13 passed；`cargo test --workspace --all-features` 全绿（echo-core 1117 / echo-app 210 / echo-desktop 551 / echo-sync 90）；clippy `-D warnings` 全绿。
 - [ ] 17.2 打包版 S7 对照：单条与批量上报的耗时与事务数下降。验证：issue 记录原始样本。
 
 ## 18. 冷启动分段与覆盖压缩（D19/D21）

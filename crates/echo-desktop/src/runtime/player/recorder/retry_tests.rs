@@ -115,6 +115,60 @@ impl Fixture {
         }
     }
 
+    /// Commit and project one more visible song into the same library root.
+    fn add_song(&self) -> SongId {
+        let song = SongId::new();
+        let record = PortableRecord::Song(SongRecord {
+            song_uuid: song.as_uuid(),
+            media_path: LibraryRelativePath::new(&format!("media/{song}.flac")).unwrap(),
+            content_hash: "a".repeat(64),
+            added_at: 123,
+            title: Some("Playback retry".into()),
+            artist: None,
+            album: None,
+            revision: Revision::from_u64(1),
+            hlc: HybridLogicalClock::new(1, 0),
+            updated_by_device_id: self.routed.deps.device_id.current_device_id(),
+        });
+        let durability = self.routed.deps.control.durability().unwrap();
+        durability
+            .commit(
+                self.root,
+                &LibraryBatch::new(
+                    uuid::Uuid::new_v4(),
+                    self.library,
+                    ChangeOrigin::Scan,
+                    vec![PortableRecordEnvelope::new(record, None).unwrap()],
+                ),
+            )
+            .unwrap();
+        self.routed
+            .database
+            .project_library_commits(self.root, &durability.recover(self.root).unwrap())
+            .unwrap();
+        song
+    }
+
+    fn commits(&self) -> usize {
+        self.routed
+            .deps
+            .control
+            .durability()
+            .unwrap()
+            .recover(self.root)
+            .unwrap()
+            .commits
+            .len()
+    }
+
+    fn plays(&self, song: SongId) -> u64 {
+        SongRepository::by_id(self.routed.database.as_ref(), song)
+            .unwrap()
+            .unwrap()
+            .play_count()
+            .as_u64()
+    }
+
     fn count(&self) -> u64 {
         SongRepository::by_id(self.routed.database.as_ref(), self.song)
             .unwrap()
@@ -364,4 +418,42 @@ fn playback_count_converges_from_written_before_projection_and_after_projection_
     assert!(!recorder.attempt(&entry).unwrap());
     assert_eq!(fixture.count(), 1);
     assert!(recorder.retry_status(fixture.root).unwrap().is_empty());
+}
+
+#[test]
+fn a_batch_of_listens_is_one_durable_operation_and_retries_without_double_counting() {
+    let fixture = Fixture::new();
+    let recorder = fixture.recorder(fixture.routed.deps.control.clone());
+    let songs: Vec<SongId> = (0..4).map(|_| fixture.add_song()).collect();
+    let sessions: Vec<PlaybackSessionId> = songs.iter().map(|_| PlaybackSessionId::new()).collect();
+    let baseline = fixture.commits();
+    let enqueue = |recorder: &CorePlaybackRecorder| {
+        for (song, session) in songs.iter().zip(&sessions) {
+            let mut entry = fixture.pending(*session);
+            entry.song = *song;
+            recorder.retries.enqueue(entry).unwrap();
+        }
+    };
+
+    enqueue(&recorder);
+    recorder.retry_pending().unwrap();
+    assert!(recorder.retry_status(fixture.root).unwrap().is_empty());
+    // Four listens, one directory operation and one projection.
+    assert_eq!(fixture.commits(), baseline + 1);
+    for song in &songs {
+        assert_eq!(fixture.plays(*song), 1);
+    }
+
+    // Replaying the same sessions proves them from the journal: no new
+    // operation, no second count.
+    enqueue(&recorder);
+    *recorder.next_retry.lock().unwrap() = Instant::now()
+        .checked_sub(Duration::from_secs(1))
+        .expect("one second fits in an Instant");
+    recorder.retry_pending().unwrap();
+    assert!(recorder.retry_status(fixture.root).unwrap().is_empty());
+    assert_eq!(fixture.commits(), baseline + 1);
+    for song in &songs {
+        assert_eq!(fixture.plays(*song), 1);
+    }
 }

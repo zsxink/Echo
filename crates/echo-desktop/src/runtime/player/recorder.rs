@@ -3,10 +3,11 @@
 use echo_core::application::local_activity::ActivityKind;
 use echo_core::application::ports::{
     ControlPlanePort, DeviceIdProvider, LibraryProjectionPort, LibraryRepository,
-    ProjectionReplayMode, SongRepository,
+    PlaybackRecordRequest, ProjectionReplayMode, SongRepository,
 };
 use echo_core::domain::ids::{LibraryRootId, PlaybackSessionId};
 use echo_core::domain::library::durability::{PlaybackEvent, StateKind};
+use echo_core::domain::library::DeviceId;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -73,6 +74,28 @@ impl CorePlaybackRecorder {
 
     #[allow(clippy::too_many_lines)] // One ordered retry decision per saved intent.
     fn attempt(&self, entry: &PendingPlayback) -> Result<bool, String> {
+        self.attempt_batch(std::slice::from_ref(entry))?
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| Err("playback batch produced no outcome".to_owned()))
+    }
+
+    /// Attempt a set of pending intents, committing every still-unsaved listen
+    /// of one `(root, author)` pair in a single directory commit and a single
+    /// projection.
+    ///
+    /// The outer `Err` means the whole batch could not be attempted at all
+    /// (admission closed, unreadable queue). Every other decision — blocked
+    /// intents, already-proven intents, partially failed batches — is reported
+    /// per entry, in input order, so the caller can back off each intent on its
+    /// own schedule.
+    fn attempt_batch(
+        &self,
+        entries: &[PendingPlayback],
+    ) -> Result<Vec<Result<bool, String>>, String> {
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
         let _activity = match self.activity.enter(ActivityKind::PlaybackRecord) {
             Ok(activity) => activity,
             Err(error) if self.activity.is_closed() => {
@@ -86,35 +109,83 @@ impl CorePlaybackRecorder {
             }
             Err(error) => return Err(error.to_string()),
         };
-        let blocked = if self
-            .roots
-            .active_root()
-            .map_err(|error| error.to_string())?
-            .is_none_or(|root| root.id() != entry.root)
-        {
-            Some(PlaybackRetryReason::InactiveLibrary)
-        } else if self
-            .control
-            .read_manifest(entry.root)
-            .map_err(|error| error.to_string())?
-            .is_none_or(|manifest| manifest.library_id != entry.library)
-        {
-            Some(PlaybackRetryReason::LibraryChanged)
-        } else if self
-            .roots
-            .replica_enrollment_pending(entry.root)
-            .map_err(|error| error.to_string())?
-        {
-            Some(PlaybackRetryReason::EnrollmentPending)
-        } else {
-            None
-        };
-        if let Some(reason) = blocked {
-            self.retries.failed(entry, reason)?;
-            return Err(
-                "qualified playback remains pending its original library and author".into(),
-            );
+        let blocked_reason =
+            |entry: &PendingPlayback| -> Result<Option<PlaybackRetryReason>, String> {
+                if self
+                    .roots
+                    .active_root()
+                    .map_err(|error| error.to_string())?
+                    .is_none_or(|root| root.id() != entry.root)
+                {
+                    Ok(Some(PlaybackRetryReason::InactiveLibrary))
+                } else if self
+                    .control
+                    .read_manifest(entry.root)
+                    .map_err(|error| error.to_string())?
+                    .is_none_or(|manifest| manifest.library_id != entry.library)
+                {
+                    Ok(Some(PlaybackRetryReason::LibraryChanged))
+                } else if self
+                    .roots
+                    .replica_enrollment_pending(entry.root)
+                    .map_err(|error| error.to_string())?
+                {
+                    Ok(Some(PlaybackRetryReason::EnrollmentPending))
+                } else {
+                    Ok(None)
+                }
+            };
+        let mut outcomes: Vec<Option<Result<bool, String>>> = vec![None; entries.len()];
+        let mut candidates: Vec<usize> = Vec::new();
+        for (index, entry) in entries.iter().enumerate() {
+            if let Some(reason) = blocked_reason(entry)? {
+                self.retries.failed(entry, reason)?;
+                outcomes[index] = Some(Err(
+                    "qualified playback remains pending its original library and author".into(),
+                ));
+            } else {
+                candidates.push(index);
+            }
         }
+        // Order-preserving grouping: intents of one (root, author) pair share a
+        // directory commit, and every group stays in the caller's order.
+        let mut groups: Vec<((LibraryRootId, DeviceId), Vec<usize>)> = Vec::new();
+        for index in candidates {
+            let entry = &entries[index];
+            let key = (entry.root, entry.author);
+            match groups.iter_mut().find(|(existing, _)| *existing == key) {
+                Some((_, members)) => members.push(index),
+                None => groups.push((key, vec![index])),
+            }
+        }
+        for ((root, author), members) in groups {
+            self.attempt_group(root, author, entries, &members, &mut outcomes)?;
+        }
+        Ok(outcomes
+            .into_iter()
+            .enumerate()
+            .map(|(index, outcome)| {
+                outcome.unwrap_or_else(|| {
+                    Err(format!(
+                        "playback batch left intent {} undecided",
+                        entries[index].session
+                    ))
+                })
+            })
+            .collect())
+    }
+
+    /// Attempt every intent of one `(root, author)` pair: prove what the
+    /// directory already holds, then commit the rest in one batch.
+    #[allow(clippy::too_many_lines)] // One replay, one batch commit, one verification replay.
+    fn attempt_group(
+        &self,
+        root: LibraryRootId,
+        author: DeviceId,
+        entries: &[PendingPlayback],
+        members: &[usize],
+        outcomes: &mut [Option<Result<bool, String>>],
+    ) -> Result<(), String> {
         let directory = self
             .control
             .durability()
@@ -126,89 +197,149 @@ impl CorePlaybackRecorder {
         // materialized byte. The recorder keeps its own projection call because
         // a projection failure must stay distinguishable from a directory
         // failure for the retry reason.
-        let replay =
-            match directory.replay_projection(entry.root, ProjectionReplayMode::Materialize) {
-                Ok(replay) => replay,
-                Err(error) => {
-                    self.retries
-                        .failed(entry, PlaybackRetryReason::LibraryUnavailable)?;
-                    return Err(error.to_string());
-                }
-            };
-        let proven = replay.states().any(|state| {
-            state.kind == StateKind::PlaybackEvent
-                && state.id == entry.session.as_uuid()
-                && serde_json::from_value::<PlaybackEvent>(state.payload.clone())
-                    .is_ok_and(|event| event.song_uuid == entry.song.as_uuid())
-        });
-        if proven {
-            // A saved event is projected as its original absolute device bucket.
-            // A replacement app/device identity must never create another play.
-            if let Err(error) = self.database.project_library_commits(entry.root, &replay) {
-                self.retries
-                    .failed(entry, PlaybackRetryReason::SavedPendingProjection)?;
-                return Err(error.to_string());
-            }
-            self.retries.complete(entry)?;
-            return Ok(false);
-        }
-        let blocked = if entry.author != self.device_id.current_device_id() {
-            Some(PlaybackRetryReason::AuthorChanged)
-        } else if SongRepository::by_id(self.database.as_ref(), entry.song)
-            .map_err(|error| error.to_string())?
-            .is_none_or(|song| song.root() != entry.root || !song.availability().is_visible())
-        {
-            Some(PlaybackRetryReason::MissingSong)
-        } else {
-            None
-        };
-        if let Some(reason) = blocked {
-            self.retries.failed(entry, reason)?;
-            return Err(
-                "qualified playback remains pending its original library and author".into(),
-            );
-        }
-        match echo_core::application::playback_recording::record_qualified_playback(
-            self.control.as_ref(),
-            self.database.as_ref(),
-            self.database.as_ref(),
-            entry.author,
-            entry.session,
-            entry.song,
-            entry.qualified_at,
-        ) {
-            Ok(counted) => {
-                // Core also returns false for missing/hidden rows. Only a
-                // matching committed event proves that the queue can be cleared.
-                // Same incremental proof as above: no full byte audit.
-                let replay = directory
-                    .replay_projection(entry.root, ProjectionReplayMode::Materialize)
-                    .map_err(|error| error.to_string())?;
-                let proven = replay.states().any(|state| {
-                    state.kind == StateKind::PlaybackEvent
-                        && state.id == entry.session.as_uuid()
-                        && serde_json::from_value::<PlaybackEvent>(state.payload.clone())
-                            .is_ok_and(|event| event.song_uuid == entry.song.as_uuid())
-                });
-                if !proven {
-                    self.retries.failed(entry, PlaybackRetryReason::NotSaved)?;
-                    return Err("qualified playback has no matching directory event".into());
-                }
-                self.retries.complete(entry)?;
-                Ok(counted)
-            }
+        let replay = match directory.replay_projection(root, ProjectionReplayMode::Materialize) {
+            Ok(replay) => replay,
             Err(error) => {
-                let reason = match error.code() {
-                    "library_saved_pending_recovery" => PlaybackRetryReason::SavedPendingRecovery,
-                    "library_saved_pending_projection" => {
-                        PlaybackRetryReason::SavedPendingProjection
+                for index in members {
+                    self.retries
+                        .failed(&entries[*index], PlaybackRetryReason::LibraryUnavailable)?;
+                    outcomes[*index] = Some(Err(error.to_string()));
+                }
+                return Ok(());
+            }
+        };
+        let proven = |entry: &PendingPlayback| {
+            replay.states().any(|state| {
+                state.kind == StateKind::PlaybackEvent
+                    && state.id == entry.session.as_uuid()
+                    && serde_json::from_value::<PlaybackEvent>(state.payload.clone())
+                        .is_ok_and(|event| event.song_uuid == entry.song.as_uuid())
+            })
+        };
+        // A saved event is projected as its original absolute device bucket.
+        // A replacement app/device identity must never create another play.
+        let already_saved: Vec<usize> = members
+            .iter()
+            .copied()
+            .filter(|index| proven(&entries[*index]))
+            .collect();
+        if !already_saved.is_empty() {
+            match self.database.project_library_commits(root, &replay) {
+                Ok(()) => {
+                    for index in already_saved {
+                        self.retries.complete(&entries[index])?;
+                        outcomes[index] = Some(Ok(false));
                     }
-                    _ => PlaybackRetryReason::NotSaved,
-                };
-                self.retries.failed(entry, reason)?;
-                Err(error.to_string())
+                }
+                Err(error) => {
+                    for index in already_saved {
+                        self.retries
+                            .failed(&entries[index], PlaybackRetryReason::SavedPendingProjection)?;
+                        outcomes[index] = Some(Err(error.to_string()));
+                    }
+                }
             }
         }
+        let current_author = self.device_id.current_device_id();
+        let mut unsaved: Vec<usize> = Vec::new();
+        for index in members {
+            if outcomes[*index].is_some() {
+                continue;
+            }
+            let entry = &entries[*index];
+            let reason = if entry.author != current_author {
+                Some(PlaybackRetryReason::AuthorChanged)
+            } else if SongRepository::by_id(self.database.as_ref(), entry.song)
+                .map_err(|error| error.to_string())?
+                .is_none_or(|song| song.root() != entry.root || !song.availability().is_visible())
+            {
+                Some(PlaybackRetryReason::MissingSong)
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                self.retries.failed(entry, reason)?;
+                outcomes[*index] = Some(Err(
+                    "qualified playback remains pending its original library and author".into(),
+                ));
+            } else {
+                unsaved.push(*index);
+            }
+        }
+        // A batch carries at most one mutation per object, so two listens of
+        // the same song must not share a commit.
+        let mut rounds: Vec<Vec<usize>> = Vec::new();
+        for index in unsaved {
+            let song = entries[index].song;
+            match rounds
+                .iter_mut()
+                .find(|round| round.iter().all(|other| entries[*other].song != song))
+            {
+                Some(round) => round.push(index),
+                None => rounds.push(vec![index]),
+            }
+        }
+        for round in rounds {
+            let requests: Vec<PlaybackRecordRequest> = round
+                .iter()
+                .map(|index| PlaybackRecordRequest {
+                    session: entries[*index].session,
+                    song: entries[*index].song,
+                    qualified_at: entries[*index].qualified_at,
+                })
+                .collect();
+            let counted =
+                match echo_core::application::playback_recording::record_qualified_playbacks(
+                    self.control.as_ref(),
+                    self.database.as_ref(),
+                    author,
+                    root,
+                    &requests,
+                ) {
+                    Ok(counted) => counted,
+                    Err(error) => {
+                        let reason = match error.code() {
+                            "library_saved_pending_recovery" => {
+                                PlaybackRetryReason::SavedPendingRecovery
+                            }
+                            "library_saved_pending_projection" => {
+                                PlaybackRetryReason::SavedPendingProjection
+                            }
+                            _ => PlaybackRetryReason::NotSaved,
+                        };
+                        for index in &round {
+                            self.retries.failed(&entries[*index], reason)?;
+                            outcomes[*index] = Some(Err(error.to_string()));
+                        }
+                        continue;
+                    }
+                };
+            // Core also returns false for missing/hidden rows. Only a
+            // matching committed event proves that the queue can be cleared.
+            // Same incremental proof as above: no full byte audit.
+            let verification = directory.replay_projection(root, ProjectionReplayMode::Materialize);
+            for (position, index) in round.iter().enumerate() {
+                let entry = &entries[*index];
+                let verified = verification.as_ref().is_ok_and(|replay| {
+                    replay.states().any(|state| {
+                        state.kind == StateKind::PlaybackEvent
+                            && state.id == entry.session.as_uuid()
+                            && serde_json::from_value::<PlaybackEvent>(state.payload.clone())
+                                .is_ok_and(|event| event.song_uuid == entry.song.as_uuid())
+                    })
+                });
+                if verified {
+                    self.retries.complete(entry)?;
+                    outcomes[*index] = Some(Ok(counted.get(position).copied().unwrap_or(false)));
+                } else {
+                    self.retries.failed(entry, PlaybackRetryReason::NotSaved)?;
+                    outcomes[*index] = Some(Err(
+                        "qualified playback has no matching directory event".into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -291,8 +422,14 @@ impl PlaybackRecorder for CorePlaybackRecorder {
                 .collect();
             (ready, due.clone())
         };
-        for entry in ready {
-            match self.attempt(&entry) {
+        // One batch attempt per drain: every still-unsaved listen of a
+        // (root, author) pair shares a single directory commit and projection.
+        let outcomes: Vec<Result<bool, String>> = match self.attempt_batch(&ready) {
+            Ok(outcomes) => outcomes,
+            Err(error) => ready.iter().map(|_| Err(error.clone())).collect(),
+        };
+        for (entry, outcome) in ready.iter().zip(outcomes) {
+            match outcome {
                 Ok(_) => {
                     due.remove(&entry.session);
                 }
