@@ -916,3 +916,63 @@ async fn a_wake_permit_without_pending_work_never_reports_a_local_write() {
         "the consumed wake-up must not be reported twice"
     );
 }
+
+/// The page a held watch receives is the next cycle's first catch-up page: it
+/// must be applied, not thrown away and fetched again.
+#[tokio::test]
+async fn a_watched_page_is_applied_by_the_next_cycle_instead_of_being_refetched() {
+    use echo_core::domain::ids::SongId;
+    let fixture = LanMergeFixture::new().await;
+    pull_replica_to_host_head(&fixture).await;
+    publish_test_song(
+        &fixture.host,
+        fixture.peer.binding,
+        SongId::new(),
+        2,
+        Some(fixture.host_mutation),
+        vec![],
+    );
+
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(10),
+        fixture.provisioner.watch_peer_commits(
+            &fixture.client,
+            &fixture.peer,
+            fixture.root,
+            cancelled,
+            Duration::from_secs(30),
+        ),
+    )
+    .await
+    .expect("the publication ends the held watch");
+    assert_eq!(outcome.unwrap(), WatchOutcome::Advanced);
+
+    let queue = ScopedLocalQueue {
+        database: fixture.replica.as_ref(),
+        root: fixture.root,
+    };
+    let pulls_before = fixture.host_pulls.load(Ordering::Relaxed);
+    fixture
+        .provisioner
+        .pull_host_changes(&fixture.client, &fixture.peer, &fixture.endpoint, &queue)
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture.host_pulls.load(Ordering::Relaxed) - pulls_before,
+        0,
+        "the next cycle must apply the watched page instead of fetching it again"
+    );
+
+    // The page is consumed, so a later cycle fetches normally.
+    let pulls_after = fixture.host_pulls.load(Ordering::Relaxed);
+    fixture
+        .provisioner
+        .pull_host_changes(&fixture.client, &fixture.peer, &fixture.endpoint, &queue)
+        .await
+        .unwrap();
+    assert!(
+        fixture.host_pulls.load(Ordering::Relaxed) > pulls_after,
+        "a cycle with no watched page must still ask the host"
+    );
+}

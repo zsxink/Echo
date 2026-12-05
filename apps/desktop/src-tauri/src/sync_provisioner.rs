@@ -132,6 +132,9 @@ pub struct NativeSyncProvisioner {
     // The peer transport shared by every watch and every cycle of the current
     // peer identity. Rebuilt whenever anything about that identity changes.
     peer_transport: Mutex<Option<Arc<PeerTransport>>>,
+    /// The page a held watch already fetched. The next cycle applies it instead
+    /// of asking the host for the same commits again.
+    watched_host_page: Mutex<Option<WatchedHostPage>>,
     /// How many transports this provisioner built. Test-only observation point:
     /// a steady-state peer must build exactly one.
     #[cfg(test)]
@@ -160,6 +163,14 @@ pub struct NativeSyncProvisioner {
 /// only wakes an async waiter. A long-poll therefore waits on the notifier
 /// instead of polling a channel on a timer, and a wake-up that arrives while
 /// no waiter exists is still counted, so nothing is lost.
+/// One host commit page a held watch already received, kept for the next
+/// cycle's catch-up so the same commits are never fetched twice.
+pub struct WatchedHostPage {
+    pub binding: SyncBinding,
+    pub page: echo_sync::protocol::CommitPageDto,
+    pub more: bool,
+}
+
 struct LocalWakeChannel {
     pending: Arc<std::sync::atomic::AtomicUsize>,
     notify: Arc<tokio::sync::Notify>,
@@ -392,6 +403,7 @@ impl NativeSyncProvisioner {
             host_change_signal: Mutex::new(None),
             local_wakes: Mutex::new(None),
             peer_transport: Mutex::new(None),
+            watched_host_page: Mutex::new(None),
             #[cfg(test)]
             peer_transport_builds: std::sync::atomic::AtomicUsize::new(0),
             uploaded_resources: Mutex::new(HashMap::new()),

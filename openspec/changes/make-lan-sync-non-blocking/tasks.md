@@ -184,7 +184,9 @@
 
 - [ ] 23.1 批大小按字节预算切分（8 → 64，复用 `protocol.rs:19-25` 的 `MAX_MUTATION_BYTES` / `MAX_MUTATION_BATCH_BYTES`）；含 `resource_refs` 的批也走 `stage_fresh_peer_batch` 单事务，资源完成校验（`verify_complete`）提到批前一次做完（`mutation_routes.rs:59-63`、`:101-117`）。验证：新增测试断言含资源引用的批只产生 1 个写事务、超字节预算时按预算切批、批内逐条校验语义不变；`cargo test -p echo-sync ledger`、`cargo test -p echo-app sync_provisioner` 通过。
 - [ ] 23.2 push 的 ACK 响应捎带 commit 页：保留 `more` 续传标记与旧主机的空页回退，从端不再为获取确认另发一次 `GET /v1/commits`。验证：新增测试断言「推完即拿到确认页」「旧主机返回空页时回退到独立拉取」「续传标记不丢页」；`cargo test -p echo-sync`、`cargo test -p echo-app sync_provisioner` 通过。
-- [ ] 23.3 watch 不再用 `limit=1` 当探测器（`peer_sync.rs:305-311`）：直接取 `MAX_PAGE_SIZE` 并把页交给下一轮应用。验证：新增测试断言返回的页不被丢弃、下一轮不重复拉取同一页；`cargo test -p echo-app sync_provisioner` 通过。
+- [x] 23.3 watch 不再用 `limit=1` 当探测器（`peer_sync.rs:305-311`）：直接取 `MAX_PAGE_SIZE` 并把页交给下一轮应用。
+  → `watch_peer_commits` 改用 `pull_commits_with_more(..., MAX_PAGE_SIZE, wait)`，非空页连同 `more` 标记存进 `watched_host_page`；`pull_host_changes` 每轮先取这份页，**仅当 `binding` 与 `anchor_sequence`/`anchor_digest` 与当前检查点完全一致时**直接应用，否则丢弃并照常向主机拉取（链校验不变，绝不应用过期页）。
+  → 验证：新增 `a_watched_page_is_applied_by_the_next_cycle_instead_of_being_refetched`（watch 返回 Advanced 后，下一轮 `pull_host_changes` 期间主机 `published_commits_after` 读次数增量为 0；再下一轮无缓存页时恢复为正常拉取）。`cargo test -p echo-app` 211 passed；clippy 全绿。验证：新增测试断言返回的页不被丢弃、下一轮不重复拉取同一页；`cargo test -p echo-app sync_provisioner` 通过。
 - [ ] 23.4 批内部分失败语义与重锚判定复核：能表达「第 k 条被拒、前 k-1 条已确认」；`stage_fresh_peer_batch` 的全新批判定与 `prior_confirmation`（`host_ledger_apply.rs:73-113`）的 **retryable 判定必须排在 digest 比较之前**。验证：新增测试覆盖「批内中途拒绝」「重锚后同身份重发能过」「同身份不同内容仍被拒」；`cargo test -p echo-core --all-features sync`、`cargo test -p echo-sync ledger` 通过。
 
 ## 24. 提交日志按水位回收与快照基线（D37）

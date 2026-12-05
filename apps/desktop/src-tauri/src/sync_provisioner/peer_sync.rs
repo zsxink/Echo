@@ -244,16 +244,21 @@ impl NativeSyncProvisioner {
             return Err(SyncRuntimeError::SyncBindingMismatch);
         }
         loop {
-            let (page, has_more) = client
-                .pull_commits_with_more(
-                    endpoint,
-                    checkpoint.sequence.as_u64(),
-                    checkpoint.digest,
-                    echo_sync::protocol::MAX_PAGE_SIZE,
-                    Duration::ZERO,
-                )
-                .await
-                .map_err(map_sync_client_error)?;
+            // A held watch may already have fetched exactly this page; applying
+            // it here saves the host from serving the same commits twice.
+            let (page, has_more) = match self.take_watched_host_page(peer, &checkpoint) {
+                Some(watched) => watched,
+                None => client
+                    .pull_commits_with_more(
+                        endpoint,
+                        checkpoint.sequence.as_u64(),
+                        checkpoint.digest,
+                        echo_sync::protocol::MAX_PAGE_SIZE,
+                        Duration::ZERO,
+                    )
+                    .await
+                    .map_err(map_sync_client_error)?,
+            };
             if page.binding != peer.binding {
                 return Err(SyncRuntimeError::SyncBindingMismatch);
             }
@@ -319,11 +324,14 @@ impl NativeSyncProvisioner {
             return Ok(WatchOutcome::LocalWrite);
         }
         let endpoint = Url::parse(&peer.address).map_err(|_| SyncRuntimeError::InvalidAddress)?;
-        let mut watch = Box::pin(client.pull_commits(
+        // Ask for a full page, not a one-entry probe: the page this watch
+        // receives is the next cycle's first catch-up page, so the commits are
+        // fetched once instead of twice.
+        let mut watch = Box::pin(client.pull_commits_with_more(
             &endpoint,
             checkpoint.sequence.as_u64(),
             checkpoint.digest,
-            1,
+            echo_sync::protocol::MAX_PAGE_SIZE,
             wait,
         ));
         let started = Instant::now();
@@ -341,7 +349,7 @@ impl NativeSyncProvisioner {
                     }
                 }
                 page = &mut watch => {
-                    let page = page.map_err(map_sync_client_error)?;
+                    let (page, more) = page.map_err(map_sync_client_error)?;
                     if page.binding != peer.binding {
                         return Err(SyncRuntimeError::SyncBindingMismatch);
                     }
@@ -352,14 +360,53 @@ impl NativeSyncProvisioner {
                         // re-issuing immediately.
                         return Ok(WatchOutcome::Unsupported);
                     }
-                    return Ok(if page.entries.is_empty() {
-                        WatchOutcome::BudgetElapsed
-                    } else {
-                        WatchOutcome::Advanced
+                    if page.entries.is_empty() {
+                        return Ok(WatchOutcome::BudgetElapsed);
+                    }
+                    self.remember_watched_host_page(WatchedHostPage {
+                        binding: page.binding,
+                        page,
+                        more,
                     });
+                    return Ok(WatchOutcome::Advanced);
                 }
             }
         }
+    }
+
+    /// Keep the page a held watch received for the next cycle's catch-up.
+    ///
+    /// Only the newest page is retained: an earlier watch's page is always
+    /// behind whatever the next cycle's checkpoint turns out to be.
+    pub(super) fn remember_watched_host_page(&self, watched: WatchedHostPage) {
+        *self
+            .watched_host_page
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(watched);
+    }
+
+    /// Take the watched page when it still starts exactly at `checkpoint`.
+    ///
+    /// A page fetched against an older anchor is dropped rather than applied:
+    /// the host would have to serve it again anyway, and the client already
+    /// validates the chain of every page it applies.
+    pub(super) fn take_watched_host_page(
+        &self,
+        peer: &ProvisionedPeer,
+        checkpoint: &CommitCheckpoint,
+    ) -> Option<(echo_sync::protocol::CommitPageDto, bool)> {
+        let watched = self
+            .watched_host_page
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()?;
+        if watched.binding != peer.binding
+            || watched.page.anchor_sequence != checkpoint.sequence
+            || watched.page.anchor_digest != checkpoint.digest
+        {
+            return None;
+        }
+        Some((watched.page, watched.more))
     }
 }
 
