@@ -90,7 +90,10 @@ pub(super) async fn submit_mutation_batch(
             .await
             {
                 Ok(Ok(Some(acks))) => {
-                    return authorized_response(&state, device, Json(acks).into_response()).await
+                    // Only after the publication transaction committed: an early
+                    // broadcast would wake a hold onto the previous page.
+                    state.notify_change();
+                    return authorized_response(&state, device, Json(acks).into_response()).await;
                 }
                 Ok(Ok(None)) => {} // An existing receipt or pending checkpoint needs individual replay.
                 Ok(Err(_)) => return api_error(StatusCode::CONFLICT, "mutation_rejected"),
@@ -165,7 +168,13 @@ async fn confirm_one(
     })
     .await
     {
-        Ok(Ok(confirmation)) => Ok(MutationAck { confirmation }),
+        Ok(Ok(confirmation)) => {
+            // After the confirmation committed; a rejection publishes nothing.
+            if confirmation.checkpoint.is_some() {
+                state.notify_change();
+            }
+            Ok(MutationAck { confirmation })
+        }
         Ok(Err(_)) => Err((StatusCode::CONFLICT, "mutation_rejected")),
         Err(_) => Err((StatusCode::SERVICE_UNAVAILABLE, "host_unavailable")),
     }

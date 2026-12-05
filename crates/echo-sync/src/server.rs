@@ -77,6 +77,24 @@ pub struct HostApiState {
     /// Host wall clock in Unix milliseconds. Injected so tests can pin `now`
     /// and assert the `changed_at_ms` clamp exactly.
     now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// Broadcast after a publication transaction commits and after any change
+    /// that must end a held page (revocation, unbind, epoch change, stop).
+    /// `None` keeps the legacy periodic recheck.
+    change_signal: Option<Arc<tokio::sync::watch::Sender<u64>>>,
+}
+
+/// Event-driven wake-up for held commit pages.
+///
+/// The counter is never read; only "it changed" matters. A subscriber created
+/// before a read observes every publication that commits after it, so no
+/// notification can be lost between a recheck and the wait.
+pub type HostChangeSignal = tokio::sync::watch::Sender<u64>;
+
+/// Create a change signal and its first subscriber value.
+#[must_use]
+pub fn host_change_signal() -> Arc<HostChangeSignal> {
+    let (sender, _receiver) = tokio::sync::watch::channel(0u64);
+    Arc::new(sender)
 }
 
 impl HostApiState {
@@ -134,7 +152,34 @@ impl HostApiState {
             snapshots: None,
             resources: None,
             now_ms: Arc::new(system_now_ms),
+            change_signal: None,
         })
+    }
+
+    /// Deliver held commit pages by event instead of by periodic recheck.
+    ///
+    /// The caller MUST broadcast only after the publication transaction has
+    /// committed: an early broadcast wakes a hold that then reads the old page
+    /// and returns it empty, which a peer reads as "this host does not hold".
+    #[must_use]
+    pub fn with_change_signal(mut self, signal: Arc<HostChangeSignal>) -> Self {
+        self.change_signal = Some(signal);
+        self
+    }
+
+    /// Broadcast a change. Callers: both publication paths, and every state
+    /// change that must terminate a held page.
+    pub fn notify_change(&self) {
+        if let Some(signal) = self.change_signal.as_ref() {
+            signal.send_modify(|version| *version = version.wrapping_add(1));
+        }
+    }
+
+    /// Subscribe before reading a page so a publication that commits during the
+    /// read is still observed.
+    #[must_use]
+    pub fn subscribe_change(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        self.change_signal.as_ref().map(|signal| signal.subscribe())
     }
 
     /// Bound persisted commit reads by the wire page budget.
@@ -398,6 +443,7 @@ impl HostApiState {
     /// Reports a failure to remove the exact unclaimed approval generation.
     pub fn cancel_pairing_requests(&self) -> Result<(), PairingError> {
         self.active.store(false, Ordering::Release);
+        self.notify_change();
         let Some((registry, port)) = self.pairing.as_ref() else {
             return Ok(());
         };

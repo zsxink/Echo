@@ -171,6 +171,8 @@ impl NativeSyncProvisioner {
         self.database
             .detach_lan_sync_context(root)
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+        // Every held peer page must end now that its binding is gone.
+        self.notify_host_change();
         if let Some(binding) = detached_binding {
             let cleared = self.local_resource_store(binding).and_then(|store| {
                 store

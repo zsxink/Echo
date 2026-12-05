@@ -121,6 +121,10 @@ pub struct NativeSyncProvisioner {
     #[cfg(test)]
     publication_notifications: tests::host_publication::PublicationNotifications,
     host_seen_checkpoint: Mutex<Option<CommitCheckpoint>>,
+    /// Event-driven wake-up for held peer commit pages. Shared with the running
+    /// `HostApiState` so both publication paths — the HTTP batch route and this
+    /// provisioner's own `confirm_local` — broadcast on the same signal.
+    host_change_signal: Mutex<Option<Arc<echo_sync::server::HostChangeSignal>>>,
     // The watch's own wake-up channel. The writer actor fans sync wakeups out
     // to every registered listener, so this channel is independent of the
     // runtime loop's: watching never steals the loop's local-write hints.
@@ -323,6 +327,7 @@ impl NativeSyncProvisioner {
             #[cfg(test)]
             publication_notifications: tests::host_publication::PublicationNotifications::default(),
             host_seen_checkpoint: Mutex::new(None),
+            host_change_signal: Mutex::new(None),
             local_wakes: Mutex::new(None),
             uploaded_resources: Mutex::new(HashMap::new()),
             transfer_telemetry: Mutex::new(Arc::new(Mutex::new(TransferTelemetry::default()))),
@@ -599,7 +604,23 @@ impl NativeSyncProvisioner {
             // rejection from parking the next page behind the cursor.
             self.advance_rejected_cursor()?;
         }
+        // After every publication transaction of this drain has committed:
+        // an earlier broadcast would wake a held page onto the old log.
+        self.notify_host_change();
         Ok(())
+    }
+
+    /// Wake every held peer commit page. Broadcast only after the change it
+    /// announces is durable.
+    pub(super) fn notify_host_change(&self) {
+        if let Some(signal) = self
+            .host_change_signal
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
+            signal.send_modify(|version| *version = version.wrapping_add(1));
+        }
     }
 
     fn local_resource_store(

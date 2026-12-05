@@ -48,6 +48,9 @@ pub(super) async fn pull_commits(
     let Ok(anchor_digest) = parse_digest(&query.previous_digest) else {
         return api_error(StatusCode::BAD_REQUEST, "invalid_anchor_digest");
     };
+    // Subscribe before the first read: a publication that commits while the
+    // page is being read must still be observed by the wait below.
+    let mut change = state.subscribe_change();
     let (mut page, mut more) =
         match read_commit_page(&state, query.after, anchor_digest, query.limit).await {
             Ok(page) => page,
@@ -56,27 +59,61 @@ pub(super) async fn pull_commits(
     // Holding an empty page open is the peer's only timely way to learn about
     // commits published by another device: the host cannot push to a
     // listening-less peer. The held request already consumed its rate-limit
-    // slot, and stopping the host ends the hold on the next recheck.
+    // slot, and stopping the host ends the hold.
     if page.entries.is_empty() && !wait.is_zero() {
         let deadline = Instant::now() + wait;
-        while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-            if !state.active.load(Ordering::Acquire) {
-                break;
-            }
-            tokio::time::sleep(remaining.min(COMMIT_RECHECK_INTERVAL)).await;
-            if !state.active.load(Ordering::Acquire) {
-                break;
-            }
-            if !peer_is_currently_authorized(&state, device).await {
-                return api_error(StatusCode::UNAUTHORIZED, "unauthorized");
-            }
-            (page, more) =
-                match read_commit_page(&state, query.after, anchor_digest, query.limit).await {
-                    Ok(page) => page,
-                    Err((status, message)) => return api_error(status, message),
+        if let Some(change) = change.as_mut() {
+            // Event-driven: the wait itself performs no database access, and a
+            // host that never publishes holds the page for the whole budget
+            // instead of returning early.
+            loop {
+                if !state.active.load(Ordering::Acquire) {
+                    break;
+                }
+                let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                    break;
                 };
-            if !page.entries.is_empty() {
-                break;
+                tokio::select! {
+                    changed = change.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                        if !peer_is_currently_authorized(&state, device).await {
+                            return api_error(StatusCode::UNAUTHORIZED, "unauthorized");
+                        }
+                        (page, more) = match read_commit_page(
+                            &state, query.after, anchor_digest, query.limit,
+                        ).await {
+                            Ok(page) => page,
+                            Err((status, message)) => return api_error(status, message),
+                        };
+                        if !page.entries.is_empty() {
+                            break;
+                        }
+                    }
+                    () = tokio::time::sleep(remaining) => break,
+                }
+            }
+        } else {
+            while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+                if !state.active.load(Ordering::Acquire) {
+                    break;
+                }
+                tokio::time::sleep(remaining.min(COMMIT_RECHECK_INTERVAL)).await;
+                if !state.active.load(Ordering::Acquire) {
+                    break;
+                }
+                if !peer_is_currently_authorized(&state, device).await {
+                    return api_error(StatusCode::UNAUTHORIZED, "unauthorized");
+                }
+                (page, more) =
+                    match read_commit_page(&state, query.after, anchor_digest, query.limit).await {
+                        Ok(page) => page,
+                        Err((status, message)) => return api_error(status, message),
+                    };
+                if !page.entries.is_empty() {
+                    break;
+                }
             }
         }
     }

@@ -51,6 +51,11 @@ impl SyncProvisioner for NativeSyncProvisioner {
             identity.binding,
             Arc::clone(&resources),
         ));
+        let change_signal = echo_sync::server::host_change_signal();
+        *self
+            .host_change_signal
+            .lock()
+            .map_err(|_| SyncRuntimeError::WorkerFailed)? = Some(Arc::clone(&change_signal));
         let api = HostApiState::new(
             identity.binding,
             credentials,
@@ -58,6 +63,7 @@ impl SyncProvisioner for NativeSyncProvisioner {
             checkpoint,
         )
         .map_err(|_| SyncRuntimeError::Unconfigured)?
+        .with_change_signal(change_signal)
         .with_batch_ledger(self.database.clone())
         .with_page_reader(self.database.clone())
         .with_authorization(self.database.clone())
@@ -124,9 +130,13 @@ impl SyncProvisioner for NativeSyncProvisioner {
         let device_id: DeviceId =
             serde_json::from_value(serde_json::Value::String(device_id.to_owned()))
                 .map_err(|_| SyncRuntimeError::Unconfigured)?;
-        self.database
+        let revoked = self
+            .database
             .revoke_sync_peer(device_id)
-            .map_err(|_| SyncRuntimeError::LibraryUnavailable)
+            .map_err(|_| SyncRuntimeError::LibraryUnavailable);
+        // A revoked device must not keep a held page until its budget elapses.
+        self.notify_host_change();
+        revoked
     }
 
     fn leave_sync(&self, root: LibraryRootId) -> Result<(), SyncRuntimeError> {
