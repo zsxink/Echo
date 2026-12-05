@@ -104,12 +104,41 @@ Core 早已把严格与非严格分开：
 
 退出路径上没有任何 `tracing` 调用（日志默认级别是 `echo=info,echo_desktop=info`），事后只能从被拒绝的操作反推。准入关闭后，回收站清理每秒重试一次并各记一条 `WARN`，一次卡住的退出产生了 3700 多条相同告警。
 
+### 主机侧随日志长度增长的热路径（2026-12-05 架构评审补充）
+
+本节只记录与 D30–D38 相关、且在**当前分支**上重新核对过的代码事实。行号以本分支为准。
+
+| # | 成本项 | 现状行为 | 复杂度 / 频率 | 证据 |
+|---|---|---|---|---|
+| 1 | 主机发布校验 | 每次发布在写事务内扫描 `commit_seq < k` 的全部前驱行 | **O(n²)** 累计 | `sync_ledger/host_ledger.rs:401`、`:758` |
+| 2 | 长轮询水位复查 | hold 期间每 500ms 重读一次页 + 重查一次授权 | ≈ 4 次 DB 查询 / 秒 / peer | `server/commit_routes.rs:22`、`:52-82` |
+| 3 | 从端持轮询唤醒 | 250ms ticker 轮询本地写入唤醒 | 4 次唤醒 / 秒 | `sync_provisioner/peer_sync.rs:313` |
+| 4 | 连接建立 | 每轮新建 `LanClient`（新 TLS 配置 + 新连接池）与 `current_thread` runtime | 每轮 1 次握手，连接池不跨轮 | `peer_sync.rs:64`、`:84-87`；`client.rs:107-125` |
+| 5 | 推送取时间戳 | 每条候选单独查 `created_at` | 64 条候选 = 64 次查询 | `replica.rs:168-180`；`sync_queue.rs:92-109`、`:188` |
+| 6 | 读页重复校验 | **双重**：core 读路径逐行重算摘要，server 编码路径又重新解析 + 校验 + 重算 | × 拉取该页的 peer 数 | `host_ledger.rs:496-527`；`commit_routes.rs:126-146` |
+| 7 | 批量提交退化 | 批内只要有一条带 `resource_refs`，整批退化为逐条事务 | 每条 1 写事务 + 2 次授权查询 | `server/mutation_routes.rs:59-63`、`:101-117` |
+| 8 | 批大小与往返 | 8 条 / 请求（桌面一轮选 64 条）；每推完一批必须再发一次 `GET /v1/commits`；watch 用 `limit=1` 只做探测 | 1000 条 ≈ 141 次往返 | `protocol.rs:19-31`；`peer_sync.rs:10`、`:200-202`、`:305-311` |
+| 9 | 历史存储 | `sync_outbox` + `sync_mutations.payload_json` + `sync_commits.canonical_json` 三份全留 | 体积 ∝ 编辑次数 | 非测试代码中无任何对应 `DELETE` |
+
+热点 1 的索引事实：`SUM(CASE WHEN publication_state!='published' OR library_id!=?2 OR authority_id!=?3 OR epoch!=?4 …)` 需要逐行读 `library_id / authority_id / epoch`，而现有索引只有 `sync_commits_publication(publication_state, commit_seq)`（`migrations/0010_lan_sync_ledger.sql:96`），覆盖不到这三列。**已用 `EXPLAIN QUERY PLAN` 证实**（详见 D30）：计划为 `SEARCH sync_commits USING INTEGER PRIMARY KEY (rowid<?)`，即逐行读表的范围扫描，`ANALYZE` 后不变；合成规模测试显示单次耗时随日志长度线性增长（1 万条 2.7 ms、10 万条 26.5 ms），水位点查恒定 0.002 ms。
+
+### 提交日志被快照与幂等判定的依赖（决定热点 9 能不能做）
+
+这一节是本轮复核新增的结论，**它修正了「截断提交日志只是加个 DELETE」的乐观假设**：
+
+- **主机快照是从 GENESIS 起逐条重放全部已发布提交构建的**。`published_records`（`sync_snapshot.rs:213-283`）按 `commit_seq` 升序读全部 `publication_state='published'` 的行，每行都过 `verify_commit`（`sync_snapshot.rs:285-300`，要求 `anchor.sequence.next() == sequence` 且 `anchor.digest == previous`），再按对象折叠（`records.insert(key, …)` 覆盖，`PlayStats` 走 `merge_play_stats`），`checkpoint` 随之推进到末尾。**因此直接删除已发布的 `sync_commits` 行会让快照在第一行就失败，新设备的首次加入直接不可用。**
+- **快照会话表被归档/恢复克隆表覆盖**：`0013_fixed_host_snapshots.sql` 的 `sync_snapshot_sessions` / `sync_snapshot_records` / `sync_snapshot_resource_refs` / `sync_snapshot_pages` 在 `0020_root_sync_contexts.sql` 与 `0021_host_recovery.sql` 中都有对应的 `archived_*` / `recovery_*` 克隆表。**给快照表加列必须同步克隆表**（本仓已有 `changed_at_ms` 漏加克隆列的教训）。
+- **快照会话带媒体保留语义**：`sync_snapshot_resource_refs` 的注释写明「Media cleanup must treat these hashes as retained while the session lives」，且 `create_host_snapshot` 每次都 `DELETE FROM sync_snapshot_sessions WHERE expires_at<=?1`（`sync_snapshot.rs:55-58`）。把基线做成「永不过期的快照会话」会**永久保留全部资源哈希**，挡住媒体回收；`expires_at` 还有 `CHECK (expires_at > created_at)`。所以基线必须与传输期会话区分开。
+- **幂等凭证在 `sync_inbox`，不在 `sync_mutations`**：`prior_confirmation`（`host_ledger_apply.rs:73-113`）只读 `sync_inbox` 的 `payload_digest / outcome_json / commit_seq`，且 `retryable_predecessor_rejection` 的判定必须排在 digest 比较之前。这与既有非目标「不回收已覆盖操作回执」一致：**`sync_inbox` 不在本 change 的回收范围内**。
+- **删除已发布行不影响前驱判定**：`ensure_no_pending_predecessor`（`host_ledger_apply.rs:290-314`）只查 `publication_state='pending'`，走 `sync_commits_publication` 索引；删除 `published` 行不改变其结论。
+- **锚点被截断时主机已返回明确冲突**：`published_commit_page`（`host_ledger.rs:486-495`）在锚点行不存在时返回 `Error::conflict("requested commit anchor is unavailable")`，不会静默返回空页。但当前它与「摘要不匹配 / 序号跳号」共用 `conflict` 语义，从端无法区分「需要重新快照」与「日志分叉」。
+
 ### 约束
 
 - Core 保持跨平台、与 UI/播放器无关；平台能力通过既有端口接入。
 - `PRAGMA synchronous = FULL` 与单写者 actor 是既有持久化保证，不得为性能牺牲。
 - 恢复的严格性边界（启动 + 用户显式恢复）不得放宽；`library-durability` 的 LD-02/LD-06 语义不变。
-- 同步协议版本、线格式、数据库 schema 与迁移均不变。
+- 数据库 schema 与迁移不变；LAN 线协议为支持批量 mutation 推进版本，并维护旧客户端拒绝/降级与兼容矩阵（见 D22）。**例外：D37 的快照基线化需要一次 append-only 迁移，该约束在 D37 中被显式修订**（见 D37 与 Migration Plan）。
 
 ## Goals / Non-Goals
 
@@ -127,14 +156,34 @@ Core 早已把严格与非严格分开：
 - 每批已提交的媒体立即使界面可感知，批级资料库失效与同步周期最终状态解耦；吞吐优化以安装版分段计时为依据分阶段推进。
 - 退出的等待有上限：已准入的本地操作未释放时，进程仍在有界时间内退出，并留下可定位的日志。
 - 退出与资料库切换先停止生产者再关闭准入，使排在同步后面的本地命令有机会正常结束。
+- 物化与检查点发布按批/页合并，成本随增量而非全库。
+- 播放计数合并耐久提交，保留幂等且不重复计数。
+- 冷启动先增量追赶使首屏可用，严格字节审计在后台/空闲继续。
+- 覆盖快照压缩可扩展，不长时间空转或阻塞媒体发布。
+- 协议级批量变更提交与协议版本推进，并维护旧客户端拒绝/降级与兼容矩阵。
+- 细分资源发布/存储锁粒度与可配置分片刷盘，使多 peer 与控制操作不互相无限等待。
+- 清理残留暂存与卡住资源，并把 Windows 与真实 LAN 的时延/吞吐纳入验收。
+- 主机发布校验的成本为 O(1)，不随已发布提交数增长（发布水位持久化）。
+- 空闲同步不产生周期性数据库访问与定时唤醒：主机 hold 期间零 DB、从端持轮询期间零定时器。
+- 同步连接（TLS 与连接池）跨轮复用，稳态下每轮零握手。
+- 推送路径不逐条查询时间戳；主机读页对每条已发布提交只做一次权威校验。
+- 变更提交的往返数与写事务数按批摊销，含资源引用的批不退化为逐条事务。
+- 提交日志与历史载荷的体积随对象数而非编辑次数收敛，且不破坏首次加入的快照引导与幂等语义。
 
 **Non-Goals:**
 
 - 不放宽恢复的严格性边界，不改变 LD-02/LD-06 的恢复语义。
-- 不改变同步协议、配对与授权、冲突裁决、墓碑与别名语义。
+- 不改变配对与授权规则、冲突裁决、墓碑与别名语义，也不改变每条变更的稳定事件身份、确认结果与幂等语义；为支持协议级批量变更提交，允许推进 LAN 线协议版本并拒绝/降级旧客户端（见 D22），但批量不改变变更语义。
 - 不处理与同步无关的数据库打开基线成本（每次打开整库备份 + `PRAGMA quick_check`）；那是独立议题。
 - 不回收已覆盖的操作回执。回执同时是操作幂等凭证（`read_operation` / `operation_status` 依赖它回答「同一操作身份是否已提交」），回收需要独立的保留窗口与崩溃一致性设计，不能顺手加一次 `unlink`。
 - 不修 `UnauthorizedPlayStatsBucket` 的**生产者**缺陷。域层的判定本身是正确的安全边界（提交者只能声明高于主机已确认值的**别的设备**的桶，见 `domain/sync.rs:502-534` 与 `tests/sync_domain.rs:528-572`）；可疑之处在 baseline 用本机身份把所有设备的桶入队（`sqlite/sync/sync_baseline.rs:237-275`），以及解绑/换 epoch 时未清 `sync_device_play_counts`（`sync_ledger.rs:30-51,147-184`）——那是数据正确性问题，应单独开 change。本 change 只保证这类已终结记录不被反复扫描。
+- **不把变更 payload 改成 delta / patch**。LWW 仲裁需要完整对象值，摘要链、冲突恢复与别名重映射都建立在完整 payload 上；该省的是「同一对象历史版本的重复留存」，靠 D37 的截断 + 基线，不靠 delta。
+- **不缩短长轮询预算、不提高轮询频率**（25s watch / 10s 兜底 / 5s→60s 退避的既有节奏不变）；空闲成本来自轮询本身，方向是事件驱动而不是调参。
+- **不省掉从端的摘要链校验**（`sync_apply.rs` 的 `verify_commit_chain`）。那是唯一的分叉检测；去掉后主机日志被篡改或错位将静默生效。D35 只减少**主机侧**的重复校验。
+- **不把「确认落盘」从 ACK 前移到 ACK 后**。`sync_inbox` 的「同 ID 同内容返回原结果」依赖先落盘；重放幂等与 receipt 语义都建立在它之上。
+- **不引入 peer-to-peer 转发**。星形 + 主机裁决是这套设计的信任根，省带宽不该动它。
+- **不为了省 CPU 合并对象与媒体水位**。现有「对象先落库可见、媒体随后按哈希下载」是刻意的：慢传输不能阻塞元数据可见性。
+- **不回收 `sync_inbox`**。它是幂等凭证（`prior_confirmation` 依赖 `payload_digest / outcome_json / commit_seq`），与既有非目标「不回收已覆盖操作回执」同源；D37 的回收范围明确排除它。
 
 ## Decisions
 
@@ -309,7 +358,7 @@ Core 早已把严格与非严格分开：
 
 **关联调查项**：每批 16 个媒体之后的约 3.5 分钟空转，时间上与活动提交数超过 `WINDOW = 32` 后 `catch_up_projection` 触发的覆盖快照压缩（`checkpoint::compact`，`durability.rs:297-300`）吻合。压缩要重写覆盖快照分片，其耗时是否为空转的主体尚未测量，任务 12.8 先计时证实，再决定是否纳入本 change 或单独提案。
 
-**判定规则**（让上述「决定」有明确口径，而不是留给实现时的临场判断）：若单次压缩耗时占每批空转时长的 50% 以上，则压缩不在本 change 范围内，必须另立 change 提案，并在本 change 的任务清单里记录该提案的编号与结论；若低于 50%，则在 12.8 的验证里记录结论并关闭该调查项。压缩的优化方向（全量重写 vs 增量发布、GC 时机、后台化）与「复用缓存」是两类问题，不在本 change 内混做。
+**判定规则**（让上述「决定」有明确口径，而不是留给实现时的临场判断）：若单次压缩耗时占每批空转时长的 50% 以上，则按 D21 在本 change 内实现压缩优化（增量发布/后台化/调窗口），不再另立 change；若低于 50%，则在 12.8 的验证里记录结论并关闭该调查项。压缩的优化方向（全量重写 vs 增量发布、GC 时机、后台化）与「复用缓存」是两类问题，不在本 change 内混做。
 
 ### D14. 退出的等待有上限，并且先停止生产者再关闭准入
 
@@ -370,6 +419,251 @@ Core 早已把严格与非严格分开：
 
 **验收**：同一确认批的 records 只包含受影响对象且数量不随曲库规模增长；以增量批重放重建的数据库与全量捕获重放逐行一致；`mark_published_batch`、重试与损坏资源重传测试保持绿。安装版计时确认下载后发布与主机确认的实际占比后，再决定是否继续做发布流水线优化（15.5）。
 
+### D17. 物化与检查点发布按批/页合并
+
+**现状（基线实测）**：`catch_up_projection`/`project_directory_head_tx` 的 `Materialize` 对每条提交单独物化并发布检查点（每 `WINDOW=32` 提交压缩一次覆盖快照）。S4 远端 64 首 apply 本身 58 ms，但下一周期追赶物化 3.14–3.79 s（49–59 ms/首）；S3 冷启动严格恢复 1,420/9,940 条记录 29.6 s/190 s，其中逐字节审计仅 0.32 s/1.04 s、只读回放 117 ms。成本几乎全在物化与检查点发布，不在审计或读链。
+
+**选择**：对一页/一批已确认提交只做一次材料化与一次检查点发布：`catch_up_projection` 接受一批提交、在单次 `begin_edit(materialize)` 内物化；`project_directory_head_tx` 对整批只物化一次。保留每提交的 journal 正文与可恢复性；投影仍可滞后于目录（LD-01）。
+
+**备选**：仅复用重放缓存（D13，已做，只省读取不省写盘）；引入按分片内容摘要的跨调用缓存（改变「每次校验读字节」的信任模型，另案）。
+
+**约束**：不破坏 LD-01/LD-02/LD-06 与崩溃恢复；每提交日志仍在；物化文件按内容寻址幂等；批大小有界。
+
+### D18. 远端应用后追赶物化按页合并
+
+与 D17 同根因：`catch_up_incremental` 目前对多提交逐条 `begin_edit`。改为按页/批合并为一次材料化；远端元数据 apply 本身已按页一次 SQL 事务（`apply_remote_page`），本项只合并其后的追赶物化。随 D17 落地即可获得收益；若 D17 未先做，可单独把 `catch_up_incremental` 的多提交合并为一次 `begin_edit`。媒体可用性本就延迟到下一周期，合并不改变可见语义。
+
+### D19. 冷启动严格恢复分段推进
+
+**现状**：启动仍走 `supervisor.run_recovery` 严格恢复；冷恢复成本 99% 在物化（见 D17 现状）。warm 严格审计仅 316 ms（1,420 记录）/1.04 s（9,940），审计本身不贵。
+
+**选择**：启动先 `catch_up_incremental` 使首屏可用（与 D1 的后台恢复一致），严格字节审计在首屏后于后台/空闲继续；用户显式「重试投影」仍同步严格执行。严格恢复仍是审计既有字节的唯一边界。
+
+**备选**：仅靠 D17 降低物化成本（仍阻塞首屏）；冷启动跳过审计（违反 LD-02/LD-06，不取）。
+
+**约束**：LD-02/LD-06 语义不变；后台审计失败仍以可诊断状态呈现；D17 落地后冷启动成本随之下降。
+
+### D20. 播放计数合并耐久提交
+
+**现状**：S7 单条播放计数上报 p50 71.5 ms、每条 1 个耐久事务；16 条重试仍 16 个事务（93.6 ms/条）。
+
+**选择**：把一批播放计数合并为一次目录提交与一次结果事务；保留 `record_qualified_playback` 的 `(session, song)` 幂等与 `PlaybackRetryStore` 的退避语义；离线与在线一致。
+
+**备选**：只节流上报频率（仍逐条提交）；完全脱离目录（失去交叉验证，不取）。
+
+**约束**：崩溃时整批重试但幂等不重复计数；LD-01 允许投影滞后。
+
+### D21. 覆盖快照压缩可扩展
+
+**现状**：活动提交数达 `WINDOW=32` 时 `checkpoint::compact` 全量重写覆盖快照分片；S4 每批媒体后约 3.5 分钟空转疑似与之相关（12.8 先计时）。
+
+**选择**：按 D13 的判定口径从既有 12.8 计时取值：若单次压缩占每批空转 ≥50%，在本 change 内改为增量发布分片、后台压缩或调整窗口；否则记录结论并关闭调查项。优化 MUST 保持覆盖 anchor 发布使 D13 缓存失效、以及崩溃恢复等价性。
+
+### D22. 协议级批量变更提交与协议版本推进
+
+**现状**：从设备逐条（或至多 `MAX_MUTATION_BATCH=8`）提交，主机控制面限流 120 次/分钟（`server.rs`），512 条积压协议下限约 256 s（`replica.rs:123`）。
+
+**选择**：推进 `PROTOCOL_VERSION`，新增/扩大批量提交端点与限流（按批量请求计），批量大小有明确上限；服务端路由与逐条校验语义不变。旧协议客户端连接升级主机时被拒绝或按明确规则降级，MUST NOT 写入已升级资料库或越权。维护兼容矩阵（见 `library-durability-protocol.md` 的独立兼容矩阵与 `lan-sync-recovery.md`）。
+
+**约束**：批量不改变变更的稳定事件身份、确认结果、签名、摘要链、游标与冲突裁决；协议版本推进必须有旧客户端拒绝/降级测试与兼容矩阵更新。
+
+**备选**：继续逐条（受 120/min 限流）；仅提高单进程内批量 8 的上限而不升协议（不足以覆盖限流问题）。
+
+### D23. 传输与控制的锁粒度
+
+**现状**：客户端全局 `PUBLICATION_LOCK`（`application/remote_resources.rs:19`）、`FileResourceStore` 单 Mutex 跨 peer/binding（`echo-sync/src/resource_transfer.rs:144-147`）、provisioner `gate` 与 `cycle` 覆盖整个同步周期（`sync_provisioner.rs:114`、`sync_runtime.rs:426`），使多 peer 与「暂停/立即同步」互相等待。
+
+**选择**：按 binding/peer 细化发布与存储锁，使不同从设备与不同绑定互不阻塞；控制操作对整周期等待加明确上界或可中断，并在超时返回明确错误。同一资源的发布仍串行、journal 仍原子。
+
+**约束**：不放松同一资源/绑定的串行化正确性；用并发与取消测试锁住；不得引入死锁（目录锁与写队列不得彼此等待）。
+
+### D24. 分片传输刷盘频率
+
+**现状**：每个 4 MiB 分片两次 `sync_all` 并落检查点（`resource_transfer.rs:676-736`）。
+
+**选择**：把刷盘/检查点频率改为可配置、可按更大恢复粒度合并，保持已确认分片可从检查点续传；个人单机场景允许更粗粒度。
+
+**约束**：崩溃后仍从已确认分片续传、不产生第二份资源；内容寻址与原子发布不变。
+
+### D25. 其余严格恢复调用方按语义降级
+
+**现状**：删除意图（`application/delete/intent.rs:100,363`）、扫描收尾（`application/scan/durable.rs:39,324`）、启动 boot catch-up（`application/boot.rs:138`）仍走严格恢复。
+
+**选择**：逐项按产品语义评估——启动 boot catch-up 可改为先增量后严格（与 D19 一致）；删除意图与扫描收尾若其正确性要求严格审计则保留严格并在任务中记录理由，若可用增量则不降低其失败可见性。
+
+**约束**：不改变「严格恢复只在启动与显式恢复」的边界语义，除非该项自证等价；每项改动配对应测试。
+
+### D26. 残留暂存与卡住资源的清理
+
+**现状**：`discard_staging_path` 只删暂存文件不删 `echo/tmp/<operation-uuid>` 父目录（33 个残留来源已确认）；未完成发布集合每周期进入 `publish_remote_resources`，`Planned` 且无暂存字节时返回 `Ok` 不前进也不报错（56 MB FLAC 疑每周期重试）；同步意图 `stopped` 不门控本地耐久写入（播放计数、扫描、封面仍写 `echo/transactions`，代码层面已确认属本机写入）。
+
+**选择**：发布完成后删除空的 `<operation-uuid>` 父目录并做有界 GC；卡住的 `Planned` 资源要么按退避重试并有日志、要么在明确不可恢复时终止并报可诊断状态；`stopped` 下的本地写入在文档与日志中说明为「本机耐久写入，不受同步意图门控」，不误判为同步流量。
+
+**约束**：清理只删可证明属于已完成发布的暂存；不误删未知来源暂存；不改变本地写入的持久化保证。
+
+### D27. 空闲周期指纹跳过（回归门禁，非优化目标）
+
+**现状**：S2 已追平周期 p50 1.75 ms、0 事务、0 字节，空闲已达标。基于 `transactions_fingerprint` 显式跳过严格恢复在当前增量路径下已基本无额外收益。
+
+**选择**：把「已追平周期 0 耐久事务、写锁占用 <~1s、空闲 CPU < 单核 1%」保留为回归门禁，而非本 change 的优化目标；仅在真实 LAN 复测显示空闲周期仍有可测成本时再评估显式跳过。
+
+### D28. Windows 时延与真实 LAN 吞吐复测
+
+**现状**：Windows 回环下「已确认变更约 1 秒内被发现并应用」实测 p50 唤醒 1,500 ms + 应用 533 ms ≈ 2.03 s（macOS 462 ms）；资源环回 150–184 MB/s。均为同进程回环，非真实 LAN。
+
+**选择**：在真实 LAN/Wi-Fi 上复测发现/应用时延与吞吐；针对 Windows 唤醒时延排查 keep-alive/长轮询唤醒路径（连接复用、poll 间隔），不以回环数字直接改协议。资源传输基线判定非瓶颈，压缩/分块级 diff/二进制协议只在真实 LAN 复测显示瓶颈后评估。
+
+### D29. 验收扩展
+
+在既有性能验收协议上增加：每批物化/检查点发布耗时、播放计数批量提交耗时、协议批量提交吞吐与限流表现、多 peer 并发与控制操作时延。保留空闲 CPU、已追平 0 事务、在线增量约 1 秒的既有门槛为回归门禁。所有新指标在打包版 A/B 对照并记录原始样本。
+
+### D30. 主机发布校验改为持久化水位（O(n²) → O(1)）
+
+**现状**：`mark_published`（`host_ledger.rs:401`）与 `mark_published_batch`（`:758`）在**写事务内**执行
+
+```sql
+SELECT COUNT(*),
+       COALESCE(SUM(CASE WHEN publication_state!='published'
+                      OR library_id!=?2 OR authority_id!=?3 OR epoch!=?4
+                      THEN 1 ELSE 0 END),0)
+FROM sync_commits WHERE commit_seq<?1
+```
+
+它校验的语义只有一个：「序号 k 之前全部已发布且 binding 一致」。而 `SUM` 需要逐行读 `library_id / authority_id / epoch`，现有索引 `sync_commits_publication(publication_state, commit_seq)` 覆盖不到这三列，n 次发布累计约 n²/2 行。
+
+**已用 `EXPLAIN QUERY PLAN` 证实（2026-12-05，任务 22.1 完成）**：真实库（`~/Library/Application Support/com.zsxink.echo/echo.sqlite`，连 `-wal`/`-shm` 一起 `cp` 到 `/tmp` 后只读，1,140 条已发布提交）上的执行计划为
+
+```
+QUERY PLAN
+`--SEARCH sync_commits USING INTEGER PRIMARY KEY (rowid<?)
+```
+
+即走 **rowid 范围扫描、逐行读表**，`sync_commits_publication` 索引未被使用；`ANALYZE` 之后计划不变。补上 `AND publication_state='published'` 谓词后计划改为走 `sync_commits_publication`，但实测耗时与原形态相同（0.301 ms vs 0.300 ms）——因为 `SUM` 仍需回表读三列，索引覆盖不到，**加谓词不是解法**。
+
+合成规模测试（复用真实库的行宽分布，行均 `canonical_json` 1,249 B / 最大 17.6 KB）：
+
+| 已发布提交数 | 前缀扫描 | `sync_state` 水位点查 | 倍数 | N 次发布累计扫描 |
+| --- | --- | --- | --- | --- |
+| 1,000 | 0.068 ms | 0.0013 ms | 52× | 0.1 s |
+| 10,000 | 2.669 ms | 0.0019 ms | 1,415× | 26.7 s |
+| 50,000 | 13.324 ms | 0.0019 ms | 7,196× | 666 s |
+| 100,000 | 26.545 ms | 0.0018 ms | 14,679× | 2,654 s |
+
+单次扫描随日志长度**线性**增长，水位点查**恒定**，累计 O(n²) 成立。关键在于这些扫描位于 `TransactionBehavior::Immediate` 的**写事务内**（`host_ledger.rs:383`、`:718`），占用单写者锁——2,654 s 是纯持锁 CPU 时间。批量路径 `mark_published_batch` 每批只扫一次（`:758`，以 `first_sequence` 为界），故累计为 O(n²/B)，**仍是二次的**。
+
+**选择**：把这个不变式从「每次重算」改为「持久化水位」。
+
+- 水位存 `sync_state`（KV 表，`0005_sync_foundation.sql:31`），键按 `(local_root_uuid, library_id, authority_id, epoch)` 命名空间，值为 `published_seq`。**用 KV 表是为了零迁移**：给 `sync_commits` 加列会连带要求 `0020`/`0021` 的 `archived_*` / `recovery_*` 克隆表同步加列（本仓已有漏加克隆列的教训）。
+- 发布时在**同一写事务内**断言 `published_seq == sequence - 1` 并推进；断言失败按原语义返回冲突。
+- **自愈且永不乐观**：读取时若水位缺失，或水位与 `MAX(commit_seq) WHERE publication_state='published' AND <binding>` 不一致（换 epoch、换绑定、投影重建、恢复重放），则**回退执行一次原前缀扫描**并回填水位。水位只用于省掉重复扫描，不作为新的信任来源。
+- 主机确认的增量捕获（D16 的 `export_sync_state_scoped`）MUST 包含该水位键；漏掉只会让恢复后的主机多付一次回退扫描，不会产生错误发布。
+- 解绑 / 换库根时随 `sync_state` 的 `DELETE … WHERE key LIKE ?1`（`sync_ledger.rs:87`）自动失效。
+
+**语义等价性**：原查询的唯一作用就是断言「序号 k 之前全部已发布且 binding 一致」，而发布本身严格按 `commit_seq` 递增，水位正是这个断言的充分必要表示。**不改 wire 协议、不改摘要链、不改发布顺序。**
+
+**备选**：
+
+- *只加覆盖索引 `(publication_state, commit_seq, library_id, authority_id, epoch)`*：把全表扫描变成索引扫描，仍是 O(n²) 累计，不解决根因；且索引体积随日志增长。
+- *给 `sync_commits` 加 `published_seq` 列*：语义相同但需要迁移与克隆表同步，收益不更好。
+- *补 `AND publication_state='published'` 谓词*：**实测无效**。计划改为走 `sync_commits_publication` 但耗时不变（0.301 ms vs 0.300 ms），因为 `SUM` 仍需回表读三列。
+
+**证伪已完成（任务 22.1）**：`EXPLAIN` 证实为 rowid 范围扫描且随日志线性增长，本决策成立，22.2 起按上述方案实施。上表同时给出了回归门禁的基准值——10 万条提交下发布校验须从 26.5 ms 降到与水位点查同量级（< 0.01 ms）。
+
+### D31. 长轮询改事件驱动，hold 期间零数据库访问
+
+**现状**：主机 hold 住一个空页时，每 500ms（`commit_routes.rs:22`）做一次 `read_commit_page`（`spawn_blocking` + 池化读连接 + 读事务 + 空页 JSON 编码）与一次 `peer_is_currently_authorized`（又一次 `spawn_blocking` + JOIN）。25s 预算 = 每个 peer 约 50 次复查，空闲也要付。
+
+**选择**：
+
+1. 主机在**发布事务提交之后**广播（`tokio::sync::watch<u64>` 或 `Notify`）；hold 循环改为「等待通知 / 超时 / 取消」，期间**零数据库访问**。
+2. 广播源必须覆盖**两条**发布路径：HTTP 批量提交路径（`mutation_routes.rs` 的 `publish_staged` 成功后）与主机本地编辑路径（provisioner 的 `confirm_local`）。`HostApiState` 由 `provisioner_trait.rs:54` 在**同一进程**构造，因此 notifier 可在 provisioner 内创建并同时交给 `HostApiState::new` 与 `confirm_local`，无需改 Core。
+3. 授权撤销 / 解绑 / 换 epoch / 停止主机 MUST 主动唤醒并终止该设备的全部 hold。`peer_is_currently_authorized` 存在的意义正是「撤销对已建立连接立即生效」，用事件表达比每 500ms 查一次更准确。
+4. **必须保留能力协商与回退**：从端用「主机是否在预算一半内提前返回空页」判定不支持 hold（`peer_sync.rs` 的 `WatchOutcome::Unsupported` → 10s 兜底轮询，`sync_runtime.rs:34`）。事件驱动后，主机在无新提交时仍 MUST hold 满预算、MUST NOT 提前返回空页；不支持广播的主机继续按 500ms 复查。
+
+**约束**：不缩短长轮询预算、不提高轮询频率；不改变 25s watch / 10s 兜底 / 5s→60s 退避的既有节奏（`sync_runtime.rs:28,34,37`）。**「通知必须晚于发布事务提交」**——早于提交会唤醒 hold 并读到旧页，返回空页后被从端误判为 `Unsupported`。
+
+### D32. 从端去掉 250ms ticker
+
+**现状**：`peer_sync.rs:313` 在持长轮询期间用 `tokio::time::interval(250ms)` 检查 `take_local_wake()`，每秒醒 4 次，CPU 无法进入深睡。
+
+**选择**：本地写入唤醒本来就是 channel，直接 `select!` 在 `recv()` 上（保留取消分支与 watch 分支），去掉 ticker。
+
+**约束**：不得改变「watch 开始前已提交的本地写入立即消费」（`peer_sync.rs` 的 `take_local_wake()` 预检）的语义；取消与 `WatchOutcome` 的三种结果不变。
+
+### D33. runtime 与 LanClient 提升到 SyncRuntime 生命周期
+
+**现状**：每轮 `synchronize_peer` 新建 `LanClient`（`peer_sync.rs:64` → `client.rs:107-125`，新 TLS 配置 + 新 reqwest 连接池，`pool_idle_timeout(10s)`）与 `current_thread` tokio runtime（`:84-87`），连接池不跨轮。
+
+**选择**：把 runtime 与 `LanClient` 提升到 `SyncRuntime` / provisioner 生命周期，watch 与 cycle 共享；凭据轮换、解绑、换证书、换绑定时重建。
+
+**约束**：TLS 证书 pinning 与 bearer token 语义不变（token 只在内存、不进错误、不落日志）；**不得跨绑定复用客户端**；不得因复用而延长 token 的存活期。
+
+### D34. 推送候选的时间戳 N+1
+
+**现状**：`replica.rs:168-180` 对每条候选单独调 `queue.local_mutation_changed_at_ms`（`sync_queue.rs:92-109`，每次一个读连接 + 一条 SQL）；桌面一轮选 64 条候选（`peer_sync.rs:10`）⇒ 64 次查询。
+
+**选择**：`pending_local_mutations`（`sync_queue.rs:188`）的 SELECT 顺手带出 `created_at`，候选结构携带该时间戳（`MutationCandidate` 增加冻结时间戳字段，或新增携带时间戳的候选 DTO），推送路径不再逐条查询。
+
+**约束**：**`changed_at_ms` 仍必须是入队时冻结的值**（LWW 仲裁时钟，wire 上即 `changed_at_ms`），MUST NOT 改成推送时刻或主机接收时刻——那是「主机旧值永远赢」那类回归的根源。端口方法数受治理门 §2.1 限制（公共 trait 最多 6 个方法），若需新增端口方法必须先合并腾名额（3.1 已有先例）。
+
+### D35. 主机读页只做一次权威校验
+
+**现状**：同一页被**双重**校验——core 读路径 `published_commit_page`（`host_ledger.rs:496-527`）逐行校验序号连续并重算 `lan_commit_digest`；server 编码路径（`commit_routes.rs:126-146`）又把 `canonical_json` 重新 `serde_json::from_str` 成 `CommitDto`、`validate_mutation`、`validate_resource`、重算 `commit_digest`、再重编码测长。同一页被每个拉取的 peer 各付一次。
+
+**选择**：主机侧只保留**一次**权威校验（保留 core 读路径的摘要链与连续性校验——它与 anchor 检查同处一处，是「主机库自检」），server 编码路径不再重算 digest、不再「解析成 DTO 再重编码」，改为按 `MAX_SYNC_PAGE_BYTES` 字节预算直接拼装已验证的 `canonical_json`；`validate_mutation` / `validate_resource` 保留一次即可。
+
+**约束**：
+
+- **从端的摘要链校验 MUST 保留**（`sync_apply.rs` 的 `verify_commit_chain`）。那是唯一的分叉检测，去掉后主机日志被篡改或错位将静默生效。
+- 放弃主机侧第二次自检的后果是「主机库的行被外部篡改」从主机侧提前发现，变成从端校验时报错。**这是有意接受的取舍**，须写进风险并由从端错误可诊断性兜底。
+- 字节预算与 `more` 续传标记语义不变；空页仍走读连接路径。
+
+**备选**：*每页只校验首尾两条*——不完整，摘要链的中间断裂检测会失效，不取。
+
+### D36. 批量提交路径补齐（并入 D22 的协议版本推进）
+
+**现状**：`MAX_MUTATION_BATCH = 8`（`protocol.rs:21`）而桌面一轮选 64 条（`peer_sync.rs:10`）⇒ 8 个串行 POST；`mutation_routes.rs:59-63` 只有**整批 `resource_refs` 全为空**才走 `stage_fresh_peer_batch` 单事务，批内只要有一条带资源引用就整批退化为逐条 `confirm_one`（`:101-117`，每条一次 `spawn_blocking` + 一个写事务 + 两次授权查询）——含媒体变更（新增歌曲）的场景恰好全部命中退化路径；每推完一批必须再发一次 `GET /v1/commits`；watch 用 `limit=1` 只做探测然后丢弃、下一轮重拉（`peer_sync.rs:305-311`）。
+
+**选择**（在 D22 的协议版本推进内落地，**不另立协议变更**）：
+
+1. 批大小 8 → 64，并按 `MAX_MUTATION_BYTES` 字节预算切批（`protocol.rs:19-25` 已有单条 1 MiB 上限与 `MAX_MUTATION_BATCH_BYTES`），不再按条数硬切。
+2. **含 `resource_refs` 的批也走单事务**：把资源完成校验（`verify_complete`）提到批前一次做完，批内仍是一个事务。
+3. **push 的 ACK 响应捎带 commit 页**，把「推完再拉」合并；保留 `more` 续传标记与旧主机的空页回退。
+4. **watch 不再用 `limit=1` 当探测器**：直接取 `MAX_PAGE_SIZE` 并把页交给下一轮应用。
+
+**风险与约束**：
+
+- 批内部分失败语义必须能表达「第 k 条被拒、前 k-1 条已确认」；`MutationAck[]` 已是数组，语义上够用，但 `stage_fresh_peer_batch` 的「全新批」判定与 `prior_confirmation` 的 **retryable 判定顺序必须一起复核**（`host_ledger_apply.rs:73-113`：retryable 必须排在 digest 比较之前，否则重锚后的同身份重发会被误判为「同身份不同内容」）。这条链路历史上出过静默吞参数的假绿，必须配针对性测试。
+- 批量 MUST NOT 改变每条变更的稳定事件身份、确认结果、签名、摘要链、游标与冲突裁决；限流按批量请求计（D22）。
+
+### D37. 提交日志按水位回收，快照改为「基线 + 增量」
+
+**现状**：非测试代码中检索不到任何 `DELETE FROM sync_commits / sync_mutations / sync_outbox`；`sync_outbox`、`sync_mutations.payload_json`、`sync_commits.canonical_json` 三份完整 payload 只增不删，播放统计每次播放就是一条 mutation，体积与**编辑次数**成正比而非与对象数成正比。
+
+**关键约束（本轮复核新增，推翻了「截断只是加个 DELETE」的假设）**：主机快照 `published_records`（`sync_snapshot.rs:213-283`）是**从 GENESIS 起逐条重放全部已发布提交**构建的，每行都过 `verify_commit`（`:285-300`，要求 anchor 连续且摘要匹配），再按对象折叠。**直接删除已发布的 `sync_commits` 行会让快照在第一行就失败，新设备首次加入直接不可用。** 因此截断必须先完成快照基线化。
+
+**选择**（分两步，先基线后截断）：
+
+1. **快照基线化**：把「截断点 H 的折叠记录集 + `CommitCheckpoint` 锚点」持久化为基线；`published_records` 改为「基线 + 重放 > H 的已发布提交」，`verify_commit` 的 anchor 从基线锚点开始。基线内容 MUST 与「从 GENESIS 全量重放」的结果**逐字段等价**，用等价性测试锁住（含 `merge_play_stats` 的跨提交合并与 `ObjectVersion::from_commit_seq`）。
+2. **截断**：截断点取所有**已授权** peer 的 `min(applied_commit_seq)`（`sync_peer_cursors`，`0010_lan_sync_ledger.sql:136`）；只删 `publication_state='published'` 且 `commit_seq ≤ H` 的行；**截断与基线生成 MUST 同事务**。解绑/已撤销的 peer 不再纳入 min（否则一个永不连接的授权设备会永久阻止截断）。
+3. **必须保留**：`sync_inbox`（幂等凭证，`prior_confirmation` 依赖 `payload_digest / outcome_json / commit_seq`；与既有非目标「不回收已覆盖操作回执」同源）、`sync_conflicts`（界面恢复依赖）、`sync_object_versions`（每对象一行，已折叠）、摘要链锚点。
+4. **拉取侧**：锚点被截断时主机已返回明确冲突（`host_ledger.rs:493` `requested commit anchor is unavailable`），MUST 把它与「摘要不匹配 / 序号跳号」区分开，让从端走**重新快照引导**而不是当作分叉或空页。
+5. `sync_mutations` / `sync_outbox` 的已确认行按对象折叠只留最后一条——**前置条件**是证明重试与重放判定不依赖被删行（`prior_confirmation` 读 `sync_inbox` 而非 `sync_mutations`，初判成立，但 MUST 用测试证明）。
+
+**对既有约束的显式修订**：本 change 原先声明「数据库 schema 与迁移不变」。**D37 需要一次 append-only 迁移**用于区分「传输期快照会话」与「基线」——因为复用 `sync_snapshot_sessions` 做永不过期的基线会**永久保留全部资源哈希**（`sync_snapshot_resource_refs` 的注释明确「会话存活期间媒体清理必须保留这些哈希」），挡住媒体回收，且 `expires_at` 带 `CHECK (expires_at > created_at)`、每次创建快照都会清理过期会话（`sync_snapshot.rs:55-58`）。两个可选实现：给快照会话加基线标记列，或新增独立基线表。**两者都必须同步 `0020` / `0021` 的 `archived_*` / `recovery_*` 克隆表。**
+
+**备选**：*快照改为从 `sync_object_versions` 构建*（每对象一行、已折叠）——可省掉基线表，但要重建 `merge_play_stats` 的跨提交合并语义与资源引用拼装，等价性证明更重；不取。
+
+**排序理由**：D37 是本 change 中唯一需要迁移、且做错的后果是「新设备加入失败」（可用性事故而非性能退化）的部分，因此排在最后，并在 25.x 中先完成基线等价性验证再开截断。
+
+### D38. 主机本地编辑也走 group commit
+
+**现状**：`confirm_local`（`sync_provisioner.rs:457`）逐条确认、逐条落盘，与从端的批量路径不对称。
+
+**选择**：与 D17 / D20 同构，把一批主机本地待确认变更合并为一次目录提交与一次结果事务；保留每条变更的稳定身份、确认结果与幂等。
+
+**约束**：不改变 D4 / 任务 5.1 已达成的结论（`advance_rejected_local_mutations` 移出逐条确认循环）；不改变拒绝语义（`rejected` 不复活为 `pending`）。
+
 ### 性能验收
 
 使用变更前与变更后的打包版，在同一对设备、相同网络、磁盘、曲库快照、缓存条件与前台操作节奏下对照。至少覆盖 Windows 从设备，分别运行已有绑定的纯元数据积压和包含多个发布批次的媒体积压。每轮还原相同起点，每种负载至少运行 5 次。记录页数、对象数、字节数和缓存状态，并采集新版同步关闭时的前台对照。
@@ -378,6 +672,8 @@ Core 早已把严格与非严格分开：
 - 分别记录从写者入队到开始执行、写者执行、SQLite 事务、纯链校验及目录提交的时长；区分媒体与元数据目录提交。两类负载的同步写者执行 P95 均须低于各自的改造前基线。
 - 每种负载中，收藏保存与曲库查询各采集至少 100 次端到端操作。各自 P95 须同时落在改造前同步中对照和新版同步关闭对照的容差内，容差为对应基线的 10% 或 10 ms 中较大者。持续播放同一本地队列，记录播放错误与非预期中断，验收要求为零。
 - 记录构建版本与原始样本。墙钟阈值用于真机验收，CI 验证事务边界、并发与重试语义。另外按既有规格复验在线增量变更约 1 秒内被发现并应用。
+- 额外记录每批物化/检查点发布耗时、播放计数批量提交耗时、协议批量提交吞吐与限流、多 peer 并发与控制操作时延，作为 D17–D24 的改造前后对照（见 D29）。
+- 额外记录 D30–D38 的对照：主机发布校验的累计扫描行数（发布 1 万 / 10 万条提交）、空闲 60 s 内主机数据库查询次数与从端线程唤醒次数、稳态每轮 TLS 握手次数、推送 64 条候选的数据库查询次数、主机读页 CPU 与拉取 peer 数的相关性、每千条变更的 HTTP 往返数与写事务数（含资源引用的批与纯元数据的批分别记录）、`sync_commits` / `sync_mutations` / `sync_outbox` 行数与库体积曲线。**空闲时主机 DB 查询与从端定时唤醒的目标是 0**；发布校验的目标是 O(1)。
 
 ## Risks / Trade-offs
 
@@ -396,27 +692,41 @@ Core 早已把严格与非严格分开：
 - **先停止生产者再关闭准入，窗口期内可能准入新的本地写入** → 停止生产者到关闭准入之间，界面命令仍可进入。缓解：该窗口只包含停止生产者的耗时，其中同步停止只发出信号并 join 循环；窗口内新准入的写入同样受 `drain` 上限约束，不会造成新的无限等待。
 - **资料库切换 drain 超时后继续激活会重开旧根准入** → 旧操作仍持有 lease 时提交新根，会让旧库写入与新绑定交错。缓解：超时即返回 `Conflict`、保持旧活动根与 epoch 不变；临时 closure 析构后旧库重新开放，用户可在持有者结束后重试。
 - **操作种类标注需要改动全部 16 处准入调用点** → 遗漏一处只会让该处的超时日志显示为「未知种类」，不影响等待与超时行为本身。缓解：为准入增加一个必须提供种类的入口，旧的无关别入口移除，使遗漏在编译期暴露。
+- **发布水位与实际已发布前缀不一致** → 若水位被写坏（多写了、或换 epoch 后残留），发布校验会放过一个实际未发布的行，或永久拒绝合法发布。缓解：水位键按 `(root, library_id, authority_id, epoch)` 命名空间；读取时与 `MAX(commit_seq) WHERE publication_state='published' AND <binding>` 比对，不一致即回退一次前缀扫描并回填；水位只省重复扫描，不作为信任来源；解绑随 `sync_state` 清理失效。
+- **事件驱动长轮询漏发或早发通知** → 早于发布事务提交广播会让 hold 读到旧页并返回空页，被从端误判为 `Unsupported`（`peer_sync.rs`）而退回 10s 轮询；漏发（主机本地编辑路径未广播）会让从端等到 25s 预算耗尽才推进。缓解：广播点固定在发布事务提交之后；两条发布路径（HTTP 批量提交与 `confirm_local`）都接同一个 notifier，并用测试断言「发布后 hold 在短窗口内返回非空页」与「无新提交时 hold 满预算」。
+- **撤销授权不再立即断开 hold** → 事件驱动后若撤销路径忘记唤醒，该设备会一直持有连接直到预算耗尽。缓解：撤销/解绑/换 epoch/停止主机 MUST 唤醒并终止该设备的全部 hold，并配测试断言撤销后 hold 在有界时间内返回未授权。
+- **连接复用延长凭据存活期** → 提升到 `SyncRuntime` 生命周期后，bearer token 与 pinned 证书的存活期变长。缓解：凭据轮换、解绑、换证书、换绑定时强制重建客户端；不得跨绑定复用；token 仍只在内存、不进错误与日志。
+- **主机读页放弃第二次自检** → 主机库的行被外部篡改时不再由主机侧提前发现，改为从端摘要链校验报错。缓解：保留 core 读路径的一次权威校验；从端错误保持可诊断；这是为省 CPU 有意接受的取舍。
+- **批内部分失败语义重定义** → 从「逐条确认、遇拒即停」改成批事务后，若不能表达「第 k 条被拒、前 k-1 条已确认」，会出现已确认变更被重发或被拒绝变更被静默吞掉。缓解：`MutationAck[]` 逐条返回结果；`stage_fresh_peer_batch` 的全新批判定与 `prior_confirmation` 的 retryable 判定顺序一起复核并配测试（retryable 必须排在 digest 比较之前）。
+- **快照基线与全量重放不等价** → 基线漏掉一个对象或 `merge_play_stats` 的跨提交合并结果不同，新设备会拿到不完整的资料库且不报错。缓解：基线内容与「从 GENESIS 全量重放」的结果逐字段等价的测试作为门禁；基线生成与截断同事务；截断前先在真实库上跑一次「基线 + 增量」与「全量重放」的逐行对照。
+- **提交日志截断打断慢 peer 或新设备** → 截断点算错（把未应用的 peer 算进去）会让该 peer 的锚点消失。缓解：截断点取所有**已授权** peer 的 `min(applied_commit_seq)`，已撤销/解绑的不纳入；锚点缺失必须返回可区分的「需要重新快照」错误并让从端走快照引导，而不是空页或分叉；截断只删 `published` 且 `commit_seq ≤ H` 的行。
+- **基线常驻保留全部资源哈希** → 若把基线做成永不过期的快照会话，`sync_snapshot_resource_refs` 会永久保留全部资源哈希，挡住媒体回收。缓解：基线必须与传输期会话区分（标记列或独立表），基线不参与媒体保留；迁移必须同步 `0020` / `0021` 的克隆表。
 
 ## Migration Plan
 
-- 无 schema 迁移、无协议版本变更、无配置迁移；既有绑定、检查点、账本与资源缓存直接复用。
-- 无新依赖，无新配置项。
-- 回滚：纯代码改动，回退提交即恢复今天的严格路径与同步行为；没有需要清理的持久化残留。
+- 无数据库 schema 迁移、无配置迁移；既有绑定、检查点、账本与资源缓存直接复用。
+- **D30 的发布水位**存 `sync_state`（既有 KV 表），**不需要迁移**；键按 `(root, library_id, authority_id, epoch)` 命名空间，随解绑清理失效。
+- **D37 的快照基线需要一次 append-only 迁移**（基线标记列或独立基线表），并 MUST 同步 `0020_root_sync_contexts.sql` / `0021_host_recovery.sql` 的 `archived_*` / `recovery_*` 克隆表。这是本 change 唯一突破「schema 不变」的部分，理由与取舍见 D37；迁移必须可回滚（截断功能关闭时基线不被读取）。
+- **LAN 线协议版本推进（D22 / D36）**：主机与客户端同时升级后使用批量提交（含资源引用的批、ACK 捎带 commit 页）；旧协议客户端连接已升级主机时被拒绝或按明确规则降级，不写入已升级资料库。兼容矩阵与旧客户端拒绝测试须在归档前更新（见 `library-durability-protocol.md` 独立兼容矩阵与 `lan-sync-recovery.md`）。
+- 无新依赖（压缩/分块 diff 仅在真实 LAN 复测显示瓶颈后才评估，见 D28）；批量与刷盘配置项在实现时确定。
+- 回滚：纯代码改动，回退提交即恢复今天的严格路径、逐条提交与同步行为；协议版本变更回滚须回退到旧 `PROTOCOL_VERSION` 并重新发布客户端；D37 回滚须先关闭截断（保留基线与已截断状态，不再继续截断），因为已删除的提交行不可恢复——**因此截断功能必须有独立开关，且首次启用前先在克隆库上验证**。
 
 ## 后续候选（不在本 change 范围）
 
-以下问题在排查中确认存在，但与本 change 的目标不同源，或涉及协议与锁粒度，需要单独提案：
+以下问题与同步相关，但属于独立的数据正确性修复或证据不足的调查，不在本 change 范围：
 
-- **协议级批量 mutation 提交**：从设备逐条 POST，主机控制面限制 120 次/分钟，512 条积压的协议下限约 256 s（`crates/echo-sync/src/replica.rs:123`、`src/server.rs:855-859`）。改动涉及线格式与协议版本，与本 change「不改协议」的非目标冲突。
-- **回收站 worker 退出时的无界 join**：`stop_producers` 在关闭准入前停止 `TrashFinalizationWorker` 并无限等待其线程；若系统垃圾操作或目录提交不返回，后续准入关闭与有界 drain 都无法执行。这是 14.4 同步有界化之前就存在的独立问题；需要把回收站的退出停止也纳入统一截止时间，并明确超时后的线程 detach 与资源安全边界。
-- **同步发布与资源存储的锁粒度**：客户端全局 `PUBLICATION_LOCK`（`application/remote_resources.rs:19`）、`FileResourceStore` 单 Mutex 跨 peer/binding（`echo-sync/src/resource_transfer.rs:144-147`）、provisioner `gate` 与 `cycle` 覆盖整个同步周期（`sync_provisioner.rs:114`、`sync_runtime.rs:426`）。这些锁让多个 peer 与「暂停/立即同步」互相等待，但不影响正确性，属独立的锁粒度议题。
-- **分片传输的刷盘频率**：每个 4 MiB 分片两次 `sync_all` 并落检查点（`resource_transfer.rs:676-736`）；个人单机场景可接受更粗的恢复粒度。
-- **其余严格恢复调用方**：删除意图（`application/delete/intent.rs:100,363`）、扫描收尾（`application/scan/durable.rs:39,324`）、启动 boot catch-up（`application/boot.rs:138`）。是否降级需要产品语义判断，不在本 change 的同步范围内。
-- **调查项**：退出期间进程线程数由 39 增长到 198，以及一个自启动起持续占满 CPU 核且栈顶为 `NtReadFile` 的线程（任务 14.8）。静态排查排除了 Echo 业务退出循环创建 OS 线程的明显路径；线程增长优先怀疑 Tokio/Tauri blocking pool 扩容与未取消的 blocking 任务，满核则需完整栈与连续 CPU 增量区分同步读取/哈希、mpv/libav 或文件系统过滤驱动。当前证据不足以唯一归因，需真机按线程名、模块与创建栈采样；不得仅凭 `NtReadFile` 栈顶修改同步实现。
-- **卡在 `Planned` 的 56 MB FLAC 与未释放 claim、同步意图 `stopped` 仍写入、`echo/tmp` 残留暂存目录、安全软件过滤驱动的对照实验、主机角色与 macOS/Linux 的同一测量、覆盖快照压缩（`WINDOW = 32`）的耗时（见 D13 关联调查项与判定规则，任务 12.8 先计时）、空闲周期依据 `transactions_fingerprint` 跳过、约 2 MB 的全量导出事务。
-- **本机播放统计推送停滞**：2026-12-03 实测 Windows 从设备上 11 条 `play-stats` mutation 自 14:19 起始终为 `pending`，无任何拒绝或确认记录；SQLite 的本机来源游标为 seq 18，而耐久目录中的来源游标为 seq 11、待发队列为 seq 1–11，两者不一致。原因未查明，与快照重读是否同源也未确认，应单独调查。
+- **本机播放统计推送停滞与 `UnauthorizedPlayStatsBucket` 生产者缺陷**：2026-12-03 实测 Windows 从设备上 11 条 `play-stats` mutation 自 14:19 起始终为 `pending`，无任何拒绝或确认记录；SQLite 本机来源游标为 seq 18，耐久目录来源游标为 seq 11、待发队列为 seq 1–11，二者不一致。域层判定本身正确（提交者只能声明高于主机已确认值的**别的设备**的桶，见 `domain/sync.rs:502-534`），可疑之处在 baseline 用本机身份把所有设备的桶入队（`sqlite/sync/sync_baseline.rs:237-275`）与解绑/换 epoch 未清 `sync_device_play_counts`（`sync_ledger.rs:30-51,147-184`）。这是数据正确性问题，应单独开 change；本 change 只保证这类已终结记录不被反复扫描。
+- **回收站 worker 退出时的无界 join**：`stop_producers` 停止 `TrashFinalizationWorker` 时无限等待其线程；需纳入统一截止时间并明确超时后的线程 detach 与资源安全边界。
+- **退出期间线程数增长与满核线程调查**：线程数 39→198、栈顶 `NtReadFile` 的满核线程（任务 14.8），证据不足，需真机按线程名、模块与创建栈采样；不得仅凭 `NtReadFile` 栈顶修改同步实现。
+
+> 原先列在「后续候选」中的**协议级批量 mutation、锁粒度、分片刷盘频率、覆盖快照压缩、`echo/tmp` 残留、卡在 `Planned` 的资源、`stopped` 仍写入、`transactions_fingerprint` 空闲跳过、其余严格恢复调用方**，以及 **Windows 时延 / 真实 LAN 吞吐 / 压缩与分块 diff 评估**，已按用户决定升格为本 change 的工作项（见 D17–D29 与 `tasks.md` 第 16–21 节）。
+
+> 2026-12-05 的架构评审（同步成本模型：9 个热点）已按用户决定并入本 change，见 **D30–D38 与 `tasks.md` 第 22–25 节**：发布水位持久化、长轮询事件驱动、去 250ms ticker、连接复用、时间戳 N+1、读页单次校验、批量路径补齐（并入 D22）、提交日志截断与快照基线、主机本地编辑 group commit。评审中「明确不建议做」的六项已写入本文件 Non-Goals。评审原文与配图仍留在 `.tmp/`（未入 git）。
 
 ## Open Questions
 
 - Windows 从设备的实测曲库规模、其 `echo/` 树是否同样泄漏操作回执，以及其日志形态（背靠背周期还是空闲）——影响 D5 的批大小取值与验收预算，不影响方案本身。
 - 打包版与 debug 版在启动耗时上的差距——影响验收预算的数值，不影响任何结构性要求。
+- ~~**D30 的前缀扫描是否真的走范围扫描**~~ —— **已关闭（2026-12-05）**：`EXPLAIN QUERY PLAN` 证实为 `SEARCH sync_commits USING INTEGER PRIMARY KEY (rowid<?)` 范围扫描，合成规模测试显示耗时随日志线性增长，O(n²) 累计成立。D30 按原方案实施，不降级。
+- **D37 的截断点是否会长期停滞**——若存在一个已授权但长期不连接的设备，`min(applied_commit_seq)` 会永久停在低位，截断永不发生。是否需要「长期未连接设备降级为需要重新快照」的策略，本 change 先只做「不阻塞、不误删」，策略留待实测。
+- **`sync_mutations` / `sync_outbox` 已确认行能否安全折叠**——初判成立（`prior_confirmation` 只读 `sync_inbox`），但需测试证明重试、重放与 `ensure_no_pending_predecessor` 都不依赖被删行；若无法证明，D37 只做 `sync_commits` 截断。

@@ -122,9 +122,86 @@
 - [x] 15.7 主机确认阶段只捕获本批增量（D16）：为 `export_library_records`/`export_sync_state` 增加可选作用域，`stage_confirmation_batch` 传入本批 `first_sequence` 与实际处理的 `(origin_device_id, mutation_id)`；只导出受影响对象与本批新增 ledger/confirmed/alias/conflict/receipt/origin/mutation 事实，无法证明完备时回退全量。验证：6 条 mutation 的确认批 records 只含受影响对象且 state 随批次线性；增量重放重建与全量捕获恢复逐行一致；`mark_published_batch` 与 `cargo test -p echo-core --all-features durability` 通过。→ `batch_confirmation_stage_captures_only_affected_playlists` 用 6 条 mutation + 5 个无关歌单断言 records=6 且 state ≤ 6×8；`batch_confirmation_stage_captures_only_affected_songs` 断言每首受影响歌曲只导出 Song/Favorite/PlayStats；`focused_host_confirmation_rebuilds_like_full_capture` 用 3+3 批重放与全量捕获逐行一致；`focused_playlist_capture_includes_member_song_rows` 断言歌单批携带完整成员歌曲行，`only_rejected_batch_captures_no_records_and_keeps_its_receipt` 断言纯拒绝批 records 为空但仍写回执。`cargo test -p echo-core --all-features durability`：314 passed / 1 ignored。
 - [x] 15.8 资源校验低风险提速（D16）：`verify_complete` 去掉同一把锁内对同一文件的第二次整文件哈希；`publish_cached_peer_resources` 的 `cleanup_resources` 由每对象一次改为每批一次。验证：损坏 blob 的既有测试仍返回错误并触发重传；缓存发布测试通过；`cargo test -p echo-sync resource_transfer` 与 `cargo test -p echo-app sync_provisioner` 通过。→ `verify_complete` 改用首次哈希后的长度/mtime 稳定性检查；`cleanup_resources` 按批聚合。`cargo test -p echo-sync resource_transfer`：16 passed；`cargo test -p echo-app sync_provisioner`：49 passed / 2 ignored，含损坏 blob 重传与缓存发布通知测试。
 
+## 16. 物化与检查点发布按批/页合并（D17/D18）
+
+- [ ] 16.1 先取 12.8 的 `checkpoint::compact` 单次耗时与每批空转对照（打包版，媒体/元数据分别），按 D13/D21 判定压缩归属并把数据贴 issue、回填 D13/D21。验证：issue 有分段计时数据与构建形态；已存在的 `trace_phase("coverage_compact", …)` 可用。
+- [ ] 16.2 让 `catch_up_projection` 接受一批已提交水位、在单次 `begin_edit(materialize)` 内物化；`project_directory_head_tx` 每批只物化一次，保留每提交 journal 与可恢复性。验证：新增测试断言 N 条提交只发布一次材料化检查点、崩溃后可从 journal/检查点恢复、投影可滞后于目录；`cargo test -p echo-core --all-features durability`。
+- [ ] 16.3 `catch_up_incremental` 的多提交合并为一次 `begin_edit`（D18）；远端元数据 apply 的逐页 SQL 事务语义不变。验证：`cargo test -p echo-app sync_provisioner`、`cargo test -p echo-core --all-features sync`。
+- [ ] 16.4 打包版 A/B：S4 追赶物化（1/8/64 首）与 S3 冷恢复对照，目标每首物化耗时显著下降且随文件数斜率下降。验证：issue 记录原始样本与前后对照。
+
+## 17. 播放计数合并耐久提交（D20）
+
+- [ ] 17.1 把一批播放计数合并为一次目录提交与一次结果事务，保留 `(session, song)` 幂等、`PlaybackRetryStore` 退避与离线/在线一致。验证：`cargo test -p echo-desktop --all-features recorder`；新增测试断言一批 N 条只产生 1 个耐久事务、重放与重试不重复计数。
+- [ ] 17.2 打包版 S7 对照：单条与批量上报的耗时与事务数下降。验证：issue 记录原始样本。
+
+## 18. 冷启动分段与覆盖压缩（D19/D21）
+
+- [ ] 18.1 启动先 `catch_up_incremental` 使首屏可用，严格字节审计转后台/空闲继续；用户显式恢复仍同步严格。验证：`cargo test -p echo-app`（启动不等待严格审计）与 `cargo test -p echo-core --all-features durability`（显式恢复仍严格）。
+- [ ] 18.2 按 16.1 结论实现覆盖压缩优化（增量发布/后台压缩/调窗口），保持 D13 缓存失效与恢复等价。验证：`cargo test -p echo-core --all-features durability`；压缩耗时基准对照。
+
+## 19. 协议级批量变更提交与协议版本推进（D22）
+
+- [ ] 19.1 推进 `PROTOCOL_VERSION`，新增/扩大批量提交端点，限流按批量请求计；服务端逐条校验、幂等身份与摘要链语义不变。验证：`cargo test -p echo-sync`、`cargo test -p echo-app sync_provisioner`。
+- [ ] 19.2 旧客户端拒绝/降级：旧协议客户端连接升级主机时被拒绝或按明确规则降级、不写入升级资料库、不越权。验证：新增兼容测试；更新 `docs/library-durability-protocol.md` 兼容矩阵与 `docs/lan-sync-recovery.md`。
+- [ ] 19.3 批量不削弱确认语义：批量部分拒绝/冲突时逐条结果、签名、摘要链与游标与逐条一致。验证：`cargo test -p echo-sync ledger`、`cargo test -p echo-core --all-features sync`。
+
+## 20. 传输与控制锁粒度、分片刷盘（D23/D24）
+
+- [ ] 20.1 按 binding/peer 细化 `PUBLICATION_LOCK` 与 `FileResourceStore` 锁；控制操作对整周期等待加有界/可中断，超时返回明确错误。验证：并发测试断言两从设备不互相无限等待、暂停/立即同步有界生效；`cargo test -p echo-sync resource_transfer`、`cargo test -p echo-app sync_provisioner`、`cargo test -p echo-core --all-features sync_resource_publication`。
+- [ ] 20.2 分片刷盘频率可配置/合并，保留已确认分片检查点续传。验证：`cargo test -p echo-sync resource_transfer`；崩溃恢复测试断言不产生第二份资源。
+
+## 21. 残余清理、其余严格调用方与验收（D25–D29）
+
+- [ ] 21.1 `discard_staging_path` 删除空的 `<operation-uuid>` 父目录并有界 GC；卡住的 `Planned` 资源退避重试或明确终止并报可诊断状态；`stopped` 下的本地写入在文档/日志中说明为本机耐久写入。验证：`cargo test -p echo-app sync_provisioner`、`cargo test -p echo-core --all-features sync`。
+- [ ] 21.2 其余严格恢复调用方按语义评估：启动 boot catch-up 改先增量后严格（D19）；删除意图/扫描收尾按需保留严格并记录理由。验证：`cargo test -p echo-core --all-features`（对应模块）。
+- [ ] 21.3 真实 LAN/Wi-Fi 复测发现/应用时延与吞吐，排查 Windows 唤醒时延（keep-alive/长轮询）；压缩/分块 diff/二进制协议仅在有瓶颈时评估。验证：issue 记录原始样本与结论。
+- [ ] 21.4 性能验收扩展（D29）：打包版记录物化/检查点发布、播放计数批量、协议批量吞吐、多 peer 并发与控制时延；保留空闲 CPU、已追平 0 事务、在线增量约 1 秒门槛为回归门禁。验证：issue 记录原始样本与逐项达标结论。
+- [ ] 21.5 集成验证：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-targets --all-features`、前端 `format:check`/`lint`/`typecheck`/`test -- --run`/`build`、`pnpm verify:governance`、`openspec validate --all --strict`。
+
+## 22. 主机侧热路径与空闲成本（D30–D35，不改协议、不加迁移）
+
+> 来源：2026-12-05 同步成本模型架构评审（9 个热点中与 D17–D29 不重叠的部分）。评审原文与配图仍在 `.tmp/`，未入 git。
+> 本节全部条目 MUST NOT 改变 wire 协议、摘要链、冲突裁决与发布顺序。
+
+- [x] 22.1 **先证伪再动手**（2026-12-05 完成，结论：**证实**）：在真实库（`~/Library/Application Support/com.zsxink.echo/echo.sqlite`，连 `-wal`/`-shm` 一起 `cp` 到 `/tmp` 后只读，1,140 条已发布提交）上执行 `EXPLAIN QUERY PLAN`，计划为 `SEARCH sync_commits USING INTEGER PRIMARY KEY (rowid<?)` —— **rowid 范围扫描、逐行读表**，`sync_commits_publication` 未被使用，`ANALYZE` 后不变。补 `AND publication_state='published'` 谓词后耗时不变（0.301 ms vs 0.300 ms），证明加谓词不是解法。合成规模测试（复用真实行宽，行均 1,249 B）：1 万条 2.669 ms / 10 万条 26.545 ms，线性增长；`sync_state` 水位点查恒定 0.0018 ms；10 万条累计扫描 2,654 s，且位于 `TransactionBehavior::Immediate` 写事务内（持单写者锁）。`mark_published_batch` 每批只扫一次，累计 O(n²/B) 仍为二次。结论已回填 D30 与 Context，Open Questions 对应条目已关闭。回归门禁基准：10 万条下发布校验须降到 < 0.01 ms。
+- [ ] 22.2 发布水位持久化（D30）：在 `sync_state`（既有 KV 表，零迁移）按 `(local_root_uuid, library_id, authority_id, epoch)` 命名空间存 `published_seq`；`mark_published` / `mark_published_batch`（`host_ledger.rs:401`、`:758`）在同一写事务内断言 `published_seq == sequence - 1` 并推进；水位缺失或与 `MAX(commit_seq) WHERE publication_state='published' AND <binding>` 不一致时回退一次原前缀扫描并回填。验证：新增测试断言「发布 N 条提交的扫描行数不随 N 增长」「水位被改坏/换 epoch 后回退并回填」「水位不会放过未发布行」「解绑后水位随 `sync_state` 失效」；`cargo test -p echo-core --all-features sync` 通过；D16 的 `export_sync_state_scoped` 已包含该水位键。
+- [ ] 22.3 长轮询改事件驱动（D31）：在 provisioner 内创建 notifier（`tokio::sync::watch`/`Notify`），同时交给 `HostApiState::new`（`provisioner_trait.rs:54`）与 `confirm_local`，**两条发布路径都在发布事务提交之后**广播；`commit_routes.rs` 的 hold 循环改为「等待通知 / 超时 / 取消」，期间零数据库访问；撤销授权、解绑、换 epoch、停止主机时主动终止该设备的全部 hold。验证：新增测试断言「发布后 hold 在短窗口内返回非空页」「无新提交时 hold 满预算不提前返回空页（不触发 `WatchOutcome::Unsupported`）」「撤销后 hold 在有界时间内返回未授权」「hold 期间数据库查询计数为 0」；`cargo test -p echo-sync`、`cargo test -p echo-app sync_provisioner` 通过；25s watch / 10s 兜底 / 5s→60s 退避不变。
+- [ ] 22.4 从端去掉 250ms ticker（D32）：`peer_sync.rs:313` 改为 `select!` 在本地写入唤醒通道上，保留取消分支、watch 分支与 `take_local_wake()` 预检语义。验证：新增测试断言持轮询期间无定时器唤醒、本地写入后立即返回 `LocalWrite`、`WatchOutcome` 三种结果不变；`cargo test -p echo-app sync_provisioner` 通过。
+- [ ] 22.5 runtime 与 `LanClient` 提升到 `SyncRuntime` 生命周期（D33）：watch 与 cycle 共享连接池；凭据轮换、解绑、换证书、换绑定时强制重建，不跨绑定复用；TLS pinning 与 token 语义不变。验证：新增测试断言稳态多轮不重建客户端、凭据变更后重建且不复用旧 token；`cargo test -p echo-app sync_provisioner`、`cargo test -p echo-sync` 通过。
+- [ ] 22.6 推送候选的时间戳 N+1（D34）：`pending_local_mutations`（`sync_queue.rs:188`）的 SELECT 带出 `created_at`，候选结构携带该冻结时间戳，`replica.rs:168-180` 不再逐条调 `local_mutation_changed_at_ms`。验证：新增测试断言推送 64 条候选只产生 1 次查询，且 `changed_at_ms` 仍等于入队时冻结的值（不是推送时刻）；`cargo test -p echo-sync replica`、`cargo test -p echo-core --all-features sync_queue` 通过；若新增端口方法，先按治理门 §2.1 合并腾名额。
+- [ ] 22.7 主机读页只做一次权威校验（D35）：保留 core 读路径（`host_ledger.rs:496-527`）的序号连续性与摘要校验；`commit_routes.rs:126-146` 不再重解析为 DTO、不再重算 digest，改为按 `MAX_SYNC_PAGE_BYTES` 直接拼装已验证的 `canonical_json`；`validate_mutation` / `validate_resource` 只保留一次。**从端 `verify_commit_chain` MUST 保持不变**。验证：新增测试断言读页路径的摘要计算次数为每条一次、从端仍拒绝跳号与摘要不匹配的页、字节预算与 `more` 语义不变；`cargo test -p echo-sync`、`cargo test -p echo-core --all-features sync_apply` 通过。
+
+## 23. 批量提交路径补齐（D36，并入第 19 节的协议版本推进）
+
+> 与 19.1–19.3 同批实施，**不另立协议变更**；批量不改变每条变更的稳定身份、确认结果、签名、摘要链、游标与冲突裁决。
+
+- [ ] 23.1 批大小按字节预算切分（8 → 64，复用 `protocol.rs:19-25` 的 `MAX_MUTATION_BYTES` / `MAX_MUTATION_BATCH_BYTES`）；含 `resource_refs` 的批也走 `stage_fresh_peer_batch` 单事务，资源完成校验（`verify_complete`）提到批前一次做完（`mutation_routes.rs:59-63`、`:101-117`）。验证：新增测试断言含资源引用的批只产生 1 个写事务、超字节预算时按预算切批、批内逐条校验语义不变；`cargo test -p echo-sync ledger`、`cargo test -p echo-app sync_provisioner` 通过。
+- [ ] 23.2 push 的 ACK 响应捎带 commit 页：保留 `more` 续传标记与旧主机的空页回退，从端不再为获取确认另发一次 `GET /v1/commits`。验证：新增测试断言「推完即拿到确认页」「旧主机返回空页时回退到独立拉取」「续传标记不丢页」；`cargo test -p echo-sync`、`cargo test -p echo-app sync_provisioner` 通过。
+- [ ] 23.3 watch 不再用 `limit=1` 当探测器（`peer_sync.rs:305-311`）：直接取 `MAX_PAGE_SIZE` 并把页交给下一轮应用。验证：新增测试断言返回的页不被丢弃、下一轮不重复拉取同一页；`cargo test -p echo-app sync_provisioner` 通过。
+- [ ] 23.4 批内部分失败语义与重锚判定复核：能表达「第 k 条被拒、前 k-1 条已确认」；`stage_fresh_peer_batch` 的全新批判定与 `prior_confirmation`（`host_ledger_apply.rs:73-113`）的 **retryable 判定必须排在 digest 比较之前**。验证：新增测试覆盖「批内中途拒绝」「重锚后同身份重发能过」「同身份不同内容仍被拒」；`cargo test -p echo-core --all-features sync`、`cargo test -p echo-sync ledger` 通过。
+
+## 24. 提交日志按水位回收与快照基线（D37）
+
+> 本节是本 change 唯一需要 append-only 迁移的部分，且做错的后果是「新设备加入失败」。**必须先完成 24.1–24.2 的等价性验证，再开 24.3 的截断。**
+
+- [ ] 24.1 快照基线化：让 `published_records`（`sync_snapshot.rs:213-283`）改为「基线 + 重放基线之后的已发布提交」，`verify_commit`（`:285-300`）的 anchor 从基线锚点开始；基线与传输期快照会话区分（标记列或独立基线表），基线 MUST NOT 参与 `sync_snapshot_resource_refs` 的媒体保留；迁移 MUST 同步 `0020_root_sync_contexts.sql` / `0021_host_recovery.sql` 的 `archived_*` / `recovery_*` 克隆表。验证：迁移在真实库副本上可正向应用；`cargo test -p echo-core --all-features sync_snapshot` 通过；克隆表列与主表一致（可用既有治理门或新增断言）。
+- [ ] 24.2 基线等价性门禁：断言「基线 + 增量」构建的快照与「从创世起全量重放」的结果**逐字段等价**（记录集合、对象版本、`merge_play_stats` 的跨提交合并结果、摘要锚点）。验证：新增等价性测试覆盖含 `PlayStats` 合并、歌单成员与资源引用的资料库；`cargo test -p echo-core --all-features sync_snapshot` 通过。
+- [ ] 24.3 截断：截断点取所有**已授权** peer 的 `min(applied_commit_seq)`（`sync_peer_cursors`），已撤销/解绑的不纳入；只删 `publication_state='published'` 且 `commit_seq ≤ 截断点` 的行；截断与基线生成同事务；MUST NOT 删除 `sync_inbox`、`sync_conflicts`、`sync_object_versions` 与摘要链锚点。验证：新增测试断言「未应用设备的水位不被越过」「已撤销设备不阻止截断」「截断与基线同事务（中途失败两者都不生效）」「幂等凭证与冲突记录仍在」；`cargo test -p echo-core --all-features sync` 通过。
+- [ ] 24.4 锚点被回收时的可区分错误：把 `host_ledger.rs:493` 的 `requested commit anchor is unavailable` 与「摘要不匹配 / 序号跳号」区分开，从端据此重新走快照引导，MUST NOT 当作空页或分叉。验证：新增测试断言从端在锚点被回收时走快照引导并追平，且不会把该错误当作分叉停会话；`cargo test -p echo-sync`、`cargo test -p echo-app sync_provisioner` 通过。
+- [ ] 24.5 `sync_mutations` / `sync_outbox` 已确认行折叠的前置证明：证明重试、重放与 `ensure_no_pending_predecessor`（`host_ledger_apply.rs:290-314`）都不依赖被删行（`prior_confirmation` 只读 `sync_inbox`）。验证：新增测试在折叠后重放同一批变更，断言幂等结论与折叠前一致；若无法证明，本任务记录结论并只保留 24.3 的 `sync_commits` 截断。
+- [ ] 24.6 截断功能独立开关 + 克隆库验证：截断可独立关闭（关闭后不再删除任何行，快照与拉取行为与开启前一致）；首次启用前在真实库的 APFS 克隆（`cp -Rc`）上跑一次「基线 + 增量」与「全量重放」的逐行对照，并记录 `sync_commits` / `sync_mutations` / `sync_outbox` 行数与库体积的前后曲线。验证：issue 记录对照结果与体积曲线。
+
+## 25. 主机本地编辑 group commit 与验收扩展（D38 / D29 扩展）
+
+- [ ] 25.1 `confirm_local`（`sync_provisioner.rs:457`）的一批本地待确认变更合并为一次目录提交与一次结果事务，保留每条变更的稳定身份、确认结果与幂等；不改变 D4 / 任务 5.1 的结论（`advance_rejected_local_mutations` 不回到逐条循环）。验证：新增测试断言一批 N 条只产生 1 个耐久事务、拒绝语义不变；`cargo test -p echo-app sync_provisioner` 通过。
+- [ ] 25.2 打包版 A/B 采集 D30–D38 的指标：主机发布校验的累计扫描行数（1 万 / 10 万条提交）、空闲 60 s 内主机数据库查询次数与从端线程唤醒次数、稳态每轮 TLS 握手次数、推送 64 条候选的查询次数、主机读页 CPU 与拉取 peer 数的相关性、每千条变更的 HTTP 往返数与写事务数（含资源引用的批与纯元数据的批分别记录）、三张历史表的行数与库体积曲线。验证：issue 记录原始样本、构建形态与逐项达标结论；空闲时主机 DB 查询与从端定时唤醒的目标为 0。
+- [ ] 25.3 集成验证：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-targets --all-features`、前端 `format:check`/`lint`/`typecheck`/`test -- --run`/`build`、`pnpm verify:governance`、`openspec validate --all --strict`。
+
 ## Workflow follow-up
 
 - 同步本 change 的 delta spec（`lan-library-sync`、`library-durability`）到 `openspec/specs/` 对应能力。
 - 按 `openspec-archive-change` 流程归档本 change；归档完成前不创建 PR。
 - 创建关联上述 Issue 的中文 Pull Request，PR 正文附上 2.3 / 2.4 / 11.6 / 11.7 的计时对照、14.7 的退出复验结果与各验证命令的通过证据；不直接推送 `main`。
 - 第 14 节扩展了 Issue #192 的范围（退出卡住）。PR 之前在 issue 正文补一段「同步进行中无法退出」的症状与 2026-12-03 的现场证据（见 `design.md` 的「退出流程的关闭顺序」）。
+- 第 16–21 节进一步扩展了本 change 的范围（物化成本、播放计数批量、协议批量、锁粒度、清理与验收）。其中 **D22 推进 LAN 协议版本**：归档前须更新兼容矩阵与恢复说明，PR 正文须说明旧客户端拒绝/降级策略、批量不改变确认语义的证据以及各性能对照样本。
+- 第 22–25 节并入 2026-12-05 架构评审的成本优化项（D30–D38）。PR 正文须说明：22.1 的 `EXPLAIN` 结论（证实或证伪前缀扫描）、空闲成本的前后对照、批量路径补齐后每千条变更的往返与事务数、以及 **D37 的迁移与回滚策略**（截断可独立关闭、已回收行不可恢复、基线与全量重放等价的证据）。评审原文与 6 张配图仍在 `.tmp/`（未入 git），如需在 PR 中引用须先决定是否入库。
