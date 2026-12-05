@@ -304,10 +304,10 @@ node scripts/verify/windows-baseline/run-direct.mjs \
 以下只列能用当前代码路径定位的部分；无法从代码定位的，明确写“未确认”。本次没有为性能路径加计数器（约束要求不改产品代码），因此这些是代码路径与量级的对应，不是完整的耗时分解。
 
 1. **只读回放 9.31×：每次日志读取都走逐组件路径解析。**
-   `projection_replay(ReadOnly)` 通过 `portable::read` 读取每个事务的 marker/body。`portable::read`（`crates/echo-core/src/infrastructure/filesystem/portable_migration.rs:54`）先调用 `path()`（同文件 `:22`），后者直接调用 `RootRegistry::resolve_relative`。`resolve_relative`（`crates/echo-core/src/infrastructure/filesystem/registry.rs:74`）对每个路径组件执行 `symlink_metadata`（`:92` 起）、`canonicalize` 和前缀包含检查。S8 实测该函数 3 级路径 1.27 ms；1,420 条记录的只读回放 1.09 s，量级相符。这是本次 read-only 差异最明确的代码路径。
+   `projection_replay(ReadOnly)` 通过 `portable::read` 读取每个事务的 marker/body。`portable::read`（`crates/echo-core/src/infrastructure/filesystem/portable_migration.rs:54`）先调用 `path()`（同文件 `:22`），后者直接调用 `RootRegistry::resolve_relative`。`resolve_relative`（`crates/echo-core/src/infrastructure/filesystem/registry.rs:74`）对每个路径组件执行 `symlink_metadata`（`:94`）、`canonicalize` 和前缀包含检查。S8 实测该函数 3 级路径 1.27 ms；1,420 条记录的只读回放 1.09 s，量级相符。这是本次 read-only 差异最明确的代码路径。
 
-2. **每次耐久文件发布重复解析路径两次。**
-   `io::publish_inner`（`crates/echo-core/src/infrastructure/filesystem/durability/io.rs:51`）在 `:61` 取一次 `portable::path`，创建父目录后又在 `:67` 再取一次，然后才创建临时文件、写入并 `sync_all`（`:77`）。每次 `portable::path` 都是一次完整的 `resolve_relative`。因此 S4/S6/S7/S3 物化中每个文件发布都要付两份路径解析成本；S8 的 `resolve_relative` 1.27–1.83 ms/次给出了单次量级。fsync 与路径解析各占多少，本次未埋点，不能进一步拆分。
+2. **每次耐久文件发布重复解析路径三次。**
+   `io::publish_inner`（`crates/echo-core/src/infrastructure/filesystem/durability/io.rs:51`）在 `:61` 取一次 `portable::path`，创建父目录后又在 `:67` 再取一次；创建临时文件、写入并 `sync_all`（`:77`）后，重命名前在 `:80` 还有一次复核解析。每次 `portable::path` 都是一次完整的 `resolve_relative`。因此 S4/S6/S7/S3 物化中每个文件发布要付三份路径解析成本；S8 的 `resolve_relative` 1.27–1.83 ms/次给出了单次量级。fsync 与路径解析各占多少，本次未埋点，不能进一步拆分。
 
 3. **warm strict 6.98×：unix 与 non-unix 是两条审计实现。**
    `crates/echo-core/src/infrastructure/filesystem/durability/verified_files.rs` 在 `#[cfg(unix)]` 下用 `openat` 目录句柄栈（`:205` 起）；macOS 走这条。Windows 走 `#[cfg(not(unix))]` 的 `AncestorStack`（`:26`）+ `verify_directory`（`:157`），每个新目录执行一次 `symlink_metadata` + `canonicalize`。`AncestorStack` 只复用相同祖先；记录目录大多互不相同，因此 3,105 个文件的审计仍要按目录付 canonicalize。这是明确的平台代码分支。
