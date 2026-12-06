@@ -13,6 +13,7 @@
 //! collected.
 
 use crate::application::library_commit::commit_then_project;
+use crate::application::ports::ProjectionReplayMode;
 use crate::application::scan::ScanDeps;
 use crate::domain::ids::{LibraryRootId, OperationId};
 use crate::domain::library::durability::{
@@ -79,6 +80,10 @@ const fn stage_name(state: DeleteIntentState) -> &'static str {
 
 /// The persisted intent of one delete operation, if the directory recorded it.
 ///
+/// Uses incremental replay rather than strict recovery: only the commit
+/// chain's state payloads are needed; existing materialised bytes do not
+/// need to be audited here.
+///
 /// # Errors
 /// Propagates replay or payload failures. An unreadable payload is an error,
 /// never a silently fresh intent: a second intent would split the terminal
@@ -97,7 +102,7 @@ fn load(
                 "directory commit adapter is not configured",
             )
         })?
-        .recover(root)?;
+        .replay_projection(root, ProjectionReplayMode::Materialize)?;
     let mut latest = None;
     for state in replay.states() {
         if state.kind == StateKind::DeleteIntent && state.id == operation.as_uuid() {
@@ -343,6 +348,9 @@ pub fn supersede_on_remote_tombstone(
 /// host tombstone has been accepted. No intent is created when the object has
 /// no local undo operation.
 ///
+/// Uses incremental replay rather than strict recovery: the commit chain's
+/// state payloads are sufficient; materialised-byte audit is not needed here.
+///
 /// # Errors
 /// Propagates replay, payload, or directory-commit failures.
 pub fn supersede_object_on_remote_tombstone(
@@ -360,7 +368,7 @@ pub fn supersede_object_on_remote_tombstone(
                 "directory commit adapter is not configured",
             )
         })?
-        .recover(root)?;
+        .replay_projection(root, ProjectionReplayMode::Materialize)?;
     let mut latest = HashMap::new();
     for state in replay.states() {
         if state.kind != StateKind::DeleteIntent {
