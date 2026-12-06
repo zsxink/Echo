@@ -78,6 +78,14 @@ impl SyncRuntime {
         // Fence before the transition: an in-flight background restoration
         // holds that lock while it provisions, and it has to observe the fence
         // before it publishes a session the user just ended.
+        //
+        // Note: `Stopped` only records the user's explicit intent; it does not
+        // block local library writes (favourites, play statistics, etc.). Those
+        // remain durable machine-local writes regardless of the sync intent,
+        // as they are persisted to the directory and SQLite independently of the
+        // synchronisation path. `enabled` → `stopped` only suspends outbound
+        // sync; existing directory commits are preserved and will be resumed
+        // when sync is re-enabled.
         self.fence_restore_attempts();
         let _transition = self
             .transition

@@ -474,6 +474,10 @@ impl PublishRemoteResources {
         }
         // A crash after staging but before the state write can be recovered
         // from the durable planned path, without accepting a partial file.
+        // A Planned item without a matching staging file means the transfer
+        // has not started yet or was interrupted before staging completed;
+        // this is a normal transient state and the caller (host-side transfer)
+        // will re-send the bytes. Log at debug so it is observable without noise.
         if !self.matches(
             verified,
             root,
@@ -481,6 +485,14 @@ impl PublishRemoteResources {
             &expected,
             item.target.manifest.length,
         )? {
+            if item.stage == RemoteResourceStage::Planned {
+                tracing::debug!(
+                    operation = %publication.operation,
+                    index,
+                    "resource item is planned but staging file is absent or incomplete; \
+                     waiting for transfer to deliver bytes",
+                );
+            }
             return Ok(());
         }
         if self.deps.fs.path_exists(root, &target)? {

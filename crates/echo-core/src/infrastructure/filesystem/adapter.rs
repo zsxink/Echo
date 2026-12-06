@@ -437,6 +437,16 @@ impl crate::application::ports::filesystem::LegacyLibraryFileSystem for RootCons
             ));
         }
         let _ = std::fs::remove_file(&staging_abs);
+        // Best-effort: remove the `<operation-uuid>` parent directory if it is
+        // now empty. `remove_dir` is a no-op when the directory is non-empty or
+        // absent, so the idempotency and safety guarantees of `discard_staging_path`
+        // are preserved. We only attempt one level up and only inside the owned
+        // staging tree.
+        if let Some(parent) = staging_abs.parent() {
+            if self.owned_staging_ancestor(parent, root) {
+                let _ = std::fs::remove_dir(parent);
+            }
+        }
         Ok(())
     }
 

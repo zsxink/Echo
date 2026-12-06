@@ -437,6 +437,36 @@ fn discard_staging_path_only_removes_inside_ephemeral_staging() {
 }
 
 #[test]
+fn discard_staging_path_removes_the_empty_operation_slot_directory() {
+    let (dir, root, fs) = setup();
+    // Stage two files inside the same operation slot.
+    let operation = OperationId::new();
+    let staged_a = StagedResource::new(operation, "audio").unwrap();
+    let staged_b = StagedResource::new(operation, "cover").unwrap();
+    let copy_a = fs
+        .stage_stream(root, &staged_a, &mut (&b"audio-bytes"[..]))
+        .unwrap();
+    let copy_b = fs
+        .stage_stream(root, &staged_b, &mut (&b"cover-bytes"[..]))
+        .unwrap();
+    let slot = dir
+        .path()
+        .join(copy_a.staged_path.normalized())
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    assert!(slot.is_dir(), "operation slot dir exists");
+
+    // Discard the first file; the slot still has the second, so it stays.
+    fs.discard_staging_path(root, &copy_a.staged_path).unwrap();
+    assert!(slot.is_dir(), "slot not removed while second file remains");
+
+    // Discard the second file; the slot is now empty and must be cleaned up.
+    fs.discard_staging_path(root, &copy_b.staged_path).unwrap();
+    assert!(!slot.exists(), "empty operation slot directory removed");
+}
+
+#[test]
 fn discard_published_removes_only_real_files_and_never_symlinks() {
     let (dir, root, fs) = setup();
     let target = RelativeMediaPath::new("被删.flac").unwrap();
