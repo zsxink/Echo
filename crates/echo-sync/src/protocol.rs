@@ -18,11 +18,11 @@ pub use echo_core::domain::sync::PROTOCOL_VERSION;
 pub(crate) const MORE_COMMITS_HEADER: &str = "x-echo-more-commits";
 pub const MAX_MUTATION_BYTES: usize = 1_048_576;
 /// Maximum number of ordered mutations in one push request.
-pub const MAX_MUTATION_BATCH: usize = 8;
-/// The per-mutation byte budget, plus JSON array brackets and separators.
-#[cfg(feature = "server")]
-pub(crate) const MAX_MUTATION_BATCH_BYTES: usize =
-    MAX_MUTATION_BATCH * (MAX_MUTATION_BYTES + 1) + 1;
+pub const MAX_MUTATION_BATCH: usize = 64;
+/// The byte budget one push request may carry, including JSON array brackets
+/// and separators. The client cuts a batch by this budget, not by count alone:
+/// a single mutation may already use a megabyte.
+pub const MAX_MUTATION_BATCH_BYTES: usize = 8 * 1024 * 1024;
 /// Reserve space for the confirmation envelope around a maximum-size mutation.
 pub const MAX_COMMIT_BYTES: usize = MAX_MUTATION_BYTES + 64 * 1024;
 /// Maximum decoded JSON body for one host commit page.

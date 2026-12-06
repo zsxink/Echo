@@ -155,6 +155,28 @@ impl ReplicaPushReport {
     }
 }
 
+/// The end of the push request that starts at `start`.
+///
+/// A request is bounded by both the count limit and the byte budget: one
+/// mutation may already use a megabyte, so a count-only split could still
+/// produce a body the host refuses.
+fn push_chunk_end(mutations: &[MutationDto], start: usize, limit: usize) -> usize {
+    let mut end = start;
+    let mut bytes = 1_usize; // the opening JSON array bracket
+    while end < mutations.len() && end - start < limit {
+        let encoded = serde_json::to_vec(&mutations[end]).map_or(0, |body| body.len());
+        let separator = usize::from(end > start);
+        if end > start
+            && bytes + separator + encoded + 1 > crate::protocol::MAX_MUTATION_BATCH_BYTES
+        {
+            break;
+        }
+        bytes += separator + encoded;
+        end += 1;
+    }
+    end
+}
+
 /// Push exactly the candidates whose resources the caller prepared. Fresh local
 /// edits remain queued for the next batch, including during a re-anchor.
 pub async fn push_prepared_batch(
@@ -164,17 +186,37 @@ pub async fn push_prepared_batch(
     queue: &dyn LocalSyncQueuePort,
     candidates: &[QueuedMutation],
 ) -> Result<ReplicaPushReport, ReplicaSyncError> {
+    // The frozen edit time travelled with the candidate from the selection
+    // statement; looking it up per candidate here would be one query per event
+    // and would still have to return the enqueue-time value.
+    let mutations = candidates
+        .iter()
+        .map(|queued| mutation_dto(binding, &queued.candidate, queued.changed_at_ms))
+        .collect::<Vec<_>>();
     let mut report = ReplicaPushReport::default();
-    for chunk in candidates.chunks(crate::protocol::MAX_MUTATION_BATCH) {
-        // The frozen edit time travelled with the candidate from the selection
-        // statement; looking it up per candidate here would be one query per
-        // event and would still have to return the enqueue-time value.
-        let mutations = chunk
-            .iter()
-            .map(|queued| mutation_dto(binding, &queued.candidate, queued.changed_at_ms))
-            .collect::<Vec<_>>();
-        let replies = client.submit_mutation_batch(endpoint, &mutations).await?;
-        for (queued, ack) in chunk.iter().zip(replies) {
+    let mut limit = crate::protocol::MAX_MUTATION_BATCH;
+    let mut start = 0;
+    while start < mutations.len() {
+        let end = push_chunk_end(&mutations, start, limit);
+        let replies = match client
+            .submit_mutation_batch(endpoint, &mutations[start..end])
+            .await
+        {
+            Ok(replies) => replies,
+            // A host built before the batch limit was raised refuses the whole
+            // request. Halve it and retry the same prefix instead of failing
+            // the cycle: every mutation still reaches that host unchanged.
+            Err(ClientError::HostRejectedCode(status, code))
+                if status == reqwest::StatusCode::BAD_REQUEST
+                    && code == "invalid_mutation_batch_size"
+                    && end - start > 1 =>
+            {
+                limit = (end - start).div_ceil(2);
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        for (queued, ack) in candidates[start..end].iter().zip(replies) {
             let candidate = &queued.candidate;
             let outcome: MutationOutcome = serde_json::from_str(&ack.confirmation.outcome_json)
                 .map_err(|_| ReplicaSyncError::InvalidOutcome)?;
@@ -203,6 +245,7 @@ pub async fn push_prepared_batch(
             }
             return Ok(report);
         }
+        start = end;
     }
     Ok(report)
 }

@@ -57,48 +57,46 @@ pub(super) async fn submit_mutation_batch(
         return api_error(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     if let Some(batch) = state.batch_ledger.as_ref() {
-        if mutations
+        let entries = mutations
             .iter()
-            .all(|mutation| mutation.resource_refs.is_empty())
-        {
-            let entries = mutations
-                .iter()
-                .map(|mutation| {
-                    validate_envelope(&state, device, mutation)?;
-                    into_entry(&state, mutation.clone())
-                })
-                .collect::<Result<Vec<_>, _>>();
-            let entries = match entries {
-                Ok(entries) => entries,
-                Err((status, code)) => return api_error(status, code),
-            };
-            let batch = Arc::clone(batch);
-            let binding = state.binding;
-            let checkpoint = Arc::clone(&state.checkpoint);
-            match tokio::task::spawn_blocking(move || {
-                let Some(staged) = batch.stage_fresh_peer_batch(binding, &entries)? else {
-                    return Ok(None);
-                };
-                ConfirmHostMutationBatch::new(batch.as_ref(), checkpoint.as_ref())
-                    .publish_staged(&staged)?;
-                let acks = staged
-                    .into_iter()
-                    .map(|confirmation| MutationAck { confirmation })
-                    .collect::<Vec<_>>();
-                Ok::<_, echo_core::error::Error>(Some(acks))
+            .map(|mutation| {
+                validate_envelope(&state, device, mutation)?;
+                into_entry(&state, mutation.clone())
             })
-            .await
-            {
-                Ok(Ok(Some(acks))) => {
-                    // Only after the publication transaction committed: an early
-                    // broadcast would wake a hold onto the previous page.
-                    state.notify_change();
-                    return authorized_response(&state, device, Json(acks).into_response()).await;
-                }
-                Ok(Ok(None)) => {} // An existing receipt or pending checkpoint needs individual replay.
-                Ok(Err(_)) => return api_error(StatusCode::CONFLICT, "mutation_rejected"),
-                Err(_) => return api_error(StatusCode::SERVICE_UNAVAILABLE, "host_unavailable"),
+            .collect::<Result<Vec<_>, _>>();
+        let entries = match entries {
+            Ok(entries) => entries,
+            Err((status, code)) => return api_error(status, code),
+        };
+        if let Err((status, code)) = verify_batch_resources(&state, device, &mutations).await {
+            return api_error(status, code);
+        }
+        let batch = Arc::clone(batch);
+        let binding = state.binding;
+        let checkpoint = Arc::clone(&state.checkpoint);
+        match tokio::task::spawn_blocking(move || {
+            let Some(staged) = batch.stage_fresh_peer_batch(binding, &entries)? else {
+                return Ok(None);
+            };
+            ConfirmHostMutationBatch::new(batch.as_ref(), checkpoint.as_ref())
+                .publish_staged(&staged)?;
+            let acks = staged
+                .into_iter()
+                .map(|confirmation| MutationAck { confirmation })
+                .collect::<Vec<_>>();
+            Ok::<_, echo_core::error::Error>(Some(acks))
+        })
+        .await
+        {
+            Ok(Ok(Some(acks))) => {
+                // Only after the publication transaction committed: an early
+                // broadcast would wake a hold onto the previous page.
+                state.notify_change();
+                return authorized_response(&state, device, Json(acks).into_response()).await;
             }
+            Ok(Ok(None)) => {} // An existing receipt or pending checkpoint needs individual replay.
+            Ok(Err(_)) => return api_error(StatusCode::CONFLICT, "mutation_rejected"),
+            Err(_) => return api_error(StatusCode::SERVICE_UNAVAILABLE, "host_unavailable"),
         }
     }
     let mut acks = Vec::with_capacity(mutations.len());
@@ -119,6 +117,50 @@ pub(super) async fn submit_mutation_batch(
         }
     }
     Json(acks).into_response()
+}
+
+/// Verify every resource a batch declares, once, before it is staged.
+///
+/// Doing this up front is what lets a batch that carries media references run
+/// as one transaction instead of degrading to one transaction per mutation.
+async fn verify_batch_resources(
+    state: &HostApiState,
+    device: DeviceId,
+    mutations: &[MutationDto],
+) -> Result<(), (StatusCode, &'static str)> {
+    let references: Vec<_> = mutations
+        .iter()
+        .flat_map(|mutation| mutation.resource_refs.iter().cloned())
+        .collect();
+    if references.is_empty() {
+        return Ok(());
+    }
+    let resources = state.resources.as_ref().map(Arc::clone).ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "resource_storage_unavailable",
+    ))?;
+    let binding = state.binding;
+    match tokio::task::spawn_blocking(move || {
+        references
+            .iter()
+            .try_for_each(|reference| resources.verify_complete(binding, reference))
+    })
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(_)) => return Err((StatusCode::CONFLICT, "resource_not_complete")),
+        Err(_) => {
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "resource_storage_unavailable",
+            ))
+        }
+    }
+    // Revocation or stop may happen while a large file is being verified.
+    if !peer_is_currently_authorized(state, device).await {
+        return Err((StatusCode::UNAUTHORIZED, "unauthorized"));
+    }
+    Ok(())
 }
 
 async fn confirm_one(
