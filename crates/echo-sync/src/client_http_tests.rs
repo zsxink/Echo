@@ -427,3 +427,113 @@ async fn upload_resumes_after_lost_chunk_ack_and_confirms_completion_over_tls() 
     );
     worker.join().unwrap();
 }
+
+/// A queue that must never be consulted: every mutation is accepted.
+struct IdleQueue;
+
+impl echo_core::application::ports::LocalSyncQueuePort for IdleQueue {
+    fn advance_rejected_local_mutations(&self) -> Result<usize, echo_core::error::Error> {
+        Ok(0)
+    }
+
+    fn pending_local_mutations(
+        &self,
+        _limit: usize,
+    ) -> Result<Vec<echo_core::domain::sync::MutationCandidate>, echo_core::error::Error> {
+        Ok(Vec::new())
+    }
+
+    fn pending_local_mutations_with_change_time(
+        &self,
+        _limit: usize,
+    ) -> Result<Vec<echo_core::application::ports::QueuedMutation>, echo_core::error::Error> {
+        Ok(Vec::new())
+    }
+
+    fn reject_local_mutation(
+        &self,
+        _mutation_id: super::MutationId,
+        _outcome_json: String,
+    ) -> Result<(), echo_core::error::Error> {
+        Ok(())
+    }
+
+    fn replica_checkpoint(
+        &self,
+        _host_device_id: super::DeviceId,
+    ) -> Result<super::CommitCheckpoint, echo_core::error::Error> {
+        Err(echo_core::error::Error::conflict("unused"))
+    }
+}
+
+#[tokio::test]
+async fn a_host_that_refuses_the_batch_size_is_retried_in_halves_without_failing_the_cycle() {
+    let first = mutation();
+    let binding = first.binding;
+    let mut dtos = vec![first];
+    for seq in 2..=4_u64 {
+        let mut next = dtos[0].clone();
+        next.mutation_id = super::MutationId::new();
+        next.origin_seq = seq;
+        next.previous_mutation_id = Some(dtos[dtos.len() - 1].mutation_id);
+        dtos.push(next);
+    }
+    let candidates: Vec<echo_core::application::ports::QueuedMutation> = dtos
+        .iter()
+        .map(|dto| echo_core::application::ports::QueuedMutation {
+            candidate: echo_core::domain::sync::MutationCandidate {
+                resource_refs: Vec::new(),
+                mutation_id: dto.mutation_id,
+                origin_device_id: dto.origin_device_id,
+                origin_seq: dto.origin_seq,
+                previous_mutation_id: dto.previous_mutation_id,
+                object: dto.object,
+                base_object_version: dto.base_object_version,
+                payload: dto.payload.clone(),
+            },
+            changed_at_ms: dto.changed_at_ms,
+        })
+        .collect();
+    let refusal = {
+        let body = br#"{"error":"invalid_mutation_batch_size"}"#;
+        let mut response = format!(
+            "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        response.extend_from_slice(body);
+        response
+    };
+    let acks = |range: std::ops::Range<usize>| -> Vec<crate::protocol::MutationAck> {
+        dtos[range].iter().map(accepted_ack).collect()
+    };
+    let (endpoint, worker) = scripted_host(vec![
+        // The old host refuses all four at once...
+        Exchange {
+            method_path: "POST /v1/mutations/batch".to_owned(),
+            binding: None,
+            body: serde_json::to_vec(&dtos).unwrap(),
+            response: Some(refusal),
+        },
+        // ...so the same prefix is retried as two, then the rest as two.
+        Exchange {
+            method_path: "POST /v1/mutations/batch".to_owned(),
+            binding: None,
+            body: serde_json::to_vec(&dtos[0..2]).unwrap(),
+            response: Some(json_response(&acks(0..2))),
+        },
+        Exchange {
+            method_path: "POST /v1/mutations/batch".to_owned(),
+            binding: None,
+            body: serde_json::to_vec(&dtos[2..4]).unwrap(),
+            response: Some(json_response(&acks(2..4))),
+        },
+    ]);
+    let client = LanClient::new(&decode_hex(CERTIFICATE), "paired-test-token".to_owned()).unwrap();
+    let report =
+        crate::replica::push_prepared_batch(&client, &endpoint, binding, &IdleQueue, &candidates)
+            .await
+            .unwrap();
+    assert_eq!(report.mutations_confirmed, 4);
+    worker.join().unwrap();
+}

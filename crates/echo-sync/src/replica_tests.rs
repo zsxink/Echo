@@ -281,3 +281,85 @@ fn selecting_a_batch_costs_one_repair_and_one_selection_for_any_batch_size() {
         }
     }
 }
+
+fn chunk_test_binding() -> SyncBinding {
+    SyncBinding {
+        library_id: echo_core::domain::sync::LibraryId::new(),
+        authority_id: echo_core::domain::sync::AuthorityId::new(),
+        epoch: echo_core::domain::sync::Epoch::INITIAL,
+    }
+}
+
+fn sized_dto(binding: SyncBinding, seq: u64, padding: usize) -> MutationDto {
+    let mut base = candidate(seq, None);
+    base.payload = serde_json::json!({ "padding": "x".repeat(padding) });
+    mutation_dto(binding, &base, None)
+}
+
+fn cut_points(mutations: &[MutationDto], limit: usize) -> Vec<(usize, usize)> {
+    let mut cuts = Vec::new();
+    let mut start = 0;
+    while start < mutations.len() {
+        let end = push_chunk_end(mutations, start, limit);
+        cuts.push((start, end));
+        start = end;
+    }
+    cuts
+}
+
+#[test]
+fn a_push_is_cut_by_count_at_the_protocol_limit() {
+    let binding = chunk_test_binding();
+    let mutations: Vec<_> = (1..=150).map(|seq| sized_dto(binding, seq, 8)).collect();
+    assert_eq!(
+        cut_points(&mutations, crate::protocol::MAX_MUTATION_BATCH),
+        [(0, 64), (64, 128), (128, 150)]
+    );
+    // A smaller limit (the halving retry against an older host) is honoured.
+    let few: Vec<_> = (1..=5).map(|seq| sized_dto(binding, seq, 8)).collect();
+    assert_eq!(cut_points(&few, 2), [(0, 2), (2, 4), (4, 5)]);
+}
+
+#[test]
+fn a_push_is_cut_by_the_byte_budget_before_the_count_limit() {
+    let binding = chunk_test_binding();
+    // About 1 MB each: 20 are far below the count limit, yet they cannot all
+    // travel in one request body.
+    let mutations: Vec<_> = (1..=20)
+        .map(|seq| sized_dto(binding, seq, 1_000_000))
+        .collect();
+    let cuts = cut_points(&mutations, crate::protocol::MAX_MUTATION_BATCH);
+    assert!(cuts.len() > 1, "the byte budget must split the push");
+    let mut next = 0;
+    for &(start, end) in &cuts {
+        assert_eq!(start, next, "chunks are contiguous and ordered");
+        next = end;
+        let body = serde_json::to_vec(&mutations[start..end]).unwrap();
+        assert!(
+            body.len() <= crate::protocol::MAX_MUTATION_BATCH_BYTES,
+            "a chunk body must fit the host byte budget"
+        );
+        if end < mutations.len() {
+            let grown = serde_json::to_vec(&mutations[start..=end]).unwrap();
+            assert!(
+                grown.len() > crate::protocol::MAX_MUTATION_BATCH_BYTES,
+                "a chunk is filled up to the budget, not cut early"
+            );
+        }
+    }
+    assert_eq!(next, mutations.len());
+}
+
+#[test]
+fn a_single_mutation_over_the_budget_still_makes_progress() {
+    let binding = chunk_test_binding();
+    let mutations = [
+        sized_dto(binding, 1, crate::protocol::MAX_MUTATION_BATCH_BYTES + 10),
+        sized_dto(binding, 2, 8),
+    ];
+    assert_eq!(
+        cut_points(&mutations, crate::protocol::MAX_MUTATION_BATCH),
+        [(0, 1), (1, 2)],
+        "an oversized head is sent alone for the host to reject, never looped on"
+    );
+}
