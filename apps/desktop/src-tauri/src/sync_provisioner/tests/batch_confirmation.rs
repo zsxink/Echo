@@ -179,3 +179,83 @@ fn host_start_publishes_a_large_frozen_baseline_in_batches() {
         "600 entries are two stage operations plus two focused publications, not 1200 directory commits"
     );
 }
+
+#[test]
+fn confirm_local_produces_one_directory_commit_per_page_not_per_mutation() {
+    // Task 25.1: a batch of N local mutations confirmed by `confirm_local` must
+    // produce exactly one directory commit (one `echo/transactions/` entry) for
+    // the whole page, regardless of N; rejection semantics must be unchanged
+    // (rejected mutations do not create directory commits of their own).
+    const N: usize = 32;
+    configure_test_vault();
+    let directory = tempfile::tempdir().unwrap();
+    let app = echo_desktop::runtime::app::assemble(
+        &directory.path().join("host.sqlite"),
+        &directory.path().join("covers"),
+    )
+    .unwrap();
+    let database = app.database.clone();
+    let root_path = directory.path().join("library");
+    std::fs::create_dir_all(root_path.join("media")).unwrap();
+    let root = derive_root_id(&root_path.canonicalize().unwrap());
+    app.registry.register(root, &root_path);
+    echo_core::application::portable::EnsureControlPlane::new(app.deps.control.as_ref())
+        .run(root)
+        .unwrap();
+    LibraryRepository::upsert(
+        database.as_ref(),
+        &LibraryRoot::new(root, root_path.clone(), true, true),
+    )
+    .unwrap();
+
+    let provisioner = NativeSyncProvisioner::new(
+        database.clone(),
+        directory.path().canonicalize().unwrap().join("resources"),
+        RemoteResourcePublishDeps {
+            fs: Arc::new(RootConstrainedFileSystem::new(app.registry.clone())),
+            hasher: Arc::new(Blake3ContentHasher::new(app.registry)),
+            journal: database.clone(),
+        },
+        app.deps,
+        ScanSupervisor::new(),
+    );
+
+    // Start as host (no pending mutations yet).
+    let host = provisioner.host(root).expect("host starts");
+    let commits_after_start = transaction_count(&root_path);
+
+    // Create N (< 512) pending mutations by adding playlists.
+    for index in 0..N {
+        PlaylistRepository::create(
+            database.as_ref(),
+            PlaylistId::new(),
+            root,
+            &format!("playlist {index}"),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        database.pending_local_mutations(512).unwrap().len(),
+        N,
+        "each playlist creates one pending mutation"
+    );
+
+    provisioner
+        .confirm_local(host.binding)
+        .expect("confirm_local drains the page");
+
+    // The whole page of N mutations is one stage + one publish = exactly 2
+    // new directory transaction directories (one for the stage operation, one
+    // for the mark_published operation).  The key assertion is that this is
+    // constant regardless of N (not N transactions for N mutations).
+    let new_commits = transaction_count(&root_path) - commits_after_start;
+    assert!(
+        new_commits <= 2,
+        "confirm_local produced {new_commits} directory commits for {N} mutations; \
+         expected at most 2 (one stage + one publish)"
+    );
+    assert!(
+        database.pending_local_mutations(512).unwrap().is_empty(),
+        "all mutations confirmed"
+    );
+}
