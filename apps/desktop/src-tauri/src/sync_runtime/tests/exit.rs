@@ -4,6 +4,15 @@ use super::*;
 use echo_core::domain::entities::LibraryRoot;
 use echo_core::domain::sync::{AuthorityId, Epoch, LibraryId, SyncBinding, SyncSessionIntent};
 
+struct ReleaseOnDrop(Option<mpsc::Sender<()>>);
+impl Drop for ReleaseOnDrop {
+    fn drop(&mut self) {
+        if let Some(release) = self.0.take() {
+            let _ = release.send(());
+        }
+    }
+}
+
 /// A cycle that never returns once started. It stands in for the blocking
 /// store write and publication step of a real media cycle, which runs on the
 /// blocking pool and cannot be interrupted.
@@ -69,15 +78,6 @@ impl SyncCyclePort for UninterruptibleCyclePort {
 
 #[test]
 fn shutdown_returns_within_a_bound_while_a_cycle_ignores_cancellation() {
-    struct ReleaseOnDrop(Option<mpsc::Sender<()>>);
-    impl Drop for ReleaseOnDrop {
-        fn drop(&mut self) {
-            if let Some(release) = self.0.take() {
-                let _ = release.send(());
-            }
-        }
-    }
-
     let directory = tempfile::tempdir().unwrap();
     let database = Arc::new(SqliteDatabase::open(directory.path().join("echo.sqlite")).unwrap());
     let root = LibraryRootId::new();
@@ -191,3 +191,156 @@ fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
         thread::sleep(Duration::from_millis(2));
     }
 }
+
+#[test]
+fn pause_timeout_retains_an_uninterruptible_worker_and_is_retryable() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(SqliteDatabase::open(directory.path().join("echo.sqlite")).unwrap());
+    let root = LibraryRootId::new();
+    database
+        .upsert(&LibraryRoot::new(
+            root,
+            directory.path().join("library"),
+            true,
+            true,
+        ))
+        .unwrap();
+    let binding = SyncBinding {
+        library_id: LibraryId::new(),
+        authority_id: AuthorityId::new(),
+        epoch: Epoch::INITIAL,
+    };
+    database.bind_sync_library(binding, false, root).unwrap();
+    database
+        .set_sync_session_intent(SyncSessionIntent::Enabled)
+        .unwrap();
+    let provisioner = Arc::new(StoppingProvisioner {
+        database: Arc::clone(&database),
+        binding,
+    });
+    let entered = Arc::new(AtomicBool::new(false));
+    let cancellation = Arc::new(AtomicBool::new(false));
+    let (release, resume) = mpsc::channel();
+    let cycle_port = Arc::new(UninterruptibleCyclePort {
+        entered: Arc::clone(&entered),
+        cancellation: Arc::clone(&cancellation),
+        release: Mutex::new(Some(resume)),
+    });
+    let runtime = Arc::new(SyncRuntime::new(
+        Arc::clone(&database),
+        Some(provisioner),
+        Some(cycle_port),
+    ));
+    let release = ReleaseOnDrop(Some(release));
+    super::restore_now(&runtime).unwrap().unwrap();
+    wait_until("the cycle to start", || entered.load(Ordering::Acquire));
+    let pausing = Arc::clone(&runtime);
+    let (finished, result) = mpsc::channel();
+    let started = Instant::now();
+    let waiter = thread::spawn(move || {
+        finished
+            .send(pausing.pause_with_control_budget(Duration::from_millis(60)))
+            .unwrap();
+    });
+    let outcome = result.recv_timeout(Duration::from_millis(300));
+    // Disconnecting also releases the cycle if an assertion panics.
+    assert_eq!(outcome.unwrap().unwrap_err(), SyncRuntimeError::Busy);
+    assert!(started.elapsed() < Duration::from_millis(300));
+    waiter.join().unwrap();
+    assert!(cancellation.load(Ordering::Acquire));
+    {
+        let inner = runtime.inner.lock().unwrap();
+        let worker = inner
+            .sync_loop
+            .as_ref()
+            .expect("pause must retain its live worker");
+        assert!(!worker.thread.as_ref().unwrap().is_finished());
+        assert_ne!(inner.status.state, SyncState::Paused);
+    }
+    assert_eq!(
+        database
+            .current_sync_configuration()
+            .unwrap()
+            .unwrap()
+            .session_intent,
+        SyncSessionIntent::Enabled
+    );
+    release.0.as_ref().unwrap().send(()).unwrap();
+    assert_eq!(runtime.pause().unwrap().state, SyncState::Paused);
+    assert!(runtime.inner.lock().unwrap().sync_loop.is_none());
+    assert_eq!(
+        database
+            .current_sync_configuration()
+            .unwrap()
+            .unwrap()
+            .session_intent,
+        SyncSessionIntent::Paused
+    );
+    assert!(runtime.resume().unwrap().enabled);
+    runtime.pause().unwrap();
+    runtime.stop().unwrap();
+}
+
+struct ParkedPeer {
+    // Release first when assertions unwind, before runtime destruction joins.
+    release: ReleaseOnDrop,
+    runtime: Arc<SyncRuntime>,
+    database: Arc<SqliteDatabase>,
+    root: LibraryRootId,
+    cancellation: Arc<AtomicBool>,
+    entered: Arc<AtomicBool>,
+}
+
+fn parked_peer(directory: &std::path::Path) -> ParkedPeer {
+    let database = Arc::new(SqliteDatabase::open(directory.join("echo.sqlite")).unwrap());
+    let root = LibraryRootId::new();
+    database
+        .upsert(&LibraryRoot::new(root, directory.join("first"), true, true))
+        .unwrap();
+    let binding = SyncBinding {
+        library_id: LibraryId::new(),
+        authority_id: AuthorityId::new(),
+        epoch: Epoch::INITIAL,
+    };
+    database.bind_sync_library(binding, false, root).unwrap();
+    database
+        .set_sync_session_intent(SyncSessionIntent::Enabled)
+        .unwrap();
+    let entered = Arc::new(AtomicBool::new(false));
+    let cancellation = Arc::new(AtomicBool::new(false));
+    let (release, resume) = mpsc::channel();
+    let runtime = Arc::new(SyncRuntime::new(
+        Arc::clone(&database),
+        Some(Arc::new(StoppingProvisioner {
+            database: Arc::clone(&database),
+            binding,
+        })),
+        Some(Arc::new(UninterruptibleCyclePort {
+            entered: Arc::clone(&entered),
+            cancellation: Arc::clone(&cancellation),
+            release: Mutex::new(Some(resume)),
+        })),
+    ));
+    let release = ReleaseOnDrop(Some(release));
+    super::restore_now(&runtime).unwrap().unwrap();
+    wait_until("the old cycle to start", || entered.load(Ordering::Acquire));
+    ParkedPeer {
+        release,
+        runtime,
+        database,
+        root,
+        cancellation,
+        entered,
+    }
+}
+
+fn current_intent(database: &SqliteDatabase) -> SyncSessionIntent {
+    database
+        .current_sync_configuration()
+        .unwrap()
+        .unwrap()
+        .session_intent
+}
+
+#[path = "exit/stale_session.rs"]
+mod stale_session;

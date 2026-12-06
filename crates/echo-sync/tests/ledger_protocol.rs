@@ -16,7 +16,7 @@ use echo_core::domain::sync::{
 };
 use echo_core::infrastructure::filesystem::{RootControlPlane, RootRegistry};
 use echo_core::infrastructure::sqlite::SqliteDatabase;
-use echo_sync::protocol::{commit_digest, CommitDto, MutationDto, PROTOCOL_VERSION};
+use echo_sync::protocol::{commit_digest, CommitDto, MutationDto, COMMIT_PROTOCOL_VERSION};
 #[cfg(feature = "client")]
 use echo_sync::{
     client::apply_commit_page,
@@ -91,13 +91,13 @@ fn verify_ledger_protocol(maximum_payload: bool) {
     assert_eq!(
         wire,
         CommitDto {
-            protocol_version: PROTOCOL_VERSION,
+            protocol_version: COMMIT_PROTOCOL_VERSION,
             binding,
             commit_seq: checkpoint.sequence,
             previous_digest: [0; 32],
             mutation: MutationDto {
                 resource_refs: Vec::new(),
-                protocol_version: PROTOCOL_VERSION,
+                protocol_version: COMMIT_PROTOCOL_VERSION,
                 binding,
                 origin_device_id: device,
                 mutation_id: mutation.mutation_id,
@@ -254,7 +254,7 @@ fn clamping_does_not_rewrite_the_stored_mutation() {
         wire.mutation,
         MutationDto {
             resource_refs: Vec::new(),
-            protocol_version: PROTOCOL_VERSION,
+            protocol_version: COMMIT_PROTOCOL_VERSION,
             binding,
             origin_device_id: device,
             mutation_id: mutation.mutation_id,
@@ -299,7 +299,7 @@ fn pad_to_mutation_limit(binding: SyncBinding, mutation: &mut MutationCandidate)
     mutation.payload["padding"] = serde_json::json!("");
     let dto = MutationDto {
         resource_refs: Vec::new(),
-        protocol_version: PROTOCOL_VERSION,
+        protocol_version: COMMIT_PROTOCOL_VERSION,
         binding,
         origin_device_id: mutation.origin_device_id,
         mutation_id: mutation.mutation_id,

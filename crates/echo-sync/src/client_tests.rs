@@ -31,7 +31,7 @@ fn decode_hex(value: &str) -> Vec<u8> {
 fn mutation() -> MutationDto {
     MutationDto {
         resource_refs: Vec::new(),
-        protocol_version: crate::protocol::PROTOCOL_VERSION,
+        protocol_version: crate::protocol::COMMIT_PROTOCOL_VERSION,
         binding: SyncBinding {
             library_id: LibraryId::new(),
             authority_id: AuthorityId::new(),

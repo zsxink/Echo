@@ -12,7 +12,13 @@ use echo_core::domain::sync::{
     ResourceDigest, SharedResourceKind, SharedResourceManifest, SyncBinding,
 };
 
-pub use echo_core::domain::sync::PROTOCOL_VERSION;
+/// Version of immutable mutation/commit bodies and their digest domain.
+pub use echo_core::domain::sync::PROTOCOL_VERSION as COMMIT_PROTOCOL_VERSION;
+
+/// LAN session version, independent of persisted commit evidence.
+pub const PROTOCOL_VERSION: u16 = 3;
+/// Required on authorized HTTP sync requests, including reads and resources.
+pub const SESSION_PROTOCOL_HEADER: &str = "x-echo-protocol-version";
 
 #[cfg(any(feature = "server", feature = "client"))]
 pub(crate) const MORE_COMMITS_HEADER: &str = "x-echo-more-commits";
@@ -229,7 +235,7 @@ impl std::error::Error for ProtocolError {}
 /// # Errors
 /// Rejects unsupported protocol versions, oversized payloads, or excessive JSON depth.
 pub fn validate_mutation(dto: &MutationDto) -> Result<(), ProtocolError> {
-    if dto.protocol_version != PROTOCOL_VERSION {
+    if dto.protocol_version != COMMIT_PROTOCOL_VERSION {
         return Err(ProtocolError::UnsupportedVersion(dto.protocol_version));
     }
     let encoded =
@@ -416,7 +422,7 @@ fn valid_media_type(value: &str) -> bool {
 /// Rejects an unsupported protocol version or a body that cannot be encoded
 /// within the digest envelope's length limit.
 pub fn commit_digest(commit: &CommitDto) -> Result<[u8; 32], ProtocolError> {
-    if commit.protocol_version != PROTOCOL_VERSION {
+    if commit.protocol_version != COMMIT_PROTOCOL_VERSION {
         return Err(ProtocolError::UnsupportedVersion(commit.protocol_version));
     }
     let body =
@@ -446,7 +452,7 @@ mod tests {
     fn mutation() -> MutationDto {
         MutationDto {
             resource_refs: Vec::new(),
-            protocol_version: PROTOCOL_VERSION,
+            protocol_version: COMMIT_PROTOCOL_VERSION,
             binding: SyncBinding {
                 library_id: LibraryId::new(),
                 authority_id: echo_core::domain::sync::AuthorityId::new(),
@@ -466,7 +472,7 @@ mod tests {
     #[test]
     fn digest_is_stable_and_binds_sequence_and_previous_digest() {
         let mut commit = CommitDto {
-            protocol_version: PROTOCOL_VERSION,
+            protocol_version: COMMIT_PROTOCOL_VERSION,
             binding: mutation().binding,
             commit_seq: CommitSeq::from_u64(4),
             previous_digest: [7; 32],
@@ -500,7 +506,9 @@ mod tests {
         dto.protocol_version += 1;
         assert_eq!(
             validate_mutation(&dto),
-            Err(ProtocolError::UnsupportedVersion(PROTOCOL_VERSION + 1))
+            Err(ProtocolError::UnsupportedVersion(
+                COMMIT_PROTOCOL_VERSION + 1
+            ))
         );
     }
 
@@ -578,7 +586,7 @@ mod tests {
     fn checked_in_commit_fixture_remains_readable_and_hashable() {
         let fixture: CommitDto =
             serde_json::from_str(include_str!("../tests/fixtures/commit-v2.json")).unwrap();
-        assert_eq!(fixture.protocol_version, PROTOCOL_VERSION);
+        assert_eq!(fixture.protocol_version, COMMIT_PROTOCOL_VERSION);
         let digest = commit_digest(&fixture).unwrap();
         let digest_hex = digest
             .iter()

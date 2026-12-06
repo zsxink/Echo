@@ -469,6 +469,8 @@ Core 早已把严格与非严格分开：
 
 **备选**：继续逐条（受 120/min 限流）；仅提高单进程内批量 8 的上限而不升协议（不足以覆盖限流问题）。
 
+**Session/evidence compatibility (2026-12-06)**: LAN session PROTOCOL_VERSION becomes 3. COMMIT_PROTOCOL_VERSION remains 2 for mutation/commit bodies, digest domain and recovery evidence. Existing canonical bodies, digests and bindings are never rewritten. Pairing checks session version 3. Every authorized HTTP sync request carries x-echo-protocol-version: 3; the host rejects missing, old or unknown versions before entering any sync route, including reads, snapshots and resources, with unsupported_session_protocol. Health and pairing retain their existing separate checks. A retained bearer token cannot bypass this gate. New clients keep existing old-host batch fallback; bodies remain version 2. Tests cover fixed v2 evidence/digests, new commits, old-session rejection before storage access, and successful v3 batches.
+
 ### D23. 传输与控制的锁粒度
 
 **现状**：客户端全局 `PUBLICATION_LOCK`（`application/remote_resources.rs:19`）、`FileResourceStore` 单 Mutex 跨 peer/binding（`echo-sync/src/resource_transfer.rs:144-147`）、provisioner `gate` 与 `cycle` 覆盖整个同步周期（`sync_provisioner.rs:114`、`sync_runtime.rs:426`），使多 peer 与「暂停/立即同步」互相等待。
@@ -476,6 +478,10 @@ Core 早已把严格与非严格分开：
 **选择**：按 binding/peer 细化发布与存储锁，使不同从设备与不同绑定互不阻塞；控制操作对整周期等待加明确上界或可中断，并在超时返回明确错误。同一资源的发布仍串行、journal 仍原子。
 
 **约束**：不放松同一资源/绑定的串行化正确性；用并发与取消测试锁住；不得引入死锁（目录锁与写队列不得彼此等待）。
+
+**实现边界（2026-12-06）**：Core 发布接口没有网络绑定或 peer 身份，按 `(LibraryRootId, ObjectKey)` 使用跨实例共享的弱引用锁表；同对象串行，不同对象或根可推进。不同对象若选择同一目的路径，仍由既有 `(root, normalized_relative_path) WHERE released=0` 活动 claim 唯一约束排他；claim 只在文件发布与最终校验完成后的 finish 事务中释放。批次按稳定对象顺序去重取锁，锁覆盖 `finish_batch`；锁前读取身份，取得锁后重读并复核。资源缓存按 binding 隔离生命周期读写锁，再按内容哈希取资源锁；不同 peer 的不同资源可并行，相同内容仍串行，清理取得该 binding 的排他锁。活动上传数量的检查与 part 创建另有短临界区，仍保持容量上限。弱引用表回收闲置键，不新增常驻轮询。
+
+普通 `pause` 与 `sync_now` 的 transition/cycle 排队及暂停所需 worker join 共用 5 秒控制等待预算；超时返回既有 `Busy`，保留未结束 worker 供重试，不使用退出专用 detach 语义。暂停成功后才持久化 `Paused`，已准入的耐久周期不按排队预算截断；完成结果先提交状态并通知，收尾锁争用不吞结果。主机广告析构仍有既有最多 2 秒 mDNS 有界清理成本。Native provisioner gate 独立限制为 5 秒并观察取消。异常 root mismatch 会取消并 fence 旧会话、保留未结束任务，返回 `LibraryUnavailable`，不写新根的同步意图。
 
 ### D24. 分片传输刷盘频率
 

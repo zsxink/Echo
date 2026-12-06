@@ -106,42 +106,6 @@ impl SyncRuntime {
         Ok(self.status())
     }
 
-    pub fn pause(&self) -> Result<SyncStatus, SyncRuntimeError> {
-        // Fence before the transition, for the same reason as `stop`.
-        self.fence_restore_attempts();
-        let _transition = self.running_transition()?;
-        if !self.status().enabled {
-            return Err(SyncRuntimeError::Unconfigured);
-        }
-        self.cancel_restore_retry();
-        self.persist_session_intent(SyncSessionIntent::Paused)?;
-        if let Some(cancelled) = self
-            .inner
-            .lock()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?
-            .manual_cycle_cancel
-            .as_ref()
-        {
-            cancelled.store(true, Ordering::Release);
-        }
-        self.stop_sync_loop(StopWait::Wait)?;
-        let _cycle = self
-            .cycle
-            .lock()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        let host = self
-            .inner
-            .lock()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?
-            .host
-            .take();
-        if let Some(host) = host {
-            host.stop()?;
-        }
-        self.change_state(SyncState::Paused, None);
-        Ok(self.status())
-    }
-
     pub fn resume(&self) -> Result<SyncStatus, SyncRuntimeError> {
         let _transition = self.running_transition()?;
         let status = self.status();
@@ -185,103 +149,6 @@ impl SyncRuntime {
         inner.status.last_error = Some(error.message_key().into());
         inner.status.event_sequence += 1;
         inner.status.clone()
-    }
-
-    pub fn sync_now(&self) -> Result<SyncStatus, SyncRuntimeError> {
-        let transition_guard = self.running_transition()?;
-        let status = self.status();
-        if !status.enabled || status.state == SyncState::Paused {
-            return Err(SyncRuntimeError::Unconfigured);
-        }
-        let inner = self
-            .inner
-            .lock()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        if inner.manual_cycle_cancel.is_some() {
-            return Err(SyncRuntimeError::Busy);
-        }
-        let root = inner.root;
-        let session_id = inner.status.session_id;
-        drop(inner);
-        if Some(self.active_root()?) != root {
-            self.stop_inner(StopWait::Wait)?;
-            return Err(SyncRuntimeError::LibraryUnavailable);
-        }
-        let cycle_port = self
-            .cycle_port
-            .as_ref()
-            .ok_or(SyncRuntimeError::Unconfigured)?;
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        if inner.status.session_id != session_id
-            || !inner.status.enabled
-            || inner.manual_cycle_cancel.is_some()
-        {
-            return Err(SyncRuntimeError::Busy);
-        }
-        inner.manual_cycle_cancel = Some(Arc::clone(&cancelled));
-        drop(inner);
-        self.change_state(SyncState::Syncing, None);
-        drop(transition_guard);
-        let cycle = Arc::clone(&self.cycle);
-        let cycle_guard = cycle.lock().map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        let (result, progress) = run_observed_cycle(
-            cycle_port.as_ref(),
-            status.role,
-            Arc::clone(&cancelled),
-            session_id,
-            Arc::clone(&self.inner),
-            Arc::clone(&self.status_notifier),
-        );
-        drop(cycle_guard);
-        let _transition = self.running_transition()?;
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        if inner
-            .manual_cycle_cancel
-            .as_ref()
-            .is_some_and(|active| Arc::ptr_eq(active, &cancelled))
-        {
-            inner.manual_cycle_cancel = None;
-        }
-        let still_active = inner.status.session_id == session_id
-            && inner.status.enabled
-            && inner.status.state != SyncState::Paused;
-        drop(inner);
-        if !still_active {
-            return Err(SyncRuntimeError::Busy);
-        }
-        progress.apply(
-            &mut self
-                .inner
-                .lock()
-                .map_err(|_| SyncRuntimeError::WorkerFailed)?
-                .status,
-        );
-        if let Err(error) = self.start_sync_loop(status.role) {
-            self.change_state(SyncState::Failed, Some(error.message_key().into()));
-            return Err(error);
-        }
-        match result {
-            Ok(catalog_changed) => self.complete_cycle(
-                if status.role == SyncRole::Host {
-                    SyncState::Hosting
-                } else {
-                    SyncState::Connected
-                },
-                catalog_changed,
-            ),
-            Err(error) => {
-                self.change_state(SyncState::Failed, Some(error.message_key().into()));
-                return Err(error);
-            }
-        }
-        Ok(self.status())
     }
 
     pub fn revoke_device(&self, device_id: &str) -> Result<(), SyncRuntimeError> {
@@ -356,6 +223,7 @@ impl SyncRuntime {
         inner.status.catalog_changed = false;
         SyncProgress::default().apply(&mut inner.status);
         inner.root = Some(root);
+        inner.session_fenced = false;
     }
 
     pub(super) fn change_state(&self, state: SyncState, error: Option<String>) {
@@ -366,17 +234,6 @@ impl SyncRuntime {
         inner.status.state = state;
         inner.status.last_error = error;
         inner.status.catalog_changed = false;
-        inner.status.event_sequence += 1;
-    }
-
-    pub(super) fn complete_cycle(&self, state: SyncState, catalog_changed: bool) {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        inner.status.state = state;
-        inner.status.last_error = None;
-        inner.status.catalog_changed = catalog_changed;
         inner.status.event_sequence += 1;
     }
 }

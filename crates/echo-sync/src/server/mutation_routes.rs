@@ -7,6 +7,7 @@ use axum::extract::{FromRequest, Request};
 use echo_core::application::ports::BatchConfirmationEntry;
 use echo_core::application::sync::{ConfirmHostMutation, ConfirmHostMutationBatch};
 use echo_core::domain::sync::MutationCandidate;
+use echo_core::error::Error;
 
 use crate::protocol::{validate_mutation, MutationAck, MAX_MUTATION_BATCH};
 
@@ -25,9 +26,15 @@ pub(super) async fn submit_mutation(
         return api_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
     }
     match confirm_one(&state, authenticated_device, mutation).await {
-        Ok(ack) => {
-            authorized_response(&state, authenticated_device, Json(ack).into_response()).await
-        }
+        Ok(ack) => match public_ack(ack) {
+            Ok(ack) => {
+                authorized_response(&state, authenticated_device, Json(ack).into_response()).await
+            }
+            Err(_) => api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "invalid_confirmation_outcome",
+            ),
+        },
         Err((status, code)) => api_error(status, code),
     }
 }
@@ -80,10 +87,10 @@ pub(super) async fn submit_mutation_batch(
             };
             ConfirmHostMutationBatch::new(batch.as_ref(), checkpoint.as_ref())
                 .publish_staged(&staged)?;
-            let acks = staged
+            let acks: Vec<_> = staged
                 .into_iter()
                 .map(|confirmation| MutationAck { confirmation })
-                .collect::<Vec<_>>();
+                .collect();
             Ok::<_, echo_core::error::Error>(Some(acks))
         })
         .await
@@ -92,6 +99,16 @@ pub(super) async fn submit_mutation_batch(
                 // Only after the publication transaction committed: an early
                 // broadcast would wake a hold onto the previous page.
                 state.notify_change();
+                let Ok(acks) = acks
+                    .into_iter()
+                    .map(public_ack)
+                    .collect::<Result<Vec<_>, _>>()
+                else {
+                    return api_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "invalid_confirmation_outcome",
+                    );
+                };
                 return authorized_response(&state, device, Json(acks).into_response()).await;
             }
             Ok(Ok(None)) => {} // An existing receipt or pending checkpoint needs individual replay.
@@ -110,6 +127,12 @@ pub(super) async fn submit_mutation_batch(
         if !peer_is_currently_authorized(&state, device).await {
             return api_error(StatusCode::UNAUTHORIZED, "unauthorized");
         }
+        let Ok(ack) = public_ack(ack) else {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "invalid_confirmation_outcome",
+            );
+        };
         let rejected = ack.confirmation.checkpoint.is_none();
         acks.push(ack);
         if rejected {
@@ -117,6 +140,21 @@ pub(super) async fn submit_mutation_batch(
         }
     }
     Json(acks).into_response()
+}
+
+/// Remove batch recovery metadata at the wire boundary while retaining every
+/// confirmation outcome used by the replica to accept, reject, or re-anchor.
+fn public_ack(mut ack: MutationAck) -> Result<MutationAck, Error> {
+    let mut outcome: serde_json::Value = serde_json::from_str(&ack.confirmation.outcome_json)
+        .map_err(|error| Error::conflict(format!("invalid confirmation outcome: {error}")))?;
+    let fields = outcome
+        .as_object_mut()
+        .ok_or_else(|| Error::conflict("confirmation outcome must be an object"))?;
+    if fields.remove("batch_operation").is_some() {
+        ack.confirmation.outcome_json =
+            serde_json::to_string(&outcome).map_err(|error| Error::conflict(error.to_string()))?;
+    }
+    Ok(ack)
 }
 
 /// Verify every resource a batch declares, once, before it is staged.
@@ -265,4 +303,47 @@ fn into_entry(
         candidate,
         changed_at_ms: state.arbitrated_changed_at_ms(mutation.changed_at_ms),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use echo_core::domain::sync::MutationId;
+
+    fn ack(outcome_json: &str) -> MutationAck {
+        MutationAck {
+            confirmation: echo_core::application::ports::StagedConfirmation {
+                mutation_id: MutationId::new(),
+                outcome_json: outcome_json.to_owned(),
+                checkpoint: None,
+            },
+        }
+    }
+
+    #[test]
+    fn public_ack_removes_only_batch_recovery_metadata() {
+        let result = public_ack(ack(
+            r#"{"accepted":false,"reason":"WrongObject","batch_operation":"private-id","origin_seq":9}"#,
+        ))
+        .unwrap();
+        let outcome: serde_json::Value =
+            serde_json::from_str(&result.confirmation.outcome_json).unwrap();
+        assert_eq!(outcome["accepted"], false);
+        assert_eq!(outcome["reason"], "WrongObject");
+        assert_eq!(outcome["origin_seq"], 9);
+        assert!(outcome.get("batch_operation").is_none());
+    }
+
+    #[test]
+    fn public_ack_rejects_malformed_outcomes() {
+        assert!(public_ack(ack("not json")).is_err());
+        assert!(public_ack(ack("[]")).is_err());
+    }
+
+    #[test]
+    fn public_ack_preserves_outcome_bytes_without_private_metadata() {
+        let original = r#"{ "accepted": true, "reason": null }"#;
+        let result = public_ack(ack(original)).unwrap();
+        assert_eq!(result.confirmation.outcome_json, original);
+    }
 }

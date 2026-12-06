@@ -234,8 +234,8 @@ impl Drop for HostWorker {
 
 /// How long stopping the sync producers waits for a thread that has not
 /// finished. A cycle's blocking store write cannot be interrupted, so exit
-/// gives up on it; every other stop keeps waiting because the library stays
-/// in use and the next cycle must not overlap the last one.
+/// gives up on it. Ordinary pause retains timed-out workers for a later retry
+/// because the library stays in use and cycles must never overlap.
 const EXIT_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Take `lock`, giving up once `limit` has passed. `Err(None)` means the
@@ -276,6 +276,8 @@ struct Inner {
     host: Option<HostWorker>,
     sync_loop: Option<SyncLoopWorker>,
     auto_sync: bool,
+    // Reject restarts of a stale root until its tracked producers are cleaned up.
+    session_fenced: bool,
     manual_cycle_cancel: Option<Arc<AtomicBool>>,
     root: Option<LibraryRootId>,
     host_address: Option<IpAddr>,
@@ -327,6 +329,7 @@ impl CycleProgressObserver {
                     || cancelled.load(Ordering::Acquire)
                     || inner.status.session_id != session_id
                     || !inner.status.enabled
+                    || inner.session_fenced
                     || inner.status.state == SyncState::Paused
                 {
                     return;
@@ -413,6 +416,9 @@ struct RestoreRetryWorker {
 }
 
 mod control;
+mod control_wait;
+mod manual_cycle;
+mod pause;
 pub use handoff::RootHandoff;
 
 mod handoff;
@@ -937,6 +943,7 @@ impl SyncRuntime {
         inner.host_address = None;
         inner.host_certificate_der = None;
         inner.auto_sync = false;
+        inner.session_fenced = false;
         inner.manual_cycle_cancel = None;
         drop(inner);
         pairing_result

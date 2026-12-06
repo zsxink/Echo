@@ -86,9 +86,9 @@ uuid_identity!(AuthorityId);
 uuid_identity!(DeviceId);
 uuid_identity!(MutationId);
 
-/// Version shared by LAN wire messages and the original commit bodies retained
-/// as persistence evidence. Version 2 requires TLS-bound SPAKE2 pairing in the
-/// transport adapter.
+/// Version of immutable LAN mutation/commit bodies and their digest domain.
+/// Session negotiation evolves separately in the transport adapter; changing
+/// this version would invalidate persisted confirmation evidence.
 pub const PROTOCOL_VERSION: u16 = 2;
 
 /// Hash the original canonical JSON bytes of a LAN commit in protocol order.

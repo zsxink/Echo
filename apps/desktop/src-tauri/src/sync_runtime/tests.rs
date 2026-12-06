@@ -28,6 +28,12 @@ mod progress;
 #[path = "tests/host_resources.rs"]
 mod host_resources;
 
+#[path = "tests/pause_failure.rs"]
+mod pause_failure;
+
+#[path = "tests/control_wait.rs"]
+mod control_wait;
+
 #[path = "tests/exit.rs"]
 mod exit;
 

@@ -25,6 +25,14 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 
+mod rate_limits;
+mod session_protocol;
+use rate_limits::{allow_mutation_batch_request, allow_request, allow_resource_request};
+#[cfg(test)]
+use rate_limits::{
+    CONTROL_REQUESTS_PER_WINDOW, MUTATION_BATCH_REQUESTS_PER_WINDOW, RESOURCE_REQUESTS_PER_WINDOW,
+};
+
 mod commit_routes;
 use commit_routes::pull_commits;
 
@@ -43,8 +51,8 @@ use crate::pairing::{
 use crate::protocol::{
     validate_resource, validate_snapshot_page, CheckpointDto, CommitDto, MemberAliasDto,
     MutationDto, ProtocolError, ResourceRefDto, SnapshotObjectDto, SnapshotPageDto, SongAliasDto,
-    TypedAliasDto, MAX_COMMIT_BYTES, MAX_COMMIT_WAIT_MS, MAX_MUTATION_BYTES, MAX_PAGE_SIZE,
-    MAX_SYNC_PAGE_BYTES, PROTOCOL_VERSION,
+    TypedAliasDto, COMMIT_PROTOCOL_VERSION, MAX_COMMIT_BYTES, MAX_COMMIT_WAIT_MS,
+    MAX_MUTATION_BYTES, MAX_PAGE_SIZE, MAX_SYNC_PAGE_BYTES, PROTOCOL_VERSION,
 };
 use crate::resource_transfer::{
     PrepareResource, ResourceTransferPort, TransferError, MAX_RESOURCE_BYTES,
@@ -533,6 +541,9 @@ pub fn host_router(state: HostApiState) -> Router {
         )
         .route("/v1/resources/{hash}", get(download_resource))
         .layer(DefaultBodyLimit::max(MAX_MUTATION_BYTES))
+        .layer(axum::middleware::from_fn(
+            session_protocol::require_current_session,
+        ))
         .with_state(state)
 }
 
@@ -828,7 +839,7 @@ async fn snapshot_page_response(
                                     .iter()
                                     .map(crate::protocol::ResourceRefDto::from)
                                     .collect(),
-                                protocol_version: PROTOCOL_VERSION,
+                                protocol_version: COMMIT_PROTOCOL_VERSION,
                                 binding,
                                 origin_device_id: candidate.origin_device_id,
                                 mutation_id: candidate.mutation_id,
@@ -921,63 +932,6 @@ fn authenticated_device(headers: &HeaderMap, peers: &[(DeviceId, [u8; 32])]) -> 
     peers.iter().find_map(|(device, expected)| {
         constant_time_eq(digest.as_bytes(), expected).then_some(*device)
     })
-}
-
-/// Per-device request budgets, one window per traffic class.
-///
-/// Control traffic is timing-sensitive: a peer holds a long-poll and re-issues
-/// it every budget (~25 s), so a minute of `429` there reads as an outage and
-/// stops change discovery entirely. Resource traffic is throughput-bound: one
-/// chunk carries `MAX_RESOURCE_CHUNK_BYTES`, so a request-counted allowance is
-/// really a bandwidth cap and belongs in its own window.
-const CONTROL_REQUESTS_PER_WINDOW: u16 = 120;
-/// Each batch is capped at eight mutations. A full local outbox can drain
-/// without consuming the slots needed for pulling updates or long-polling.
-const MUTATION_BATCH_REQUESTS_PER_WINDOW: u16 = 120;
-/// `900 * 4 MiB / 60 s` ≈ 60 MiB/s, above what the Wi-Fi links this feature
-/// targets sustain, so the transport — not the limiter — is the constraint.
-const RESOURCE_REQUESTS_PER_WINDOW: u16 = 900;
-const REQUEST_WINDOW: Duration = Duration::from_secs(60);
-
-fn allow_request(state: &HostApiState, device: DeviceId) -> bool {
-    allow_request_in(&state.request_windows, device, CONTROL_REQUESTS_PER_WINDOW)
-}
-
-fn allow_mutation_batch_request(state: &HostApiState, device: DeviceId) -> bool {
-    allow_request_in(
-        &state.mutation_batch_windows,
-        device,
-        MUTATION_BATCH_REQUESTS_PER_WINDOW,
-    )
-}
-
-fn allow_resource_request(state: &HostApiState, device: DeviceId) -> bool {
-    allow_request_in(
-        &state.resource_windows,
-        device,
-        RESOURCE_REQUESTS_PER_WINDOW,
-    )
-}
-
-fn allow_request_in(
-    windows: &Mutex<HashMap<DeviceId, (Instant, u16)>>,
-    device: DeviceId,
-    budget: u16,
-) -> bool {
-    let now = Instant::now();
-    let Ok(mut windows) = windows.lock() else {
-        return false;
-    };
-    let (started, count) = windows.entry(device).or_insert((now, 0));
-    if now.duration_since(*started) >= REQUEST_WINDOW {
-        *started = now;
-        *count = 0;
-    }
-    if *count >= budget {
-        return false;
-    }
-    *count += 1;
-    true
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {

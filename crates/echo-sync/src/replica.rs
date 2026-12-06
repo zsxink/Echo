@@ -12,7 +12,7 @@ use serde::Deserialize;
 use std::time::Duration;
 
 use crate::client::{ClientError, LanClient};
-use crate::protocol::{MutationDto, PROTOCOL_VERSION};
+use crate::protocol::{MutationDto, COMMIT_PROTOCOL_VERSION};
 
 /// Name the ledger step that failed, then hand the error on unchanged.
 ///
@@ -283,7 +283,7 @@ fn mutation_dto(
             .iter()
             .map(crate::protocol::ResourceRefDto::from)
             .collect(),
-        protocol_version: PROTOCOL_VERSION,
+        protocol_version: COMMIT_PROTOCOL_VERSION,
         binding,
         origin_device_id: candidate.origin_device_id,
         mutation_id: candidate.mutation_id,

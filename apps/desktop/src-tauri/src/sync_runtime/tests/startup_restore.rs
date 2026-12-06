@@ -403,3 +403,50 @@ fn shutdown_joins_the_background_restore_worker() {
         "the exit path joined the worker"
     );
 }
+
+#[test]
+fn controls_return_busy_while_startup_restoration_owns_transition() {
+    struct ResumeOnDrop(mpsc::Sender<()>);
+    impl Drop for ResumeOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+    let (_directory, database, provisioner) = fixture();
+    database
+        .set_sync_session_intent(SyncSessionIntent::Enabled)
+        .unwrap();
+    let (reached, resume) = provisioner.park_next_start();
+    let runtime = runtime(Arc::clone(&database), provisioner);
+    let release = ResumeOnDrop(resume);
+    let published = Published::default();
+    published.attach(&runtime);
+    runtime.start_saved_session_restore().unwrap();
+    reached.recv_timeout(Duration::from_secs(2)).unwrap();
+    let started = Instant::now();
+    assert_eq!(
+        runtime
+            .pause_with_control_budget(Duration::from_millis(40))
+            .unwrap_err(),
+        SyncRuntimeError::Busy
+    );
+    assert_eq!(
+        runtime
+            .sync_now_with_control_budget(Duration::from_millis(40))
+            .unwrap_err(),
+        SyncRuntimeError::Busy
+    );
+    assert!(started.elapsed() < Duration::from_millis(300));
+    assert!(runtime.inner.lock().unwrap().manual_cycle_cancel.is_none());
+    assert_eq!(
+        database
+            .current_sync_configuration()
+            .unwrap()
+            .unwrap()
+            .session_intent,
+        SyncSessionIntent::Enabled
+    );
+    release.0.send(()).unwrap();
+    runtime.shutdown().unwrap();
+    assert!(!published.states().contains(&SyncState::Connected));
+}

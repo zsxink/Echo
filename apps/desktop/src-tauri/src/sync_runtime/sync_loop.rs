@@ -17,9 +17,26 @@ impl SyncRuntime {
             .inner
             .lock()
             .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        if inner.sync_loop.is_some() {
-            inner.auto_sync = true;
-            return Ok(());
+        if inner.session_fenced {
+            return Err(SyncRuntimeError::LibraryUnavailable);
+        }
+        if let Some(worker) = &inner.sync_loop {
+            if !worker.stop.load(Ordering::Acquire) {
+                inner.auto_sync = true;
+                return Ok(());
+            }
+            if worker
+                .thread
+                .as_ref()
+                .is_some_and(|thread| !thread.is_finished())
+            {
+                return Err(SyncRuntimeError::Busy);
+            }
+            // A timed-out pause retains the stopped worker until it finishes.
+            // Reap it before a later explicit cycle restarts automatic work.
+            if let Some(worker) = inner.sync_loop.take() {
+                worker.stop()?;
+            }
         }
         if !inner.status.enabled || inner.status.role != role {
             return Err(SyncRuntimeError::Unconfigured);
@@ -120,6 +137,7 @@ impl SyncRuntime {
                                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                                         if inner.status.session_id != session_id
                                             || !inner.status.enabled
+                                            || inner.session_fenced
                                         {
                                             false
                                         } else {
@@ -172,6 +190,7 @@ impl SyncRuntime {
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                         if inner.status.session_id != session_id
                             || !inner.status.enabled
+                            || inner.session_fenced
                             || inner.status.state == SyncState::Paused
                         {
                             false
@@ -224,7 +243,10 @@ impl SyncRuntime {
                         let mut inner = state
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        if inner.status.session_id != session_id || !inner.status.enabled {
+                        if inner.status.session_id != session_id
+                            || !inner.status.enabled
+                            || inner.session_fenced
+                        {
                             break;
                         }
                         inner.status.event_sequence += 1;

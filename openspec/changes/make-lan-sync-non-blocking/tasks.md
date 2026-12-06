@@ -148,9 +148,9 @@
 
 ## 19. 协议级批量变更提交与协议版本推进（D22）
 
-- [ ] 19.1 推进 `PROTOCOL_VERSION`，新增/扩大批量提交端点，限流按批量请求计；服务端逐条校验、幂等身份与摘要链语义不变。验证：`cargo test -p echo-sync`、`cargo test -p echo-app sync_provisioner`。
-- [ ] 19.2 旧客户端拒绝/降级：旧协议客户端连接升级主机时被拒绝或按明确规则降级、不写入升级资料库、不越权。验证：新增兼容测试；更新 `docs/library-durability-protocol.md` 兼容矩阵与 `docs/lan-sync-recovery.md`。
-- [ ] 19.3 批量不削弱确认语义：批量部分拒绝/冲突时逐条结果、签名、摘要链与游标与逐条一致。验证：`cargo test -p echo-sync ledger`、`cargo test -p echo-core --all-features sync`。
+- [x] 19.1 [Session v3 / evidence v2: gate authorized HTTP requests before route access; retain old canonical bytes and digests] 推进 `PROTOCOL_VERSION`，新增/扩大批量提交端点，限流按批量请求计；服务端逐条校验、幂等身份与摘要链语义不变。验证：`cargo test -p echo-sync`、`cargo test -p echo-app sync_provisioner`。 Evidence: session v3 is checked before HTTP library routes; commit evidence remains v2 and the checked-in digest fixture is unchanged. echo-sync --all-features: 99 unit + 1 arch + 3 ledger passed; echo-app sync_provisioner: 59 passed / 8 ignored; echo-sync clippy -D warnings passed. Independent review found no blocking issue. Oversized server/test files were split by responsibility and check-scale passes.
+- [x] 19.2 旧客户端拒绝/降级：旧协议客户端连接升级主机时被拒绝或按明确规则降级、不写入升级资料库、不越权。验证：新增兼容测试；更新 `docs/library-durability-protocol.md` 兼容矩阵与 `docs/lan-sync-recovery.md`。 Evidence: docs/library-durability-protocol.md and docs/lan-sync-recovery.md document session v3 / evidence v2, existing-binding fallback to older hosts, and two-sided upgrade without resetting bindings. unsupported_session_protocol maps to SyncProtocolFailed (unauthorized/forbidden precedence retained); error_tests 4 passed; old pairing versions 1 and 2 rejected test passed.
+- [x] 19.3 批量不削弱确认语义：批量部分拒绝/冲突时逐条结果、签名、摘要链与游标与逐条一致。验证：`cargo test -p echo-sync ledger`、`cargo test -p echo-core --all-features sync`。 Evidence: public HTTP ACKs remove only batch_operation; persisted receipts/canonical commits remain unchanged. SQLite batch-vs-single test compares a conflicting edit, partial rejection, continuation, exact commit bytes/digests, cursor, conflict rows and idempotent replay. Both HTTP retry endpoints retain private evidence; malformed outcomes do not block publication notification. Core sync: 254 passed / 2 ignored; echo-sync: 104 unit + 1 arch + 3 ledger passed; both crate clippy checks passed. Independent review passed; its optional malformed-outcome observation was fixed and regression-tested.
 
 ## 20. 传输与控制锁粒度、分片刷盘（D23/D24）
 

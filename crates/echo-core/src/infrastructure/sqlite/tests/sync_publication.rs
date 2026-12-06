@@ -10,6 +10,9 @@ use crate::domain::sync::{
 };
 use std::sync::{Barrier, Mutex};
 
+#[path = "sync_batch_equivalence.rs"]
+mod batch_equivalence;
+
 fn host() -> (tempfile::TempDir, SqliteDatabase, SyncBinding) {
     let (directory, database, root) = database();
     let binding = SyncBinding {

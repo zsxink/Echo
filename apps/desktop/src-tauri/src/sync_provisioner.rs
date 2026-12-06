@@ -300,6 +300,10 @@ fn map_sync_client_error(error: ClientError) -> SyncRuntimeError {
             tracing::warn!(target: "echo_desktop::sync", %status, %code, "sync host authorization rejected");
             SyncRuntimeError::SyncAuthorizationFailed
         }
+        ClientError::HostRejectedCode(_, code) if code == "unsupported_session_protocol" => {
+            tracing::warn!(target: "echo_desktop::sync", %code, "sync host requires a compatible protocol version");
+            SyncRuntimeError::SyncProtocolFailed
+        }
         ClientError::HostRejectedCode(_, code) if code == "library_binding_mismatch" => {
             tracing::warn!(target: "echo_desktop::sync", %code, "sync host rejected a mismatched library binding");
             SyncRuntimeError::SyncBindingMismatch

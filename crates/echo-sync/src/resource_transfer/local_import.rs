@@ -33,9 +33,24 @@ impl FileResourceStore {
         {
             return Err(TransferError::Capacity);
         }
-        let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
+        let partition = self.locks.partition(request.binding)?;
+        // Optional stale-snapshot maintenance never queues ahead of another
+        // peer's active import. Cleanup retries when a later import is idle.
+        match partition.lifecycle.try_write() {
+            Ok(_maintenance) => {
+                let directory = self.directory(request.binding)?;
+                cleanup_stale_snapshots(&directory, Duration::from_secs(24 * 60 * 60))?;
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {}
+            Err(std::sync::TryLockError::Poisoned(_)) => return Err(TransferError::Conflict),
+        }
+        let _scope = partition
+            .lifecycle
+            .read()
+            .map_err(|_| TransferError::Conflict)?;
+        let resource_lock = partition.resource(&request.resource.content_hash)?;
+        let _resource = resource_lock.lock().map_err(|_| TransferError::Conflict)?;
         let directory = self.directory(request.binding)?;
-        cleanup_stale_snapshots(&directory, Duration::from_secs(24 * 60 * 60))?;
         let nonce = blake3::hash(DeviceId::new().as_uuid().as_bytes());
         let temporary = directory.join(format!("local-{}.tmp", nonce.to_hex()));
         let result = (|| {

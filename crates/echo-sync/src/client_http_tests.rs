@@ -41,6 +41,11 @@ fn read_request(
         request.extend_from_slice(&chunk[..length]);
         if let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
             let headers = std::str::from_utf8(&request[..end]).unwrap();
+            assert_eq!(
+                header(headers, crate::protocol::SESSION_PROTOCOL_HEADER),
+                Some("3"),
+                "every sync operation and retry must identify its session version"
+            );
             let length = header(headers, "content-length")
                 .map_or(0, |value| value.parse::<usize>().unwrap());
             if request.len() == end + 4 + length {

@@ -745,6 +745,7 @@ async fn send_sync_request_with_delay(
     request: reqwest::RequestBuilder,
     delay: Duration,
 ) -> Result<reqwest::Response, ClientError> {
+    let request = request.header(crate::protocol::SESSION_PROTOCOL_HEADER, PROTOCOL_VERSION);
     for attempt in 0..=2 {
         let next = request
             .try_clone()

@@ -6,6 +6,9 @@ use crate::sync_runtime::{SyncCyclePort, SyncProvisioner};
 
 use super::peer_sync::load_peer_identity;
 
+#[path = "cycle_gate.rs"]
+mod cycle_gate;
+
 impl SyncProvisioner for NativeSyncProvisioner {
     fn host(&self, root: LibraryRootId) -> Result<ProvisionedHost, SyncRuntimeError> {
         let _guard = self
@@ -394,10 +397,7 @@ impl SyncCyclePort for NativeSyncProvisioner {
         cancelled: Arc<AtomicBool>,
         progress: Option<ProgressNotifier>,
     ) -> Result<bool, SyncRuntimeError> {
-        let _guard = self
-            .gate
-            .lock()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
+        let _guard = cycle_gate::acquire(&self.gate, &cancelled, cycle_gate::WAIT_BUDGET)?;
         // A cancelled download may still finish its blocking store write.
         // Give every cycle a separate collector so a late checkpoint cannot
         // contaminate a subsequent cycle or a different library root.

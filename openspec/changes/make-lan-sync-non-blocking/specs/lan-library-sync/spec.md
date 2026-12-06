@@ -189,6 +189,21 @@
 - **WHEN** 回收功能被关闭
 - **THEN** 系统不再删除任何提交行，快照与拉取行为与开启回收前一致
 
+### Requirement: Session upgrades preserve persisted evidence
+
+The LAN session version MUST be 3. Pairing MUST check version 3. Authorized sync HTTP requests MUST carry `x-echo-protocol-version: 3`; the host MUST reject missing, old or unknown versions before reading or writing library state, even with a valid retained token. Mutation/commit bodies, digest domain and recovery evidence MUST remain version 2; existing bodies and digests MUST NOT be rewritten.
+
+#### Scenario: An old session cannot bypass the gate with retained credentials
+
+- **WHEN** a request with valid credentials has a missing or old session version header
+- **THEN** the host returns `unsupported_session_protocol` before entering the library route
+
+#### Scenario: Existing evidence remains valid after upgrade
+
+- **WHEN** a version 3 session reads old commits or creates new commits
+- **THEN** both use version 2 evidence and the old canonical bytes and digests remain unchanged
+
+
 ## MODIFIED Requirements
 
 ### Requirement: 同步工作不得阻塞用户界面

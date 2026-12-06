@@ -43,6 +43,10 @@ An ACK covers its exact mutation and published host checkpoint. It does not mean
 
 If the entire machine state, library root, and independently stored checkpoint are all rolled back together to the same older point, local evidence cannot prove that newer commits once existed. Use a backup inventory or another peer's observed checkpoint to identify that case. When in doubt, recover into a new host epoch and re-pair; never resume the old epoch from a potentially stale backup.
 
+## Protocol version upgrade
+
+The LAN session protocol is v3. A v3 host rejects older session requests before accessing library data, including requests made with a previously issued bearer token. Upgrade both devices before creating a new pairing; a v2 host rejects a v3 pairing attempt. For an existing binding, a new v3 peer can continue against a v2 host: commit and mutation evidence stays v2, and the client retains its existing batch-endpoint fallback to smaller batches or individual mutations. Upgrade both sides while keeping the existing library, binding, credentials and epoch. Do not clear the sync database, leave and pair again, or restore the host to accommodate the version change.
+
 ## Network checks
 
 Sync is opt-in and stays disabled until a user starts hosting or pairs a peer. It uses HTTPS on the local network, port `50826`, with device identity pinned after pairing. There is no account sign-in or public relay. If discovery fails, verify both devices are on a reachable LAN, allow Echo through the operating-system local-network/firewall prompt, and enter the host's current LAN IP address with the pairing code. An IP change requires reconnecting to the pinned host identity; it does not authorize a different host. Revoke a lost device from the host before pairing a replacement.

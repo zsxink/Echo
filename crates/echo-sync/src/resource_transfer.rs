@@ -3,7 +3,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use echo_core::domain::sync::{DeviceId, SyncBinding};
@@ -11,7 +10,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::protocol::{validate_resource, ResourceRefDto, MAX_RESOURCE_CHUNK_BYTES};
 
+mod files;
 mod local_import;
+mod locks;
+pub(crate) use files::validate_hash;
+use files::{
+    content_verification_error, existing_directory, regular_file, resumable_part, safe_directory,
+    sync_directory, verify_cached_blob, verify_file,
+};
 
 /// The upper resource size limit also bounds checkpoint metadata (4,096 chunks).
 pub const MAX_RESOURCE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
@@ -143,7 +149,7 @@ struct Checkpoint {
 /// for recovery; completed resources are explicitly reclaimed after use.
 pub struct FileResourceStore {
     root: PathBuf,
-    lock: Mutex<()>,
+    locks: locks::StoreLocks,
 }
 
 impl FileResourceStore {
@@ -155,7 +161,7 @@ impl FileResourceStore {
         safe_directory(&root)?;
         Ok(Self {
             root: fs::canonicalize(root)?,
-            lock: Mutex::new(()),
+            locks: locks::StoreLocks::default(),
         })
     }
 
@@ -174,7 +180,11 @@ impl FileResourceStore {
     /// # Errors
     /// Reports unsafe or unreadable cache storage.
     pub fn has_cached_transfers(&self, binding: SyncBinding) -> Result<bool, TransferError> {
-        let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
+        let partition = self.locks.partition(binding)?;
+        let _scope = partition
+            .lifecycle
+            .read()
+            .map_err(|_| TransferError::Conflict)?;
         let directory = self.partition_path(binding)?;
         match existing_directory(&directory) {
             Ok(()) => Ok(fs::read_dir(directory)?.next().transpose()?.is_some()),
@@ -211,7 +221,11 @@ impl FileResourceStore {
         referenced_hashes: &[String],
         max_age: Duration,
     ) -> Result<(), TransferError> {
-        let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
+        let partition = self.locks.partition(binding)?;
+        let _scope = partition
+            .lifecycle
+            .write()
+            .map_err(|_| TransferError::Conflict)?;
         let directory = self.partition_path(binding)?;
         match existing_directory(&directory) {
             Ok(()) => {}
@@ -292,7 +306,11 @@ impl FileResourceStore {
     /// conflicting writers for the same resource.
     /// Remove every resource owned by a binding which has been detached.
     pub fn clear_binding(&self, binding: SyncBinding) -> Result<(), TransferError> {
-        let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
+        let partition = self.locks.partition(binding)?;
+        let _scope = partition
+            .lifecycle
+            .write()
+            .map_err(|_| TransferError::Conflict)?;
         let directory = self.partition_path(binding)?;
         match existing_directory(&directory) {
             Ok(()) => {
@@ -310,7 +328,11 @@ impl FileResourceStore {
         selected_hashes: Option<&[String]>,
         selected_owner: Option<DeviceId>,
     ) -> Result<(), TransferError> {
-        let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
+        let partition = self.locks.partition(binding)?;
+        let _scope = partition
+            .lifecycle
+            .write()
+            .map_err(|_| TransferError::Conflict)?;
         let directory = self.partition_path(binding)?;
         match existing_directory(&directory) {
             Ok(()) => {}
@@ -543,7 +565,13 @@ impl ResourceTransferPort for FileResourceStore {
         if resource.length > MAX_RESOURCE_BYTES {
             return Err(TransferError::Capacity);
         }
-        let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
+        let partition = self.locks.partition(binding)?;
+        let _scope = partition
+            .lifecycle
+            .read()
+            .map_err(|_| TransferError::Conflict)?;
+        let resource_lock = partition.resource(&resource.content_hash)?;
+        let _resource = resource_lock.lock().map_err(|_| TransferError::Conflict)?;
         let directory = self.partition_path(binding)?;
         existing_directory(&directory)?;
         let blob = directory.join(format!("{}.blob", resource.content_hash));
@@ -560,8 +588,17 @@ impl ResourceTransferPort for FileResourceStore {
             if path.extension().is_none_or(|extension| extension != "json") {
                 continue;
             }
-            regular_file(&path).map_err(content_verification_error)?;
-            let file = File::open(&path)?;
+            // An unrelated resource can replace its checkpoint while we scan.
+            // Our own hash is locked; a disappearing name cannot prove completion.
+            match regular_file(&path).map_err(content_verification_error) {
+                Err(TransferError::Unknown) => continue,
+                other => other?,
+            }
+            let file = match File::open(&path) {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
             if file.metadata()?.len() > 2 * 1024 * 1024 {
                 return Err(TransferError::Conflict);
             }
@@ -622,7 +659,13 @@ impl ResourceTransferPort for FileResourceStore {
         {
             return Err(TransferError::Capacity);
         }
-        let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
+        let partition = self.locks.partition(request.binding)?;
+        let _scope = partition
+            .lifecycle
+            .read()
+            .map_err(|_| TransferError::Conflict)?;
+        let resource_lock = partition.resource(&request.resource.content_hash)?;
+        let _resource = resource_lock.lock().map_err(|_| TransferError::Conflict)?;
         let directory = self.directory(request.binding)?;
         let encoded = serde_json::to_vec(&(owner, request)).map_err(|_| TransferError::Invalid)?;
         let upload = blake3::hash(&encoded).to_hex().to_string();
@@ -648,6 +691,10 @@ impl ResourceTransferPort for FileResourceStore {
         // recovered completion even after the part file has been reclaimed.
         Self::discard_upload(&directory, &upload)?;
         if !complete {
+            let admission = partition
+                .admission
+                .lock()
+                .map_err(|_| TransferError::Conflict)?;
             let mut active = 0;
             for entry in fs::read_dir(&directory)? {
                 if entry?.path().extension().is_some_and(|ext| ext == "part") {
@@ -660,6 +707,7 @@ impl ResourceTransferPort for FileResourceStore {
             // The empty file holds no confirmed data. The checkpoint's
             // directory sync makes its name durable with the declaration.
             OpenOptions::new().write(true).create_new(true).open(part)?;
+            drop(admission);
         }
         let progress = TransferProgress {
             upload_id: upload,
@@ -695,9 +743,19 @@ impl ResourceTransferPort for FileResourceStore {
         {
             return Err(TransferError::Invalid);
         }
-        let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
+        let partition = self.locks.partition(binding)?;
+        let _scope = partition
+            .lifecycle
+            .read()
+            .map_err(|_| TransferError::Conflict)?;
         let directory = self.directory(binding)?;
+        let initial = Self::load(&directory, binding, owner, upload)?;
+        let resource_lock = partition.resource(&initial.progress.resource.content_hash)?;
+        let _resource = resource_lock.lock().map_err(|_| TransferError::Conflict)?;
         let mut checkpoint = Self::load(&directory, binding, owner, upload)?;
+        if checkpoint.progress.resource.content_hash != initial.progress.resource.content_hash {
+            return Err(TransferError::Conflict);
+        }
         let offset = u64::from(index) * MAX_RESOURCE_CHUNK_BYTES as u64;
         let expected = checkpoint
             .progress
@@ -747,10 +805,19 @@ impl ResourceTransferPort for FileResourceStore {
         owner: DeviceId,
         upload: &str,
     ) -> Result<TransferProgress, TransferError> {
-        let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
+        let partition = self.locks.partition(binding)?;
+        let _scope = partition
+            .lifecycle
+            .read()
+            .map_err(|_| TransferError::Conflict)?;
         let directory = self.directory(binding)?;
-        let checkpoint = Self::load(&directory, binding, owner, upload)?;
-        let mut checkpoint = checkpoint;
+        let initial = Self::load(&directory, binding, owner, upload)?;
+        let resource_lock = partition.resource(&initial.progress.resource.content_hash)?;
+        let _resource = resource_lock.lock().map_err(|_| TransferError::Conflict)?;
+        let mut checkpoint = Self::load(&directory, binding, owner, upload)?;
+        if checkpoint.progress.resource.content_hash != initial.progress.resource.content_hash {
+            return Err(TransferError::Conflict);
+        }
         if checkpoint.progress.complete {
             return Ok(checkpoint.progress);
         }
@@ -814,7 +881,13 @@ impl ResourceTransferPort for FileResourceStore {
             return Err(TransferError::Invalid);
         }
         let mut file = {
-            let _lock = self.lock.lock().map_err(|_| TransferError::Conflict)?;
+            let partition = self.locks.partition(binding)?;
+            let _scope = partition
+                .lifecycle
+                .read()
+                .map_err(|_| TransferError::Conflict)?;
+            let resource_lock = partition.resource(hash)?;
+            let _resource = resource_lock.lock().map_err(|_| TransferError::Conflict)?;
             let directory = self.partition_path(binding)?;
             existing_directory(&directory)?;
             let path = directory.join(format!("{hash}.blob"));
@@ -839,160 +912,7 @@ impl ResourceTransferPort for FileResourceStore {
     }
 }
 
-pub(crate) fn validate_hash(value: &str) -> Result<(), TransferError> {
-    if value.len() != 64
-        || !value
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-    {
-        return Err(TransferError::Invalid);
-    }
-    Ok(())
-}
-
-fn regular_file(path: &Path) -> Result<(), TransferError> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_file() => Ok(()),
-        Ok(_) => Err(TransferError::Invalid),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(TransferError::Unknown),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn content_verification_error(error: TransferError) -> TransferError {
-    match error {
-        TransferError::Invalid => TransferError::Conflict,
-        other => other,
-    }
-}
-
-/// Verification never creates a missing library partition and rejects symlinks
-/// at every existing directory component, including a replaced private root.
-fn existing_directory(path: &Path) -> Result<(), TransferError> {
-    if let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        existing_directory(parent)?;
-    }
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_dir() => Ok(()),
-        Ok(_) => Err(TransferError::Conflict),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(TransferError::Unknown),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn safe_directory(path: &Path) -> Result<(), TransferError> {
-    if let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        safe_directory(parent)?;
-    }
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_dir() => Ok(()),
-        Ok(_) => Err(TransferError::Invalid),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir(path)?;
-            Ok(())
-        }
-        Err(error) => Err(error.into()),
-    }
-}
-
-#[cfg_attr(
-    windows,
-    allow(clippy::missing_const_for_fn, clippy::unnecessary_wraps)
-)]
-fn sync_directory(path: &Path) -> Result<(), TransferError> {
-    #[cfg(not(windows))]
-    File::open(path)?.sync_all()?;
-    #[cfg(windows)]
-    let _ = path;
-    Ok(())
-}
-
-fn resumable_part(path: &Path, progress: &TransferProgress) -> Result<bool, TransferError> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_file() => metadata,
-        Ok(_) => return Ok(false),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error.into()),
-    };
-    let length = progress.resource.length;
-    let chunk_size = MAX_RESOURCE_CHUNK_BYTES as u64;
-    let count = length.div_ceil(chunk_size);
-    let minimum_length = progress
-        .confirmed_chunks
-        .last()
-        .map_or(0, |last| ((u64::from(*last) + 1) * chunk_size).min(length));
-    Ok(progress.chunk_size == MAX_RESOURCE_CHUNK_BYTES
-        && metadata.len() >= minimum_length
-        && metadata.len() <= length
-        && progress
-            .confirmed_chunks
-            .iter()
-            .all(|index| u64::from(*index) < count)
-        && progress
-            .confirmed_chunks
-            .windows(2)
-            .all(|pair| pair[0] < pair[1]))
-}
-
-fn verify_cached_blob(
-    directory: &Path,
-    path: &Path,
-    resource: &ResourceRefDto,
-) -> Result<bool, TransferError> {
-    match regular_file(path) {
-        Ok(()) => {
-            let mut file = File::open(path)?;
-            let length = file.metadata()?.len();
-            if length <= MAX_RESOURCE_BYTES
-                && checksum(&mut file)?.to_hex().as_str() == resource.content_hash
-            {
-                // The digest identifies the blob independently of a peer's
-                // declared length. A conflicting declaration must not evict it.
-                return if length == resource.length {
-                    Ok(true)
-                } else {
-                    Err(TransferError::Conflict)
-                };
-            }
-        }
-        Err(TransferError::Unknown) => return Ok(false),
-        Err(TransferError::Invalid) => {}
-        Err(error) => return Err(error),
-    }
-    fs::remove_file(path)?;
-    sync_directory(directory)?;
-    Ok(false)
-}
-
-fn verify_file(path: &Path, resource: &ResourceRefDto) -> Result<(), TransferError> {
-    regular_file(path)?;
-    let mut file = File::open(path)?;
-    if file.metadata()?.len() != resource.length
-        || checksum(&mut file)?.to_hex().as_str() != resource.content_hash
-    {
-        return Err(TransferError::Conflict);
-    }
-    Ok(())
-}
-
-fn checksum(file: &mut File) -> Result<blake3::Hash, TransferError> {
-    let mut hash = blake3::Hasher::new();
-    let mut buffer = vec![0; 64 * 1024];
-    loop {
-        let read = file.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        hash.update(&buffer[..read]);
-    }
-    Ok(hash.finalize())
-}
-
+#[cfg(test)]
+mod concurrency_tests;
 #[cfg(test)]
 mod tests;

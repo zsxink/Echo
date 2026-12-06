@@ -4,7 +4,7 @@
 #![allow(clippy::missing_errors_doc)]
 
 use std::io::Read;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::application::ports::{
     ContentHasher, LibraryFileSystem, RemoteResourceItem, RemoteResourceJournalPort,
@@ -14,15 +14,16 @@ use crate::domain::ids::{LibraryRootId, OperationId, RelativeMediaPath};
 use crate::domain::sync::ObjectKey;
 use crate::error::{Error, Subject};
 
-// Serialize file/journal transitions even if callers construct separate use
-// cases. This synchronous boundary never holds a lock across an await.
-static PUBLICATION_LOCK: Mutex<()> = Mutex::new(());
+mod locks;
+
+#[cfg(test)]
+mod tests;
 
 /// Content already fully verified during one publication round.
 ///
 /// A single `resume` decides whether to publish, publishes, re-checks the
 /// result, confirms the whole set, then cleans staging — several decisions
-/// about the same bytes. The round is serialized by [`PUBLICATION_LOCK`], so
+/// about the same bytes. The round holds its object publication lock, so
 /// remembering the digest each path was verified at removes the repeated full
 /// reads without widening the window in which an external edit could go
 /// unnoticed. Any write this module performs on a path invalidates it.
@@ -82,7 +83,8 @@ impl PublishRemoteResources {
         object: ObjectKey,
         resources: Vec<RemoteResourceTarget>,
     ) -> Result<(), Error> {
-        let _guard = publication_lock()?;
+        let lock = locks::for_object(root, object)?;
+        let _guard = locks::acquire(&lock)?;
         if resources.is_empty() || resources.len() > 32 {
             return Err(Error::validation(
                 Subject::Other,
@@ -166,8 +168,10 @@ impl PublishRemoteResources {
         index: usize,
         content: &mut dyn Read,
     ) -> Result<(), Error> {
-        let _guard = publication_lock()?;
-        let mut publication = self.deps.journal.load(root, operation)?;
+        let object = self.publication_object(root, operation)?;
+        let lock = locks::for_object(root, object)?;
+        let _guard = locks::acquire(&lock)?;
+        let mut publication = self.reload_publication(root, operation, object)?;
         let item = publication
             .items
             .get_mut(index)
@@ -197,8 +201,10 @@ impl PublishRemoteResources {
         root: LibraryRootId,
         operation: OperationId,
     ) -> Result<RemotePublicationOutcome, Error> {
-        let _guard = publication_lock()?;
-        let mut publication = self.deps.journal.load(root, operation)?;
+        let object = self.publication_object(root, operation)?;
+        let lock = locks::for_object(root, object)?;
+        let _guard = locks::acquire(&lock)?;
+        let mut publication = self.reload_publication(root, operation, object)?;
         let mut verified = VerifiedFiles::default();
         if publication.completed {
             self.verify_completed(&publication, &mut verified)?;
@@ -229,13 +235,33 @@ impl PublishRemoteResources {
         root: LibraryRootId,
         operations: &[OperationId],
     ) -> Result<RemoteRecoveryResults, Error> {
-        let _guard = publication_lock()?;
+        // Read only enough identity to select locks, then reload every journal
+        // under those locks. Stable ordering prevents reversed batches deadlocking.
+        let identities: Vec<_> = operations
+            .iter()
+            .map(|operation| self.publication_object(root, *operation))
+            .collect();
+        let mut objects: Vec<_> = identities
+            .iter()
+            .filter_map(|object| object.as_ref().ok().copied())
+            .collect();
+        objects.sort_by_cached_key(|object| object_local_key(*object));
+        objects.dedup();
+        let locks: Vec<_> = objects
+            .into_iter()
+            .map(|object| locks::for_object(root, object))
+            .collect::<Result<_, _>>()?;
+        let _guards: Vec<_> = locks.iter().map(locks::acquire).collect::<Result<_, _>>()?;
         let mut verified = VerifiedFiles::default();
         let mut outcomes: Vec<Option<Result<RemotePublicationOutcome, Error>>> =
             operations.iter().map(|_| None).collect();
         let mut ready: Vec<(usize, RemoteResourcePublication)> = Vec::new();
-        for (position, operation) in operations.iter().copied().enumerate() {
-            let mut publication = match self.deps.journal.load(root, operation) {
+        for (position, (operation, identity)) in
+            operations.iter().copied().zip(identities).enumerate()
+        {
+            let loaded =
+                identity.and_then(|object| self.reload_publication(root, operation, object));
+            let mut publication = match loaded {
                 Ok(publication) => publication,
                 Err(error) => {
                     outcomes[position] = Some(Err(error));
@@ -303,6 +329,36 @@ impl PublishRemoteResources {
                 Ok((operation, outcome))
             })
             .collect()
+    }
+
+    /// Journal identity is immutable, but adapter results are checked again after
+    /// waiting so a replaced intent cannot cause writes under the wrong lock.
+    fn publication_object(
+        &self,
+        root: LibraryRootId,
+        operation: OperationId,
+    ) -> Result<ObjectKey, Error> {
+        let publication = self.deps.journal.load(root, operation)?;
+        if publication.root != root || publication.operation != operation {
+            return Err(Error::conflict("resource publication identity changed"));
+        }
+        Ok(publication.object)
+    }
+
+    fn reload_publication(
+        &self,
+        root: LibraryRootId,
+        operation: OperationId,
+        object: ObjectKey,
+    ) -> Result<RemoteResourcePublication, Error> {
+        let publication = self.deps.journal.load(root, operation)?;
+        if publication.root != root
+            || publication.operation != operation
+            || publication.object != object
+        {
+            return Err(Error::conflict("resource publication identity changed"));
+        }
+        Ok(publication)
     }
 
     /// A completed association must still point at the declared bytes.
@@ -557,14 +613,6 @@ impl PublishRemoteResources {
         verified.record(path, length, hash);
         Ok(true)
     }
-}
-
-fn publication_lock() -> Result<std::sync::MutexGuard<'static, ()>, Error> {
-    PUBLICATION_LOCK
-        .lock()
-        .map_err(|_| Error::InvariantViolation {
-            why: "resource publication lock poisoned".to_owned(),
-        })
 }
 
 fn object_local_key(object: ObjectKey) -> (&'static str, String) {

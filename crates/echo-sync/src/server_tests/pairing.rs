@@ -23,7 +23,7 @@ impl PairingPort for NoProvisioning {
 }
 
 #[tokio::test]
-async fn protocol_v1_pairing_is_rejected_with_a_distinguishable_error() {
+async fn older_pairing_protocols_are_rejected_with_a_distinguishable_error() {
     let mut fixture = Fixture::new();
     let binding = fixture.mutation.binding;
     fixture.state = fixture.state.clone().with_pairing(
@@ -40,21 +40,17 @@ async fn protocol_v1_pairing_is_rejected_with_a_distinguishable_error() {
         .unwrap()
     };
 
-    // A version 1 peer is rejected before any handshake state exists, and the
-    // rejection is a version error — not the code failure a wrong code yields.
-    assert_error(
-        fixture
-            .request(
-                "POST",
-                "/v1/pairing/requests",
-                None,
-                request(PROTOCOL_VERSION - 1),
-            )
-            .await,
-        StatusCode::BAD_REQUEST,
-        "pairing_protocol_version",
-    )
-    .await;
+    // Both historical session versions are rejected before handshake state exists.
+    for version in [1, 2] {
+        assert_error(
+            fixture
+                .request("POST", "/v1/pairing/requests", None, request(version))
+                .await,
+            StatusCode::BAD_REQUEST,
+            "pairing_protocol_version",
+        )
+        .await;
+    }
     // The same body at the current version reaches the registry, which reports
     // the absent invitation as the code-failure category instead.
     assert_error(
@@ -78,7 +74,7 @@ async fn protocol_v1_pairing_is_rejected_with_a_distinguishable_error() {
                 "/v1/pairing/confirmations",
                 None,
                 serde_json::to_string(&PairingConfirmationDto {
-                    protocol_version: PROTOCOL_VERSION - 1,
+                    protocol_version: 2,
                     binding,
                     request_id: "request".into(),
                     device_id: DeviceId::new(),

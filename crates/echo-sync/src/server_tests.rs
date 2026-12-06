@@ -154,7 +154,7 @@ impl Fixture {
         .unwrap()
         .with_authorization(authorization.clone());
         let mutation = MutationDto {
-            protocol_version: PROTOCOL_VERSION,
+            protocol_version: COMMIT_PROTOCOL_VERSION,
             binding,
             origin_device_id: device,
             mutation_id: MutationId::new(),
@@ -194,7 +194,10 @@ impl Fixture {
         body: String,
         headers: &[(&str, &str)],
     ) -> Response {
-        let mut request = Request::builder().method(method).uri(uri);
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(crate::protocol::SESSION_PROTOCOL_HEADER, PROTOCOL_VERSION);
         if let Some(token) = token {
             request = request.header("authorization", format!("Bearer {token}"));
         }
@@ -232,7 +235,7 @@ fn commits_uri(after: u64, digest: u8, limit: usize) -> String {
 /// One valid published commit following the fixture's `(3, [3;32])` anchor.
 fn published_commit(mutation: &MutationDto) -> PublishedCommit {
     let commit = CommitDto {
-        protocol_version: PROTOCOL_VERSION,
+        protocol_version: COMMIT_PROTOCOL_VERSION,
         binding: mutation.binding,
         commit_seq: CommitSeq::from_u64(4),
         previous_digest: [3; 32],
@@ -554,7 +557,7 @@ async fn mutation_rejects_foreign_origin_binding_version_and_deep_json_before_wr
     )
     .await;
     mutation = fixture.mutation.clone();
-    mutation.protocol_version = PROTOCOL_VERSION + 1;
+    mutation.protocol_version = COMMIT_PROTOCOL_VERSION + 1;
     assert_error(
         fixture.submit(&mutation).await,
         StatusCode::BAD_REQUEST,
@@ -966,378 +969,10 @@ async fn host_clamps_a_far_future_changed_at_ms() {
 
 #[path = "server_security_tests.rs"]
 mod security;
+#[path = "server_tests/session_protocol.rs"]
+mod session_protocol;
 
-/// The page body must stay byte-identical to the `CommitPageDto` encoding peers
-/// already parse. The host now embeds the ledger's verified `canonical_json`
-/// instead of re-encoding a decoded commit, so this pins the wire shape.
-#[tokio::test]
-async fn a_page_embeds_the_verified_commit_bytes_without_re_encoding() {
-    let fixture = Fixture::new();
-    fixture
-        .ledger
-        .commits
-        .lock()
-        .unwrap()
-        .push(published_commit(&fixture.mutation));
-    let response = fixture
-        .request("GET", &commits_uri(3, 3, 10), Some(TOKEN), String::new())
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let bytes = axum::body::to_bytes(response.into_body(), MAX_SYNC_PAGE_BYTES)
-        .await
-        .unwrap();
-    let page: CommitPageDto = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(page.entries.len(), 1);
-    let expected = serde_json::to_vec(&page).unwrap();
-    assert_eq!(
-        bytes.as_ref(),
-        expected.as_slice(),
-        "embedding the verified bytes must not change the page on the wire"
-    );
-    // The single authoritative check is the ledger read; the host must not
-    // reject a commit whose stored digest already matches its own bytes.
-    assert_eq!(
-        page.entries[0].digest,
-        commit_digest(&page.entries[0].commit).unwrap(),
-        "the ledger-verified digest must equal the decoded commit's digest"
-    );
-}
-
-/// A host with the change signal wired: an idle hold must perform exactly one
-/// ledger read and then wait, instead of rechecking every 500 ms.
-fn event_driven_fixture() -> (Fixture, Arc<crate::server::HostChangeSignal>) {
-    let fixture = Fixture::new();
-    let signal = crate::server::host_change_signal();
-    let state = fixture
-        .state
-        .clone()
-        .with_change_signal(Arc::clone(&signal));
-    (Fixture { state, ..fixture }, signal)
-}
-
-#[tokio::test]
-async fn an_idle_event_driven_hold_reads_once_and_keeps_the_page_for_the_whole_budget() {
-    let (fixture, _signal) = event_driven_fixture();
-    let started = Instant::now();
-    let response = fixture
-        .request(
-            "GET",
-            &format!("{}&wait_ms=1200", commits_uri(3, 3, 10)),
-            Some(TOKEN),
-            String::new(),
-        )
-        .await;
-    let elapsed = started.elapsed();
-    assert_eq!(response.status(), StatusCode::OK);
-    let page = commit_page_body(response).await;
-    assert!(
-        page.entries.is_empty(),
-        "an idle hold must not invent a commit"
-    );
-    assert!(
-        elapsed >= Duration::from_millis(1100),
-        "an idle hold must keep the page for the whole budget: {elapsed:?}"
-    );
-    assert_eq!(
-        fixture.ledger.reads.load(Ordering::Relaxed),
-        1,
-        "an idle event-driven hold must not recheck the ledger"
-    );
-}
-
-#[tokio::test]
-async fn a_publication_ends_an_event_driven_hold_without_waiting_for_the_budget() {
-    let (fixture, signal) = event_driven_fixture();
-    let commit = published_commit(&fixture.mutation);
-    let ledger = Arc::clone(&fixture.ledger);
-    let uri = format!("{}&wait_ms=20000", commits_uri(3, 3, 10));
-    let started = Instant::now();
-    let joined = tokio::join!(
-        async {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            ledger.commits.lock().unwrap().push(commit);
-            // Only after the publication is durable.
-            signal.send_modify(|version| *version = version.wrapping_add(1));
-        },
-        fixture.request("GET", &uri, Some(TOKEN), String::new()),
-    );
-    let ((), response) = joined;
-    let elapsed = started.elapsed();
-    assert_eq!(response.status(), StatusCode::OK);
-    let page = commit_page_body(response).await;
-    assert_eq!(
-        page.entries.len(),
-        1,
-        "the hold must deliver the new commit"
-    );
-    assert!(
-        elapsed < Duration::from_secs(5),
-        "the hold must end on the publication, not on the budget: {elapsed:?}"
-    );
-}
-
-#[tokio::test]
-async fn revoking_a_peer_ends_its_event_driven_hold_as_unauthorized() {
-    let (fixture, signal) = event_driven_fixture();
-    let authorization = Arc::clone(&fixture.authorization);
-    let uri = format!("{}&wait_ms=20000", commits_uri(3, 3, 10));
-    let started = Instant::now();
-    let joined = tokio::join!(
-        async {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            authorization.0.store(false, Ordering::Relaxed);
-            signal.send_modify(|version| *version = version.wrapping_add(1));
-        },
-        fixture.request("GET", &uri, Some(TOKEN), String::new()),
-    );
-    let ((), response) = joined;
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "a revoked device must not keep its hold until the budget elapses"
-    );
-}
-
-/// Records how a batch reached the ledger: how many staging calls, how many
-/// entries, and how many publication transactions.
-#[derive(Default)]
-struct BatchLedger {
-    stage_calls: AtomicUsize,
-    staged_entries: AtomicUsize,
-    publish_calls: AtomicUsize,
-    published_checkpoints: AtomicUsize,
-}
-
-impl echo_core::application::ports::HostBatchConfirmationPort for BatchLedger {
-    fn stage_fresh_peer_batch(
-        &self,
-        binding: SyncBinding,
-        entries: &[echo_core::application::ports::BatchConfirmationEntry],
-    ) -> Result<Option<Vec<StagedConfirmation>>, Error> {
-        self.stage_calls.fetch_add(1, Ordering::Relaxed);
-        self.staged_entries
-            .fetch_add(entries.len(), Ordering::Relaxed);
-        Ok(Some(
-            entries
-                .iter()
-                .enumerate()
-                .map(|(index, entry)| StagedConfirmation {
-                    mutation_id: entry.candidate.mutation_id,
-                    outcome_json: "{\"accepted\":true}".to_owned(),
-                    checkpoint: Some(CommitCheckpoint {
-                        binding,
-                        sequence: CommitSeq::from_u64(4 + u64::try_from(index).unwrap()),
-                        digest: [4; 32],
-                    }),
-                })
-                .collect(),
-        ))
-    }
-
-    fn stage_confirmation_batch(
-        &self,
-        _binding: SyncBinding,
-        _entries: &[echo_core::application::ports::BatchConfirmationEntry],
-    ) -> Result<Vec<StagedConfirmation>, Error> {
-        Err(Error::conflict("unused"))
-    }
-
-    fn mark_published_batch(&self, checkpoints: &[CommitCheckpoint]) -> Result<(), Error> {
-        self.publish_calls.fetch_add(1, Ordering::Relaxed);
-        self.published_checkpoints
-            .fetch_add(checkpoints.len(), Ordering::Relaxed);
-        Ok(())
-    }
-}
-
-/// A resource store that only answers completeness checks.
-struct CompleteResources {
-    verified: AtomicUsize,
-    complete: bool,
-}
-
-impl ResourceTransferPort for CompleteResources {
-    fn prepare(
-        &self,
-        _owner: DeviceId,
-        _request: &PrepareResource,
-    ) -> Result<crate::resource_transfer::TransferProgress, TransferError> {
-        Err(TransferError::Unknown)
-    }
-
-    fn write_chunk(
-        &self,
-        _binding: SyncBinding,
-        _owner: DeviceId,
-        _upload: &str,
-        _index: u32,
-        _hash: &str,
-        _bytes: &[u8],
-    ) -> Result<crate::resource_transfer::TransferProgress, TransferError> {
-        Err(TransferError::Unknown)
-    }
-
-    fn complete(
-        &self,
-        _binding: SyncBinding,
-        _owner: DeviceId,
-        _upload: &str,
-    ) -> Result<crate::resource_transfer::TransferProgress, TransferError> {
-        Err(TransferError::Unknown)
-    }
-
-    fn download(
-        &self,
-        _binding: SyncBinding,
-        _hash: &str,
-        _offset: u64,
-        _length: usize,
-    ) -> Result<crate::resource_transfer::DownloadChunk, TransferError> {
-        Err(TransferError::Unknown)
-    }
-
-    fn verify_complete(
-        &self,
-        _binding: SyncBinding,
-        _resource: &crate::protocol::ResourceRefDto,
-    ) -> Result<(), TransferError> {
-        self.verified.fetch_add(1, Ordering::Relaxed);
-        if self.complete {
-            Ok(())
-        } else {
-            Err(TransferError::Unknown)
-        }
-    }
-}
-
-fn media_mutation(
-    base: &MutationDto,
-    seq: u64,
-    previous: Option<MutationId>,
-    name: &str,
-) -> MutationDto {
-    let mut mutation = base.clone();
-    mutation.mutation_id = MutationId::new();
-    mutation.origin_seq = seq;
-    mutation.previous_mutation_id = previous;
-    mutation.resource_refs = vec![crate::protocol::ResourceRefDto {
-        kind: echo_core::domain::sync::SharedResourceKind::Audio,
-        content_hash: blake3::hash(name.as_bytes()).to_hex().to_string(),
-        length: u64::try_from(name.len()).unwrap(),
-        media_type: "audio/flac".to_owned(),
-        relative_path: format!("media/{name}.flac"),
-    }];
-    mutation
-}
-
-#[tokio::test]
-async fn a_batch_carrying_media_references_is_staged_once_after_one_verification_pass() {
-    let mut fixture = Fixture::new();
-    let batch = Arc::new(BatchLedger::default());
-    let resources = Arc::new(CompleteResources {
-        verified: AtomicUsize::new(0),
-        complete: true,
-    });
-    fixture.state = fixture
-        .state
-        .with_batch_ledger(batch.clone())
-        .with_resources(resources.clone());
-    let first = media_mutation(&fixture.mutation, 1, None, "a");
-    let second = media_mutation(&fixture.mutation, 2, Some(first.mutation_id), "b");
-    let third = media_mutation(&fixture.mutation, 3, Some(second.mutation_id), "c");
-    let expected = vec![first.mutation_id, second.mutation_id, third.mutation_id];
-    let body = serde_json::to_string(&[first, second, third]).unwrap();
-    let response = fixture
-        .request("POST", "/v1/mutations/batch", Some(TOKEN), body)
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
-        .await
-        .unwrap();
-    let acks: Vec<MutationAck> = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(
-        acks.iter()
-            .map(|ack| ack.confirmation.mutation_id)
-            .collect::<Vec<_>>(),
-        expected,
-        "acknowledgements keep the request order"
-    );
-    // One staging transaction and one publication for the whole batch, even
-    // though every entry names a media file: no per-mutation fallback.
-    assert_eq!(batch.stage_calls.load(Ordering::Relaxed), 1);
-    assert_eq!(batch.staged_entries.load(Ordering::Relaxed), 3);
-    assert_eq!(batch.publish_calls.load(Ordering::Relaxed), 1);
-    assert_eq!(batch.published_checkpoints.load(Ordering::Relaxed), 3);
-    assert_eq!(resources.verified.load(Ordering::Relaxed), 3);
-    assert!(
-        fixture.ledger.changed_at.lock().unwrap().is_empty(),
-        "the one-by-one path must not run"
-    );
-}
-
-#[tokio::test]
-async fn an_incomplete_resource_rejects_the_whole_batch_before_anything_is_staged() {
-    let mut fixture = Fixture::new();
-    let batch = Arc::new(BatchLedger::default());
-    let resources = Arc::new(CompleteResources {
-        verified: AtomicUsize::new(0),
-        complete: false,
-    });
-    fixture.state = fixture
-        .state
-        .with_batch_ledger(batch.clone())
-        .with_resources(resources);
-    let first = media_mutation(&fixture.mutation, 1, None, "a");
-    let second = media_mutation(&fixture.mutation, 2, Some(first.mutation_id), "b");
-    assert_error(
-        fixture
-            .request(
-                "POST",
-                "/v1/mutations/batch",
-                Some(TOKEN),
-                serde_json::to_string(&[first, second]).unwrap(),
-            )
-            .await,
-        StatusCode::CONFLICT,
-        "resource_not_complete",
-    )
-    .await;
-    assert_eq!(batch.stage_calls.load(Ordering::Relaxed), 0);
-    assert_eq!(batch.publish_calls.load(Ordering::Relaxed), 0);
-    assert!(fixture.ledger.changed_at.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn a_full_count_batch_is_staged_in_one_call() {
-    let mut fixture = Fixture::new();
-    let batch = Arc::new(BatchLedger::default());
-    fixture.state = fixture.state.with_batch_ledger(batch.clone());
-    let mut mutations = Vec::new();
-    let mut previous = None;
-    for seq in 1..=64_u64 {
-        let mut mutation = fixture.mutation.clone();
-        mutation.mutation_id = MutationId::new();
-        mutation.origin_seq = seq;
-        mutation.previous_mutation_id = previous;
-        previous = Some(mutation.mutation_id);
-        mutations.push(mutation);
-    }
-    assert_eq!(mutations.len(), MAX_MUTATION_BATCH);
-    let response = fixture
-        .request(
-            "POST",
-            "/v1/mutations/batch",
-            Some(TOKEN),
-            serde_json::to_string(&mutations).unwrap(),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
-        .await
-        .unwrap();
-    let acks: Vec<MutationAck> = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(acks.len(), MAX_MUTATION_BATCH);
-    assert_eq!(batch.stage_calls.load(Ordering::Relaxed), 1);
-    assert_eq!(batch.staged_entries.load(Ordering::Relaxed), 64);
-    assert_eq!(batch.publish_calls.load(Ordering::Relaxed), 1);
-}
+#[path = "server_tests/batches.rs"]
+mod batches;
+#[path = "server_tests/commit_pages.rs"]
+mod commit_pages;
