@@ -14,6 +14,7 @@ impl SyncRuntime {
     /// the automatic retry worker, so neither re-acquires the transition lock.
     pub(super) fn restore_locked(&self) -> Result<Option<SyncStatus>, SyncRuntimeError> {
         self.ensure_running()?;
+        self.ensure_session_not_fenced()?;
         let Some(configuration) = self
             .database
             .current_sync_configuration()

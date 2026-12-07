@@ -730,7 +730,14 @@ impl NativeSyncProvisioner {
             &identity.host_certificate_der,
             identity.bearer_token.clone(),
         )
-        .map_err(|_| SyncRuntimeError::Unconfigured)?;
+        .map_err(|_| SyncRuntimeError::Unconfigured)?
+        .with_resource_batch_size(
+            std::env::var("ECHO_LAN_RESOURCE_BATCH_CHUNKS")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .and_then(echo_sync::resource_transfer::ResourceBatchSize::new)
+                .unwrap_or_default(),
+        );
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()

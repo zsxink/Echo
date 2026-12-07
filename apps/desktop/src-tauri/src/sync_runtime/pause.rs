@@ -100,16 +100,15 @@ impl SyncRuntime {
                 }
             }
         }
+        self.close_host_admission()?;
         self.fence_restore_attempts();
         self.cancel_restore_for_control(deadline)?;
         self.join_sync_loop_for_control(deadline)?;
         let cycle = deadline.lock(&self.cycle, None)?;
         self.join_host_for_control(deadline)?;
         drop(cycle);
-        // All workers have already finished and new admission is fenced while
-        // transition is held, so stop_inner cannot queue behind an old cycle.
-        // It performs the existing pairing cleanup and in-memory session reset.
-        self.stop_inner(super::StopWait::Wait)
+        self.finish_pairing_cleanup(deadline)?;
+        self.reset_stopped_session()
     }
 
     fn join_sync_loop_for_control(

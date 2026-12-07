@@ -19,7 +19,12 @@ pub(super) const RESOURCE_REQUESTS_PER_WINDOW: u16 = 900;
 const REQUEST_WINDOW: Duration = Duration::from_secs(60);
 
 pub(super) fn allow_request(state: &HostApiState, device: DeviceId) -> bool {
-    allow_request_in(&state.request_windows, device, CONTROL_REQUESTS_PER_WINDOW)
+    allow_request_in(
+        &state.request_windows,
+        device,
+        CONTROL_REQUESTS_PER_WINDOW,
+        1,
+    )
 }
 
 pub(super) fn allow_mutation_batch_request(state: &HostApiState, device: DeviceId) -> bool {
@@ -27,14 +32,20 @@ pub(super) fn allow_mutation_batch_request(state: &HostApiState, device: DeviceI
         &state.mutation_batch_windows,
         device,
         MUTATION_BATCH_REQUESTS_PER_WINDOW,
+        1,
     )
 }
 
 pub(super) fn allow_resource_request(state: &HostApiState, device: DeviceId) -> bool {
+    allow_resource_chunks(state, device, 1)
+}
+
+pub(super) fn allow_resource_chunks(state: &HostApiState, device: DeviceId, chunks: u16) -> bool {
     allow_request_in(
         &state.resource_windows,
         device,
         RESOURCE_REQUESTS_PER_WINDOW,
+        chunks,
     )
 }
 
@@ -42,6 +53,7 @@ fn allow_request_in(
     windows: &Mutex<HashMap<DeviceId, (Instant, u16)>>,
     device: DeviceId,
     budget: u16,
+    cost: u16,
 ) -> bool {
     let now = Instant::now();
     let Ok(mut windows) = windows.lock() else {
@@ -52,9 +64,9 @@ fn allow_request_in(
         *started = now;
         *count = 0;
     }
-    if *count >= budget {
+    let Some(updated) = count.checked_add(cost).filter(|&updated| updated <= budget) else {
         return false;
-    }
-    *count += 1;
+    };
+    *count = updated;
     true
 }

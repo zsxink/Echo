@@ -154,8 +154,9 @@
 
 ## 20. 传输与控制锁粒度、分片刷盘（D23/D24）
 
-- [ ] 20.1 按 binding/peer 细化 `PUBLICATION_LOCK` 与 `FileResourceStore` 锁；控制操作对整周期等待加有界/可中断，超时返回明确错误。验证：并发测试断言两从设备不互相无限等待、暂停/立即同步有界生效；`cargo test -p echo-sync resource_transfer`、`cargo test -p echo-app sync_provisioner`、`cargo test -p echo-core --all-features sync_resource_publication`。
-- [ ] 20.2 分片刷盘频率可配置/合并，保留已确认分片检查点续传。验证：`cargo test -p echo-sync resource_transfer`；崩溃恢复测试断言不产生第二份资源。
+- [x] 20.1 按 binding/peer 细化 `PUBLICATION_LOCK` 与 `FileResourceStore` 锁；控制操作对整周期等待加有界/可中断，超时返回明确错误。验证：并发测试断言两从设备不互相无限等待、暂停/立即同步有界生效；`cargo test -p echo-sync resource_transfer`、`cargo test -p echo-app sync_provisioner`、`cargo test -p echo-core --all-features sync_resource_publication`。
+  → 2026-12-07 本地核验并补齐两处阻塞：旧主机配对撤销改为受追踪、可重试的清理任务，沿用控制截止时间，超时保留旧会话隔离且不改写其他根意图，退出析构不重复等待；活跃资源缓存维护在锁争用时返回 `WouldBlock`，后续周期重试，避免排队写锁阻断无关传输，退役分区清理仍排他。新增配对清理/退出回归 3 项及真实缓存维护并发回归；独立审查与复核通过。验证：`cargo test -p echo-sync resource_transfer` 21 passed；`cargo test -p echo-app sync_provisioner` 63 passed / 8 ignored；`cargo test -p echo-core --all-features sync_resource_publication` 34 passed；额外 `cargo test -p echo-app sync_runtime` 73 passed、Core 发布锁测试 3 passed；app/sync 全目标全 feature Clippy、格式与规模门通过；`pnpm verify:governance` 完整通过（workspace 全目标全 feature 测试、静态门、Core 覆盖率 ≥90% 与嵌入前端一致性）。仅本地代码验证，不代表真机性能验收完成。
+- [ ] 20.2 按 D24 增加可选批分片上传端点和本地下载组写，桌面配置每组 1–4 片（默认 2，单片 4 MiB，媒体数据上限 16 MiB）。整组校验后写同一上传、每组一次数据同步和检查点发布，两者耐久后才确认。保留逐片上传、明确能力缺失才回退、按片扣资源限额；保持 session v3、evidence v2 与既有检查点兼容。验证：`cargo test -p echo-sync resource_transfer`、`cargo test -p echo-sync --all-features`、`cargo test -p echo-app sync_provisioner`。回归覆盖坏批无写入、故障及重开时仅使用耐久确认、短尾与重发最终只发布一份资源、批上传的授权/限额/上限、旧端逐片、明确缺少端点时回退及业务错误不回退。实现时更新 `docs/library-durability-protocol.md` 兼容矩阵与 `docs/lan-sync-recovery.md`；规格同步时将新增场景与自动化证据登记到相应的 `docs/traceability.md` 和验证注册表并通过治理核对。
 
 ## 21. 残余清理、其余严格调用方与验收（D25–D29）
 

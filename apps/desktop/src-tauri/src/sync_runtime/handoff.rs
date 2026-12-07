@@ -72,6 +72,7 @@ impl SyncRuntime {
         root: LibraryRootId,
     ) -> Result<SyncStatus, SyncRuntimeError> {
         let _transition = self.running_transition()?;
+        self.ensure_session_not_fenced()?;
         // Activation already selected the context inside its transaction; this
         // re-select is an idempotent guard for a handoff that skipped it.
         self.database
@@ -102,6 +103,7 @@ impl SyncRuntime {
         handoff: &RootHandoff,
     ) -> Result<SyncStatus, SyncRuntimeError> {
         let _transition = self.running_transition()?;
+        self.ensure_session_not_fenced()?;
         let Some(previous_root) = handoff.root else {
             return Ok(self.status());
         };

@@ -14,7 +14,7 @@ use crate::protocol::{
     MAX_MUTATION_BATCH, MAX_PAGE_SIZE, MAX_SYNC_PAGE_BYTES, PROTOCOL_VERSION,
 };
 use crate::resource_transfer::{
-    PrepareResource, ResourceTransferPort, TransferProgress, MAX_RESOURCE_BYTES,
+    PrepareResource, ResourceBatchSize, TransferProgress, MAX_RESOURCE_BYTES,
 };
 use echo_core::application::ports::{
     AppliedRemoteCursor, AppliedSnapshotPage, HostSnapshotRecord, RemoteApplyPort, RemoteCommit,
@@ -30,6 +30,7 @@ use serde::de::DeserializeOwned;
 mod apply;
 #[path = "client_pairing.rs"]
 mod pairing;
+mod resource_batches;
 
 pub use apply::{apply_commit_page, apply_snapshot_page};
 
@@ -48,6 +49,7 @@ pub struct LanClient {
     http: Client,
     bearer_token: String,
     legacy_mutation_url: Arc<OnceLock<Url>>,
+    resource_batch_size: ResourceBatchSize,
 }
 
 #[derive(Debug)]
@@ -121,6 +123,7 @@ impl LanClient {
             http,
             bearer_token,
             legacy_mutation_url: Arc::default(),
+            resource_batch_size: ResourceBatchSize::default(),
         })
     }
 
@@ -540,117 +543,6 @@ impl LanClient {
         Ok(bytes)
     }
 
-    /// Upload a library-authorized file using bounded reads and resumable chunks.
-    /// The caller resolves this local path through Core's filesystem boundary.
-    ///
-    /// # Errors
-    /// Reports changed source content, storage failures or rejected uploads.
-    pub async fn upload_resource_file(
-        &self,
-        endpoint: &Url,
-        request: &PrepareResource,
-        path: std::path::PathBuf,
-    ) -> Result<TransferProgress, ClientError> {
-        let mut progress = self.prepare_resource(endpoint, request).await?;
-        if progress.complete {
-            return Ok(progress);
-        }
-        let chunks = request
-            .resource
-            .length
-            .div_ceil(crate::protocol::MAX_RESOURCE_CHUNK_BYTES as u64);
-        for index in 0..chunks {
-            let index = u32::try_from(index).map_err(|_| ClientError::InvalidResponseBody)?;
-            if progress.confirmed_chunks.contains(&index) {
-                continue;
-            }
-            let source = path.clone();
-            let total_length = request.resource.length;
-            let bytes = tokio::task::spawn_blocking(move || {
-                use std::io::{Read, Seek, SeekFrom};
-                let mut file =
-                    std::fs::File::open(source).map_err(|_| ClientError::InvalidResponseBody)?;
-                if file
-                    .metadata()
-                    .map_err(|_| ClientError::InvalidResponseBody)?
-                    .len()
-                    != total_length
-                {
-                    return Err(ClientError::InvalidResponseBody);
-                }
-                let offset = u64::from(index) * crate::protocol::MAX_RESOURCE_CHUNK_BYTES as u64;
-                let length =
-                    (total_length - offset).min(crate::protocol::MAX_RESOURCE_CHUNK_BYTES as u64);
-                file.seek(SeekFrom::Start(offset))
-                    .map_err(|_| ClientError::InvalidResponseBody)?;
-                let mut bytes =
-                    vec![0; usize::try_from(length).map_err(|_| ClientError::InvalidResponseBody)?];
-                file.read_exact(&mut bytes)
-                    .map_err(|_| ClientError::InvalidResponseBody)?;
-                Ok::<_, ClientError>(bytes)
-            })
-            .await
-            .map_err(|_| ClientError::InvalidResponseBody)??;
-            progress = self
-                .upload_resource_chunk(endpoint, request.binding, &progress, index, bytes)
-                .await?;
-        }
-        self.complete_resource(endpoint, request.binding, &progress)
-            .await
-    }
-
-    /// Resume a resource into a durable local store and verify the full digest
-    /// before marking it available. Only one bounded chunk is held in memory.
-    ///
-    /// # Errors
-    /// Propagates transfer, local storage or full-file verification failures.
-    pub async fn download_resource(
-        &self,
-        endpoint: &Url,
-        owner: DeviceId,
-        request: &PrepareResource,
-        store: std::sync::Arc<dyn ResourceTransferPort>,
-    ) -> Result<TransferProgress, ClientError> {
-        let local_request = request.clone();
-        let local_store = std::sync::Arc::clone(&store);
-        let progress =
-            tokio::task::spawn_blocking(move || local_store.prepare(owner, &local_request))
-                .await
-                .map_err(|_| ClientError::InvalidResponseBody)?
-                .map_err(|_| ClientError::InvalidResponseBody)?;
-        if progress.complete {
-            return Ok(progress);
-        }
-        let chunks = request
-            .resource
-            .length
-            .div_ceil(crate::protocol::MAX_RESOURCE_CHUNK_BYTES as u64);
-        for index in 0..chunks {
-            let index = u32::try_from(index).map_err(|_| ClientError::InvalidResponseBody)?;
-            if progress.confirmed_chunks.contains(&index) {
-                continue;
-            }
-            let bytes = self
-                .download_resource_chunk(endpoint, request.binding, &request.resource, index)
-                .await?;
-            let hash = blake3::hash(&bytes).to_hex().to_string();
-            let local_store = std::sync::Arc::clone(&store);
-            let upload = progress.upload_id.clone();
-            let binding = request.binding;
-            tokio::task::spawn_blocking(move || {
-                local_store.write_chunk(binding, owner, &upload, index, &hash, &bytes)
-            })
-            .await
-            .map_err(|_| ClientError::InvalidResponseBody)?
-            .map_err(|_| ClientError::InvalidResponseBody)?;
-        }
-        let binding = request.binding;
-        tokio::task::spawn_blocking(move || store.complete(binding, owner, &progress.upload_id))
-            .await
-            .map_err(|_| ClientError::InvalidResponseBody)?
-            .map_err(|_| ClientError::InvalidResponseBody)
-    }
-
     /// Apply a verified host page through Core's no-outbox replica boundary.
     ///
     /// The supplied peer identity must be the already authenticated host for
@@ -825,13 +717,22 @@ async fn resource_progress(response: reqwest::Response) -> Result<TransferProgre
 }
 
 pub(super) async fn host_rejected(response: reqwest::Response) -> ClientError {
+    read_host_rejection(response).await.0
+}
+
+async fn read_host_rejection(response: reqwest::Response) -> (ClientError, bool) {
     #[derive(serde::Deserialize)]
     struct ErrorBody {
         error: String,
     }
     let status = response.status();
-    match read_bounded_json::<ErrorBody>(response).await {
-        Ok(body)
+    let bytes = read_bounded_body(response).await;
+    let empty = bytes.as_ref().is_ok_and(Vec::is_empty);
+    let error = match bytes
+        .ok()
+        .and_then(|body| serde_json::from_slice::<ErrorBody>(&body).ok())
+    {
+        Some(body)
             if !body.error.is_empty()
                 && body.error.len() <= 96
                 && body.error.bytes().all(|byte| {
@@ -841,5 +742,6 @@ pub(super) async fn host_rejected(response: reqwest::Response) -> ClientError {
             ClientError::HostRejectedCode(status, body.error)
         }
         _ => ClientError::HostRejected(status),
-    }
+    };
+    (error, empty)
 }

@@ -152,6 +152,19 @@ impl ResourceTransferPort for LazyHostResources {
             .write_chunk(binding, owner, upload, index, hash, bytes)
     }
 
+    fn write_chunks(
+        &self,
+        binding: SyncBinding,
+        owner: DeviceId,
+        upload: &str,
+        chunks: &[echo_sync::resource_transfer::ResourceChunk<'_>],
+    ) -> Result<
+        echo_sync::resource_transfer::TransferProgress,
+        echo_sync::resource_transfer::TransferError,
+    > {
+        self.cache.write_chunks(binding, owner, upload, chunks)
+    }
+
     fn complete(
         &self,
         binding: SyncBinding,

@@ -2,10 +2,9 @@
 
 use super::*;
 
-fn activate_other_root(session: &ParkedPeer, directory: &std::path::Path) -> LibraryRootId {
+fn activate_other_root(database: &SqliteDatabase, directory: &std::path::Path) -> LibraryRootId {
     let root = LibraryRootId::new();
-    session
-        .database
+    database
         .upsert(&LibraryRoot::new(
             root,
             directory.join("second"),
@@ -13,9 +12,8 @@ fn activate_other_root(session: &ParkedPeer, directory: &std::path::Path) -> Lib
             true,
         ))
         .unwrap();
-    session.database.select_sync_context(root).unwrap();
-    session
-        .database
+    database.select_sync_context(root).unwrap();
+    database
         .bind_sync_library(
             SyncBinding {
                 library_id: LibraryId::new(),
@@ -26,8 +24,7 @@ fn activate_other_root(session: &ParkedPeer, directory: &std::path::Path) -> Lib
             root,
         )
         .unwrap();
-    session
-        .database
+    database
         .set_sync_session_intent(SyncSessionIntent::Enabled)
         .unwrap();
     root
@@ -55,7 +52,7 @@ fn release_old_cycle(session: &ParkedPeer) {
 fn selecting_the_old_root_again_does_not_reopen_a_fenced_cycle() {
     let directory = tempfile::tempdir().unwrap();
     let session = parked_peer(directory.path());
-    activate_other_root(&session, directory.path());
+    activate_other_root(&session.database, directory.path());
     assert_eq!(
         session
             .runtime
@@ -96,7 +93,7 @@ fn selecting_the_old_root_again_does_not_reopen_a_fenced_cycle() {
 fn pause_as_the_first_command_after_an_abnormal_root_change_preserves_both_intents() {
     let directory = tempfile::tempdir().unwrap();
     let session = parked_peer(directory.path());
-    let next_root = activate_other_root(&session, directory.path());
+    let next_root = activate_other_root(&session.database, directory.path());
     let started = Instant::now();
     assert_eq!(
         session
@@ -229,3 +226,6 @@ fn root_mismatch_fences_a_stuck_old_cycle_without_changing_the_new_roots_intent(
     database.select_sync_context(root).unwrap();
     assert_eq!(current_intent(database), SyncSessionIntent::Enabled);
 }
+
+#[path = "stale_pairing.rs"]
+mod stale_pairing;

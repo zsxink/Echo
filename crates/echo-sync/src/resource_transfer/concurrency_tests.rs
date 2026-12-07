@@ -144,6 +144,93 @@ fn same_content_is_serialized_and_cleanup_waits_for_active_imports() {
 }
 
 #[test]
+fn active_cache_cleanup_does_not_queue_a_writer_in_front_of_unrelated_transfers() {
+    let temporary = tempfile::tempdir().unwrap();
+    let store = Arc::new(FileResourceStore::new(temporary.path().canonicalize().unwrap()).unwrap());
+    let binding = binding();
+    let completed = request(binding, b"completed");
+    store
+        .import_reader(DeviceId::new(), &completed, &mut Cursor::new(b"completed"))
+        .unwrap();
+    let stale = request(binding, b"stale");
+    let stale_owner = DeviceId::new();
+    let stale_progress = store.prepare(stale_owner, &stale).unwrap();
+    let stale_checkpoint = store
+        .directory(binding)
+        .unwrap()
+        .join(format!("{}.json", stale_progress.upload_id));
+
+    let (entered, parked) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let source_store = Arc::clone(&store);
+    let source = std::thread::spawn(move || {
+        source_store.import_local_reader(
+            DeviceId::new(),
+            &request(binding, b"first"),
+            &mut ParkedReader {
+                entered: Some(entered),
+                release: resume,
+                bytes: Cursor::new(b"first".to_vec()),
+            },
+        )
+    });
+    parked.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    let (finished, cleanup_result) = mpsc::channel();
+    let cleanup_store = Arc::clone(&store);
+    let hash = completed.resource.content_hash.clone();
+    let cleanup = std::thread::spawn(move || {
+        finished
+            .send([
+                cleanup_store.cleanup_resources(binding, &[hash]),
+                cleanup_store.cleanup_stale(binding, &[], Duration::ZERO),
+            ])
+            .unwrap();
+    });
+    let (finished, peer_result) = mpsc::channel();
+    let peer_store = Arc::clone(&store);
+    let peer = std::thread::spawn(move || {
+        finished
+            .send(peer_store.import_reader(
+                DeviceId::new(),
+                &request(binding, b"second"),
+                &mut Cursor::new(b"second"),
+            ))
+            .unwrap();
+    });
+    let cleanups = cleanup_result.recv_timeout(Duration::from_secs(2));
+    let independent = peer_result.recv_timeout(Duration::from_secs(2));
+    release.send(()).unwrap();
+    source.join().unwrap().unwrap();
+    cleanup.join().unwrap();
+    peer.join().unwrap();
+    for result in cleanups.expect("maintenance must not block behind an active transfer") {
+        assert!(matches!(
+            result,
+            Err(super::TransferError::Storage(error))
+                if error.kind() == std::io::ErrorKind::WouldBlock
+        ));
+    }
+    assert!(independent.unwrap().unwrap().complete);
+
+    store.verify_complete(binding, &completed.resource).unwrap();
+    assert!(stale_checkpoint.exists());
+    store
+        .cleanup_resources(
+            binding,
+            std::slice::from_ref(&completed.resource.content_hash),
+        )
+        .unwrap();
+    assert!(store.verify_complete(binding, &completed.resource).is_err());
+    let retained = [b"first".as_slice(), b"second".as_slice()]
+        .map(|bytes| blake3::hash(bytes).to_hex().to_string());
+    store
+        .cleanup_stale(binding, &retained, Duration::ZERO)
+        .unwrap();
+    assert!(!stale_checkpoint.exists());
+}
+
+#[test]
 fn concurrent_peers_cannot_exceed_the_partition_upload_capacity() {
     let temporary = tempfile::tempdir().unwrap();
     let store = Arc::new(FileResourceStore::new(temporary.path().canonicalize().unwrap()).unwrap());

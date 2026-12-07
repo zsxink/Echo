@@ -4,6 +4,14 @@
 
 #[allow(clippy::wildcard_imports)] // 拆分自单文件：继承父模块导入域
 use super::*;
+use echo_sync::resource_transfer::TransferError;
+
+fn report_cache_cleanup_failure(error: &TransferError, message: &'static str) {
+    // The next cycle rediscovers the same files when live transfers defer cleanup.
+    if !matches!(error, TransferError::Storage(io) if io.kind() == std::io::ErrorKind::WouldBlock) {
+        tracing::warn!(target: "echo_desktop::sync", %error, "{message}");
+    }
+}
 
 impl NativeSyncProvisioner {
     pub(super) fn publish_cached_peer_resources(
@@ -45,10 +53,9 @@ impl NativeSyncProvisioner {
                 .filter(|hash| !pending_hashes.contains_key(hash))
                 .collect();
             if let Err(error) = resources.cleanup_resources(binding, &published_hashes) {
-                tracing::warn!(
-                    target: "echo_desktop::sync",
-                    %error,
-                    "previously published transfer resource cleanup failed"
+                report_cache_cleanup_failure(
+                    &error,
+                    "previously published transfer resource cleanup failed",
                 );
             }
         }
@@ -94,10 +101,9 @@ impl NativeSyncProvisioner {
             // One directory scan per published chunk instead of one per object.
             if !cleanup_hashes.is_empty() {
                 if let Err(error) = resources.cleanup_resources(binding, &cleanup_hashes) {
-                    tracing::warn!(
-                        target: "echo_desktop::sync",
-                        %error,
-                        "published transfer resource cleanup failed"
+                    report_cache_cleanup_failure(
+                        &error,
+                        "published transfer resource cleanup failed",
                     );
                 }
             }
@@ -121,11 +127,7 @@ impl NativeSyncProvisioner {
     ) -> Result<(), SyncRuntimeError> {
         let local_owner = DeviceId::from_uuid(self.database.current_device_id().as_uuid());
         if let Err(error) = resources.cleanup_owner(binding, local_owner) {
-            tracing::warn!(
-                target: "echo_desktop::sync",
-                %error,
-                "host-local transfer cache cleanup failed"
-            );
+            report_cache_cleanup_failure(&error, "host-local transfer cache cleanup failed");
         }
         let referenced_hashes: Vec<String> = self
             .database
@@ -139,10 +141,9 @@ impl NativeSyncProvisioner {
             &referenced_hashes,
             Duration::from_secs(24 * 60 * 60),
         ) {
-            tracing::warn!(
-                target: "echo_desktop::sync",
-                %error,
-                "stale unreferenced transfer cache cleanup failed"
+            report_cache_cleanup_failure(
+                &error,
+                "stale unreferenced transfer cache cleanup failed",
             );
         }
         Ok(())
@@ -504,7 +505,7 @@ impl NativeSyncProvisioner {
         })
         .await
         .map_err(|_| SyncRuntimeError::WorkerFailed)??;
-        let Some(mut source) = source else {
+        let Some(source) = source else {
             tracing::warn!(
                 target: "echo_desktop::sync",
                 content_hash = %content_hash,
@@ -512,7 +513,7 @@ impl NativeSyncProvisioner {
             );
             return Ok(());
         };
-        let mut progress = client
+        let progress = client
             .prepare_resource(endpoint, &request)
             .await
             .map_err(map_sync_client_error)?;
@@ -521,37 +522,13 @@ impl NativeSyncProvisioner {
             self.remember_uploaded(peer.binding, resource);
             return Ok(());
         }
-        let chunks = resource.length.div_ceil(MAX_RESOURCE_CHUNK_BYTES as u64);
-        for index in 0..chunks {
-            let index = u32::try_from(index).map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-            if progress.confirmed_chunks.contains(&index) {
-                continue;
-            }
-            let offset = u64::from(index) * MAX_RESOURCE_CHUNK_BYTES as u64;
-            let length =
-                usize::try_from((resource.length - offset).min(MAX_RESOURCE_CHUNK_BYTES as u64))
-                    .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-            let (file, bytes) = tokio::task::spawn_blocking(move || {
-                source.seek(SeekFrom::Start(offset))?;
-                let mut bytes = vec![0; length];
-                source.read_exact(&mut bytes)?;
-                Ok::<_, std::io::Error>((source, bytes))
+        let telemetry = self.telemetry();
+        client
+            .upload_prepared_resource(endpoint, peer.binding, progress, source, |progress| {
+                observe_transfer(&telemetry, |telemetry| telemetry.upload(progress));
             })
             .await
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?
-            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-            source = file;
-            progress = client
-                .upload_resource_chunk(endpoint, peer.binding, &progress, index, bytes)
-                .await
-                .map_err(map_sync_client_error)?;
-            observe_transfer(&self.telemetry(), |telemetry| telemetry.upload(&progress));
-        }
-        let progress = client
-            .complete_resource(endpoint, peer.binding, &progress)
-            .await
             .map_err(map_sync_client_error)?;
-        observe_transfer(&self.telemetry(), |telemetry| telemetry.upload(&progress));
         self.remember_uploaded(peer.binding, resource);
         Ok(())
     }

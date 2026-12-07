@@ -37,6 +37,7 @@
 - **覆盖快照压缩可扩展**：`WINDOW=32` 触发的一次压缩改为增量发布/后台化或调整窗口，避免每批媒体后的长时间空转；以任务 12.8 计时为依据。
 - **协议级批量变更提交**：新增/扩大批量提交端点并推进 LAN 线协议版本，使 512 条积压不再受逐条 120 次/分钟限流约束；旧客户端被拒绝或按明确规则降级，批量不改变变更语义与确认结果。
 - **同步传输与锁不互相阻塞**：细分资源发布与资源存储的锁粒度，使多对端之间、以及同步与「暂停/立即同步」等控制操作之间不互相无限等待；分片传输的刷盘频率可调到与单机场景相符的恢复粒度。
+- **媒体分片按组持久确认**：上传使用可选的有界批请求，下载按相同配置合并本地写入。每组媒体字节和检查点均耐久后才确认，恢复时继续使用同一上传身份与已确认分片。缺少批端点的主机仍支持客户端按原路径逐片上传。
 - **残余清理与诊断**：清理 `echo/tmp` 残留暂存目录、释放卡在 `Planned` 的资源 claim、排查同步意图 `stopped` 仍写入，并把 Windows 与真实 LAN 的时延/吞吐纳入验收。
 - **主机发布校验改为持久化水位**：把「已发布前缀连续且 binding 一致」从每次重算改为 `sync_state` 中的持久化水位（零迁移），发布校验从 O(n²) 降为 O(1)；水位与实际已发布前缀不一致时回退一次前缀扫描并回填，永不比实际更乐观。
 - **空闲同步不再产生周期性开销**：主机长轮询改为发布后事件广播、hold 期间零数据库访问，授权撤销主动断开该设备的全部 hold；从端去掉 250ms ticker，直接等待本地写入唤醒通道；不支持广播的主机保留 500ms 复查，从端保留 `Unsupported` → 10s 兜底轮询的回退。
@@ -83,6 +84,7 @@
 - **协议与兼容性**：为协议级批量变更提交**推进 LAN 线协议版本**（`PROTOCOL_VERSION`），新增/扩大批量提交并调整限流，维护旧客户端拒绝/降级与兼容矩阵；数据库 schema 与迁移不变，既有绑定、检查点与账本继续复用。**例外**：提交日志回收的快照基线需要一次 append-only 迁移（基线标记列或独立基线表），并同步 `0020` / `0021` 的归档与恢复克隆表；发布水位存既有 `sync_state` KV 表，不需要迁移。
 - **Rust / 同步账本与主机服务（D30–D38）**：`crates/echo-core/src/infrastructure/sqlite/sync/sync_ledger/host_ledger.rs`（发布校验水位、`published_commit_page` 校验次数）、`sync_ledger/host_ledger_apply.rs`（批量部分失败与 `prior_confirmation` 顺序复核）、`sync_queue.rs`（候选携带冻结时间戳）、`sync_snapshot.rs`（基线 + 增量构建）、`crates/echo-sync/src/server/commit_routes.rs`（事件驱动 hold、单次校验）、`server/mutation_routes.rs`（含资源批的单事务）、`server.rs`（发布/撤销广播与授权断开）、`protocol.rs`（批大小与字节预算）、`replica.rs`（不再逐条取时间戳）、`client.rs`（连接复用、ACK 捎带页）、`apps/desktop/src-tauri/src/sync_provisioner/peer_sync.rs`（去 ticker、复用 runtime 与客户端、watch 不再用 `limit=1` 探测）、`sync_provisioner.rs`（`confirm_local` group commit 与广播）、`sync_provisioner/provisioner_trait.rs`（notifier 装配）。
 - **依赖**：不引入新依赖。
+- **媒体批分片兼容性**：D24 的可选批分片端点沿用 session v3 和 evidence v2，按片扣除资源限额，继续兼容既有逐片路径和检查点。
 - **交付流程**：按 `AGENT.md` 先建 GitHub Issue 并关联，独立分支实施，delta 规格同步后归档，再开 PR；不直接推送 `main`。
 
 ## Session version boundary

@@ -25,6 +25,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 
+mod host_lifecycle;
 mod rate_limits;
 mod session_protocol;
 use rate_limits::{allow_mutation_batch_request, allow_request, allow_resource_request};
@@ -40,7 +41,6 @@ mod mutation_routes;
 use mutation_routes::{submit_mutation, submit_mutation_batch};
 
 mod resource_routes;
-use resource_routes::{complete_resource, download_resource, prepare_resource, upload_chunk};
 
 use crate::pairing::{
     PairingBootstrapResponse, PairingClaimDto, PairingCodeRequest, PairingConfirmationDto,
@@ -445,19 +445,6 @@ impl HostApiState {
             .deny(request_id)
     }
 
-    /// Invalidate unfinished enrollments before stopping this host/root.
-    ///
-    /// # Errors
-    /// Reports a failure to remove the exact unclaimed approval generation.
-    pub fn cancel_pairing_requests(&self) -> Result<(), PairingError> {
-        self.active.store(false, Ordering::Release);
-        self.notify_change();
-        let Some((registry, port)) = self.pairing.as_ref() else {
-            return Ok(());
-        };
-        registry.cancel_all(port.as_ref())
-    }
-
     fn authenticated_device(&self, headers: &HeaderMap) -> Option<DeviceId> {
         let credentials = self.peer_credentials.lock().ok()?;
         authenticated_device(headers, &credentials)
@@ -531,15 +518,7 @@ pub fn host_router(state: HostApiState) -> Router {
             "/v1/snapshots",
             get(pull_snapshot_page).post(begin_snapshot),
         )
-        .route("/v1/resources/prepare", post(prepare_resource))
-        .route("/v1/resources/{upload}/complete", post(complete_resource))
-        .route(
-            "/v1/resources/{upload}/chunks/{index}",
-            axum::routing::put(upload_chunk).layer(DefaultBodyLimit::max(
-                crate::protocol::MAX_RESOURCE_CHUNK_BYTES,
-            )),
-        )
-        .route("/v1/resources/{hash}", get(download_resource))
+        .merge(resource_routes::router())
         .layer(DefaultBodyLimit::max(MAX_MUTATION_BYTES))
         .layer(axum::middleware::from_fn(
             session_protocol::require_current_session,

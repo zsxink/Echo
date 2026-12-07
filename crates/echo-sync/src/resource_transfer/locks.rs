@@ -1,7 +1,7 @@
 //! Partition lifecycle and per-content serialization for private transfer files.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard, TryLockError, Weak};
 
 use echo_core::domain::sync::SyncBinding;
 
@@ -45,6 +45,15 @@ impl StoreLocks {
 }
 
 impl PartitionLocks {
+    pub(super) fn try_cleanup(&self) -> Result<RwLockWriteGuard<'_, ()>, TransferError> {
+        // A queued writer can keep unrelated transfers from acquiring a read
+        // guard. Live-cache maintenance is retryable on the next cycle.
+        self.lifecycle.try_write().map_err(|error| match error {
+            TryLockError::WouldBlock => std::io::Error::from(std::io::ErrorKind::WouldBlock).into(),
+            TryLockError::Poisoned(_) => TransferError::Conflict,
+        })
+    }
+
     pub(super) fn resource(&self, hash: &str) -> Result<Arc<Mutex<()>>, TransferError> {
         let mut resources = self.resources.lock().map_err(|_| TransferError::Conflict)?;
         resources.retain(|_, lock| lock.strong_count() > 0);

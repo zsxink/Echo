@@ -1,7 +1,7 @@
 //! Durable, content-addressed resource transfer. Network paths never become disk paths.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -10,9 +10,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::protocol::{validate_resource, ResourceRefDto, MAX_RESOURCE_CHUNK_BYTES};
 
+mod chunk_batch;
+#[cfg(any(test, feature = "client", feature = "server"))]
+pub(crate) mod chunk_batch_wire;
 mod files;
 mod local_import;
 mod locks;
+pub use chunk_batch::{ResourceBatchSize, ResourceChunk, MAX_RESOURCE_BATCH_CHUNKS};
 pub(crate) use files::validate_hash;
 use files::{
     content_verification_error, existing_directory, regular_file, resumable_part, safe_directory,
@@ -52,6 +56,8 @@ pub enum TransferError {
     Unknown,
     Conflict,
     Capacity,
+    /// The storage adapter does not support atomic group writes.
+    BatchUnsupported,
     Storage(std::io::Error),
 }
 
@@ -62,6 +68,10 @@ impl std::fmt::Display for TransferError {
             Self::Unknown => "resource transfer unavailable",
             Self::Conflict => "resource transfer content mismatch",
             Self::Capacity => "resource transfer capacity exceeded",
+            Self::BatchUnsupported => "resource chunk batches are unsupported",
+            Self::Storage(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                "resource storage busy; retry cleanup"
+            }
             Self::Storage(_) => "resource storage unavailable",
         })
     }
@@ -98,6 +108,20 @@ pub trait ResourceTransferPort: Send + Sync {
         hash: &str,
         bytes: &[u8],
     ) -> Result<TransferProgress, TransferError>;
+    /// Persist a bounded group and acknowledge it with one durable checkpoint.
+    ///
+    /// # Errors
+    /// Returns `BatchUnsupported` when the adapter has only single writes.
+    /// Rejects invalid batches, conflicting retries, or storage failures.
+    fn write_chunks(
+        &self,
+        _binding: SyncBinding,
+        _owner: DeviceId,
+        _upload: &str,
+        _chunks: &[ResourceChunk<'_>],
+    ) -> Result<TransferProgress, TransferError> {
+        Err(TransferError::BatchUnsupported)
+    }
     /// Verify and publish immutable bytes.
     ///
     /// # Errors
@@ -165,12 +189,13 @@ impl FileResourceStore {
         })
     }
 
-    /// # Errors
-    /// Reports unsafe storage, an unusable transfer directory, or two
-    /// conflicting writers for the same resource.
     /// Reclaim resources from completed transfers after the caller has safely
     /// consumed them. Incomplete uploads are retained for restart recovery.
     /// A blob shared with an incomplete transfer is retained as well.
+    ///
+    /// # Errors
+    /// Reports unsafe or unavailable storage. A busy partition returns
+    /// `TransferError::Storage` with `WouldBlock` so cleanup can be retried.
     pub fn cleanup_completed(&self, binding: SyncBinding) -> Result<(), TransferError> {
         self.cleanup_completed_resources(binding, None, None)
     }
@@ -193,11 +218,12 @@ impl FileResourceStore {
         }
     }
 
-    /// # Errors
-    /// Reports unsafe storage, an unusable transfer directory, or two
-    /// conflicting writers for the same resource.
     /// Reclaim selected completed resources after they have been published
     /// into the authoritative library. Other completed transfers are untouched.
+    ///
+    /// # Errors
+    /// Reports unsafe or unavailable storage, including `WouldBlock` when
+    /// cleanup must be retried because the partition is busy.
     pub fn cleanup_resources(
         &self,
         binding: SyncBinding,
@@ -209,12 +235,13 @@ impl FileResourceStore {
         self.cleanup_completed_resources(binding, Some(hashes), None)
     }
 
-    /// # Errors
-    /// Reports unsafe storage, an unusable transfer directory, or two
-    /// conflicting writers for the same resource.
     /// Reclaim stale transfers not referenced by any durable library
     /// declaration. Recent uploads are retained because a peer uploads bytes
     /// just before submitting the mutation that declares them.
+    ///
+    /// # Errors
+    /// Reports unsafe or unavailable storage, including `WouldBlock` when
+    /// cleanup must be retried because the partition is busy.
     pub fn cleanup_stale(
         &self,
         binding: SyncBinding,
@@ -222,10 +249,7 @@ impl FileResourceStore {
         max_age: Duration,
     ) -> Result<(), TransferError> {
         let partition = self.locks.partition(binding)?;
-        let _scope = partition
-            .lifecycle
-            .write()
-            .map_err(|_| TransferError::Conflict)?;
+        let _scope = partition.try_cleanup()?;
         let directory = self.partition_path(binding)?;
         match existing_directory(&directory) {
             Ok(()) => {}
@@ -288,11 +312,12 @@ impl FileResourceStore {
         Ok(())
     }
 
-    /// # Errors
-    /// Reports unsafe storage, an unusable transfer directory, or two
-    /// conflicting writers for the same resource.
     /// Reclaim completed resources created by one owner, used for host-local
     /// materializations once the serving session has stopped.
+    ///
+    /// # Errors
+    /// Reports unsafe or unavailable storage, including `WouldBlock` when
+    /// cleanup must be retried because the partition is busy.
     pub fn cleanup_owner(
         &self,
         binding: SyncBinding,
@@ -329,10 +354,7 @@ impl FileResourceStore {
         selected_owner: Option<DeviceId>,
     ) -> Result<(), TransferError> {
         let partition = self.locks.partition(binding)?;
-        let _scope = partition
-            .lifecycle
-            .write()
-            .map_err(|_| TransferError::Conflict)?;
+        let _scope = partition.try_cleanup()?;
         let directory = self.partition_path(binding)?;
         match existing_directory(&directory) {
             Ok(()) => {}
@@ -550,8 +572,13 @@ impl FileResourceStore {
         serde_json::to_writer(&mut file, checkpoint).map_err(|_| TransferError::Invalid)?;
         file.sync_all()?;
         fs::rename(temp, path)?;
-        sync_directory(directory)?;
-        Ok(())
+        Self::sync_checkpoint_directory(directory)
+    }
+
+    fn sync_checkpoint_directory(directory: &Path) -> Result<(), TransferError> {
+        #[cfg(test)]
+        chunk_batch_tests::before_checkpoint_directory_sync()?;
+        sync_directory(directory)
     }
 }
 
@@ -679,12 +706,16 @@ impl ResourceTransferPort for FileResourceStore {
         let part = directory.join(format!("{upload}.part"));
         if let Some(progress) = checkpoint.as_ref().filter(|progress| !progress.complete) {
             if resumable_part(&part, progress)? {
+                // A preceding save can have replaced the checkpoint before
+                // reporting a directory sync error. Seal it before a retry ACK.
+                Self::sync_checkpoint_directory(&directory)?;
                 return Ok(progress.clone());
             }
         }
         let blob = directory.join(format!("{}.blob", request.resource.content_hash));
         let complete = verify_cached_blob(&directory, &blob, &request.resource)?;
         if let Some(progress) = checkpoint.filter(|progress| progress.complete && complete) {
+            Self::sync_checkpoint_directory(&directory)?;
             return Ok(progress);
         }
         // If publication linked the blob before a crash, it can supply the
@@ -737,66 +768,27 @@ impl ResourceTransferPort for FileResourceStore {
         bytes: &[u8],
     ) -> Result<TransferProgress, TransferError> {
         validate_hash(hash)?;
-        if bytes.is_empty()
-            || bytes.len() > MAX_RESOURCE_CHUNK_BYTES
-            || blake3::hash(bytes).to_hex().as_str() != hash
-        {
-            return Err(TransferError::Invalid);
-        }
-        let partition = self.locks.partition(binding)?;
-        let _scope = partition
-            .lifecycle
-            .read()
-            .map_err(|_| TransferError::Conflict)?;
-        let directory = self.directory(binding)?;
-        let initial = Self::load(&directory, binding, owner, upload)?;
-        let resource_lock = partition.resource(&initial.progress.resource.content_hash)?;
-        let _resource = resource_lock.lock().map_err(|_| TransferError::Conflict)?;
-        let mut checkpoint = Self::load(&directory, binding, owner, upload)?;
-        if checkpoint.progress.resource.content_hash != initial.progress.resource.content_hash {
-            return Err(TransferError::Conflict);
-        }
-        let offset = u64::from(index) * MAX_RESOURCE_CHUNK_BYTES as u64;
-        let expected = checkpoint
-            .progress
-            .resource
-            .length
-            .saturating_sub(offset)
-            .min(MAX_RESOURCE_CHUNK_BYTES as u64);
-        if offset >= checkpoint.progress.resource.length || bytes.len() as u64 != expected {
-            return Err(TransferError::Invalid);
-        }
-        let suffix = if checkpoint.progress.complete {
-            "blob"
-        } else {
-            "part"
-        };
-        let key = if checkpoint.progress.complete {
-            checkpoint.progress.resource.content_hash.as_str()
-        } else {
-            upload
-        };
-        let path = directory.join(format!("{key}.{suffix}"));
-        regular_file(&path)?;
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(!checkpoint.progress.complete)
-            .open(path)?;
-        file.seek(SeekFrom::Start(offset))?;
-        if checkpoint.progress.complete || checkpoint.progress.confirmed_chunks.contains(&index) {
-            let mut stored = vec![0; bytes.len()];
-            file.read_exact(&mut stored)?;
-            if stored != bytes {
-                return Err(TransferError::Conflict);
-            }
-            return Ok(checkpoint.progress);
-        }
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        checkpoint.progress.confirmed_chunks.push(index);
-        checkpoint.progress.confirmed_chunks.sort_unstable();
-        Self::save(&directory, &checkpoint)?;
-        Ok(checkpoint.progress)
+        let hash = blake3::Hash::from_hex(hash).map_err(|_| TransferError::Invalid)?;
+        self.write_chunks(
+            binding,
+            owner,
+            upload,
+            &[ResourceChunk {
+                index,
+                digest: *hash.as_bytes(),
+                bytes,
+            }],
+        )
+    }
+
+    fn write_chunks(
+        &self,
+        binding: SyncBinding,
+        owner: DeviceId,
+        upload: &str,
+        chunks: &[ResourceChunk<'_>],
+    ) -> Result<TransferProgress, TransferError> {
+        self.write_chunk_batch(binding, owner, upload, chunks)
     }
 
     fn complete(
@@ -819,6 +811,7 @@ impl ResourceTransferPort for FileResourceStore {
             return Err(TransferError::Conflict);
         }
         if checkpoint.progress.complete {
+            Self::sync_checkpoint_directory(&directory)?;
             return Ok(checkpoint.progress);
         }
         let count = checkpoint
@@ -912,6 +905,8 @@ impl ResourceTransferPort for FileResourceStore {
     }
 }
 
+#[cfg(test)]
+mod chunk_batch_tests;
 #[cfg(test)]
 mod concurrency_tests;
 #[cfg(test)]

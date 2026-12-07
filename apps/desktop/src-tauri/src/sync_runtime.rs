@@ -282,6 +282,7 @@ struct Inner {
     root: Option<LibraryRootId>,
     host_address: Option<IpAddr>,
     pairing_api: Option<HostApiState>,
+    pairing_cleanup: Option<JoinHandle<Result<(), PairingError>>>,
     host_certificate_der: Option<Vec<u8>>,
 }
 
@@ -423,6 +424,7 @@ pub use handoff::RootHandoff;
 
 mod handoff;
 mod pairing;
+mod pairing_cleanup;
 mod session;
 mod shutdown;
 mod sync_loop;
@@ -907,19 +909,13 @@ impl SyncRuntime {
             // that same work, so do not wait on any dependent producer.
             return Ok(());
         }
-        let (host, pairing_api) = {
-            let mut inner = self
-                .inner
-                .lock()
-                .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-            (inner.host.take(), inner.pairing_api.take())
-        };
-        let mut pairing_result = Ok(());
-        if let Some(api) = pairing_api {
-            if api.cancel_pairing_requests().is_err() {
-                pairing_result = Err(SyncRuntimeError::LibraryUnavailable);
-            }
-        }
+        self.close_host_admission()?;
+        let host = self
+            .inner
+            .lock()
+            .map_err(|_| SyncRuntimeError::WorkerFailed)?
+            .host
+            .take();
         if let Some(host) = host {
             match wait {
                 StopWait::Wait => host.stop()?,
@@ -928,6 +924,30 @@ impl SyncRuntime {
                 }
             }
         }
+        let pairing_budget = match wait {
+            StopWait::Wait => control_wait::CONTROL_WAIT_TIMEOUT,
+            StopWait::Bounded(limit) => limit.saturating_sub(started.elapsed()),
+        };
+        match self.finish_pairing_cleanup(control_wait::ControlDeadline::new(pairing_budget)) {
+            Ok(()) => self.reset_stopped_session(),
+            Err(SyncRuntimeError::Busy) if matches!(wait, StopWait::Bounded(_)) => {
+                tracing::warn!(
+                    target: "echo::shutdown",
+                    operation = "sync_stop",
+                    phase = "sync_stop_timeout",
+                    elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    "pairing cleanup did not finish in time; exit continues"
+                );
+                Ok(())
+            }
+            Err(error) => {
+                self.change_state(SyncState::Failed, Some(error.message_key().into()));
+                Err(error)
+            }
+        }
+    }
+
+    fn reset_stopped_session(&self) -> Result<(), SyncRuntimeError> {
         let mut inner = self
             .inner
             .lock()
@@ -946,15 +966,15 @@ impl SyncRuntime {
         inner.session_fenced = false;
         inner.manual_cycle_cancel = None;
         drop(inner);
-        pairing_result
+        Ok(())
     }
 }
 impl Drop for SyncRuntime {
     fn drop(&mut self) {
-        // After a shutdown gave up on a stuck cycle there is nothing left to
-        // wait for; any other drop still waits for a clean stop.
+        // Explicit shutdown already spent its wait budget. Reap any completed
+        // workers without giving a stuck task another deadline during exit.
         let wait = if self.shutting_down.load(Ordering::Acquire) {
-            StopWait::Bounded(EXIT_STOP_TIMEOUT)
+            StopWait::Bounded(Duration::ZERO)
         } else {
             StopWait::Wait
         };
