@@ -77,3 +77,27 @@ pub trait RemoteResourceJournalPort: Send + Sync {
     }
     fn incomplete(&self, root: LibraryRootId) -> Result<Vec<OperationId>, Error>;
 }
+
+/// Historical evidence for empty staging-directory maintenance.
+pub trait CompletedRemotePublicationReader: Send + Sync {
+    /// Load a completed journal by its original root and operation.
+    ///
+    /// # Errors
+    /// Rejects missing, incomplete or unreadable evidence. A later declaration
+    /// can supersede this publication without invalidating its staging identity.
+    fn load_completed(
+        &self,
+        root: LibraryRootId,
+        operation: OperationId,
+    ) -> Result<RemoteResourcePublication, Error>;
+}
+
+/// One bounded scan of the publication journal index.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct CompletedRemotePublicationPage {
+    /// Completed operations belonging to the selected library.
+    pub operations: Vec<OperationId>,
+    /// Exclusive continuation even when this physical page has no matches.
+    pub next: Option<OperationId>,
+}

@@ -15,6 +15,9 @@ use crate::logging::SyncPhaseTimer;
 use super::super::{support::storage, SqliteDatabase};
 use super::sync_manifests;
 
+#[path = "remote_resource_maintenance.rs"]
+mod maintenance;
+
 fn validate_current(
     connection: &Connection,
     publication: &RemoteResourcePublication,

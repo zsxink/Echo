@@ -24,6 +24,13 @@ pub struct SyncConfiguration {
     pub session_intent: SyncSessionIntent,
 }
 
+/// Current host authorization and its opaque secure-store reference.
+pub struct AuthorizedPeerCredential {
+    pub device: DeviceId,
+    pub handle: String,
+    pub generation: [u8; 16],
+}
+
 impl SqliteDatabase {
     /// Read the current library binding and stable local device identity.
     pub fn current_sync_configuration(&self) -> Result<Option<SyncConfiguration>, Error> {
@@ -85,6 +92,16 @@ impl SqliteDatabase {
     }
 
     pub fn authorized_sync_peer_handles(&self) -> Result<Vec<(DeviceId, String)>, Error> {
+        self.authorized_sync_peer_credentials().map(|peers| {
+            peers
+                .into_iter()
+                .map(|peer| (peer.device, peer.handle))
+                .collect()
+        })
+    }
+
+    /// List vault references together with the exact current authorization instance.
+    pub fn authorized_sync_peer_credentials(&self) -> Result<Vec<AuthorizedPeerCredential>, Error> {
         self.with_reader(|connection| {
             let binding: Option<String> = connection
                 .query_row(
@@ -98,17 +115,17 @@ impl SqliteDatabase {
                 return Ok(Vec::new());
             };
             let mut statement = connection
-                .prepare("SELECT device_id,credential_handle FROM sync_peers WHERE library_id=?1 AND revoked_at IS NULL ORDER BY authorized_at,device_id")
+                .prepare("SELECT device_id,credential_handle,authorization_generation FROM sync_peers WHERE library_id=?1 AND revoked_at IS NULL ORDER BY authorized_at,device_id")
                 .map_err(storage)?;
             let rows = statement
                 .query_map(params![library], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, [u8; 16]>(2)?))
                 })
                 .map_err(storage)?;
             rows.map(|row| {
-                let (device, handle) = row.map_err(storage)?;
+                let (device, handle, generation) = row.map_err(storage)?;
                 let device = Uuid::parse_str(&device).map_err(storage)?;
-                Ok((DeviceId::from_uuid(device), handle))
+                Ok(AuthorizedPeerCredential { device: DeviceId::from_uuid(device), handle, generation })
             })
             .collect()
         })

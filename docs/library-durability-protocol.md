@@ -25,8 +25,12 @@ adapter 执行，Application 协调提交与投影。资料库备份同时保留
 | record flat v1 / envelope v2 | 按各自 decoder 读取；v2 保持自己的 envelope 版本 | 目录读取和兼容投影不重写旧对象；v2 未知版本拒绝且不降级解释为 v1 | `portable_v` 与 `library_durability` 序列化/未知版本测试 |
 | LAN session v3 | 新配对与已授权 HTTP 请求使用会话版本 3；v3 主机在访问资料库前拒绝缺失或旧版本，即使 bearer token 有效 | 已有绑定的新 v3 从端可连接 v2 主机；保留既有批量端点拒绝后的半批/单条回退。新配对需两端 v3。升级两端保留资料库、绑定、凭据与 epoch | `session_protocol`、pairing 与 batch fallback tests |
 | LAN commit evidence v2 | `MutationDto` / `CommitDto` 正文与 Core `lan_commit_digest` 摘要域维持 v2 | 不随会话升级重写正文、重算摘要或改恢复凭据；v3 会话承载的提交仍是 v2 证据 | `commit-v2.json` 固定摘要及 ledger protocol tests |
+| 可选媒体批分片 v1 | session v3 内的 `PUT /v1/resources/{upload}/chunk-batches`；每批 1–4 片、媒体最多 16 MiB，按片计资源限额；数据及检查点均耐久后才确认 | 原逐片 PUT、evidence v2、上传身份及检查点格式不变。仅空响应 404/405 或 `501 resource_chunk_batches_unsupported` 回退逐片；业务错误和不完整确认不回退 | `resource_batches` HTTP/TLS tests、`chunk_batch_tests` 故障与重开测试 |
+| 可选批确认捎带页 | 从端在 mutation batch 请求中提供 `after` / `previous_digest` / `limit`，主机可返回 `{acks, page, more}`；页必须延续请求锚点，匹配该批 binding 且不超过请求上限 | 无扩展请求仍返回 ACK 数组；旧主机数组、合法空页或主机无法读页时独立拉取。缺少 `more` 按有后页处理；错误绑定、越界或坏链不得以回退掩盖。session v3、evidence v2 与持久回执不变 | 批确认 HTTP/TLS 与 replica 分页回归 |
 
 这些版本轴不能互相代替：本地目录资源的 owner/version/location 是恢复证据，不能塞入 LAN payload 后假定旧端会保留；LAN resource-ref 仅交换既有媒体声明及相对路径。当前协议没有引入新 wire resource 字段，因此没有额外的跨版本字段可被静默丢弃。未来新增必需语义应使用显式能力/版本协商，而不是依赖 serde 未知字段处理。
+
+媒体批分片的类型为 `application/vnd.echo.resource-chunk-batch.v1+octet-stream`：一字节片数，随后每片 40 字节描述符（大端 `u32` 索引、大端 `u32` 长度、32 字节 BLAKE3），最后按序拼接媒体字节。索引严格递增，可跳过已确认片；单片仍最多 4 MiB，含描述符总长最多 16 MiB + 161 字节。整批校验先于任何暂存字节改写，新增片的数据同步后发布一次检查点；重复确认前重新建立检查点目录的耐久性。下载保持原范围请求，合并本地组写。桌面 `ECHO_LAN_RESOURCE_BATCH_CHUNKS=1..4` 控制批大小，默认 2，无效值使用默认；设为 1 关闭批处理，重启后生效。
 
 ## 提交及检查点字段
 

@@ -120,6 +120,10 @@ pub trait SyncCyclePort: Send + Sync {
     ) -> Result<WatchOutcome, SyncRuntimeError> {
         Ok(WatchOutcome::Unsupported)
     }
+    /// Time until the next deferred resource publication can be tried.
+    fn publication_retry_delay(&self) -> Option<Duration> {
+        None
+    }
 }
 
 struct HostWorker {

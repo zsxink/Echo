@@ -11,8 +11,8 @@ use reqwest::Url;
 use serde::Deserialize;
 use std::time::Duration;
 
-use crate::client::{ClientError, LanClient};
-use crate::protocol::{MutationDto, COMMIT_PROTOCOL_VERSION};
+use crate::client::{ClientError, LanClient, PushAnchor};
+use crate::protocol::{CommitPageDto, MutationDto, COMMIT_PROTOCOL_VERSION};
 
 /// Name the ledger step that failed, then hand the error on unchanged.
 ///
@@ -100,17 +100,48 @@ pub async fn synchronize_once(
         return Err(ReplicaSyncError::InvalidOutcome);
     }
     let candidates = next_push_batch(queue, limit)?;
-    let mut pushed = push_prepared_batch(client, endpoint, binding, queue, &candidates).await?;
+    // Read the checkpoint before pushing: it is the anchor the host needs to
+    // answer with the page that follows it.
+    let anchor_checkpoint = ledger_step("checkpoint", queue.replica_checkpoint(host_device_id))?;
+    if anchor_checkpoint.binding != binding {
+        return Err(ReplicaSyncError::WrongBinding);
+    }
+    let anchor = PushAnchor::new(&anchor_checkpoint, limit);
+    let mut pushed =
+        push_prepared_batch(client, endpoint, binding, queue, &candidates, Some(anchor)).await?;
     let mut push_may_continue =
         candidates.len() == limit || pushed.known_work_remains(candidates.len());
     if pushed.origin_reanchored {
         let repaired = next_push_batch(queue, limit)?;
-        let retried = push_prepared_batch(client, endpoint, binding, queue, &repaired).await?;
+        let retried =
+            push_prepared_batch(client, endpoint, binding, queue, &repaired, Some(anchor)).await?;
         push_may_continue = repaired.len() == limit
             || retried.known_work_remains(repaired.len())
             || retried.origin_reanchored;
         pushed.mutations_confirmed += retried.mutations_confirmed;
         pushed.mutations_rejected += retried.mutations_rejected;
+        // The retry published more commits, so its answer — including the
+        // absence of one — supersedes the page the first attempt carried.
+        pushed.page = retried.page;
+    }
+    // The piggybacked page is the page that follows the anchor, so applying it
+    // here is exactly what the pull below would have done — without a second
+    // request. Anything it could not carry still comes from the pull.
+    if let Some((page, pull_may_continue)) = pushed.page.take() {
+        if page.binding != binding {
+            return Err(ReplicaSyncError::WrongBinding);
+        }
+        let commits_applied = page.entries.len();
+        let applied = LanClient::apply_commit_page(&page, host_device_id, remote_apply)?;
+        return Ok(ReplicaSyncReport {
+            mutations_confirmed: pushed.mutations_confirmed,
+            mutations_rejected: pushed.mutations_rejected,
+            commits_applied,
+            checkpoint: applied.sequence,
+            digest: applied.digest,
+            push_may_continue,
+            pull_may_continue,
+        });
     }
     let checkpoint = ledger_step("checkpoint", queue.replica_checkpoint(host_device_id))?;
     if checkpoint.binding != binding {
@@ -147,6 +178,11 @@ pub struct ReplicaPushReport {
     pub mutations_confirmed: usize,
     pub mutations_rejected: usize,
     pub origin_reanchored: bool,
+    /// The page the host published while confirming this batch, and whether a
+    /// successor page exists. `None` means the host did not answer with one —
+    /// either it predates the piggyback or it could not read a page — so the
+    /// caller has to pull it.
+    pub page: Option<(CommitPageDto, bool)>,
 }
 
 impl ReplicaPushReport {
@@ -179,12 +215,20 @@ fn push_chunk_end(mutations: &[MutationDto], start: usize, limit: usize) -> usiz
 
 /// Push exactly the candidates whose resources the caller prepared. Fresh local
 /// edits remain queued for the next batch, including during a re-anchor.
+///
+/// When `anchor` is given, every batch request offers the peer's checkpoint and
+/// the host may answer with the page it published while confirming it. The
+/// anchor is the same for every chunk of one push, so the answers describe the
+/// same page window and the **last** answer wins: a later chunk's page is a
+/// superset of an earlier one's, and a later chunk that carried no page forces
+/// the caller to pull rather than leaving it on an earlier, now stale page.
 pub async fn push_prepared_batch(
     client: &LanClient,
     endpoint: &Url,
     binding: SyncBinding,
     queue: &dyn LocalSyncQueuePort,
     candidates: &[QueuedMutation],
+    anchor: Option<PushAnchor>,
 ) -> Result<ReplicaPushReport, ReplicaSyncError> {
     // The frozen edit time travelled with the candidate from the selection
     // statement; looking it up per candidate here would be one query per event
@@ -198,8 +242,8 @@ pub async fn push_prepared_batch(
     let mut start = 0;
     while start < mutations.len() {
         let end = push_chunk_end(&mutations, start, limit);
-        let replies = match client
-            .submit_mutation_batch(endpoint, &mutations[start..end])
+        let (replies, page) = match client
+            .submit_mutation_batch_at(endpoint, &mutations[start..end], anchor)
             .await
         {
             Ok(replies) => replies,
@@ -216,6 +260,11 @@ pub async fn push_prepared_batch(
             }
             Err(error) => return Err(error.into()),
         };
+        // Assigned before the per-acknowledgement loop below, because a
+        // rejection returns early from inside it. The answer of the request
+        // that ran last is the answer that counts: only this chunk's page
+        // confirms the commits published up to here.
+        report.page = page;
         for (queued, ack) in candidates[start..end].iter().zip(replies) {
             let candidate = &queued.candidate;
             let outcome: MutationOutcome = serde_json::from_str(&ack.confirmation.outcome_json)

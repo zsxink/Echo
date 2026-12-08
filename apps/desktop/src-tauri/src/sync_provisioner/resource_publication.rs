@@ -41,7 +41,7 @@ use echo_core::domain::ids::{LibraryRootId, OperationId};
 use echo_core::domain::sync::{ObjectKey, SyncBinding};
 use echo_core::infrastructure::sqlite::SqliteDatabase;
 use echo_sync::protocol::ResourceRefDto;
-use echo_sync::resource_transfer::{FileResourceStore, ResourceTransferPort};
+use echo_sync::resource_transfer::{FileResourceStore, ResourceTransferPort, TransferError};
 
 use super::remote_apply::PrivateResourceReader;
 use crate::sync_runtime::SyncRuntimeError;
@@ -79,25 +79,42 @@ pub(super) fn publish_remote_resource_batch(
     binding: SyncBinding,
     root: LibraryRootId,
     objects: &[(ObjectKey, Vec<RemoteResourceTarget>)],
-) -> Result<(), SyncRuntimeError> {
+) -> Result<PublicationBatch, SyncRuntimeError> {
     let mut operations = Vec::with_capacity(objects.len());
+    let mut admitted = Vec::with_capacity(objects.len());
+    let mut report = PublicationBatch::default();
     for (object, targets) in objects {
         let operation = prepare_remote_resource_set(&deps, root, *object, targets)?;
-        stage_remote_resource_set(&deps, database, store, binding, root, operation, targets)?;
-        operations.push(operation);
+        match stage_remote_resource_set(&deps, database, store, binding, root, operation, targets) {
+            Ok(()) => {
+                operations.push(operation);
+                admitted.push(*object);
+            }
+            Err(SyncRuntimeError::ResourcePublicationPending) => report.pending.push(*object),
+            Err(error) => return Err(error),
+        }
     }
     let publisher = PublishRemoteResources::new(deps);
-    for (_, result) in publisher
+    let results = publisher
         .resume_batch(root, &operations)
-        .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
-    {
-        ensure_media_ready(
-            result
-                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
-                .media_ready,
-        )?;
+        .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+    for (object, (_, result)) in admitted.into_iter().zip(results) {
+        match result {
+            Ok(outcome) if outcome.media_ready => report.completed += 1,
+            Ok(_) => report.pending.push(object),
+            Err(_) => {
+                report.failure = Some(SyncRuntimeError::LibraryUnavailable);
+            }
+        }
     }
-    Ok(())
+    Ok(report)
+}
+
+#[derive(Default)]
+pub(super) struct PublicationBatch {
+    pub completed: usize,
+    pub pending: Vec<ObjectKey>,
+    pub failure: Option<SyncRuntimeError>,
 }
 
 const fn ensure_media_ready(media_ready: bool) -> Result<(), SyncRuntimeError> {
@@ -157,16 +174,15 @@ fn stage_remote_resource_set(
         .ok_or(SyncRuntimeError::LibraryUnavailable)?;
     for (index, target) in targets.iter().enumerate() {
         let resource = ResourceRefDto::from(&target.manifest);
-        let mut reader: Box<dyn std::io::Read> =
-            if store.verify_complete(binding, &resource).is_ok() {
-                Box::new(PrivateResourceReader {
-                    store: store.clone(),
-                    binding,
-                    hash: target.manifest.digest.to_hex(),
-                    length: target.manifest.length,
-                    offset: 0,
-                })
-            } else {
+        let mut reader: Box<dyn std::io::Read> = match store.verify_complete(binding, &resource) {
+            Ok(()) => Box::new(PrivateResourceReader {
+                store: store.clone(),
+                binding,
+                hash: target.manifest.digest.to_hex(),
+                length: target.manifest.length,
+                offset: 0,
+            }),
+            Err(TransferError::Unknown) => {
                 let candidates =
                     super::local_resource_candidates(database, &library, &target.manifest)?;
                 let file = super::verified_local_resource(
@@ -174,9 +190,11 @@ fn stage_remote_resource_set(
                     &target.manifest.digest.to_hex(),
                     target.manifest.length,
                 )?
-                .ok_or(SyncRuntimeError::LibraryUnavailable)?;
+                .ok_or(SyncRuntimeError::ResourcePublicationPending)?;
                 Box::new(file)
-            };
+            }
+            Err(_) => return Err(SyncRuntimeError::LibraryUnavailable),
+        };
         publisher
             .stage(root, operation, index, reader.as_mut())
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;

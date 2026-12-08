@@ -124,11 +124,7 @@ manifest 与 NOTICE 中记录的每个组件许可 MUST 与该平台实际构建
 
 ### Requirement: macOS 播放后端符号与依赖最小集
 
-系统 MUST 保证进入 macOS 发布产物的播放后端二进制不含成规模的本地符号：vendored 的每个 Mach-O 库在剥离后 MUST 仍通过代码签名校验与 Gate 的架构、校验和、ABI 检查，且 `nm -a` 中 MUST NOT 出现成批的本地符号（`t` / `s` 等小写类型）。主程序与 vendored 库的剥离 MUST NOT 改变其运行时加载关系或依赖关系。
-
-系统 MUST 只分发被该平台播放后端依赖闭包实际引用的库。manifest 的 `files`、`fileArchitectures`、`licenses`、打包配置中的库映射、NOTICE 与合并许可文本 MUST 与磁盘上实际分发且被依赖闭包引用的组件集合一一对应：某个组件从分发中移除后，上述所有供应链记录与许可说明 MUST 同步移除其条目，MUST NOT 保留无对应二进制的库声明或许可条目。删除组件 MUST NOT 破坏其余组件的许可说明（与其它组件共用的许可段落 MUST 保留其余组件的覆盖范围）。
-
-供应链校验 MUST 能拒绝回归：任一 vendored 库重新出现成规模本地符号，或供应链记录与磁盘/依赖闭包不一致时，校验 MUST 失败并明确指出该文件，产物不得进入发布。
+macOS 发布产物的播放后端二进制 MUST 不含成规模的本地符号。每个 vendored Mach-O 库剥离后 MUST 通过代码签名以及架构、校验和、ABI 检查。主程序与 vendored 库的剥离不得改变运行时加载或依赖关系。系统 MUST 只分发被播放后端依赖闭包实际引用的库，manifest、打包配置、NOTICE 和合并许可文本 MUST 与实际分发且被引用的组件一一对应。供应链检查遇到本地符号回归或记录不一致 MUST 指出问题文件并阻断发布。
 
 #### Scenario: 本地符号被剥离且校验仍通过
 
@@ -144,6 +140,7 @@ manifest 与 NOTICE 中记录的每个组件许可 MUST 与该平台实际构建
 
 - **WHEN** 维护者检查已删除未引用库的 macOS vendor 目录、manifest、打包配置、NOTICE 与合并许可文本
 - **THEN** 五处均不含该组件的条目，manifest 的库集合与磁盘文件、依赖闭包、打包映射一致，其余组件的许可说明完整保留
+- **AND** 移除组件时 MUST 同步移除 manifest 的 `files`、`fileArchitectures`、`licenses`、打包库映射、NOTICE 与合并许可文本中的对应条目，不得保留无二进制对应的库声明或许可。共用许可段落仍须覆盖其余适用组件。
 
 #### Scenario: 供应链记录漂移被拒绝
 
@@ -157,7 +154,7 @@ manifest 与 NOTICE 中记录的每个组件许可 MUST 与该平台实际构建
 
 ### Requirement: macOS 播放后端可复现最小音频构建
 
-macOS 端 vendored 的 libmpv 与 FFmpeg 库 MUST 由仓库内纳入版本控制的构建脚本产出；构建 MUST 固定上游源码版本与 SHA-256，记录完整 configure / meson 参数，并产出 arm64-only 二进制。构建 MUST 只包含 7 种保证格式（mp3、flac、ape、m4a、ogg、opus、wav）所需的 demuxer / decoder / parser，以及音效链所需的 `aformat`、`alimiter`、`equalizer`、`extrastereo`、`volume` 五个音频滤镜与 mpv 音效图格式协商必需的 `aresample`；FFmpeg 无条件注册的 `buffer` / `buffersink` / `abuffer` / `abuffersink` 四个图端点 MAY 保留，其中 `buffer` / `buffersink` 是图端点而非视频处理滤镜。构建 MUST NOT 包含其它视频 decoder、视频处理 filter、视频容器 demuxer、encoder、muxer、网络协议或 TLS 后端。mpv 的硬依赖 libass 与 libswscale MAY 保留，MUST 在 manifest 与 NOTICE 中说明其为 mpv 构建的硬依赖，不属于可裁剪的视频组件。FFmpeg 6.0 在 ld64 下启用 AAC parser 时还要求 AC3 parser 参与链接（`aac_ac3_parser.o` 无条件引用仅在 `CONFIG_AC3_PARSER` 下定义的 `ff_ac3_find_syncword`）；该 parser 为纯音频且不引入额外格式，MAY 保留。辅助库沿用外部包管理器时 MUST 记录其确切版本。
+macOS vendored libmpv 与 FFmpeg MUST 由版本控制中的构建脚本产出 arm64-only 二进制，固定上游版本与 SHA-256 并记录完整 configure / meson 参数。构建只包含 mp3、flac、ape、m4a、ogg、opus、wav 所需 demuxer / decoder / parser、音效滤镜及必要的协商与图端点，按场景约束保留硬依赖。不包含其他视频 decoder、视频处理 filter、视频容器 demuxer、encoder、muxer、网络协议或 TLS 后端。由外部包管理器提供的辅助库 MUST 记录确切版本。
 
 #### Scenario: 固定源码构建可复现
 
@@ -173,6 +170,7 @@ macOS 端 vendored 的 libmpv 与 FFmpeg 库 MUST 由仓库内纳入版本控制
 
 - **WHEN** 对产出二进制枚举注册组件
 - **THEN** mp3、flac、ape、aac、alac、vorbis、opus 与 PCM 家族 decoder，以及 mp3、flac、ape、mov、ogg、wav demuxer 均存在；`aformat`、`alimiter`、`equalizer`、`extrastereo`、`volume` 五个音效过滤器、格式协商必需的 `aresample` 与 `buffer` / `buffersink` / `abuffer` / `abuffersink` 四个图端点均存在
+- **AND** FFmpeg 无条件注册的四个图端点 MAY 保留，其中 `buffer` / `buffersink` 是图端点而非视频处理滤镜。FFmpeg 6.0 在 ld64 下启用 AAC parser 时还要求 AC3 parser 参与链接（`aac_ac3_parser.o` 无条件引用仅在 `CONFIG_AC3_PARSER` 下定义的 `ff_ac3_find_syncword`）。该 parser 为纯音频且不引入额外格式，MAY 保留。
 
 #### Scenario: 网络协议与 TLS 后端关闭
 
@@ -183,6 +181,7 @@ macOS 端 vendored 的 libmpv 与 FFmpeg 库 MUST 由仓库内纳入版本控制
 
 - **WHEN** 维护者检查 manifest、NOTICE 与 `libmpv.dylib` 的依赖闭包
 - **THEN** libass 与 libswscale 的存在被明确记录为 mpv 0.36 的构建硬依赖；若它们从依赖闭包中消失，构建必须失败，除非另有规格变更显式调整 mpv 依赖策略
+- **AND** libass 与 libswscale MAY 保留。manifest 与 NOTICE MUST 明示其为 mpv 构建硬依赖，不属于可裁剪视频组件。
 
 #### Scenario: 构建记录与实际二进制一致
 

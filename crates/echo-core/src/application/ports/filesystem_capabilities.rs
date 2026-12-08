@@ -115,6 +115,15 @@ impl<T: LegacyLibraryFileSystem> LibraryStagingFileSystem for T {
 
 /// Recovery and cleanup operations for persisted staging and published files.
 pub trait LibraryFileRecovery: Send + Sync {
+    /// Remove only the empty operation parent of a journal-owned staging path.
+    /// Adapters without directory maintenance may leave it for a later pass.
+    fn prune_staging_parent(
+        &self,
+        _root: LibraryRootId,
+        _path: &RelativeMediaPath,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
     fn discard_staging_path(
         &self,
         root: LibraryRootId,
@@ -135,6 +144,13 @@ pub trait LibraryFileRecovery: Send + Sync {
 }
 
 impl<T: LegacyLibraryFileSystem> LibraryFileRecovery for T {
+    fn prune_staging_parent(
+        &self,
+        root: LibraryRootId,
+        path: &RelativeMediaPath,
+    ) -> Result<(), Error> {
+        LegacyLibraryFileSystem::prune_staging_parent(self, root, path)
+    }
     fn discard_staging_path(
         &self,
         root: LibraryRootId,

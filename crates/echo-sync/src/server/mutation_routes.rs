@@ -9,6 +9,8 @@ use echo_core::application::sync::{ConfirmHostMutation, ConfirmHostMutationBatch
 use echo_core::domain::sync::MutationCandidate;
 use echo_core::error::Error;
 
+use super::commit_routes::{read_commit_page, VerifiedCommitPage};
+
 use crate::protocol::{validate_mutation, MutationAck, MAX_MUTATION_BATCH};
 
 pub(super) async fn submit_mutation(
@@ -52,6 +54,9 @@ pub(super) async fn submit_mutation_batch(
     if !allow_mutation_batch_request(&state, device) {
         return api_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
     }
+    // The body extractor below consumes the request, so the optional
+    // piggyback anchor has to be read from the URI first.
+    let anchor = piggyback_anchor(request.uri());
     let mutations = match Json::<Vec<MutationDto>>::from_request(request, &state).await {
         Ok(Json(mutations)) => mutations,
         Err(rejection) => return rejection.into_response(),
@@ -109,7 +114,7 @@ pub(super) async fn submit_mutation_batch(
                         "invalid_confirmation_outcome",
                     );
                 };
-                return authorized_response(&state, device, Json(acks).into_response()).await;
+                return batch_ack_response(&state, device, acks, anchor).await;
             }
             Ok(Ok(None)) => {} // An existing receipt or pending checkpoint needs individual replay.
             Ok(Err(_)) => return api_error(StatusCode::CONFLICT, "mutation_rejected"),
@@ -139,7 +144,86 @@ pub(super) async fn submit_mutation_batch(
             break;
         }
     }
+    // Reading a page adds a wait after the last confirmation's authorization
+    // check. Recheck the peer before disclosing the response.
+    if anchor.is_some() {
+        return batch_ack_response(&state, device, acks, anchor).await;
+    }
     Json(acks).into_response()
+}
+
+// A failed optional page read must not turn durable confirmations into a failed ACK.
+async fn batch_ack_response(
+    state: &HostApiState,
+    device: DeviceId,
+    acks: Vec<MutationAck>,
+    anchor: Option<(u64, [u8; 32], usize)>,
+) -> Response<Body> {
+    let piggyback = match anchor {
+        Some((after, anchor_digest, limit)) => read_commit_page(state, after, anchor_digest, limit)
+            .await
+            .ok()
+            .and_then(|(page, more)| {
+                let envelope = PiggybackAck {
+                    acks: &acks,
+                    page: Some(&page),
+                    more,
+                };
+                let body = serde_json::to_vec(&envelope).ok()?;
+                (body.len() <= MAX_SYNC_PAGE_BYTES).then_some(body)
+            }),
+        None => None,
+    };
+    let response = piggyback.map_or_else(
+        || Json(acks).into_response(),
+        |body| {
+            let mut response = Body::from(body).into_response();
+            response.headers_mut().insert(
+                axum::http::header::CONTENT_TYPE,
+                axum::http::HeaderValue::from_static("application/json"),
+            );
+            response
+        },
+    );
+    authorized_response(state, device, response).await
+}
+
+/// The anchor a peer may attach to a batch submission to have the page this
+/// batch published ride along in the acknowledgement.
+#[derive(Deserialize)]
+struct PiggybackQuery {
+    after: u64,
+    previous_digest: String,
+    limit: usize,
+}
+
+/// Read the optional piggyback anchor from the request URI.
+///
+/// Absent or unusable values mean "no piggyback": the host answers with the
+/// bare acknowledgement array and the peer pulls the page as before. A
+/// malformed anchor is never a request error — the mutations may already be
+/// durable by the time it is read, and a host that does not support the
+/// piggyback ignores the query entirely.
+fn piggyback_anchor(uri: &axum::http::Uri) -> Option<(u64, [u8; 32], usize)> {
+    let Query(query) = Query::<PiggybackQuery>::try_from_uri(uri).ok()?;
+    if query.limit == 0 || query.limit > MAX_PAGE_SIZE {
+        return None;
+    }
+    let anchor_digest = parse_digest(&query.previous_digest).ok()?;
+    Some((query.after, anchor_digest, query.limit))
+}
+
+/// The batch acknowledgement envelope for a peer that asked for the published
+/// page. It embeds the host's already-verified page rather than a re-encoded
+/// [`crate::protocol::CommitPageDto`], so a piggybacked commit is never
+/// re-encoded on the way out. `page` and `more` are always serialized, so a
+/// peer parses the envelope by shape and falls back to the bare array for a
+/// host that answers without one.
+#[derive(Serialize)]
+struct PiggybackAck<'a> {
+    acks: &'a [MutationAck],
+    page: Option<&'a VerifiedCommitPage>,
+    more: bool,
 }
 
 /// Remove batch recovery metadata at the wire boundary while retaining every

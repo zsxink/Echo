@@ -16,6 +16,11 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+#[path = "client_http_tests/applied_checkpoints.rs"]
+mod applied_checkpoints;
+#[path = "client_http_tests/piggyback.rs"]
+mod piggyback;
+
 struct Exchange {
     method_path: String,
     binding: Option<String>,
@@ -535,10 +540,16 @@ async fn a_host_that_refuses_the_batch_size_is_retried_in_halves_without_failing
         },
     ]);
     let client = LanClient::new(&decode_hex(CERTIFICATE), "paired-test-token".to_owned()).unwrap();
-    let report =
-        crate::replica::push_prepared_batch(&client, &endpoint, binding, &IdleQueue, &candidates)
-            .await
-            .unwrap();
+    let report = crate::replica::push_prepared_batch(
+        &client,
+        &endpoint,
+        binding,
+        &IdleQueue,
+        &candidates,
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(report.mutations_confirmed, 4);
     worker.join().unwrap();
 }

@@ -21,6 +21,8 @@ use crate::error::Error;
 use super::super::support::{now_ms, storage};
 use super::super::SqliteDatabase;
 
+#[path = "sync_ledger/applied_checkpoints.rs"]
+mod applied_checkpoints;
 #[path = "sync_ledger/host_ledger.rs"]
 mod host_ledger;
 #[path = "sync_ledger/host_ledger_apply.rs"]
@@ -31,12 +33,15 @@ const DETACH_CONTEXT_TABLES: &[&str] = &[
     "sync_snapshot_resource_refs",
     "sync_snapshot_records",
     "sync_snapshot_sessions",
+    "sync_snapshot_baseline_records",
+    "sync_snapshot_baselines",
     "sync_replica_snapshot_pages",
     "sync_replica_snapshot_records",
     "sync_replica_snapshot_sessions",
     "sync_host_baselines",
     "sync_transfers",
     "sync_peer_cursors",
+    "sync_host_applied_checkpoints",
     "sync_conflicts",
     "sync_member_aliases",
     "sync_song_aliases",
@@ -98,12 +103,15 @@ impl SqliteDatabase {
                 "recovery_sync_snapshot_resource_refs",
                 "recovery_sync_snapshot_records",
                 "recovery_sync_snapshot_sessions",
+                "recovery_sync_snapshot_baseline_records",
+                "recovery_sync_snapshot_baselines",
                 "recovery_sync_replica_snapshot_pages",
                 "recovery_sync_replica_snapshot_records",
                 "recovery_sync_replica_snapshot_sessions",
                 "recovery_sync_host_baselines",
                 "recovery_sync_transfers",
                 "recovery_sync_peer_cursors",
+                "recovery_sync_host_applied_checkpoints",
                 "recovery_sync_conflicts",
                 "recovery_sync_member_aliases",
                 "recovery_sync_song_aliases",
@@ -155,12 +163,15 @@ impl SqliteDatabase {
                 "sync_snapshot_resource_refs",
                 "sync_snapshot_records",
                 "sync_snapshot_sessions",
+                "sync_snapshot_baseline_records",
+                "sync_snapshot_baselines",
                 "sync_replica_snapshot_pages",
                 "sync_replica_snapshot_records",
                 "sync_replica_snapshot_sessions",
                 "sync_host_baselines",
                 "sync_transfers",
                 "sync_peer_cursors",
+    "sync_host_applied_checkpoints",
                 "sync_conflicts",
                 "sync_member_aliases",
                 "sync_song_aliases",
@@ -359,7 +370,7 @@ impl SqliteDatabase {
             ).map_err(storage)?;
             if !authorized_host { return Err(Error::conflict("peer authorization requires the matching host binding")); }
             tx.execute(
-                "INSERT INTO sync_peers(device_id, library_id, display_name, credential_handle, authorized_at, revoked_at) VALUES(?1, ?2, ?3, ?4, ?5, NULL)",
+                "INSERT INTO sync_peers(device_id, library_id, display_name, credential_handle, authorized_at, revoked_at, authorization_generation) VALUES(?1, ?2, ?3, ?4, ?5, NULL, randomblob(16))",
                 params![device.as_uuid().to_string(), binding.library_id.as_uuid().to_string(), display_name, credential_handle, now_ms()],
             ).map_err(crate::infrastructure::sqlite::support::map_constraint)?;
             tx.commit().map_err(storage)
@@ -406,7 +417,7 @@ impl SqliteDatabase {
                 return Err(Error::conflict("peer authorization requires the matching host binding"));
             }
             let changed = tx.execute(
-                "INSERT INTO sync_peers(device_id, library_id, display_name, credential_handle, authorized_at, revoked_at) VALUES(?1, ?2, ?3, ?4, ?5, NULL) ON CONFLICT(device_id) DO UPDATE SET display_name=excluded.display_name, credential_handle=excluded.credential_handle, authorized_at=excluded.authorized_at, revoked_at=NULL WHERE sync_peers.library_id=excluded.library_id AND sync_peers.revoked_at IS NOT NULL",
+                "INSERT INTO sync_peers(device_id, library_id, display_name, credential_handle, authorized_at, revoked_at, authorization_generation) VALUES(?1, ?2, ?3, ?4, ?5, NULL, randomblob(16)) ON CONFLICT(device_id) DO UPDATE SET display_name=excluded.display_name, credential_handle=excluded.credential_handle, authorized_at=excluded.authorized_at, revoked_at=NULL, authorization_generation=excluded.authorization_generation WHERE sync_peers.library_id=excluded.library_id AND sync_peers.revoked_at IS NOT NULL",
                 params![device.as_uuid().to_string(), binding.library_id.as_uuid().to_string(), display_name, credential_handle, now_ms()],
             ).map_err(crate::infrastructure::sqlite::support::map_constraint)?;
             if changed != 1 {

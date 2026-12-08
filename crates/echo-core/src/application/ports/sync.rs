@@ -255,6 +255,31 @@ pub trait HostPeerAuthorizationPort: Send + Sync {
     ) -> Result<bool, Error>;
 }
 
+/// Result of checking an authenticated peer's reported applied checkpoint.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AppliedCheckpointOutcome {
+    Accepted,
+    Unauthorized,
+    InvalidCheckpoint,
+}
+
+/// Host-side applied progress. The server captures the authorization
+/// generation when authenticating the reporting request.
+pub trait HostAppliedCheckpointPort: Send + Sync {
+    /// Validate the exact authorization and published anchor atomically with
+    /// any watermark update. Repeated reports require no storage write.
+    ///
+    /// # Errors
+    /// Returns storage or invariant errors that prevented verification.
+    fn report_applied_checkpoint(
+        &self,
+        root: crate::domain::ids::LibraryRootId,
+        device: crate::domain::sync::DeviceId,
+        authorization_generation: [u8; 16],
+        checkpoint: CommitCheckpoint,
+    ) -> Result<AppliedCheckpointOutcome, Error>;
+}
+
 /// One queued local event together with the edit time frozen when it was
 /// enqueued.
 ///

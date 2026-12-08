@@ -6,6 +6,8 @@
 use super::*;
 use echo_sync::resource_transfer::TransferError;
 
+use super::publication_maintenance::declaration;
+
 fn report_cache_cleanup_failure(error: &TransferError, message: &'static str) {
     // The next cycle rediscovers the same files when live transfers defer cleanup.
     if !matches!(error, TransferError::Storage(io) if io.kind() == std::io::ErrorKind::WouldBlock) {
@@ -24,6 +26,8 @@ impl NativeSyncProvisioner {
             .database
             .pending_peer_resource_sets(root)
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+        self.retain_publication_retries(root, binding, &sets);
+        self.cleanup_staging(root);
         let clean_cache = resources
             .has_cached_transfers(binding)
             .unwrap_or_else(|error| {
@@ -63,16 +67,11 @@ impl NativeSyncProvisioner {
             let mut published_in_chunk = false;
             let mut cleanup_hashes = Vec::new();
             for (object, targets) in chunk {
-                let database = Arc::clone(&self.database);
-                if let Err(error) = publish_remote_resource_set(
-                    self.publication.clone(),
-                    database.as_ref(),
-                    resources,
-                    binding,
-                    root,
-                    *object,
-                    targets,
-                ) {
+                let result = self.publish_cached_object(root, binding, resources, *object, targets);
+                if matches!(&result, Ok(false)) {
+                    continue;
+                }
+                if let Err(error) = result {
                     // Each object has its own durable publication journal. An old
                     // missing upload or a conflicting local path must not block
                     // every later accepted song, nor prevent their metadata/UI
@@ -161,78 +160,70 @@ impl NativeSyncProvisioner {
             .database
             .pending_remote_resource_sets(root)
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+        self.retain_publication_retries(root, peer.binding, &sets);
         let library = self
             .database
             .by_id(root)
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
             .ok_or(SyncRuntimeError::LibraryUnavailable)?;
-        let database = Arc::clone(&self.database);
-        // Publish in bounded object batches. Within a batch every resource is
-        // staged before any object is published, two resources at a time: the
-        // design's "two resource streams per session". Downloading one resource
-        // per object and publishing between them made a page of small songs
-        // cost one round trip plus one journal append each, which is what
-        // pushed media-bearing changes well past the one-second discovery
-        // promise. Publication stays in page order because the journal appends
-        // one operation per object. A staging failure leaves only the current
-        // batch unpublished for the next cycle, which is idempotent: the blobs
-        // that did arrive come back as `prepare`-complete, and every earlier
-        // batch stays published.
+        let source = PeerResourceSource {
+            provisioner: self,
+            client,
+            peer,
+            endpoint,
+            library: &library,
+            resources,
+        };
+        let mut media_pending = false;
         for batch in sets.chunks(RESOURCE_PUBLICATION_BATCH_OBJECTS) {
-            let mut window = batch.iter().flat_map(|(_object, targets)| targets.iter());
-            while let Some(first) = window.next() {
-                if let Some(second) = window.next() {
-                    let (first, second) = tokio::join!(
-                        self.stage_remote_resource(
-                            client, peer, endpoint, &library, first, resources
-                        ),
-                        self.stage_remote_resource(
-                            client, peer, endpoint, &library, second, resources
-                        ),
-                    );
-                    first?;
-                    second?;
-                } else {
-                    self.stage_remote_resource(client, peer, endpoint, &library, first, resources)
-                        .await?;
-                }
+            let (ready, deferred) = source.stage_batch(batch).await?;
+            media_pending |= deferred;
+            if !ready.is_empty() {
+                media_pending |= self
+                    .publish_device_batch(Arc::clone(resources), peer.binding, root, ready)
+                    .await?;
             }
-            let store = Arc::clone(resources);
-            let binding = peer.binding;
-            self.publish_device_batch(
-                self.publication.clone(),
-                Arc::clone(&database),
-                store,
-                binding,
-                root,
-                batch,
-            )
-            .await?;
+        }
+        if media_pending {
+            return Err(SyncRuntimeError::SyncResourceUnavailable);
         }
         Ok(())
+    }
+
+    fn retain_publication_retries(
+        &self,
+        root: LibraryRootId,
+        binding: SyncBinding,
+        sets: &[(ObjectKey, Vec<RemoteResourceTarget>)],
+    ) {
+        self.publication_maintenance
+            .lock()
+            .expect("publication maintenance lock poisoned")
+            .retain_pending(
+                root,
+                binding,
+                &sets.iter().map(|(object, _)| *object).collect(),
+            );
     }
 
     /// The blocking publication owns notification delivery: cancellation can
     /// drop the awaiting transport future, but cannot revoke a committed batch.
     async fn publish_device_batch(
         &self,
-        deps: RemoteResourcePublishDeps,
-        database: Arc<SqliteDatabase>,
         store: Arc<FileResourceStore>,
         binding: SyncBinding,
         root: LibraryRootId,
-        batch: &[(ObjectKey, Vec<RemoteResourceTarget>)],
-    ) -> Result<(), SyncRuntimeError> {
+        objects: Vec<(ObjectKey, Vec<RemoteResourceTarget>)>,
+    ) -> Result<bool, SyncRuntimeError> {
         let catalog_changed = Arc::clone(&self.pending_catalog_changed);
         let notifier = self.publication_notifier.clone();
+        let database = Arc::clone(&self.database);
+        let deps = self.publication.clone();
+        let maintenance = Arc::clone(&self.publication_maintenance);
         #[cfg(test)]
-        let notifications = std::sync::Arc::clone(&self.publication_notifications.batches);
-        let objects: Vec<(ObjectKey, Vec<RemoteResourceTarget>)> = batch
-            .iter()
-            .map(|(object, targets)| (*object, targets.clone()))
-            .collect();
+        let notifications = Arc::clone(&self.publication_notifications.batches);
         tokio::task::spawn_blocking(move || {
-            publish_remote_resource_batch(
+            let report = publish_remote_resource_batch(
                 deps,
                 database.as_ref(),
                 &store,
@@ -240,88 +231,41 @@ impl NativeSyncProvisioner {
                 root,
                 &objects,
             )?;
-            // Blocking publication may complete after the cancellable
-            // transport future has been dropped. Retain that work too.
-            catalog_changed.store(true, Ordering::Release);
-            let batch_id = uuid::Uuid::new_v4().to_string();
-            #[cfg(test)]
             {
-                notifications.lock().unwrap().push((root, batch_id.clone()));
+                let mut state = maintenance
+                    .lock()
+                    .expect("publication maintenance lock poisoned");
+                if state.matches(root, binding) {
+                    for (object, targets) in &objects {
+                        if report.pending.contains(object) {
+                            let fingerprint = declaration(binding, targets, None)?;
+                            state.failed(*object, fingerprint, Instant::now());
+                        } else {
+                            state.clear_retry(*object);
+                        }
+                    }
+                }
+                if report.completed > 0 {
+                    state.dirty(root);
+                }
             }
-            if let Some(notifier) = notifier {
-                notifier(root, batch_id);
+            // The blocked filesystem job can finish after the caller cancels.
+            // Notify committed objects even when another object failed.
+            if report.completed > 0 {
+                catalog_changed.store(true, Ordering::Release);
+                let batch_id = uuid::Uuid::new_v4().to_string();
+                #[cfg(test)]
+                {
+                    notifications.lock().unwrap().push((root, batch_id.clone()));
+                }
+                if let Some(notifier) = notifier {
+                    notifier(root, batch_id);
+                }
             }
-            Ok::<(), SyncRuntimeError>(())
+            report.failure.map_or(Ok(!report.pending.is_empty()), Err)
         })
         .await
-        .map_err(|_| SyncRuntimeError::WorkerFailed)??;
-        Ok(())
-    }
-
-    /// A current declaration can come from a local tag edit whose bytes have
-    /// not reached the host yet. Reuse only full length/hash verified local
-    /// content; caching it never acknowledges its pending mutation or upload.
-    pub(super) async fn stage_remote_resource(
-        &self,
-        client: &LanClient,
-        peer: &ProvisionedPeer,
-        endpoint: &Url,
-        library: &LibraryRoot,
-        target: &RemoteResourceTarget,
-        resources: &Arc<FileResourceStore>,
-    ) -> Result<(), SyncRuntimeError> {
-        let owner = DeviceId::from_uuid(self.database.current_device_id().as_uuid());
-        let binding = peer.binding;
-        let database = Arc::clone(&self.database);
-        let library = library.clone();
-        let manifest = target.manifest.clone();
-        let store = Arc::clone(resources);
-        let reused = tokio::task::spawn_blocking(move || {
-            let request = PrepareResource {
-                binding,
-                resource: ResourceRefDto::from(&manifest),
-            };
-            if store.verify_complete(binding, &request.resource).is_ok() {
-                return Ok(true);
-            }
-            let sources = local_resource_candidates(database.as_ref(), &library, &manifest)?;
-            let Some(mut source) =
-                verified_local_resource(sources, &manifest.digest.to_hex(), manifest.length)?
-            else {
-                return Ok(false);
-            };
-            // Snapshot mutable library bytes before publishing a completion;
-            // source changes must not poison resumable network checkpoints.
-            store
-                .import_local_reader(owner, &request, &mut source)
-                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-            Ok::<bool, SyncRuntimeError>(true)
-        })
-        .await
-        .map_err(|_| SyncRuntimeError::WorkerFailed)??;
-        if reused {
-            return Ok(());
-        }
-        observe_transfer(&self.telemetry(), |telemetry| {
-            telemetry.declare_download(&ResourceRefDto::from(&target.manifest));
-        });
-        let tracked: Arc<dyn ResourceTransferPort> = Arc::new(TrackedDownloadStore {
-            store: Arc::clone(resources),
-            telemetry: self.telemetry(),
-        });
-        client
-            .download_resource(
-                endpoint,
-                owner,
-                &PrepareResource {
-                    binding,
-                    resource: ResourceRefDto::from(&target.manifest),
-                },
-                tracked,
-            )
-            .await
-            .map_err(map_sync_client_error)?;
-        Ok(())
+        .map_err(|_| SyncRuntimeError::WorkerFailed)?
     }
 
     pub(super) async fn enroll_peer_snapshot(
@@ -505,14 +449,6 @@ impl NativeSyncProvisioner {
         })
         .await
         .map_err(|_| SyncRuntimeError::WorkerFailed)??;
-        let Some(source) = source else {
-            tracing::warn!(
-                target: "echo_desktop::sync",
-                content_hash = %content_hash,
-                "local resource is missing or changed since indexing; upload deferred"
-            );
-            return Ok(());
-        };
         let progress = client
             .prepare_resource(endpoint, &request)
             .await
@@ -522,6 +458,14 @@ impl NativeSyncProvisioner {
             self.remember_uploaded(peer.binding, resource);
             return Ok(());
         }
+        let Some(source) = source else {
+            tracing::warn!(
+                target: "echo_desktop::sync",
+                content_hash = %content_hash,
+                "local resource is missing or changed since indexing; upload deferred"
+            );
+            return Err(SyncRuntimeError::SyncResourceUnavailable);
+        };
         let telemetry = self.telemetry();
         client
             .upload_prepared_resource(endpoint, peer.binding, progress, source, |progress| {
@@ -531,6 +475,190 @@ impl NativeSyncProvisioner {
             .map_err(map_sync_client_error)?;
         self.remember_uploaded(peer.binding, resource);
         Ok(())
+    }
+}
+
+type PublicationSet = (ObjectKey, Vec<RemoteResourceTarget>);
+
+struct PeerResourceSource<'a> {
+    provisioner: &'a NativeSyncProvisioner,
+    client: &'a LanClient,
+    peer: &'a ProvisionedPeer,
+    endpoint: &'a Url,
+    library: &'a LibraryRoot,
+    resources: &'a Arc<FileResourceStore>,
+}
+
+#[derive(Clone, Copy)]
+enum FetchResource {
+    AllowNetwork,
+    LocalOnly,
+}
+
+#[derive(Clone, Copy)]
+enum StageResource {
+    Ready,
+    Backoff,
+    Missing,
+}
+
+impl PeerResourceSource<'_> {
+    async fn stage_batch(
+        &self,
+        batch: &[PublicationSet],
+    ) -> Result<(Vec<PublicationSet>, bool), SyncRuntimeError> {
+        let maintenance = &self.provisioner.publication_maintenance;
+        let now = Instant::now();
+        let attempts = {
+            let mut state = maintenance
+                .lock()
+                .expect("publication maintenance lock poisoned");
+            batch
+                .iter()
+                .map(|(object, targets)| {
+                    // Deferred objects still check for matching durable local
+                    // bytes. Downloads for other objects cannot reset the delay.
+                    let fingerprint = declaration(self.peer.binding, targets, None)?;
+                    let fetch = if state.ready(*object, fingerprint, now) {
+                        FetchResource::AllowNetwork
+                    } else {
+                        FetchResource::LocalOnly
+                    };
+                    Ok((fingerprint, fetch))
+                })
+                .collect::<Result<Vec<_>, SyncRuntimeError>>()?
+        };
+        // Resource pairs straddle object boundaries so small songs retain
+        // two concurrent downloads. Results are still tracked per object.
+        let mut window = batch
+            .iter()
+            .enumerate()
+            .flat_map(|(index, (_, targets))| targets.iter().map(move |target| (index, target)));
+        let mut missing = HashSet::new();
+        let mut attempted = HashSet::new();
+        while let Some(first) = window.by_ref().find(|(index, _)| !missing.contains(index)) {
+            let second = window.by_ref().find(|(index, _)| !missing.contains(index));
+            let first_attempt = self.stage_resource(first.1, attempts[first.0].1);
+            if let Some(second) = second {
+                let (a, b) = tokio::join!(
+                    first_attempt,
+                    self.stage_resource(second.1, attempts[second.0].1)
+                );
+                record_stage(first.0, a?, &mut missing, &mut attempted);
+                record_stage(second.0, b?, &mut missing, &mut attempted);
+            } else {
+                record_stage(first.0, first_attempt.await?, &mut missing, &mut attempted);
+            }
+        }
+        let mut state = maintenance
+            .lock()
+            .expect("publication maintenance lock poisoned");
+        if state.matches(self.library.id(), self.peer.binding) {
+            for index in attempted {
+                let object = batch[index].0;
+                state.failed(object, attempts[index].0, Instant::now());
+                tracing::warn!(target: "echo_desktop::sync", ?object,
+                    error_code = "sync_resource_unavailable", "remote resource unavailable; retry deferred");
+            }
+        }
+        drop(state);
+        let ready = batch
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !missing.contains(index))
+            .map(|(_, set)| set.clone())
+            .collect();
+        Ok((ready, !missing.is_empty()))
+    }
+
+    /// A current declaration can come from a local tag edit whose bytes have
+    /// not reached the host yet. Reuse only full length/hash verified local
+    /// content; caching it never acknowledges its pending mutation or upload.
+    async fn stage_resource(
+        &self,
+        target: &RemoteResourceTarget,
+        fetch: FetchResource,
+    ) -> Result<StageResource, SyncRuntimeError> {
+        let owner = DeviceId::from_uuid(self.provisioner.database.current_device_id().as_uuid());
+        let binding = self.peer.binding;
+        let database = Arc::clone(&self.provisioner.database);
+        let library = self.library.clone();
+        let manifest = target.manifest.clone();
+        let store = Arc::clone(self.resources);
+        let reused = tokio::task::spawn_blocking(move || {
+            let request = PrepareResource {
+                binding,
+                resource: ResourceRefDto::from(&manifest),
+            };
+            match store.verify_complete(binding, &request.resource) {
+                Ok(()) => return Ok(true),
+                Err(TransferError::Unknown) => (),
+                Err(_) => return Err(SyncRuntimeError::LibraryUnavailable),
+            }
+            let sources = local_resource_candidates(database.as_ref(), &library, &manifest)?;
+            let Some(mut source) =
+                verified_local_resource(sources, &manifest.digest.to_hex(), manifest.length)?
+            else {
+                return Ok(false);
+            };
+            // Snapshot mutable library bytes before publishing a completion;
+            // source changes must not poison resumable network checkpoints.
+            store
+                .import_local_reader(owner, &request, &mut source)
+                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+            Ok::<bool, SyncRuntimeError>(true)
+        })
+        .await
+        .map_err(|_| SyncRuntimeError::WorkerFailed)??;
+        if reused {
+            return Ok(StageResource::Ready);
+        }
+        if matches!(fetch, FetchResource::LocalOnly) {
+            return Ok(StageResource::Backoff);
+        }
+        observe_transfer(&self.provisioner.telemetry(), |telemetry| {
+            telemetry.declare_download(&ResourceRefDto::from(&target.manifest));
+        });
+        let tracked: Arc<dyn ResourceTransferPort> = Arc::new(TrackedDownloadStore {
+            store: Arc::clone(self.resources),
+            telemetry: self.provisioner.telemetry(),
+        });
+        match self
+            .client
+            .download_resource(
+                self.endpoint,
+                owner,
+                &PrepareResource {
+                    binding,
+                    resource: ResourceRefDto::from(&target.manifest),
+                },
+                tracked,
+            )
+            .await
+            .map_err(map_sync_client_error)
+        {
+            Ok(_) => Ok(StageResource::Ready),
+            Err(SyncRuntimeError::SyncResourceUnavailable) => Ok(StageResource::Missing),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+fn record_stage(
+    index: usize,
+    outcome: StageResource,
+    missing: &mut HashSet<usize>,
+    attempted: &mut HashSet<usize>,
+) {
+    match outcome {
+        StageResource::Ready => (),
+        StageResource::Backoff => {
+            missing.insert(index);
+        }
+        StageResource::Missing => {
+            missing.insert(index);
+            attempted.insert(index);
+        }
     }
 }
 

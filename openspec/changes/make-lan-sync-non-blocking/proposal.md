@@ -44,7 +44,7 @@
 - **同步连接跨轮复用**：runtime 与 `LanClient` 提升到 `SyncRuntime` 生命周期，watch 与 cycle 共享连接池；凭据轮换、解绑、换证书、换绑定时强制重建，不跨绑定复用。
 - **推送与读页不再做重复劳动**：`pending_local_mutations` 顺带返回入队时冻结的时间戳（仍必须是冻结值，不改为推送时刻）；主机读页对每条已发布提交只保留一次权威校验，从端的摘要链校验保持不变。
 - **批量提交路径补齐**（并入协议级批量）：批大小按字节预算而非条数切分；含资源引用的批也走单事务（资源完成校验提到批前一次做完）；push 的 ACK 响应捎带 commit 页；watch 不再用 `limit=1` 只做探测。
-- **提交日志按水位回收，快照改为「基线 + 增量」**：先让主机快照从「基线 + 重放 > H 的提交」构建并证明与全量重放逐字段等价，再按所有已授权 peer 的 `min(applied_commit_seq)` 截断已发布提交；截断与基线生成同事务；锚点被截断时返回可区分的「需要重新快照」错误。**这是本 change 唯一需要 append-only 迁移的部分**（基线标记列或独立基线表，须同步归档/恢复克隆表）。
+- **主机在线提交日志按耐久应用水位回收**。由从设备报告耐久应用检查点，主机按当前有效授权的最小水位回收 SQLite 已发布在线提交，与快照基线同事务更新。快照采用与全量重放等价的基线和增量，已回收锚点可触发同绑定的重新引导。回收默认关闭，完整目录恢复证据继续支持可信重建。
 - **主机本地编辑也走 group commit**：`confirm_local` 的一批本地待确认变更合并为一次目录提交与一次结果事务，保留每条变更的稳定身份、确认结果与幂等。
 
 **非目标**：
@@ -52,7 +52,7 @@
 - 不改变配对与授权规则、冲突裁决、墓碑与别名语义，不改变每条变更的稳定事件身份、确认结果与幂等语义；为支持协议级批量变更提交，**允许推进 LAN 线协议版本**并拒绝/降级旧客户端，但批量提交不得改变变更的语义。
 - 不改变「正常退出保留 `enabled` 意图、显式停止/暂停才写 `stopped`/`paused`」的既有契约。
 - 不处理与同步无关的数据库打开基线成本（每次打开整库备份与 `PRAGMA quick_check`）。
-- 不处理已覆盖操作回执的磁盘回收；回执同时是操作幂等凭证，回收需要独立的保留策略与崩溃一致性设计。**`sync_inbox` 同理不在回收范围内**（`prior_confirmation` 依赖它的 `payload_digest / outcome_json / commit_seq`）。
+- 不处理已覆盖操作回执的磁盘回收；回执同时是操作幂等凭证，回收需要独立的保留策略与崩溃一致性设计。D37 保留 `sync_inbox`、`sync_mutations`、`sync_outbox` 及目录与 SQLite 中完整的恢复证据。整个资料库体积随对象数收敛不属于本轮目标。
 - 不处理本机播放统计被主机以 `UnauthorizedPlayStatsBucket` 拒绝的语义问题；本 change 只保证这类已终结记录不被反复扫描。
 - 不改变退出时等待本地写入落盘的既有保证：等待有上限后，超时退出的那一小段未落盘的本地写入由既有的目录恢复与重放处理，不新增恢复机制。
 - 不为每次本地操作新增「操作种类」标注之外的诊断信息；超时日志只记录操作种类与已等待时长，不记录路径或内容。
@@ -66,8 +66,8 @@
 
 ### Modified Capabilities
 
-- `lan-library-sync`: 新增「同步工作不得阻塞用户界面」与「同步本地写入不得独占数据库写锁」两条要求，并新增「同步进行中的应用仍可退出」一条要求；同时要求周期内已提交批次及时驱动界面刷新，通知按批发送且不因后续周期失败而丢失。进一步新增「同步吞吐与物化按增量成本」「批量变更提交与协议向后兼容」「同步传输与锁不互相阻塞」三条要求。**再新增四条**：主机发布校验与读页成本不随日志长度增长、空闲同步不产生周期性数据库访问与定时唤醒、变更提交的往返与事务数按批摊销（含资源引用的批不退化）、提交日志与历史载荷可按水位回收且不破坏快照引导与幂等语义。
-- `library-durability`: 新增「恢复与投影代价按增量计」一条要求，范围覆盖同步周期（含主机确认与从设备应用两侧）、高频状态上报（如播放计数）与目录提交路径上的操作状态查询；并新增「退出等待有上限」一条要求。进一步新增「LD-14 物化与检查点发布的成本随增量而非全库」一条要求，覆盖按批物化、播放计数批量提交、冷启动分段与覆盖压缩。
+- `lan-library-sync`: 新增「同步工作不得阻塞用户界面」与「同步本地写入不得独占数据库写锁」两条要求，并新增「同步进行中的应用仍可退出」一条要求；同时要求周期内已提交批次及时驱动界面刷新，通知按批发送且不因后续周期失败而丢失。进一步新增「同步吞吐与物化按增量成本」「批量变更提交与协议向后兼容」「同步传输与锁不互相阻塞」三条要求。**再新增四条**：主机发布校验与读页成本不随日志长度增长、空闲同步不产生周期性数据库访问与定时唤醒、变更提交的往返与事务数按批摊销（含资源引用的批不退化）、主机在线提交日志按耐久应用水位回收，保留快照引导与幂等语义。
+- `library-durability`: 新增「恢复与投影代价按增量计」一条要求，范围覆盖同步周期（含主机确认与从设备应用两侧）、高频状态上报（如播放计数）与目录提交路径上的操作状态查询；并新增「退出等待有上限」一条要求。进一步新增「LD-14 物化与检查点发布的成本随增量而非全库」一条要求，覆盖按批物化、播放计数批量提交、冷启动分段与覆盖压缩。D37 固化在线日志回收后的恢复证据边界。
 
 ## Impact
 
@@ -81,7 +81,7 @@
 - **Rust / 耐久层（物化）**：`crates/echo-core/src/infrastructure/filesystem/durability.rs`（`begin_edit`/`catch_up_projection` 按批物化）、`durability/transaction.rs`、`durability/checkpoint.rs`（`compact` 与检查点发布）、`src/infrastructure/sqlite/sync/durability/commit.rs`（`project_directory_head_tx`）。
 - **Rust / 播放统计**：`crates/echo-desktop/src/runtime/player/recorder.rs`（合并批量耐久提交）。
 - **Rust / 协议与传输**：`crates/echo-sync/src/protocol.rs`（`PROTOCOL_VERSION`、批量大小）、`src/server.rs`（批量路由与限流）、`src/replica.rs`、`src/client.rs`、`src/resource_transfer.rs`（分片刷盘与 `FileResourceStore` 锁粒度）、`crates/echo-core/src/application/remote_resources.rs`（`PUBLICATION_LOCK`）、`apps/desktop/src-tauri/src/sync_provisioner.rs`（gate/cycle 锁）。
-- **协议与兼容性**：为协议级批量变更提交**推进 LAN 线协议版本**（`PROTOCOL_VERSION`），新增/扩大批量提交并调整限流，维护旧客户端拒绝/降级与兼容矩阵；数据库 schema 与迁移不变，既有绑定、检查点与账本继续复用。**例外**：提交日志回收的快照基线需要一次 append-only 迁移（基线标记列或独立基线表），并同步 `0020` / `0021` 的归档与恢复克隆表；发布水位存既有 `sync_state` KV 表，不需要迁移。
+- **协议与兼容性**。批量变更使用 session v3 并沿用 evidence v2。D37 在既有会话上提供可选的耐久应用确认，既有绑定和检查点继续复用。D37 是 schema 例外，0032 已建立快照基线及归档/恢复克隆表，后续迁移只追加主机应用水位所需结构。D30 的发布水位仍使用已有 `sync_state`。
 - **Rust / 同步账本与主机服务（D30–D38）**：`crates/echo-core/src/infrastructure/sqlite/sync/sync_ledger/host_ledger.rs`（发布校验水位、`published_commit_page` 校验次数）、`sync_ledger/host_ledger_apply.rs`（批量部分失败与 `prior_confirmation` 顺序复核）、`sync_queue.rs`（候选携带冻结时间戳）、`sync_snapshot.rs`（基线 + 增量构建）、`crates/echo-sync/src/server/commit_routes.rs`（事件驱动 hold、单次校验）、`server/mutation_routes.rs`（含资源批的单事务）、`server.rs`（发布/撤销广播与授权断开）、`protocol.rs`（批大小与字节预算）、`replica.rs`（不再逐条取时间戳）、`client.rs`（连接复用、ACK 捎带页）、`apps/desktop/src-tauri/src/sync_provisioner/peer_sync.rs`（去 ticker、复用 runtime 与客户端、watch 不再用 `limit=1` 探测）、`sync_provisioner.rs`（`confirm_local` group commit 与广播）、`sync_provisioner/provisioner_trait.rs`（notifier 装配）。
 - **依赖**：不引入新依赖。
 - **媒体批分片兼容性**：D24 的可选批分片端点沿用 session v3 和 evidence v2，按片扣除资源限额，继续兼容既有逐片路径和检查点。

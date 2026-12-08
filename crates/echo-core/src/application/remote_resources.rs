@@ -15,6 +15,7 @@ use crate::domain::sync::ObjectKey;
 use crate::error::{Error, Subject};
 
 mod locks;
+mod maintenance;
 
 #[cfg(test)]
 mod tests;

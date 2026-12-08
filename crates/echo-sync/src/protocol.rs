@@ -22,6 +22,10 @@ pub const SESSION_PROTOCOL_HEADER: &str = "x-echo-protocol-version";
 
 #[cfg(any(feature = "server", feature = "client"))]
 pub(crate) const MORE_COMMITS_HEADER: &str = "x-echo-more-commits";
+#[cfg(any(feature = "server", feature = "client"))]
+pub(crate) const APPLIED_CHECKPOINT_HEADER: &str = "x-echo-applied-checkpoint";
+#[cfg(any(feature = "server", feature = "client"))]
+pub(crate) const APPLIED_CHECKPOINT_PATH: &str = "/v1/commits/applied";
 pub const MAX_MUTATION_BYTES: usize = 1_048_576;
 /// Maximum number of ordered mutations in one push request.
 pub const MAX_MUTATION_BATCH: usize = 64;
@@ -184,6 +188,31 @@ pub struct CheckpointDto {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct MutationAck {
     pub confirmation: echo_core::application::ports::StagedConfirmation,
+}
+
+/// A batch acknowledgement that can also carry the commit page the host
+/// published while confirming the batch, so the peer applies its own
+/// confirmations without a second request.
+///
+/// A host that does not support the piggyback answers with the bare
+/// acknowledgement array instead, so the two shapes are told apart by which
+/// one parses. The page is the same shape [`CommitPageDto`] describes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct BatchAckDto {
+    pub acks: Vec<MutationAck>,
+    /// The published page following the anchor the peer asked about, when the
+    /// host could read one. `None` means "pull it yourself".
+    #[serde(default)]
+    pub page: Option<CommitPageDto>,
+    /// Whether a further page follows `page`. An absent marker counts as
+    /// "there might be": a peer that cannot trust it pulls again rather than
+    /// dropping commits.
+    #[serde(default = "more_may_follow")]
+    pub more: bool,
+}
+
+const fn more_may_follow() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

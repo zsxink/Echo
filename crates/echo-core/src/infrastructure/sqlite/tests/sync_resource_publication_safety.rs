@@ -352,6 +352,9 @@ fn readonly_staging_root_fails_and_preserves_completed_audio() {
 #[path = "sync_resource_publication_recovery.rs"]
 mod recovery;
 
+#[path = "sync_resource_publication_maintenance.rs"]
+mod maintenance;
+
 /// Counts every full-file hash request so a publication round can be bounded.
 struct CountingHasher {
     inner: Arc<dyn ContentHasher>,

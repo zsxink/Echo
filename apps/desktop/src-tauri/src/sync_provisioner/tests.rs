@@ -648,6 +648,10 @@ impl HostCommitLedgerPort for CountingLedger {
     }
 }
 
+#[path = "tests/commit_requests.rs"]
+mod commit_requests;
+use commit_requests::CommitRequests;
+
 struct LanMergeFixture {
     directory: tempfile::TempDir,
     host: Arc<SqliteDatabase>,
@@ -669,6 +673,7 @@ struct LanMergeFixture {
     host_prepares: Arc<std::sync::atomic::AtomicUsize>,
     host_prepare_hook: PrepareHook,
     host_pulls: Arc<std::sync::atomic::AtomicUsize>,
+    commit_requests: Arc<CommitRequests>,
     checkpoint: Arc<ObservePullBeforePush>,
     server: tokio::task::JoinHandle<std::io::Result<()>>,
 }
@@ -682,17 +687,17 @@ impl Drop for LanMergeFixture {
 impl LanMergeFixture {
     /// Replica-side fixture. Does not touch the process-wide secure vault.
     async fn new() -> Self {
-        Self::build(false).await
+        Self::build(false, false).await
     }
 
     /// Host-role fixture for the S1-host benchmark. This is the only path that
     /// configures the process-wide vault and seeds host identity/checkpoint.
     async fn new_for_host_role() -> Self {
-        Self::build(true).await
+        Self::build(true, false).await
     }
 
     #[allow(clippy::too_many_lines)]
-    async fn build(host_role: bool) -> Self {
+    async fn build(host_role: bool, applied_reports: bool) -> Self {
         use echo_core::infrastructure::filesystem::{
             Blake3ContentHasher, RootConstrainedFileSystem, RootRegistry,
         };
@@ -780,6 +785,17 @@ impl LanMergeFixture {
             prepares: Arc::clone(&host_prepares),
             prepare_hook: Arc::clone(&host_prepare_hook),
         }));
+        let api = if applied_reports {
+            let authorizations = host
+                .authorized_sync_peer_credentials()
+                .unwrap()
+                .into_iter()
+                .map(|peer| (peer.device, peer.generation))
+                .collect::<Vec<_>>();
+            api.with_applied_checkpoints(host_root, host.clone(), &authorizations)
+        } else {
+            api
+        };
         let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let certificate_der = certificate.cert.der().to_vec();
         let tls = tls13_server_config(
@@ -824,11 +840,15 @@ impl LanMergeFixture {
         }
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = Url::parse(&format!("https://{}/", listener.local_addr().unwrap())).unwrap();
-        let server = tokio::spawn(echo_sync::server::serve_tls(
-            listener,
-            tls,
-            echo_sync::server::host_router(api),
+        let commit_requests = Arc::new(CommitRequests::default());
+        let observer = Arc::clone(&commit_requests);
+        let router = echo_sync::server::host_router(api).layer(axum::middleware::from_fn(
+            move |request, next| {
+                let observer = Arc::clone(&observer);
+                async move { observer.observe(request, next).await }
+            },
         ));
+        let server = tokio::spawn(echo_sync::server::serve_tls(listener, tls, router));
         let peer = ProvisionedPeer {
             binding,
             address: endpoint.to_string(),
@@ -895,6 +915,7 @@ impl LanMergeFixture {
             host_prepares,
             host_prepare_hook,
             host_pulls,
+            commit_requests,
             checkpoint,
             server,
         }
@@ -903,12 +924,17 @@ impl LanMergeFixture {
 
 #[path = "tests/batch_confirmation.rs"]
 mod batch_confirmation;
+
+#[path = "tests/applied_checkpoints.rs"]
+mod applied_checkpoints;
 #[path = "tests/blocking_apply.rs"]
 mod blocking_apply;
 #[path = "tests/embedded_resources.rs"]
 mod embedded_resources;
 #[path = "tests/merge_cycle.rs"]
 mod merge_cycle;
+#[path = "tests/piggyback.rs"]
+mod piggyback;
 #[path = "tests/queue_authorization.rs"]
 mod queue_authorization;
 

@@ -29,17 +29,20 @@ impl SyncProvisioner for NativeSyncProvisioner {
             .ensure_host_sync_baseline(identity.binding, root)
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
         let mut credentials = Vec::new();
-        for (device_id, handle) in self
+        let mut authorizations = Vec::new();
+        for peer in self
             .database
-            .authorized_sync_peer_handles()
+            .authorized_sync_peer_credentials()
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
         {
-            let handle = SecretHandle::new(handle).map_err(|_| SyncRuntimeError::Unconfigured)?;
+            let handle =
+                SecretHandle::new(peer.handle).map_err(|_| SyncRuntimeError::Unconfigured)?;
             let token = OsSecureStore
                 .get(&handle)
                 .map_err(|_| SyncRuntimeError::Unconfigured)?;
+            authorizations.push((peer.device, peer.generation));
             credentials.push(PeerCredential {
-                device_id,
+                device_id: peer.device,
                 bearer_token: token.expose().to_vec(),
             });
         }
@@ -70,6 +73,7 @@ impl SyncProvisioner for NativeSyncProvisioner {
         .with_batch_ledger(self.database.clone())
         .with_page_reader(self.database.clone())
         .with_authorization(self.database.clone())
+        .with_applied_checkpoints(root, self.database.clone(), &authorizations)
         .with_snapshots(self.database.clone())
         .with_resources(host_resources)
         .with_pairing(
@@ -413,13 +417,19 @@ impl SyncCyclePort for NativeSyncProvisioner {
             .ok_or(SyncRuntimeError::Unconfigured)?;
         if role == SyncRole::Peer && !configuration.host {
             self.retry_retired_cache_cleanups();
-            self.synchronize_peer(
+            let result = self.synchronize_peer(
                 configuration.local_root,
                 configuration.binding,
                 configuration.local_device,
                 &cancelled,
-            )?;
-            self.refresh_published_metadata(configuration.local_root);
+            );
+            if matches!(
+                &result,
+                Ok(()) | Err(SyncRuntimeError::SyncResourceUnavailable)
+            ) {
+                self.refresh_published_metadata(configuration.local_root);
+            }
+            result?;
             return Ok(self.pending_catalog_changed.swap(false, Ordering::AcqRel));
         }
         if role != SyncRole::Host || !configuration.host {
@@ -510,5 +520,12 @@ impl SyncCyclePort for NativeSyncProvisioner {
             cancelled,
             wait,
         ))
+    }
+
+    fn publication_retry_delay(&self) -> Option<Duration> {
+        self.publication_maintenance
+            .lock()
+            .expect("publication maintenance lock poisoned")
+            .retry_delay(Instant::now())
     }
 }

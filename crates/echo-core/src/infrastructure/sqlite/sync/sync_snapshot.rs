@@ -1,6 +1,4 @@
-//! Durable fixed host snapshots reconstructed from the published log prefix.
-
-use std::collections::BTreeMap;
+//! Durable fixed host snapshots reconstructed from a baseline and the published log.
 
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
@@ -20,6 +18,8 @@ use super::super::SqliteDatabase;
 
 const MAX_LIFETIME_MS: u64 = 86_400_000;
 
+#[path = "sync_snapshot/baseline.rs"]
+mod baseline;
 #[path = "sync_snapshot/pagination.rs"]
 mod pagination;
 pub(super) use pagination::MAX_PAGE_BYTES;
@@ -214,21 +214,17 @@ fn published_records(
     connection: &Connection,
     binding: SyncBinding,
 ) -> Result<(CommitCheckpoint, Vec<HostSnapshotRecord>), Error> {
-    let mut checkpoint = CommitCheckpoint {
-        binding,
-        sequence: CommitSeq::GENESIS,
-        digest: [0; 32],
-    };
-    let mut records = BTreeMap::<String, HostSnapshotRecord>::new();
+    let (mut checkpoint, mut records) = baseline::load(connection, binding)?;
     let mut statement = connection.prepare(
-        "SELECT commit_seq, canonical_json, previous_digest, commit_digest FROM sync_commits WHERE publication_state='published' AND library_id=?1 AND authority_id=?2 AND epoch=?3 ORDER BY commit_seq",
+        "SELECT commit_seq, canonical_json, previous_digest, commit_digest FROM sync_commits WHERE publication_state='published' AND library_id=?1 AND authority_id=?2 AND epoch=?3 AND commit_seq>?4 ORDER BY commit_seq",
     ).map_err(storage)?;
     let rows = statement
         .query_map(
             params![
                 binding.library_id.as_uuid().to_string(),
                 binding.authority_id.as_uuid().to_string(),
-                i64::try_from(binding.epoch.as_u64()).map_err(storage)?
+                i64::try_from(binding.epoch.as_u64()).map_err(storage)?,
+                i64::try_from(checkpoint.sequence.as_u64()).map_err(storage)?
             ],
             |row| {
                 Ok((

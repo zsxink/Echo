@@ -3,6 +3,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use echo_core::domain::sync::{DeviceId, SyncBinding};
@@ -13,6 +14,7 @@ use crate::protocol::{validate_resource, ResourceRefDto, MAX_RESOURCE_CHUNK_BYTE
 mod chunk_batch;
 #[cfg(any(test, feature = "client", feature = "server"))]
 pub(crate) mod chunk_batch_wire;
+mod completions;
 mod files;
 mod local_import;
 mod locks;
@@ -174,6 +176,8 @@ struct Checkpoint {
 pub struct FileResourceStore {
     root: PathBuf,
     locks: locks::StoreLocks,
+    completed_generation: AtomicU64,
+    unsealed_completions: completions::UnsealedCompletions,
 }
 
 impl FileResourceStore {
@@ -186,7 +190,20 @@ impl FileResourceStore {
         Ok(Self {
             root: fs::canonicalize(root)?,
             locks: locks::StoreLocks::default(),
+            completed_generation: AtomicU64::new(0),
+            unsealed_completions: completions::UnsealedCompletions::default(),
         })
+    }
+
+    /// Process-local invalidation signal for newly durable resource bytes.
+    /// This is only a retry hint, never a content or durability proof.
+    #[must_use]
+    pub fn completion_generation(&self) -> u64 {
+        self.completed_generation.load(Ordering::Acquire)
+    }
+
+    fn resource_completed(&self) {
+        self.completed_generation.fetch_add(1, Ordering::Release);
     }
 
     /// Reclaim resources from completed transfers after the caller has safely
@@ -340,11 +357,13 @@ impl FileResourceStore {
         match existing_directory(&directory) {
             Ok(()) => {
                 fs::remove_dir_all(&directory)?;
-                sync_directory(&self.root)
+                sync_directory(&self.root)?;
             }
-            Err(TransferError::Unknown) => Ok(()),
-            Err(error) => Err(error),
+            Err(TransferError::Unknown) => (),
+            Err(error) => return Err(error),
         }
+        self.unsealed_completions.clear(binding);
+        Ok(())
     }
 
     fn cleanup_completed_resources(
@@ -556,6 +575,11 @@ impl FileResourceStore {
     }
 
     fn save(directory: &Path, checkpoint: &Checkpoint) -> Result<(), TransferError> {
+        Self::write_checkpoint(directory, checkpoint)?;
+        Self::sync_checkpoint_directory(directory)
+    }
+
+    fn write_checkpoint(directory: &Path, checkpoint: &Checkpoint) -> Result<(), TransferError> {
         let path = directory.join(format!("{}.json", checkpoint.progress.upload_id));
         let temp = directory.join(format!("{}.json.tmp", checkpoint.progress.upload_id));
         if temp.exists() {
@@ -572,7 +596,7 @@ impl FileResourceStore {
         serde_json::to_writer(&mut file, checkpoint).map_err(|_| TransferError::Invalid)?;
         file.sync_all()?;
         fs::rename(temp, path)?;
-        Self::sync_checkpoint_directory(directory)
+        Ok(())
     }
 
     fn sync_checkpoint_directory(directory: &Path) -> Result<(), TransferError> {
@@ -716,6 +740,7 @@ impl ResourceTransferPort for FileResourceStore {
         let complete = verify_cached_blob(&directory, &blob, &request.resource)?;
         if let Some(progress) = checkpoint.filter(|progress| progress.complete && complete) {
             Self::sync_checkpoint_directory(&directory)?;
+            self.confirm_completion(request.binding, &progress.upload_id);
             return Ok(progress);
         }
         // If publication linked the blob before a crash, it can supply the
@@ -747,14 +772,17 @@ impl ResourceTransferPort for FileResourceStore {
             confirmed_chunks: Vec::new(),
             complete,
         };
-        Self::save(
-            &directory,
-            &Checkpoint {
-                owner,
-                binding: request.binding,
-                progress: progress.clone(),
-            },
-        )?;
+        let checkpoint = Checkpoint {
+            owner,
+            binding: request.binding,
+            progress: progress.clone(),
+        };
+        if complete {
+            self.write_completion_checkpoint(&directory, &checkpoint, true)?;
+            self.confirm_completion(request.binding, &progress.upload_id);
+        } else {
+            Self::save(&directory, &checkpoint)?;
+        }
         Ok(progress)
     }
 
@@ -812,6 +840,7 @@ impl ResourceTransferPort for FileResourceStore {
         }
         if checkpoint.progress.complete {
             Self::sync_checkpoint_directory(&directory)?;
+            self.confirm_completion(binding, upload);
             return Ok(checkpoint.progress);
         }
         let count = checkpoint
@@ -858,7 +887,8 @@ impl ResourceTransferPort for FileResourceStore {
             fs::remove_file(part)?;
         }
         checkpoint.progress.complete = true;
-        Self::save(&directory, &checkpoint)?;
+        self.write_completion_checkpoint(&directory, &checkpoint, true)?;
+        self.confirm_completion(binding, upload);
         Ok(checkpoint.progress)
     }
 

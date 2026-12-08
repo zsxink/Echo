@@ -22,7 +22,11 @@ async fn revocation_ends_held_page_before_disclosure_and_preserves_other_peers()
         .peer_credentials
         .lock()
         .unwrap()
-        .push((other, *blake3::hash(other_token.as_bytes()).as_bytes()));
+        .push(ActiveCredential {
+            device: other,
+            token_hash: *blake3::hash(other_token.as_bytes()).as_bytes(),
+            generation: None,
+        });
     let fixture = Arc::new(fixture);
     let held_fixture = Arc::clone(&fixture);
     let held = tokio::spawn(async move {

@@ -332,3 +332,28 @@ async fn persist_group(
     }))
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resource_error_is_not_a_missing_batch_capability() {
+        for (status, code) in [
+            (StatusCode::NOT_FOUND, "resource_not_found"),
+            (StatusCode::UNAUTHORIZED, "unauthorized"),
+            (StatusCode::CONFLICT, "library_binding_mismatch"),
+            (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "resource_storage_unavailable",
+            ),
+            (StatusCode::NOT_IMPLEMENTED, "resources_unavailable"),
+        ] {
+            assert!(!batch_unsupported(
+                &ClientError::HostRejectedCode(status, code.into()),
+                false
+            ));
+        }
+    }
+}

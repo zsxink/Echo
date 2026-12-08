@@ -85,15 +85,7 @@
 
 ### Requirement: 门禁不得静默通过
 
-系统 MUST 保证任何验证命令在"实际未验证任何东西"时失败。以过滤器或名称选择的测试命令 MUST 断言至少执行了一个测试，零匹配 MUST 视为失败；场景或任务登记的验证命令 MUST 指向真实存在的测试或检查。
-
-场景的验收命令 MAY 按域聚合——多个场景共享一次批量执行——但每个场景 MUST 显式声明它依赖的验收证据（一条或多条），且每一条证据 MUST 满足以下全部条件：目标在仓库中真实存在；目标在聚合命令的实际执行输出中被观测到执行过；目标与场景 THEN 子句所依赖的行为直接相关。仅凭"命令里带了过滤器"或"场景被列在某个批量命令下" MUST NOT 被计为已验证。聚合 MUST NOT 使任何场景的证据检查退化为恒真。
-
-场景或任务 MAY 将其验收显式委托给另一个持续集成 gate，但委托 MUST 指向在持续集成中真实执行的 gate；委托 MUST NOT 成为跳过检查的通道。被委托的 gate MUST 在 `ci.yml` 的某个 job 中有执行位置，且委托关系 MUST 由静态门禁校验。
-
-依赖审计的在线公告扫描 MAY 在 Pull Request 上跳过，但 MUST 在推送到 `main` 与定时任务上真实执行。跳过时 MUST 在日志中打印显式 note，说明在线半未执行；MUST NOT 以不输出任何说明的方式静默略过。该分层 MUST 由结构门禁断言：在线扫描的执行条件、它在 `main` 与定时任务中的真实执行位置，以及跳过 note 的存在性 MUST 被静态校验。
-
-依赖审计 MUST 在每次运行中只执行一次 Cargo 本地政策检查，覆盖 licenses、bans 和 sources，政策失败 MUST 阻断。在线阶段 MUST 只追加一次 Cargo advisories 检查，并保留 cargo-audit、pnpm 生产依赖审计、许可清单、忽略项和已有网络错误处理。
+任何验证命令 MUST 在实际未验证任何东西时失败。按过滤器或名称选择的测试 MUST 断言至少执行一项，登记的命令 MUST 指向真实目标。验收命令 MAY 聚合，但每个场景 MUST 声明至少一项可定位、实际执行且与其 THEN 行为直接相关的证据，聚合不得弱化逐场景校验。场景或任务 MAY 显式委托验收，静态门禁 MUST 核验所委托 gate 在 `ci.yml` 中的执行位置。依赖审计 MUST 每次执行一次 Cargo 本地策略检查，策略失败 MUST 阻断。在线公告扫描 MAY 在 PR 跳过，但 MUST 在推送到 `main` 及定时任务实际执行，跳过 MUST 明示，执行分层 MUST 可静态校验。
 
 #### Scenario: 过滤器未命中任何测试
 
@@ -129,6 +121,7 @@
 
 - **WHEN** 一条聚合命令同时承载多个场景，而其中某个场景的证据被移除或改指向别的测试，且没有其他门禁能发现这一变化
 - **THEN** 该场景的证据校验失败，使聚合不得成为稀释逐场景验收的通道
+- **AND** 每一条证据 MUST 对应仓库中真实存在、在聚合命令输出中被观测到执行且与场景 THEN 行为直接相关的目标。仅凭命令带有过滤器或场景列在该批量命令下，MUST NOT 计为已验证。
 
 #### Scenario: 新增场景未声明证据
 
@@ -149,6 +142,7 @@
 
 - **WHEN** 依赖审计在线运行，且本地策略检查通过
 - **THEN** Cargo licenses、bans、sources 只执行一次，在线阶段仍执行 Cargo advisories、cargo-audit 和 pnpm 生产依赖审计
+- **AND** 每次运行的离线半只执行一次 Cargo licenses、bans 和 sources，政策失败 MUST 阻断。在线阶段 MUST 只追加一次 Cargo advisories 检查，并保留 cargo-audit、pnpm 生产依赖审计、许可清单、忽略项和已有网络错误处理。
 
 #### Scenario: 在线扫描从 main 与定时任务同时消失
 
@@ -159,16 +153,11 @@
 
 - **WHEN** 在线扫描的执行条件被写成常量假值或被删除，使其在任何事件与任何定时任务上都不再执行
 - **THEN** 结构门禁失败并指出该执行条件，而不是让跳过 note 掩盖未执行的事实
+- **AND** 结构门禁 MUST 校验在线扫描的执行条件、其在 `main` 与定时任务中的真实执行位置，以及 PR 跳过时显式 note 的存在性。
 
 ### Requirement: 作为场景验收命令的检查必须自带可执行的失败证明
 
-`scripts/verify/scenario-commands.mjs` 中任何以自包含检查脚本（`node scripts/verify/checks/<…>.mjs`）承担的验收命令，其目标脚本 MUST 在注入证明套件中登记至少一条条目；该条目 MUST 通过**真实制造该场景 THEN 子句所依赖的条件被违反**使脚本退出非 0。
-
-**豁免必须按断言判断，不得按文件分类。** 一个检查同时「委托子进程」与「在自身内部断言」时（例如既跑 cargo 又对源码做结构性判断），MUST 只为**自包含的那部分断言**登记注入证明；MUST NOT 因为文件里出现过子进程调用就整体豁免。委托部分（子进程退出码必须导致检查失败）继续由静态规则覆盖，两者不互相替代。
-
-仅断言编译成功、或仅做结构性 token 存在性判断的检查 MUST NOT 单独承担一条场景的验收：这类检查对它所守卫的形态变化不敏感（存在性判断不随取值改变），恒绿。
-
-这条要求与 `门禁不得静默通过` 的「检查无法被证明会失败」同源，但补上了它未覆盖的两种形态：**检查本身是可失败的，只是失败条件与该场景无关**；以及**检查的断言被豁免规则整体跳过**。二者都比「没有门禁」更危险——它们让对账通过、让覆盖看起来完整。
+在 `scripts/verify/scenario-commands.mjs` 以自包含检查脚本（`node scripts/verify/checks/<…>.mjs`）承担验收时，该脚本 MUST 登记至少一条可执行的注入证明，真实违反该场景 THEN 所依赖的条件并使脚本退出非 0。委托子进程的豁免 MUST 按断言判定，覆盖委托而不覆盖脚本自身断言。委托部分的退出码传播继续由静态规则覆盖。仅断言编译成功或结构性 token 存在性的检查 MUST NOT 单独承担场景验收。
 
 #### Scenario: 场景命令指向无注入条目的检查
 
@@ -211,9 +200,7 @@
 
 ### Requirement: CI status checks use stable platform names
 
-持续集成与发布构建矩阵 MUST 为每个受支持平台提供明确的平台语义标识，并 MUST 使用该标识构造面向维护者的 job 显示名。显示名 MUST NOT 包含 runner label；runner label 仅用于选择执行环境。更新 runner label 时，相同 job 的平台语义显示名 MUST 保持不变。矩阵校验 MUST 验证平台标识与其 runner 配置的对应关系，并能在该映射缺失或错误时失败。
-
-每个 job 的平台覆盖 MUST 由其实际执行的检查决定，MUST NOT 为「与其他平台对称」而重复执行与平台无关的检查。前端质量检查（`format:check` / `lint` / `typecheck` / `vitest` / `build`）MUST 在 Linux 上执行一次；它们运行在 jsdom 与 Node 工具链上，结果与宿主平台无关，因此 MUST NOT 为 macOS / Windows 各起一条腿。前端在 macOS / Windows 上的**构建**覆盖由 Rust 矩阵分片的 Tauri 上下文构建保留，MUST NOT 随前端腿一起删除。矩阵收敛后，前端 job 的显示名 MUST 仍携带平台标识（`Frontend (Linux)`），MUST NOT 退化为不含平台的无标识名字。
+持续集成与发布构建矩阵 MUST 为每个受支持平台提供明确标识，并用它构造不含 runner label 的 job 显示名。runner label 仅用于选择环境，更新时同一 job 的平台语义显示名 MUST 保持不变。矩阵校验 MUST 在平台标识与 runner 映射缺失或错误时失败。job 的平台覆盖 MUST 由实际检查决定。平台无关的前端质量检查 MUST 仅在 Linux 执行一次，macOS / Windows 的前端构建覆盖 MUST 由 Rust 矩阵分片的 Tauri 上下文构建保留。前端 job 显示名 MUST 为 `Frontend (Linux)`。
 
 #### Scenario: CI 检查名不泄露 runner label
 
@@ -224,6 +211,7 @@
 
 - **WHEN** 一次改动把前端质量检查收敛为只在 Linux 上执行，且 macOS / Windows 的前端构建仍由 Rust 矩阵分片执行
 - **THEN** 结构门禁通过；若收敛后前端 job 的显示名丢失平台标识，或 Rust 矩阵分片不再构建前端，结构门禁失败并指出缺口
+- **AND** 前端质量检查包含 `format:check` / `lint` / `typecheck` / `vitest` / `build`，运行在平台无关的 jsdom 与 Node 工具链上，MUST NOT 为 macOS / Windows 重复建立前端质量 job。
 
 #### Scenario: 发布构建检查名不泄露 runner label
 
@@ -385,29 +373,7 @@
 
 ### Requirement: CI 执行分层与结构完整性
 
-持续集成 MUST 按事件类型分层执行验证，且分层 MUST NOT 使任何默认检查从 Pull Request 与 `main` 同时消失。唯一的按需例外为本规范明示的 task 12.5 及其产物；其手动入口 MUST 保留。Pull Request MUST 执行 Linux 的 `fmt` / `clippy`、Linux 全量 workspace 测试与各平台 Gate。Windows / macOS 的全量 workspace 测试、`fmt` 与 `clippy` MUST 在推送到 `main` 时执行；在 Pull Request 上 MAY 被跳过。除已明示为按需执行的 task 12.5 外，任何在 Pull Request 上被跳过的默认检查 MUST 在 `main` 上真实执行，并由结构门禁断言。平台 Gate 在 Pull Request 上 MUST 编译并测试该平台相关代码，因此 macOS / Windows 的 `fmt` / `clippy` 虽不在 PR 上执行，平台相关的编译覆盖 MUST NOT 从 PR 上消失。
-
-同一检查 MUST NOT 在多个 job 中重复执行，除非第二次执行覆盖了第一次无法覆盖的条件（不同平台、不同 feature 形态、不同运行环境）。重复执行 MUST 由结构门禁反向锁定：把一个已被其他 job 覆盖的步骤重新加回时，结构门禁 MUST 失败并指出该重复。
-
-作为其他检查的前置输入而执行的构建 MUST NOT 被视为重复门禁：它的失败会阻断该 job 的真实检查，而不是独立宣告某个质量维度（例如 Rust 分片为 `generate_context!` 构建的 `apps/desktop/dist`，与前端 job 的 `Build` 步骤目的不同）。
-
-场景的验收命令 MAY 显式委托给另一个在持续集成中真实执行的 gate，但委托 MUST 由场景登记项声明，MUST NOT 由命令形态推断。默认执行的委托 gate MUST 在 `ci.yml` 中有一条可定位的执行命令：`workspace-test` 对应 Linux `rust` job 的 `cargo test --workspace --all-targets --all-features`，`frontend-test` 对应 `frontend` job 的完整 Vitest 套件。结构门禁 MUST 校验每个委托 gate 的执行命令真实存在，且该命令 MUST 与场景登记的域一致。
-
-Windows / macOS 的全量 workspace 测试 MAY 按包分片执行；各分片所覆盖包的并集 MUST 等于全部 workspace 包，MUST NOT 因分片遗漏或删除任何包。分片引入的跳过 MUST 遵守与整段测试相同的分层规则：分片 MAY 仅在 Pull Request 上跳过，在 `main` 上 MUST 全部真实执行，且结构门禁 MUST 断言分片并集与各分片在 `main` 上的执行条件。将 macOS / Windows 的多个分片合并为一个 `--workspace` 分片 MUST NOT 改变包并集。
-
-`clippy` MUST 在三平台以 workspace 形态执行，MUST NOT 收窄到单个 crate 或包子集：Linux 在 `rust` job 的 `workspace` 分片执行，macOS / Windows 在 main-only 的 `rust-desktop` job 执行。写入共享缓存的 rust 矩阵分片（`rust` 与 `rust-desktop` 两个 job 的分片），其最后一条构建型 cargo 调用 MUST 是该缓存 key 对应的固定 cargo 形态：Linux `workspace` 分片为 `cargo test --workspace --all-targets --all-features`，macOS / Windows 的 `desktop` 分片为 `cargo test --workspace --all-targets --all-features`；其后 MAY 执行同形态的 `-- --list`，MUST NOT 在缓存保存之前执行不同 feature、不同 target 选择或 check 形态的 cargo 调用，使缓存内容与后续读取者的构建形态不符。`governance-static` 的缓存 key 是 job 私有的：只有该 job 与定时依赖审计 workflow 读取它，其 coverage 插桩形态不会污染任何其他读者，因此不受上述 cargo 形态约束。缓存写入 MUST 只发生在 `main`；Pull Request 上的任何 job MUST NOT 保存缓存。macOS 完整打包的 release 产物 MUST 使用独立的缓存 key `macos-desktop-release`，其固定构建形态为 release profile 的 `tauri build --bundles app --target aarch64-apple-darwin`；该 key MUST NOT 与 debug 形态的 workspace 测试缓存 key 混用，MUST NOT 在同一 job 内由多个缓存步骤重复归档 `target/`，且 MUST 遵循与其它共享缓存相同的 main-only 写入规则。结构门禁 MUST 断言该 key 的写者、读者与形态。
-
-Linux 的 `linux-workspace` 与 `governance-static` Rust 缓存组 MUST 使用只包含项目钉住工具链的专用 Rustup home。每组读写方 MUST 在安装工具链和恢复缓存之前使用同一配置；runner 预装工具链不参与缓存身份。缓存 MUST 继续区分真实的工具链、编译环境及依赖变化，且 MUST 仅由 `main` 写入。结构门禁 MUST 验证共享配置与步骤顺序。
-
-导入可见性、持久化保存确认和歌单维护的快速正确性测试 MUST 在 Pull Request 与 main 的 workspace 测试执行。默认 CI MUST NOT 运行重型本地编辑计时。独立定时及手动入口 MUST 在 Release 下运行 1,000 与 10,000 首规模，分别记录收藏、创建歌单、添加及移除成员的命令与目录提交耗时，并区分收藏同步投影和歌单后台投影；无后台阶段的命令 MUST 明确记为不适用。四类命令 p95 在两种规模 MUST 严格小于 50 ms。默认 Release 报告 MUST 显式递延未执行的本地编辑计时且不得将其计为通过；结构门禁 MUST 验证执行入口与报告选项。独立的 task 12.5 benchmark 及其产物上传 MUST 保持既有按需入口。
-
-coverage 门禁 MAY 在 Pull Request 上跳过，但 MUST 在推送到 `main` 时真实执行；结构门禁 MUST 断言其 main-only 执行条件与命令。Pull Request 上 MUST 继续执行 registry 与 static 检查。
-
-治理门禁的注入证明套件（mutation-test 各门禁在违规时确实失败）MAY 作为本地命令维护，MUST NOT 作为 Pull Request 的 job 执行；结构门禁 MUST 断言 `ci.yml` 中没有任何 job 执行该套件，同时 MUST 保留对 proof 登记的静态校验。
-
-CI 的验证结构 MUST 可被静态校验：task 分片的并集 MUST 覆盖全部未被标记 `archived: true` 且声明了 CI 执行位置的 task，且无重复；`archived: true` 的 task MUST NOT 被要求出现在 task 分片中，其断言 MUST 由真实执行的 workspace test、frontend test 或平台 Gate 承载，且 manifest 的归档理由 MUST 指出承载 gate。governance 的每个 section MUST 在 `ci.yml` 中有执行位置；场景委托或显式手动递延 MUST 指向真实执行的 gate，并区分默认自动执行与仅可手动执行；删除、重命名或移动 job / step 导致上述结构不成立时，结构门禁 MUST 失败。
-
-纯文档变更 MAY 通过 `paths-ignore` 跳过 CI，但忽略清单 MUST NOT 包含任何门禁输入（例如 `docs/traceability.md`、`docs/acceptance/PRD-matrix.md`、`docs/LOGGING.md`、`docs/native-attestation-playbook.md`，以及被 gate 读取的 `README.md`、归档 OpenSpec 证据与 `artifacts/` 记录）。结构门禁 MUST 把忽略清单固定为已审计的集合，新增或删除条目 MUST 失败。
+CI MUST 按事件分层。默认检查不得同时从 PR 与 `main` 消失，唯一的按需例外是 task 12.5 及其产物，手动入口 MUST 保留。PR MUST 跑 Linux workspace 的格式、Clippy、全量测试、registry、static 和各平台 Gate；`main` MUST 补跑 Windows/macOS 全量测试、格式、Clippy 及 coverage。各平台 Gate 在 PR 上 MUST 编译并测试平台代码。除覆盖条件不同或作为前置输入外，同一检查 MUST NOT 重复执行。场景委托 MUST 显式登记且可定位。结构门禁 MUST 核验事件分层、测试分片、缓存形态及写入条件、性能测量入口、task 与 section 覆盖、注入证明边界和文档忽略清单。
 
 #### Scenario: PR 与 main 的分层覆盖
 
@@ -420,11 +386,13 @@ CI 的验证结构 MUST 可被静态校验：task 分片的并集 MUST 覆盖全
 
 - **WHEN** 某个默认检查（不包括明示按需的 task 12.5）在 Pull Request 上被跳过，且 `main` 上也没有执行它的 job 或 step
 - **THEN** 结构门禁失败并指出该检查，而不是把分层当作删除检查的通道
+- **AND** 除明示按需的 task 12.5 外，在 PR 跳过的任何默认检查 MUST 在 `main` 真实执行并由结构门禁断言。
 
 #### Scenario: 已被其他 job 覆盖的检查被重复执行
 
 - **WHEN** 某个 job 重新加入一条已被其他 job 在相同平台、相同 checkout 上执行的检查（例如在 `release-gate` 重新加入完整 `cargo test --workspace --all-targets --all-features`）
 - **THEN** 结构门禁失败并指出该重复步骤，而不是让配额继续被同一份检查消耗两次
+- **AND** 只有再次执行覆盖了不同平台、feature 形态或运行环境时才允许重复。供其他检查使用的前置构建不算重复门禁，其失败阻断该 job 的真实检查，例如 Rust 分片为 `generate_context!` 构建的 `apps/desktop/dist`。
 
 #### Scenario: 同一 job 内重复执行同一测试套件
 
@@ -435,6 +403,7 @@ CI 的验证结构 MUST 可被静态校验：task 分片的并集 MUST 覆盖全
 
 - **WHEN** 某个场景声明 `delegatedTo: "workspace-test"` 或 `"frontend-test"`，但 `ci.yml` 中不存在对应的完整测试命令
 - **THEN** 结构门禁失败并指出该委托 gate，而不是让场景以「已委托」之名跳过
+- **AND** 委托 MUST 由场景登记项显式声明，不得从命令形态推断。默认执行的委托 gate MUST 在 `ci.yml` 有可定位且与场景登记域一致的命令。`workspace-test` 对应 Linux `rust` job 的 `cargo test --workspace --all-targets --all-features`，`frontend-test` 对应 `frontend` job 的完整 Vitest 套件。
 
 #### Scenario: task 分片遗漏或重复
 
@@ -445,16 +414,19 @@ CI 的验证结构 MUST 可被静态校验：task 分片的并集 MUST 覆盖全
 
 - **WHEN** 某个 task 被标记 `archived: true`，但其 manifest 归档理由没有指出承载其断言的 gate，或该 gate 在 `ci.yml` 中不存在
 - **THEN** 结构门禁失败并指出该 task 与缺失的承载 gate
+- **AND** 标记 `archived: true` 的 task MUST NOT 被要求出现在任务分片中。其断言 MUST 由真实执行的 workspace test、frontend test 或平台 Gate 承载，manifest 的归档理由 MUST 指出该 gate。
 
 #### Scenario: governance section 无执行位置
 
 - **WHEN** `ci-governance.mjs` 声明的某个 section 在 `ci.yml` 中没有执行位置
 - **THEN** 结构门禁失败并指出该 section，而不是让该段检查静默不执行
+- **AND** governance 的每个 section MUST 在 `ci.yml` 中有执行位置。场景委托或显式手动递延 MUST 指向真实执行的 gate，并区分默认自动执行与仅可手动执行。
 
 #### Scenario: coverage 在 PR 上被跳过
 
 - **WHEN** coverage 步骤被移到 main-only，但 `main` 上没有执行 `--sections=coverage` 的步骤，或其 PR 跳过条件缺失
 - **THEN** 结构门禁失败并指出 coverage 的缺失执行位置或错误分层
+- **AND** coverage MAY 在 PR 跳过，MUST 在推送到 `main` 时执行。结构门禁 MUST 验证 main-only 执行条件与命令。PR 的 registry 与 static 检查仍须执行。
 
 #### Scenario: CI 结构被重命名或移动
 
@@ -465,6 +437,7 @@ CI 的验证结构 MUST 可被静态校验：task 分片的并集 MUST 覆盖全
 
 - **WHEN** 一次推送到 `main` 的持续集成运行 Rust 矩阵
 - **THEN** macOS / Windows 的每个测试分片都实际执行，且各分片包列表的并集等于全部 workspace 包
+- **AND** Windows / macOS 的全量 workspace 测试 MAY 按包分片执行。分片只能在 PR 跳过，全部 MUST 在 `main` 真实执行。合并为一个 `--workspace` 分片时，包并集 MUST 保持不变。
 
 #### Scenario: 分片遗漏 workspace 包或在 main 上被跳过
 
@@ -475,11 +448,14 @@ CI 的验证结构 MUST 可被静态校验：task 分片的并集 MUST 覆盖全
 
 - **WHEN** 某平台的 `clippy` 以单包选择或非 workspace 形态执行，或 main 上的 macOS / Windows `clippy` 被删除
 - **THEN** 结构门禁失败并指出该平台，而不是把覆盖收缩当作分片优化
+- **AND** 三平台的 Clippy MUST 使用 workspace 形态。Linux 在 `rust` job 的 `workspace` 分片执行，macOS / Windows 在 main-only 的 `rust-desktop` job 执行。
 
 #### Scenario: rust 矩阵缓存写者形态与缓存不一致
 
 - **WHEN** 某个写入共享缓存的 `rust` 或 `rust-desktop` 分片在保存缓存之前执行了与缓存 key 固定形态不一致的 cargo 调用（例如 `clippy` 位于 `Test` 之后，或出现 `--lib` 等不同 target 选择）
 - **THEN** 结构门禁失败并指出该分片与不一致的 cargo 形态
+- **AND** 写入共享缓存的 `rust` 与 `rust-desktop` 分片最后一条构建型 cargo 调用 MUST 使用缓存 key 对应的形态。Linux `workspace` 及 macOS / Windows `desktop` 分片均为 `cargo test --workspace --all-targets --all-features`。之后 MAY 执行同形态的 `-- --list`，保存前不得执行不同 feature、target 选择或 check 形态的 cargo 调用。
+- **AND** macOS 完整打包的 release 产物 MUST 使用独立 key `macos-desktop-release`，固定形态为 release profile 的 `tauri build --bundles app --target aarch64-apple-darwin`。不得与 debug workspace 测试缓存混用，也不得在同一 job 内以多个缓存步骤重复归档 `target/`。该 key 仅由 `main` 写入，结构门禁 MUST 断言写者、读者与形态。
 
 #### Scenario: governance-static 的 job 私有缓存不受形态约束
 
@@ -490,6 +466,7 @@ CI 的验证结构 MUST 可被静态校验：task 分片的并集 MUST 覆盖全
 
 - **WHEN** runner 更新预装的默认 Rust，而 Echo 项目钉住的工具链、编译环境与依赖均未改变
 - **THEN** 两组 Linux Rust 缓存均不因预装版本变化更换缓存键；配置缺失或位置错误被结构门禁阻断，Pull Request 仍不得写入缓存
+- **AND** `linux-workspace` 与 `governance-static` 两组 Linux Rust 缓存 MUST 使用只含项目钉住工具链的专用 Rustup home。各组读写方 MUST 在安装工具链与恢复缓存前使用同一配置，缓存身份继续区分真实的工具链、编译环境与依赖变化，仅由 `main` 写入。结构门禁 MUST 验证共享配置与步骤顺序。
 
 #### Scenario: Pull Request 写入缓存
 
@@ -500,6 +477,7 @@ CI 的验证结构 MUST 可被静态校验：task 分片的并集 MUST 覆盖全
 
 - **WHEN** 默认 CI 执行，或有人删掉定时/手动入口的实际计时命令
 - **THEN** 默认 workspace 保留导入、收藏与歌单行为测试；独立入口遗漏命令会被结构门禁阻断
+- **AND** 导入可见性、持久化保存确认与歌单维护的快速正确性测试 MUST 在 PR 与 `main` 的 workspace 测试执行。独立定时及手动入口 MUST 在 Release 下运行 1,000 与 10,000 首规模，分别记录收藏、创建歌单、添加及移除成员的命令和目录提交耗时。区分收藏同步投影与歌单后台投影，无后台阶段 MUST 标为不适用。四类命令 p95 在两种规模 MUST 严格小于 50 ms。
 
 #### Scenario: PR 仅修改已审核的样式或说明文档
 
@@ -510,6 +488,7 @@ CI 的验证结构 MUST 可被静态校验：task 分片的并集 MUST 覆盖全
 
 - **WHEN** 默认 Release gate 运行而未执行独立计时
 - **THEN** 两条本地编辑时延场景明确记为未运行，并从通过分母扣除；不得由默认性能 job 虚报通过
+- **AND** 结构门禁 MUST 验证本地编辑计时的执行入口与 Release 报告选项。
 
 #### Scenario: 性能场景与 task gate 共享 job 时保存缓存
 
@@ -520,11 +499,13 @@ CI 的验证结构 MUST 可被静态校验：task 分片的并集 MUST 覆盖全
 
 - **WHEN** `ci.yml` 中任一 job 的步骤执行 `injection-suite.mjs`
 - **THEN** 结构门禁失败并指出该 job，而不是让门禁自身的 mutation 测试重新占用 PR 配额
+- **AND** 注入证明套件 MAY 作为本地命令维护，结构门禁 MUST 保留对 proof 登记的静态校验。
 
 #### Scenario: 纯文档 PR 触发全量 CI
 
 - **WHEN** `paths-ignore` 清单新增或删除了条目，或包含一个门禁输入文件
 - **THEN** 结构门禁失败并指出该条目，而不是让文档提交继续消耗全量 CI 或让门禁输入被跳过
+- **AND** 纯文档变更 MAY 通过 `paths-ignore` 跳过 CI。忽略清单 MUST 固定为已审计集合，不得包含门禁输入，例如 `docs/traceability.md`、`docs/acceptance/PRD-matrix.md`、`docs/LOGGING.md`、`docs/native-attestation-playbook.md`，以及被 gate 读取的 `README.md`、归档 OpenSpec 证据与 `artifacts/` 记录。
 
 #### Scenario: 50k 基准仅按需执行
 
@@ -560,11 +541,7 @@ CI 的验证结构 MUST 可被静态校验：task 分片的并集 MUST 覆盖全
 
 ### Requirement: 已归档门禁与本地临时产物的清理
 
-验证治理中标记为归档（archived）的 task gate，其脚本资产 MUST 与归档状态保持一致：当某 task 的归档状态表明其断言已由其他检查承载，且该 task 的验证命令不再被任何实际执行入口引用时，对应脚本 MUST 从交付工作树中移除。脚本若仍被结构门禁、注入治理证明或其他实际执行入口作为消费者引用，则 MUST 保留，并 MUST 在治理清单中记录消费者与保留理由；归档状态不得成为删除仍有消费者的脚本的依据。
-
-归档状态、治理清单条目与持续集成配置中的说明 MUST 对同一 task 给出一致描述，MUST NOT 留下指向已移除脚本的悬空路径。治理资产的清理 MUST NOT 改变持续集成实际执行的检查集合、平台覆盖或断言强度；仍在执行或仍被委托的检查 MUST NOT 因归档清理而消失。
-
-本地临时产物（构建输出、工具生成的临时配置、一次性草稿与日志）MUST NOT 作为交付资产登记或计入检查覆盖。被版本控制跟踪的验收资产 MUST NOT 在本地清理中删除。清理结果 MUST 可由可复跑的引用检查与治理门禁证明：待移除资产确无执行引用、保留例外确有消费者、清单与配置无悬空路径。
+已归档 task gate 在断言由其他检查承载且无任何执行引用时，脚本 MUST 从工作树移除。仍有执行消费者的脚本 MUST 保留，并在治理清单中记录消费者与理由。归档状态、治理清单与 CI 配置的说明 MUST 一致且无悬空路径。清理 MUST NOT 改变 CI 实际检查集合、平台覆盖或断言强度。本地临时产物 MUST NOT 登记为交付资产或计入覆盖。本地清理 MUST NOT 删除被版本控制跟踪的验收资产。可复跑引用检查及治理门禁 MUST 证明移除项无执行引用、保留例外有消费者、清单与配置无悬空路径。
 
 #### Scenario: 归档且无执行引用的脚本被移除
 
@@ -575,6 +552,7 @@ CI 的验证结构 MUST 可被静态校验：task 分片的并集 MUST 覆盖全
 
 - **WHEN** 某 task 标记为 archived，但其门禁脚本仍被结构门禁或注入治理证明作为防回归消费者引用
 - **THEN** 该脚本保留，治理清单记录其消费者与保留理由，不因归档状态被删除
+- **AND** 结构门禁和注入治理证明之外的实际执行入口也属于必须保留的消费者。
 
 #### Scenario: 清单或配置指向已移除脚本
 
@@ -585,6 +563,7 @@ CI 的验证结构 MUST 可被静态校验：task 分片的并集 MUST 覆盖全
 
 - **WHEN** 一次归档清理移除了仍被持续集成执行、或仍被其他检查委托的门禁脚本
 - **THEN** 治理门禁因检查集合变化而失败，并指出缺失的检查
+- **AND** 仍在执行或仍被委托的检查 MUST NOT 因归档清理而消失，清理前后的平台覆盖与断言强度一致。
 
 #### Scenario: 本地临时产物被当作交付资产
 

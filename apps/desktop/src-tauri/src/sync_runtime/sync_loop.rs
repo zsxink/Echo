@@ -82,17 +82,30 @@ impl SyncRuntime {
                         }
                     }
                     if !woke_locally {
+                        let publication_delay = (!retrying)
+                            .then(|| cycle_port.publication_retry_delay())
+                            .flatten();
+                        let wait_for_publication = |idle| {
+                            publication_delay.map_or(idle, |delay: Duration| delay.min(idle))
+                        };
+                        let watch_budget = wait_for_publication(PEER_WATCH_BUDGET);
                         // Wait for work. Only a healthy peer watches: a host
                         // has nothing remote to discover, and a retrying peer
                         // must let its backoff run instead of holding a dead
-                        // connection.
-                        if role == SyncRole::Peer && !retrying {
+                        // connection. Publication due within one wire timer
+                        // tick goes straight into the cycle.
+                        if role == SyncRole::Peer && !retrying && watch_budget.as_millis() > 0 {
+                            let watch_started = Instant::now();
                             match cycle_port
-                                .watch_host_commits(Arc::clone(&worker_stop), PEER_WATCH_BUDGET)
+                                .watch_host_commits(Arc::clone(&worker_stop), watch_budget)
                             {
                                 Ok(WatchOutcome::Unsupported) => {
                                     watch_failures = 0;
-                                    let delay = FALLBACK_POLL_INTERVAL;
+                                    let delay = publication_delay
+                                        .map(|delay| delay.saturating_sub(watch_started.elapsed()))
+                                        .map_or(FALLBACK_POLL_INTERVAL, |timeout| {
+                                            timeout.min(FALLBACK_POLL_INTERVAL)
+                                        });
                                     if !wait_for_sync_wakeup(
                                         &wakeups,
                                         delay,
@@ -177,7 +190,7 @@ impl SyncRuntime {
                             let delay = if retrying {
                                 jittered_retry_delay(retry_delay)
                             } else {
-                                FALLBACK_POLL_INTERVAL
+                                wait_for_publication(FALLBACK_POLL_INTERVAL)
                             };
                             if !wait_for_sync_wakeup(&wakeups, delay, retrying, &worker_stop) {
                                 break;
@@ -260,6 +273,18 @@ impl SyncRuntime {
                                     SyncState::Connected
                                 };
                                 inner.status.last_error = None;
+                                retrying = false;
+                                retry_delay = RETRY_BASE_DELAY;
+                                retry_attempts = 0;
+                            }
+                            Err(error @ SyncRuntimeError::SyncResourceUnavailable)
+                                if role == SyncRole::Peer =>
+                            {
+                                // The session and its change watch are usable.
+                                // Publication controls retries per missing object.
+                                inner.status.state = SyncState::Connected;
+                                inner.status.catalog_changed = false;
+                                inner.status.last_error = Some(error.message_key().into());
                                 retrying = false;
                                 retry_delay = RETRY_BASE_DELAY;
                                 retry_attempts = 0;

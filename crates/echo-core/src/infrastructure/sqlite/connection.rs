@@ -31,6 +31,10 @@ mod migrations {
     pub const RETAINED_PROJECTION_INDEXES: &str =
         include_str!("migrations/0030_retained_projection_indexes.sql");
     pub const SONG_LOUDNESS_TAGS: &str = include_str!("migrations/0031_song_loudness_tags.sql");
+    pub const HOST_SNAPSHOT_BASELINES: &str =
+        include_str!("migrations/0032_host_snapshot_baselines.sql");
+    pub const HOST_APPLIED_CHECKPOINTS: &str =
+        include_str!("migrations/0033_host_applied_checkpoints.sql");
     pub const INITIAL: &str = include_str!("migrations/0001_initial.sql");
     pub const LIBRARY_ASSETS: &str = include_str!("migrations/0002_library_assets.sql");
     pub const ROOT_WRITE_SAFETY: &str = include_str!("migrations/0003_root_write_safety.sql");
@@ -99,42 +103,47 @@ fn configure_connection(connection: &Connection, writer: bool) -> Result<(), Err
     Ok(())
 }
 
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, migrations::INITIAL),
+    (2, migrations::LIBRARY_ASSETS),
+    (3, migrations::ROOT_WRITE_SAFETY),
+    (4, migrations::SONG_AUDIO_PARAMETERS),
+    (5, migrations::SYNC_FOUNDATION),
+    (6, migrations::PORTABLE_LAYOUT),
+    (7, migrations::PLAYLIST_COVERS),
+    (8, migrations::FAVORITE_ORDER),
+    (9, migrations::ARTIST_COVERS),
+    (10, migrations::LAN_SYNC_LEDGER),
+    (11, migrations::SEPARATE_LOCAL_ORIGIN_CURSOR),
+    (12, migrations::BIND_SYNC_LOCAL_ROOT),
+    (13, migrations::FIXED_HOST_SNAPSHOTS),
+    (14, migrations::REPLICA_SNAPSHOT_STAGING),
+    (15, migrations::BUDGETED_SNAPSHOT_PAGES),
+    (16, migrations::MUTATION_RESOURCE_REFS),
+    (17, migrations::HOST_INITIAL_BASELINE),
+    (18, migrations::REMOTE_RESOURCE_PUBLICATION),
+    (20, migrations::ROOT_SYNC_CONTEXTS),
+    (21, migrations::HOST_RECOVERY),
+    (23, migrations::RESOURCE_RETENTION),
+    (24, migrations::OBJECT_CHANGE_TIME),
+    (25, migrations::IGNORE_DERIVED_SONG_AUDIO_CONFLICTS),
+    (26, migrations::SYNC_SESSION_INTENT),
+    (27, migrations::SYNC_CACHE_CLEANUP),
+    (28, migrations::LIBRARY_DURABILITY),
+    (29, migrations::DROP_SYNC_BINDING_PROTOCOL_VERSION),
+    (30, migrations::RETAINED_PROJECTION_INDEXES),
+    (31, migrations::SONG_LOUDNESS_TAGS),
+    (32, migrations::HOST_SNAPSHOT_BASELINES),
+    (33, migrations::HOST_APPLIED_CHECKPOINTS),
+];
+
+#[cfg(test)]
+#[path = "tests/sync_snapshot_migration.rs"]
+mod sync_snapshot_migration;
+
 pub(crate) fn apply_migrations(connection: &mut Connection) -> Result<(), Error> {
     connection.execute_batch("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL);").map_err(storage)?;
-    apply_migration_set(
-        connection,
-        &[
-            (1, migrations::INITIAL),
-            (2, migrations::LIBRARY_ASSETS),
-            (3, migrations::ROOT_WRITE_SAFETY),
-            (4, migrations::SONG_AUDIO_PARAMETERS),
-            (5, migrations::SYNC_FOUNDATION),
-            (6, migrations::PORTABLE_LAYOUT),
-            (7, migrations::PLAYLIST_COVERS),
-            (8, migrations::FAVORITE_ORDER),
-            (9, migrations::ARTIST_COVERS),
-            (10, migrations::LAN_SYNC_LEDGER),
-            (11, migrations::SEPARATE_LOCAL_ORIGIN_CURSOR),
-            (12, migrations::BIND_SYNC_LOCAL_ROOT),
-            (13, migrations::FIXED_HOST_SNAPSHOTS),
-            (14, migrations::REPLICA_SNAPSHOT_STAGING),
-            (15, migrations::BUDGETED_SNAPSHOT_PAGES),
-            (16, migrations::MUTATION_RESOURCE_REFS),
-            (17, migrations::HOST_INITIAL_BASELINE),
-            (18, migrations::REMOTE_RESOURCE_PUBLICATION),
-            (20, migrations::ROOT_SYNC_CONTEXTS),
-            (21, migrations::HOST_RECOVERY),
-            (23, migrations::RESOURCE_RETENTION),
-            (24, migrations::OBJECT_CHANGE_TIME),
-            (25, migrations::IGNORE_DERIVED_SONG_AUDIO_CONFLICTS),
-            (26, migrations::SYNC_SESSION_INTENT),
-            (27, migrations::SYNC_CACHE_CLEANUP),
-            (28, migrations::LIBRARY_DURABILITY),
-            (29, migrations::DROP_SYNC_BINDING_PROTOCOL_VERSION),
-            (30, migrations::RETAINED_PROJECTION_INDEXES),
-            (31, migrations::SONG_LOUDNESS_TAGS),
-        ],
-    )
+    apply_migration_set(connection, MIGRATIONS)
 }
 
 pub(crate) fn apply_migration_set(

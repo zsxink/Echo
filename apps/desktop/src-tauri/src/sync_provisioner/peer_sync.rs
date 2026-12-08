@@ -5,6 +5,8 @@
 #[allow(clippy::wildcard_imports)] // 拆分自单文件：继承父模块导入域
 use super::*;
 
+use echo_sync::client::PushAnchor;
+use echo_sync::protocol::CommitPageDto;
 use echo_sync::replica::{next_push_batch, push_prepared_batch, ReplicaSyncError};
 
 const PEER_PUSH_BATCH_SIZE: usize = 64;
@@ -148,6 +150,7 @@ impl NativeSyncProvisioner {
         root: LibraryRootId,
     ) -> Result<(), SyncRuntimeError> {
         self.enroll_peer_snapshot(client, peer, endpoint).await?;
+        self.cleanup_staging_in_background(root).await;
         let checkpoint = self
             .database
             .replica_checkpoint(peer.host_device_id)
@@ -196,8 +199,13 @@ impl NativeSyncProvisioner {
                 _ => false,
             };
             if !published_before_push {
-                self.publish_remote_resources(client, peer, endpoint, root, resources)
-                    .await?;
+                match self
+                    .publish_remote_resources(client, peer, endpoint, root, resources)
+                    .await
+                {
+                    Ok(()) | Err(SyncRuntimeError::SyncResourceUnavailable) => (),
+                    Err(error) => return Err(error),
+                }
                 published_before_push = true;
             }
 
@@ -205,22 +213,42 @@ impl NativeSyncProvisioner {
             // local writes become eligible only after their resources are staged.
             self.upload_resources_for(client, peer, endpoint, root, &candidates)
                 .await?;
-            let report = push_prepared_batch(client, endpoint, peer.binding, &queue, &candidates)
-                .await
-                .map_err(map_replica_sync_error)?;
+            let report = push_prepared_batch(
+                client,
+                endpoint,
+                peer.binding,
+                &queue,
+                &candidates,
+                // Offer the checkpoint this cycle already holds so the host may
+                // answer with the page it published while confirming the batch.
+                Some(PushAnchor::new(
+                    &checkpoint,
+                    echo_sync::protocol::MAX_PAGE_SIZE,
+                )),
+            )
+            .await
+            .map_err(map_replica_sync_error)?;
             previous_attempt = Some((
                 first.candidate.mutation_id,
                 checkpoint,
                 report.origin_reanchored && !retrying_reanchor,
             ));
             checkpoint = self
-                .pull_host_changes(client, peer, endpoint, &queue)
+                .pull_host_changes_from(client, peer, endpoint, &queue, report.page)
                 .await?;
         }
-        self.publish_remote_resources(client, peer, endpoint, root, resources)
-            .await?;
+        // Report once after all contiguous pages have passed the durable local
+        // apply boundary, even on a download-only cycle. Media availability
+        // has its own completion state and must not delay this checkpoint.
+        client
+            .report_applied_checkpoint(endpoint, checkpoint)
+            .await
+            .map_err(map_sync_client_error)?;
+        let publication = self
+            .publish_remote_resources(client, peer, endpoint, root, resources)
+            .await;
         self.reconcile_remote_delete_isolations(root);
-        Ok(())
+        publication
     }
 
     /// Apply every published host page. Catalog pages are staged immediately:
@@ -237,16 +265,32 @@ impl NativeSyncProvisioner {
         endpoint: &Url,
         queue: &ScopedLocalQueue<'_>,
     ) -> Result<CommitCheckpoint, SyncRuntimeError> {
+        self.pull_host_changes_from(client, peer, endpoint, queue, None)
+            .await
+    }
+
+    async fn pull_host_changes_from(
+        &self,
+        client: &LanClient,
+        peer: &ProvisionedPeer,
+        endpoint: &Url,
+        queue: &ScopedLocalQueue<'_>,
+        ack_page: Option<(CommitPageDto, bool)>,
+    ) -> Result<CommitCheckpoint, SyncRuntimeError> {
         let mut checkpoint = queue
             .replica_checkpoint(peer.host_device_id)
             .map_err(|_| SyncRuntimeError::SyncLocalStateFailed)?;
         if checkpoint.binding != peer.binding {
             return Err(SyncRuntimeError::SyncBindingMismatch);
         }
+        // The ACK page belongs to this push. Keep it out of the shared watch
+        // cache and consume it only if the durable checkpoint still matches.
+        let mut ack_page = ack_page.filter(|(page, _)| page_follows(page, checkpoint));
         loop {
-            // A held watch may already have fetched exactly this page; applying
-            // it here saves the host from serving the same commits twice.
-            let (page, has_more) = match self.take_watched_host_page(peer, &checkpoint) {
+            let ready = ack_page
+                .take()
+                .or_else(|| self.take_watched_host_page(peer, &checkpoint));
+            let (page, has_more) = match ready {
                 Some(watched) => watched,
                 None => client
                     .pull_commits_with_more(
@@ -400,14 +444,20 @@ impl NativeSyncProvisioner {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()?;
-        if watched.binding != peer.binding
-            || watched.page.anchor_sequence != checkpoint.sequence
-            || watched.page.anchor_digest != checkpoint.digest
-        {
+        if watched.binding != peer.binding || !page_follows(&watched.page, *checkpoint) {
             return None;
         }
         Some((watched.page, watched.more))
     }
+}
+
+fn page_follows(page: &CommitPageDto, checkpoint: CommitCheckpoint) -> bool {
+    checkpoint
+        == (CommitCheckpoint {
+            binding: page.binding,
+            sequence: page.anchor_sequence,
+            digest: page.anchor_digest,
+        })
 }
 
 fn map_replica_sync_error(error: ReplicaSyncError) -> SyncRuntimeError {

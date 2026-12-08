@@ -58,7 +58,12 @@ fn candidate_digest(candidate: &MutationCandidate) -> Result<blake3::Hash, Error
 /// Namespace of the durable publication watermark. The local root is part of
 /// the key so `detach_lan_sync_context`'s `DELETE FROM sync_state WHERE key
 /// LIKE '%<root>%'` invalidates it together with the rest of the context.
-fn published_prefix_key(root: &str, library: &str, authority: &str, epoch: i64) -> String {
+pub(super) fn published_prefix_key(
+    root: &str,
+    library: &str,
+    authority: &str,
+    epoch: i64,
+) -> String {
     format!("host_published_seq:{root}:{library}:{authority}:{epoch}")
 }
 
@@ -73,6 +78,46 @@ fn write_published_prefix(
     )
     .map_err(storage)?;
     Ok(())
+}
+
+pub(super) fn stored_published_prefix(
+    tx: &rusqlite::Transaction<'_>,
+    key: &str,
+) -> Result<Option<i64>, Error> {
+    Ok(tx
+        .prepare_cached("SELECT value FROM sync_state WHERE key=?1")
+        .map_err(storage)?
+        .query_row(params![key], |row| row.get::<_, String>(0))
+        .optional()
+        .map_err(storage)?
+        .and_then(|raw| raw.parse::<i64>().ok()))
+}
+
+pub(super) fn observed_published_prefix(
+    tx: &rusqlite::Transaction<'_>,
+    library: &str,
+    authority: &str,
+    epoch: i64,
+) -> Result<i64, Error> {
+    // `publication_state` is constrained to exactly these two values, so both
+    // boundaries are single index probes on `sync_commits_publication`.
+    let first_unpublished: Option<i64> = tx
+        .prepare_cached(
+            "SELECT MIN(commit_seq) FROM sync_commits WHERE publication_state='pending'",
+        )
+        .map_err(storage)?
+        .query_row([], |row| row.get(0))
+        .map_err(storage)?;
+    let newest_published: i64 = tx
+        .prepare_cached(
+            "SELECT COALESCE(MAX(commit_seq),0) FROM sync_commits WHERE publication_state='published' AND library_id=?1 AND authority_id=?2 AND epoch=?3",
+        )
+        .map_err(storage)?
+        .query_row(params![library, authority, epoch], |row| row.get(0))
+        .map_err(storage)?;
+    Ok(first_unpublished.map_or(newest_published, |first| {
+        first.saturating_sub(1).min(newest_published)
+    }))
 }
 
 /// Length of the proven "every commit at or below this sequence is published
@@ -100,32 +145,8 @@ fn resolve_published_prefix(
     sequence: i64,
 ) -> Result<i64, Error> {
     let key = published_prefix_key(root, library, authority, epoch);
-    let stored: Option<i64> = tx
-        .prepare_cached("SELECT value FROM sync_state WHERE key=?1")
-        .map_err(storage)?
-        .query_row(params![key], |row| row.get::<_, String>(0))
-        .optional()
-        .map_err(storage)?
-        .and_then(|raw| raw.parse::<i64>().ok());
-    // `publication_state` is constrained to exactly these two values, so both
-    // boundaries are single index probes on `sync_commits_publication`.
-    let first_unpublished: Option<i64> = tx
-        .prepare_cached(
-            "SELECT MIN(commit_seq) FROM sync_commits WHERE publication_state='pending'",
-        )
-        .map_err(storage)?
-        .query_row([], |row| row.get(0))
-        .map_err(storage)?;
-    let newest_published: i64 = tx
-        .prepare_cached(
-            "SELECT COALESCE(MAX(commit_seq),0) FROM sync_commits WHERE publication_state='published' AND library_id=?1 AND authority_id=?2 AND epoch=?3",
-        )
-        .map_err(storage)?
-        .query_row(params![library, authority, epoch], |row| row.get(0))
-        .map_err(storage)?;
-    let observed = first_unpublished.map_or(newest_published, |first| {
-        first.saturating_sub(1).min(newest_published)
-    });
+    let stored = stored_published_prefix(tx, &key)?;
+    let observed = observed_published_prefix(tx, library, authority, epoch)?;
     if stored == Some(observed) {
         return Ok(observed);
     }

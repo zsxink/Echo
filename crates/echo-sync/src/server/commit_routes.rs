@@ -129,7 +129,7 @@ pub(super) async fn pull_commits(
 /// never re-encodes a commit. The shape is byte-compatible with
 /// [`CommitPageDto`], which is what every peer deserializes.
 #[derive(Serialize)]
-struct VerifiedCommitPage {
+pub(super) struct VerifiedCommitPage {
     binding: SyncBinding,
     anchor_sequence: echo_core::domain::sync::CommitSeq,
     anchor_digest: [u8; 32],
@@ -137,7 +137,7 @@ struct VerifiedCommitPage {
 }
 
 #[derive(Serialize)]
-struct VerifiedCommittedEntry {
+pub(super) struct VerifiedCommittedEntry {
     commit: Box<serde_json::value::RawValue>,
     digest: [u8; 32],
 }
@@ -159,7 +159,7 @@ const ENTRY_FRAME_BYTES: usize = 10 + 10 + 1;
 /// on the wire as they are. Dropping the host-side second self-check is a
 /// deliberate trade: a tampered ledger row is now reported by the peer's
 /// digest-chain verification instead of by the host.
-async fn read_commit_page(
+pub(super) async fn read_commit_page(
     state: &HostApiState,
     after: u64,
     anchor_digest: [u8; 32],

@@ -481,6 +481,17 @@ mod tests {
                 .expect("no local delete intent"),
             0
         );
+        assert_eq!(
+            fixture.control.recover_calls(),
+            0,
+            "intent replay is not a whole-library byte audit"
+        );
+        assert!(!fixture.control.replay_modes().is_empty());
+        assert!(fixture
+            .control
+            .replay_modes()
+            .iter()
+            .all(|mode| *mode == ProjectionReplayMode::Materialize));
     }
 
     #[test]

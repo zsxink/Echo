@@ -976,3 +976,12 @@ mod session_protocol;
 mod batches;
 #[path = "server_tests/commit_pages.rs"]
 mod commit_pages;
+
+#[path = "server_tests/resource_batches.rs"]
+mod resource_batches;
+
+#[path = "server_tests/applied_checkpoints.rs"]
+mod applied_checkpoints;
+#[cfg(feature = "client")]
+#[path = "server_tests/piggyback.rs"]
+mod piggyback;

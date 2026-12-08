@@ -11,6 +11,7 @@ async fn retained_credentials_cannot_bypass_the_session_version_gate() {
             ("GET", "/v1/commits", ""),
             ("POST", "/v1/snapshots", ""),
             ("POST", "/v1/resources/prepare", "{}"),
+            ("PUT", "/v1/resources/upload/chunk-batches", ""),
         ] {
             let mut request = Request::builder()
                 .method(method)

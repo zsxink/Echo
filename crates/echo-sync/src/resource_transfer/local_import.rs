@@ -67,7 +67,8 @@ impl FileResourceStore {
             drop(snapshot);
             verify_file(&temporary, &request.resource)?;
             let blob = directory.join(format!("{}.blob", request.resource.content_hash));
-            if blob.exists() {
+            let blob_existed = blob.exists();
+            if blob_existed {
                 verify_file(&blob, &request.resource)?;
             } else {
                 match fs::hard_link(&temporary, &blob) {
@@ -87,13 +88,17 @@ impl FileResourceStore {
                 confirmed_chunks: Vec::new(),
                 complete: true,
             };
-            Self::save(
+            let already_complete = blob_existed
+                && Self::load(&directory, request.binding, owner, &progress.upload_id)
+                    .is_ok_and(|checkpoint| checkpoint.progress == progress);
+            self.write_completion_checkpoint(
                 &directory,
                 &Checkpoint {
                     owner,
                     binding: request.binding,
                     progress: progress.clone(),
                 },
+                !already_complete,
             )?;
             let part = directory.join(format!("{}.part", progress.upload_id));
             if part.exists() {
@@ -108,6 +113,9 @@ impl FileResourceStore {
         if temporary.exists() {
             fs::remove_file(&temporary)?;
             sync_directory(&directory)?;
+        }
+        if let Ok(progress) = &result {
+            self.confirm_completion(request.binding, &progress.upload_id);
         }
         result
     }

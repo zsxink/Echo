@@ -133,6 +133,29 @@ impl PairingPort for DurableHostPairing {
         })
     }
 
+    fn approved_authorization_generation(
+        &self,
+        request: &PendingPairingRequest,
+    ) -> Result<[u8; 16], PairingError> {
+        let handle = self
+            .reused_credentials
+            .lock()
+            .map_err(|_| provisioning_failure("pairing_store_lock"))?
+            .get(&request.request_id)
+            .cloned()
+            .map_or_else(
+                || pairing_handle(request).map(|handle| handle.as_str().to_owned()),
+                Ok,
+            )?;
+        self.database
+            .authorized_sync_peer_credentials()
+            .map_err(|_| provisioning_failure("authorization_lookup"))?
+            .into_iter()
+            .find(|peer| peer.device == request.device_id && peer.handle == handle)
+            .map(|peer| peer.generation)
+            .ok_or(PairingError::Unavailable)
+    }
+
     fn cancel_approval(&self, request: &PendingPairingRequest) -> Result<(), PairingError> {
         let _guard = self
             .gate

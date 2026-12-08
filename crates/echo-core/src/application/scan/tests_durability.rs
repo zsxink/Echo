@@ -231,7 +231,29 @@ fn library_durability_song_commit_runs_ordered_replay_before_site_projection() {
             if operation == first_operation
     ));
     assert!(!local_projection_ran.load(Ordering::SeqCst));
+    assert_eq!(
+        fixture.control.recover_calls(),
+        0,
+        "scan projection failures must not trigger a strict byte audit"
+    );
+    assert!(fixture
+        .control
+        .replay_modes()
+        .contains(&crate::application::ports::ProjectionReplayMode::Materialize));
     assert_eq!(durable_songs(&fixture).len(), 2);
+}
+
+#[test]
+fn scan_snapshot_loads_committed_identities_without_a_strict_byte_audit() {
+    let fixture = ScanFixture::new();
+    assert!(super::durable::song_snapshot(&fixture.deps, fixture.root)
+        .unwrap()
+        .is_empty());
+    assert_eq!(fixture.control.recover_calls(), 0);
+    assert_eq!(
+        fixture.control.replay_modes(),
+        [crate::application::ports::ProjectionReplayMode::Materialize]
+    );
 }
 
 #[test]

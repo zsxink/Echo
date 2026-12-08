@@ -4,14 +4,14 @@ use super::{ResourceChunk, TransferError, MAX_RESOURCE_BATCH_CHUNKS};
 use crate::protocol::MAX_RESOURCE_CHUNK_BYTES;
 
 #[cfg(any(feature = "client", feature = "server"))]
-pub(crate) const CONTENT_TYPE: &str = "application/vnd.echo.resource-chunk-batch.v1+octet-stream";
+pub const CONTENT_TYPE: &str = "application/vnd.echo.resource-chunk-batch.v1+octet-stream";
 const DESCRIPTOR_BYTES: usize = 40;
 #[cfg(any(test, feature = "server"))]
-pub(crate) const MAX_BODY_BYTES: usize =
+pub const MAX_BODY_BYTES: usize =
     1 + MAX_RESOURCE_BATCH_CHUNKS * (DESCRIPTOR_BYTES + MAX_RESOURCE_CHUNK_BYTES);
 
 #[cfg(any(test, feature = "client"))]
-pub(crate) fn encode(chunks: &[ResourceChunk<'_>]) -> Result<Vec<u8>, TransferError> {
+pub fn encode(chunks: &[ResourceChunk<'_>]) -> Result<Vec<u8>, TransferError> {
     let count = checked_count(chunks.len())?;
     let mut size = 1 + usize::from(count) * DESCRIPTOR_BYTES;
     for chunk in chunks {
@@ -32,7 +32,7 @@ pub(crate) fn encode(chunks: &[ResourceChunk<'_>]) -> Result<Vec<u8>, TransferEr
 }
 
 #[cfg(any(test, feature = "server"))]
-pub(crate) fn decode(body: &[u8]) -> Result<Vec<ResourceChunk<'_>>, TransferError> {
+pub fn decode(body: &[u8]) -> Result<Vec<ResourceChunk<'_>>, TransferError> {
     let (&count, rest) = body.split_first().ok_or(TransferError::Invalid)?;
     let count = usize::from(checked_count(usize::from(count))?);
     let header_length = count * DESCRIPTOR_BYTES;
@@ -42,7 +42,7 @@ pub(crate) fn decode(body: &[u8]) -> Result<Vec<ResourceChunk<'_>>, TransferErro
     let (header, mut data) = rest.split_at(header_length);
     let mut batch = Vec::with_capacity(count);
     let mut prior = None;
-    for descriptor in header.chunks_exact(DESCRIPTOR_BYTES) {
+    for descriptor in header.as_chunks::<DESCRIPTOR_BYTES>().0 {
         let (index, tail) = descriptor
             .split_first_chunk::<4>()
             .ok_or(TransferError::Invalid)?;

@@ -62,6 +62,8 @@ use enrollment::prepare_enrollment_root;
 use enrollment::{
     is_empty_enrollment_root, prepare_empty_enrollment_root, EMPTY_LIBRARY_STAGING_MARKER,
 };
+#[path = "sync_provisioner/publication_maintenance.rs"]
+mod publication_maintenance;
 #[path = "sync_provisioner/resource_publication.rs"]
 mod resource_publication;
 use resource_publication::{publish_remote_resource_batch, publish_remote_resource_set};
@@ -149,6 +151,7 @@ pub struct NativeSyncProvisioner {
     // The HTTP host and the sync worker must share one store instance: its
     // mutex serializes cleanup against in-flight prepare/write/complete calls.
     resource_stores: Mutex<HashMap<SyncBinding, Weak<FileResourceStore>>>,
+    publication_maintenance: Arc<Mutex<publication_maintenance::Maintenance>>,
     transfer_telemetry: Mutex<Arc<Mutex<TransferTelemetry>>>,
     // Test-only observation point: the rejected-row scan reads the whole
     // rejected table, so its per-cycle count must track confirmation pages,
@@ -413,6 +416,7 @@ impl NativeSyncProvisioner {
             uploaded_resources: Mutex::new(HashMap::new()),
             transfer_telemetry: Mutex::new(Arc::new(Mutex::new(TransferTelemetry::default()))),
             resource_stores: Mutex::new(HashMap::new()),
+            publication_maintenance: Arc::default(),
             #[cfg(test)]
             rejected_scans: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -424,6 +428,10 @@ impl NativeSyncProvisioner {
     }
 
     pub(super) fn notify_publication_batch(&self, root: LibraryRootId) {
+        self.publication_maintenance
+            .lock()
+            .expect("publication maintenance lock poisoned")
+            .dirty(root);
         let batch_id = uuid::Uuid::new_v4().to_string();
         #[cfg(test)]
         tests::host_publication::record_publication_notification(

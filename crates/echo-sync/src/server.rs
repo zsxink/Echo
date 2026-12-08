@@ -26,6 +26,8 @@ use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 
 mod host_lifecycle;
+mod peer_credentials;
+use peer_credentials::{authenticate, ActiveCredential, PeerCredentialHashes};
 mod rate_limits;
 mod session_protocol;
 use rate_limits::{allow_mutation_batch_request, allow_request, allow_resource_request};
@@ -34,6 +36,7 @@ use rate_limits::{
     CONTROL_REQUESTS_PER_WINDOW, MUTATION_BATCH_REQUESTS_PER_WINDOW, RESOURCE_REQUESTS_PER_WINDOW,
 };
 
+mod applied_checkpoints;
 mod commit_routes;
 use commit_routes::pull_commits;
 
@@ -58,8 +61,6 @@ use crate::resource_transfer::{
     PrepareResource, ResourceTransferPort, TransferError, MAX_RESOURCE_BYTES,
 };
 
-type PeerCredentialHashes = Arc<Mutex<Vec<(DeviceId, [u8; 32])>>>;
-
 #[derive(Clone)]
 pub struct HostApiState {
     binding: SyncBinding,
@@ -81,6 +82,7 @@ pub struct HostApiState {
     checkpoint: Arc<dyn PublicationCheckpointPort>,
     authorization: Option<Arc<dyn HostPeerAuthorizationPort>>,
     snapshots: Option<Arc<dyn HostSnapshotPort>>,
+    applied_checkpoints: Option<applied_checkpoints::AppliedCheckpoints>,
     resources: Option<Arc<dyn ResourceTransferPort>>,
     /// Host wall clock in Unix milliseconds. Injected so tests can pin `now`
     /// and assert the `changed_at_ms` clamp exactly.
@@ -121,25 +123,20 @@ impl HostApiState {
             if credential.bearer_token.len() < 32 {
                 return Err(CredentialConfigError::TokenTooShort);
             }
-            credentials.push((
-                credential.device_id,
-                *blake3::hash(&credential.bearer_token).as_bytes(),
-            ));
+            credentials.push(ActiveCredential {
+                device: credential.device_id,
+                token_hash: *blake3::hash(&credential.bearer_token).as_bytes(),
+                generation: None,
+            });
         }
         if credentials.len() > 32 {
             return Err(CredentialConfigError::TooManyDevices);
         }
-        if credentials
-            .iter()
-            .enumerate()
-            .any(|(index, (device, token_hash))| {
-                credentials[..index]
-                    .iter()
-                    .any(|(prior_device, prior_hash)| {
-                        prior_device == device || prior_hash == token_hash
-                    })
+        if credentials.iter().enumerate().any(|(index, credential)| {
+            credentials[..index].iter().any(|prior| {
+                prior.device == credential.device || prior.token_hash == credential.token_hash
             })
-        {
+        }) {
             return Err(CredentialConfigError::DuplicateDeviceOrToken);
         }
         Ok(Self {
@@ -158,6 +155,7 @@ impl HostApiState {
             checkpoint,
             authorization: None,
             snapshots: None,
+            applied_checkpoints: None,
             resources: None,
             now_ms: Arc::new(system_now_ms),
             change_signal: None,
@@ -354,12 +352,12 @@ impl HostApiState {
                 .lock()
                 .map_err(|_| PairingError::Unavailable)?;
             let mut active = Vec::new();
-            for credential in credentials.iter().copied() {
+            for credential in credentials.iter() {
                 if authorization
-                    .peer_is_authorized(self.binding, credential.0)
+                    .peer_is_authorized(self.binding, credential.device)
                     .map_err(|_| pairing_provisioning_failure("authorization_lookup"))?
                 {
-                    active.push(credential);
+                    active.push(credential.clone());
                 }
             }
             *credentials = active;
@@ -376,7 +374,7 @@ impl HostApiState {
                 .map_err(|_| PairingError::Unavailable)?;
             let device_already_active = credentials
                 .iter()
-                .any(|(device, _)| *device == request.device_id);
+                .any(|credential| credential.device == request.device_id);
             if !device_already_active && credentials.len() >= 32 {
                 return Err(PairingError::Capacity);
             }
@@ -384,43 +382,8 @@ impl HostApiState {
             device_already_active
         };
         let result = registry.approve(request_id, port.as_ref(), |grant| {
-            if !self.active.load(Ordering::Acquire) {
-                return Err(PairingError::Unavailable);
-            }
-            if grant.binding != self.binding {
-                return Err(PairingError::InvalidRequest);
-            }
-            if !authorization
-                .peer_is_authorized(self.binding, grant.device_id)
-                .map_err(|_| pairing_provisioning_failure("authorization_activation_lookup"))?
-            {
-                return Err(pairing_provisioning_failure(
-                    "authorization_activation_rejected",
-                ));
-            }
-            let hash = *blake3::hash(grant.bearer_token.as_bytes()).as_bytes();
-            let mut credentials = self
-                .peer_credentials
-                .lock()
-                .map_err(|_| PairingError::Unavailable)?;
-            if let Some((_, active_hash)) = credentials
-                .iter()
-                .find(|(device, _)| *device == grant.device_id)
-            {
-                if *active_hash == hash {
-                    // Retried pairing reuses the same durable grant and is
-                    // idempotent for the live authentication set.
-                    return Ok(());
-                }
-                return Err(pairing_provisioning_failure("duplicate_active_credential"));
-            }
-            if credentials.iter().any(|(_, token)| *token == hash) {
-                return Err(pairing_provisioning_failure("duplicate_active_credential"));
-            }
-            if credentials.len() >= 32 {
-                return Err(PairingError::Capacity);
-            }
-            credentials.push((grant.device_id, hash));
+            self.activate_pairing_credential(&request, grant, port.as_ref(), authorization.as_ref())
+        });
             drop(credentials);
             Ok(())
         });
@@ -428,7 +391,7 @@ impl HostApiState {
             self.peer_credentials
                 .lock()
                 .map_err(|_| PairingError::Unavailable)?
-                .retain(|(device, _)| *device != request.device_id);
+                .retain(|credential| credential.device != request.device_id);
         }
         result
     }
@@ -446,8 +409,13 @@ impl HostApiState {
     }
 
     fn authenticated_device(&self, headers: &HeaderMap) -> Option<DeviceId> {
+        self.authenticated_credential(headers)
+            .map(|credential| credential.device)
+    }
+
+    fn authenticated_credential(&self, headers: &HeaderMap) -> Option<ActiveCredential> {
         let credentials = self.peer_credentials.lock().ok()?;
-        authenticated_device(headers, &credentials)
+        authenticate(headers, &credentials).cloned()
     }
 
     /// Enable immutable snapshot enrollment endpoints.
@@ -515,6 +483,10 @@ pub fn host_router(state: HostApiState) -> Router {
         )
         .route("/v1/commits", get(pull_commits))
         .route(
+            crate::protocol::APPLIED_CHECKPOINT_PATH,
+            post(applied_checkpoints::report).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
             "/v1/snapshots",
             get(pull_snapshot_page).post(begin_snapshot),
         )
@@ -522,6 +494,10 @@ pub fn host_router(state: HostApiState) -> Router {
         .layer(DefaultBodyLimit::max(MAX_MUTATION_BYTES))
         .layer(axum::middleware::from_fn(
             session_protocol::require_current_session,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            applied_checkpoints::advertise,
         ))
         .with_state(state)
 }
@@ -902,27 +878,6 @@ fn parse_digest(value: &str) -> Result<[u8; 32], ProtocolError> {
     Ok(digest)
 }
 
-fn authenticated_device(headers: &HeaderMap, peers: &[(DeviceId, [u8; 32])]) -> Option<DeviceId> {
-    let value = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|header| header.to_str().ok())?;
-    let provided = value.strip_prefix("Bearer ")?;
-    let digest = blake3::hash(provided.as_bytes());
-    peers.iter().find_map(|(device, expected)| {
-        constant_time_eq(digest.as_bytes(), expected).then_some(*device)
-    })
-}
-
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    let mut difference = left.len() ^ right.len();
-    for index in 0..left.len().max(right.len()) {
-        difference |= usize::from(
-            left.get(index).copied().unwrap_or(0) ^ right.get(index).copied().unwrap_or(0),
-        );
-    }
-    difference == 0
-}
-
 /// Host wall clock in Unix milliseconds, saturating at `u64::MAX`.
 fn system_now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -943,34 +898,6 @@ fn api_error(status: StatusCode, error: &'static str) -> Response<Body> {
         );
     }
     response
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bearer_comparison_rejects_prefix_length_and_content_mismatches() {
-        let token = b"0123456789abcdef0123456789abcdef";
-        let device = DeviceId::new();
-        let peers = [(device, *blake3::hash(token).as_bytes())];
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "authorization",
-            "Bearer 0123456789abcdef0123456789abcdef".parse().unwrap(),
-        );
-        assert_eq!(authenticated_device(&headers, &peers), Some(device));
-        headers.insert(
-            "authorization",
-            "Bearer 0123456789abcdef0123456789abcdeg".parse().unwrap(),
-        );
-        assert_eq!(authenticated_device(&headers, &peers), None);
-        headers.insert(
-            "authorization",
-            "Basic 0123456789abcdef0123456789abcdef".parse().unwrap(),
-        );
-        assert_eq!(authenticated_device(&headers, &peers), None);
-    }
 }
 
 #[cfg(test)]

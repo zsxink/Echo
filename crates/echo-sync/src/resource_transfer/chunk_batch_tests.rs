@@ -221,3 +221,44 @@ fn retries_cannot_acknowledge_a_checkpoint_until_its_directory_sync_succeeds() {
         "retry seals existing data without rewriting it"
     );
 }
+
+#[test]
+fn completion_signal_advances_only_on_the_first_successful_seal() {
+    let temporary = tempfile::tempdir().unwrap();
+    let store = FileResourceStore::new(temporary.path().canonicalize().unwrap()).unwrap();
+    let bytes = b"durable completion signal";
+    let request = request(bytes);
+    let owner = DeviceId::new();
+    let upload = store.prepare(owner, &request).unwrap().upload_id;
+    store
+        .write_chunks(request.binding, owner, &upload, &[chunk(0, bytes)])
+        .unwrap();
+
+    SYNCS.set(Syncs {
+        fail_directory: true,
+        ..Syncs::default()
+    });
+    assert!(store.complete(request.binding, owner, &upload).is_err());
+    assert!(store.complete(request.binding, owner, &upload).is_err());
+    assert_eq!(store.completion_generation(), 0);
+    SYNCS.set(Syncs::default());
+    assert!(
+        store
+            .complete(request.binding, owner, &upload)
+            .unwrap()
+            .complete
+    );
+    assert_eq!(store.completion_generation(), 1);
+    assert!(
+        store
+            .complete(request.binding, owner, &upload)
+            .unwrap()
+            .complete
+    );
+    assert!(store.prepare(owner, &request).unwrap().complete);
+    assert_eq!(
+        store.completion_generation(),
+        1,
+        "replayed ACKs cannot reset backoff"
+    );
+}

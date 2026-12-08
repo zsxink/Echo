@@ -467,6 +467,33 @@ fn discard_staging_path_removes_the_empty_operation_slot_directory() {
 }
 
 #[test]
+fn pruning_never_removes_bytes_or_accepts_an_unowned_operation_path() {
+    let (dir, root, fs) = setup();
+    let staged = StagedResource::new(OperationId::new(), "audio").unwrap();
+    let copy = fs
+        .stage_stream(root, &staged, &mut (&b"retained"[..]))
+        .unwrap();
+    fs.prune_staging_parent(root, &copy.staged_path).unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join(copy.staged_path.normalized())).unwrap(),
+        b"retained"
+    );
+    let foreign = RelativeMediaPath::new("echo/tmp/foreign/audio").unwrap();
+    assert_eq!(
+        fs.prune_staging_parent(root, &foreign).unwrap_err().code(),
+        "permission"
+    );
+    let root_path = RelativeMediaPath::new("echo/tmp/audio").unwrap();
+    assert_eq!(
+        fs.prune_staging_parent(root, &root_path)
+            .unwrap_err()
+            .code(),
+        "permission"
+    );
+    assert!(dir.path().join("echo/tmp").is_dir());
+}
+
+#[test]
 fn discard_published_removes_only_real_files_and_never_symlinks() {
     let (dir, root, fs) = setup();
     let target = RelativeMediaPath::new("被删.flac").unwrap();

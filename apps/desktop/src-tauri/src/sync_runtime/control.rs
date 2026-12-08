@@ -103,6 +103,8 @@ impl SyncRuntime {
         if self.status().enabled {
             self.stop_inner(StopWait::Wait)?;
         }
+        tracing::info!(target: "echo_desktop::sync", operation = "sync_stop",
+            "network sync stopped; local durable library writes remain enabled");
         Ok(self.status())
     }
 

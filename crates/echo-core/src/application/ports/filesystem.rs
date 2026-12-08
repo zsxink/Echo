@@ -166,6 +166,13 @@ impl StagedResource {
 /// is the one that keeps both the API surface and the scale rule honest.
 #[allow(clippy::redundant_pub_crate)] // Public would trip the ≤6 public-trait-method gate.
 pub(crate) trait LegacyLibraryFileSystem: Send + Sync {
+    fn prune_staging_parent(
+        &self,
+        _root: LibraryRootId,
+        _path: &RelativeMediaPath,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
     /// Whether a failed publication is blocked by a temporary file lock.
     /// Adapters classify native errors; unrelated permissions stay errors.
     fn is_publication_blocked(&self, _error: &Error) -> bool {
