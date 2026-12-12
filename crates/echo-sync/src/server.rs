@@ -384,9 +384,6 @@ impl HostApiState {
         let result = registry.approve(request_id, port.as_ref(), |grant| {
             self.activate_pairing_credential(&request, grant, port.as_ref(), authorization.as_ref())
         });
-            drop(credentials);
-            Ok(())
-        });
         if result.is_err() && !had_active_credential {
             self.peer_credentials
                 .lock()

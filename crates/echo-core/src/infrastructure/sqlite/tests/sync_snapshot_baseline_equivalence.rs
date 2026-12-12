@@ -4,12 +4,12 @@ use crate::domain::sync::{
 };
 use serde_json::json;
 
-struct Snapshot {
-    checkpoint: CommitCheckpoint,
-    records: Vec<HostSnapshotRecord>,
+pub(super) struct Snapshot {
+    pub(super) checkpoint: CommitCheckpoint,
+    pub(super) records: Vec<HostSnapshotRecord>,
 }
 
-fn read_snapshot(database: &SqliteDatabase, binding: SyncBinding) -> Snapshot {
+pub(super) fn read_snapshot(database: &SqliteDatabase, binding: SyncBinding) -> Snapshot {
     let session = database.create_host_snapshot(binding, 2, 60_000).unwrap();
     let mut records = Vec::new();
     let mut next = Some(0);
@@ -28,7 +28,7 @@ fn read_snapshot(database: &SqliteDatabase, binding: SyncBinding) -> Snapshot {
     }
 }
 
-fn play_count(
+pub(super) fn play_count(
     database: &SqliteDatabase,
     song: SongId,
     author: DeviceId,
@@ -50,7 +50,7 @@ fn play_count(
 
 // Current hosts accumulate buckets at confirmation time. Exercise the
 // snapshot fold with a valid log entry that carries only its author's bucket.
-fn publish_sparse_stats(
+pub(super) fn publish_sparse_stats(
     database: &SqliteDatabase,
     binding: SyncBinding,
     stats: &MutationCandidate,

@@ -164,6 +164,25 @@ pub(super) fn project(
             _ => None,
         })
         .ok_or_else(|| Error::conflict("ledger has no binding"))?;
+    // A committed baseline is the online projection boundary. Replaying
+    // retained history on startup repairs the suffix but must never refill the
+    // rows the host intentionally reclaimed.
+    let baseline: Option<u64> = c
+        .query_row(
+            "SELECT commit_seq FROM sync_snapshot_baselines
+             WHERE library_id=?1 AND authority_id=?2 AND epoch=?3",
+            params![
+                b.library_id.as_uuid().to_string(),
+                b.authority_id.as_uuid().to_string(),
+                b.epoch.as_u64()
+            ],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(storage)?;
+    if baseline.is_some_and(|baseline| commit.sequence.as_u64() <= baseline) {
+        return Ok(None);
+    }
     let existing: Option<(String, Vec<u8>)> = c
         .query_row(
             "SELECT canonical_json,commit_digest FROM sync_commits WHERE commit_seq=?1",

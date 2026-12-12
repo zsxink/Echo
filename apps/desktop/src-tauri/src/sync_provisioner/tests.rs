@@ -933,6 +933,8 @@ mod blocking_apply;
 mod embedded_resources;
 #[path = "tests/merge_cycle.rs"]
 mod merge_cycle;
+#[path = "tests/merge_cycle_recovery.rs"]
+mod merge_cycle_recovery;
 #[path = "tests/piggyback.rs"]
 mod piggyback;
 #[path = "tests/queue_authorization.rs"]

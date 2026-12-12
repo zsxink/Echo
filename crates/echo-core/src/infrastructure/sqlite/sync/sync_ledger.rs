@@ -27,6 +27,8 @@ mod applied_checkpoints;
 mod host_ledger;
 #[path = "sync_ledger/host_ledger_apply.rs"]
 mod host_ledger_apply;
+#[path = "sync_ledger/host_truncation.rs"]
+mod host_truncation;
 
 const DETACH_CONTEXT_TABLES: &[&str] = &[
     "sync_snapshot_pages",

@@ -99,7 +99,9 @@ impl HostApiState {
             device: grant.device_id,
             token_hash: hash,
             generation,
-
+        });
+        drop(credentials);
+        Ok(())
     }
 }
 

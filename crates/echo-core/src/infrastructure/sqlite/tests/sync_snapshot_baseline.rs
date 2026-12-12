@@ -5,6 +5,8 @@ use crate::domain::sync::PROTOCOL_VERSION;
 
 #[path = "sync_snapshot_baseline_equivalence.rs"]
 mod equivalence;
+#[path = "sync_host_log_truncation.rs"]
+mod truncation;
 
 fn seed_baseline(database: &SqliteDatabase, binding: SyncBinding) -> MutationCandidate {
     let checkpoint = with_resource(database, binding, "media/snapshot.flac");

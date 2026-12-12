@@ -45,17 +45,115 @@ impl SqliteDatabase {
         })
     }
 
-    /// Whether this host identity has a durable replica cursor. A zero cursor
-    /// is valid for a successfully completed empty-host snapshot.
+    /// Whether this host identity has a durable replica cursor and no
+    /// re-bootstrap is still in flight. A zero cursor is valid for a
+    /// successfully completed empty-host snapshot.
     pub fn replica_enrollment_complete(&self, host: DeviceId) -> Result<bool, Error> {
         self.with_reader(|connection| {
+            let peer = host.as_uuid().to_string();
             connection
                 .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sync_peer_cursors WHERE peer_device_id=?1)",
-                    params![host.as_uuid().to_string()],
+                    "SELECT EXISTS(SELECT 1 FROM sync_peer_cursors WHERE peer_device_id=?1)
+                        AND NOT EXISTS(SELECT 1 FROM sync_replica_snapshot_sessions WHERE peer_device_id=?1 AND completed=0)
+                        AND NOT EXISTS(SELECT 1 FROM sync_state WHERE key LIKE 'replica_rebootstrap:%:' || ?1)",
+                    params![peer],
                     |row| row.get(0),
                 )
                 .map_err(storage)
+        })
+    }
+
+    /// Whether a durable `snapshot_required` re-bootstrap is pending for this
+    /// exact host binding and local root.
+    pub fn replica_rebootstrap_pending(
+        &self,
+        host: DeviceId,
+        binding: SyncBinding,
+    ) -> Result<bool, Error> {
+        self.with_reader(move |connection| {
+            let peer = host.as_uuid().to_string();
+            let root: Option<String> = connection
+                .query_row(
+                    "SELECT local_root_uuid FROM sync_binding WHERE singleton=1 AND role='replica' AND local_root_uuid IS NOT NULL AND library_id=?1 AND authority_id=?2 AND epoch=?3",
+                    params![
+                        binding.library_id.as_uuid().to_string(),
+                        binding.authority_id.as_uuid().to_string(),
+                        i64::try_from(binding.epoch.as_u64()).map_err(storage)?
+                    ],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(storage)?;
+            root.map_or_else(
+                || Ok(false),
+                |root| rebootstrap_requested(connection, &root, &peer, binding),
+            )
+        })
+    }
+
+    /// Durably request a fresh snapshot for an existing replica checkpoint
+    /// that the host proved belongs to a reclaimed prefix. The old cursor,
+    /// pending queue, conflicts and local catalog stay untouched; only private
+    /// snapshot staging from an earlier attempt is discarded.
+    pub fn prepare_replica_rebootstrap(
+        &self,
+        host: DeviceId,
+        root: crate::domain::ids::LibraryRootId,
+        binding: SyncBinding,
+    ) -> Result<(), Error> {
+        let peer = host.as_uuid().to_string();
+        let root = root.to_string();
+        self.writer.run(move |connection| {
+            let tx = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(storage)?;
+            let configured: Option<String> = tx
+                .query_row(
+                    "SELECT local_root_uuid FROM sync_binding WHERE singleton=1 AND role='replica' AND local_root_uuid IS NOT NULL AND library_id=?1 AND authority_id=?2 AND epoch=?3",
+                    params![
+                        binding.library_id.as_uuid().to_string(),
+                        binding.authority_id.as_uuid().to_string(),
+                        i64::try_from(binding.epoch.as_u64()).map_err(storage)?
+                    ],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(storage)?;
+            if configured.as_deref() != Some(root.as_str()) {
+                return Err(Error::conflict(
+                    "snapshot re-bootstrap requires the matching replica binding",
+                ));
+            }
+            if !rebootstrap_requested(&tx, &root, &peer, binding)? {
+                // Any frozen session from before the reclaimed anchor is no
+                // longer a legal continuation point.
+                tx.execute(
+                    "DELETE FROM sync_replica_snapshot_sessions WHERE peer_device_id=?1",
+                    params![peer],
+                )
+                .map_err(storage)?;
+                tx.execute(
+                    "INSERT INTO sync_state(key,value) VALUES(?1,?2)
+                     ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    params![
+                        rebootstrap_key(&root, &peer),
+                        serde_json::to_string(&binding).map_err(storage)?
+                    ],
+                )
+                .map_err(storage)?;
+            }
+            // The non-empty target remains a merge: local-only objects and the
+            // pending queue survive the snapshot.
+            tx.execute(
+                "INSERT INTO sync_state(key,value) VALUES(?1,?2)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                params![
+                    replacement_key(&root),
+                    serde_json::to_string(&binding).map_err(storage)?
+                ],
+            )
+            .map_err(storage)?;
+            tx.commit().map_err(storage)
         })
     }
 
@@ -145,14 +243,13 @@ impl ReplicaSnapshotApplyPort for SqliteDatabase {
             }
             if page.next_page_index.is_none() {
                 ensure_snapshot_root_ownership(&tx, &page.snapshot_token, &root)?;
+                ensure_replica_cursor_can_advance(&tx, &peer, &page.checkpoint)?;
                 finish_snapshot(&tx, &page, &root)?;
-                tx.execute(
-                    "INSERT INTO sync_peer_cursors(peer_device_id,applied_commit_seq,applied_digest,resource_bytes_complete,updated_at) VALUES(?1,?2,?3,0,?4)",
-                    params![peer,i64::try_from(page.checkpoint.sequence.as_u64()).map_err(storage)?,page.checkpoint.digest.as_slice(),now_ms()],
-                ).map_err(storage)?;
+                upsert_replica_cursor(&tx, &peer, &page.checkpoint)?;
                 tx.execute("UPDATE sync_replica_snapshot_sessions SET completed=1 WHERE token=?1",params![page.snapshot_token]).map_err(storage)?;
                 tx.execute("DELETE FROM sync_replica_snapshot_records WHERE token=?1",params![page.snapshot_token]).map_err(storage)?;
                 tx.execute("DELETE FROM sync_state WHERE key=?1", params![replacement_key(&root)]).map_err(storage)?;
+                tx.execute("DELETE FROM sync_state WHERE key=?1", params![rebootstrap_key(&root, &peer)]).map_err(storage)?;
             } else {
                 tx.execute("UPDATE sync_replica_snapshot_sessions SET next_page_index=?2 WHERE token=?1",params![page.snapshot_token,page.next_page_index]).map_err(storage)?;
             }
@@ -331,6 +428,34 @@ fn replacement_key(root: &str) -> String {
     format!("replica_enrollment_replace:{root}")
 }
 
+fn rebootstrap_key(root: &str, peer: &str) -> String {
+    format!("replica_rebootstrap:{root}:{peer}")
+}
+
+fn rebootstrap_requested(
+    connection: &Connection,
+    root: &str,
+    peer: &str,
+    binding: SyncBinding,
+) -> Result<bool, Error> {
+    let saved: Option<String> = connection
+        .query_row(
+            "SELECT value FROM sync_state WHERE key=?1",
+            params![rebootstrap_key(root, peer)],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(storage)?;
+    saved
+        .map(|value| {
+            serde_json::from_str::<SyncBinding>(&value)
+                .map(|saved| saved == binding)
+                .map_err(storage)
+        })
+        .transpose()
+        .map(|requested| requested.unwrap_or(false))
+}
+
 fn replacement_requested(
     connection: &Connection,
     root: &str,
@@ -440,6 +565,65 @@ fn visit_records(
     Ok(())
 }
 
+fn ensure_replica_cursor_can_advance(
+    connection: &Connection,
+    peer: &str,
+    checkpoint: &crate::domain::sync::CommitCheckpoint,
+) -> Result<(), Error> {
+    let existing: Option<(i64, Vec<u8>)> = connection
+        .query_row(
+            "SELECT applied_commit_seq, applied_digest FROM sync_peer_cursors WHERE peer_device_id=?1",
+            params![peer],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(storage)?;
+    let Some((sequence, digest)) = existing else {
+        return Ok(());
+    };
+    let previous: [u8; 32] =
+        digest
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::InvariantViolation {
+                why: "invalid replica cursor digest length".to_owned(),
+            })?;
+    let sequence = u64::try_from(sequence).map_err(storage)?;
+    if checkpoint.sequence.as_u64() < sequence
+        || (checkpoint.sequence.as_u64() == sequence && checkpoint.digest != previous)
+    {
+        return Err(Error::conflict(
+            "snapshot checkpoint would move the replica cursor backwards",
+        ));
+    }
+    Ok(())
+}
+
+fn upsert_replica_cursor(
+    connection: &Connection,
+    peer: &str,
+    checkpoint: &crate::domain::sync::CommitCheckpoint,
+) -> Result<(), Error> {
+    connection
+        .execute(
+            "INSERT INTO sync_peer_cursors(peer_device_id,applied_commit_seq,applied_digest,resource_bytes_complete,updated_at)
+             VALUES(?1,?2,?3,0,?4)
+             ON CONFLICT(peer_device_id) DO UPDATE SET
+                applied_commit_seq=excluded.applied_commit_seq,
+                applied_digest=excluded.applied_digest,
+                resource_bytes_complete=excluded.resource_bytes_complete,
+                updated_at=excluded.updated_at",
+            params![
+                peer,
+                i64::try_from(checkpoint.sequence.as_u64()).map_err(storage)?,
+                checkpoint.digest.as_slice(),
+                now_ms()
+            ],
+        )
+        .map_err(storage)?;
+    Ok(())
+}
+
 fn finish_snapshot(
     connection: &Connection,
     page: &ReplicaSnapshotPage,
@@ -464,10 +648,37 @@ fn finish_snapshot(
                 }
             }
             HostSnapshotRecord::SongAlias { alias, canonical } => {
-                connection.execute("INSERT INTO sync_song_aliases(alias_song_uuid,canonical_song_uuid,commit_seq) VALUES(?1,?2,?3)",params![alias.to_string(),canonical.to_string(),i64::try_from(page.checkpoint.sequence.as_u64()).map_err(storage)?]).map_err(storage)?;
+                let alias = alias.to_string();
+                let canonical = canonical.to_string();
+                let saved: Option<String> = connection
+                    .query_row(
+                        "SELECT canonical_song_uuid FROM sync_song_aliases WHERE alias_song_uuid=?1",
+                        params![alias],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(storage)?;
+                if saved.as_deref().is_some_and(|value| value != canonical) {
+                    return Err(Error::conflict("song alias identity was remapped"));
+                }
+                connection.execute("INSERT INTO sync_song_aliases(alias_song_uuid,canonical_song_uuid,commit_seq) VALUES(?1,?2,?3) ON CONFLICT(alias_song_uuid) DO UPDATE SET commit_seq=excluded.commit_seq",params![alias,canonical,i64::try_from(page.checkpoint.sequence.as_u64()).map_err(storage)?]).map_err(storage)?;
             }
             HostSnapshotRecord::PlaylistMemberAlias(alias) => {
-                connection.execute("INSERT INTO sync_member_aliases(playlist_uuid,alias_member_uuid,canonical_member_uuid,commit_seq) VALUES(?1,?2,?3,?4)",params![alias.playlist_id.to_string(),alias.alias_member_id.to_string(),alias.canonical_member_id.to_string(),i64::try_from(page.checkpoint.sequence.as_u64()).map_err(storage)?]).map_err(storage)?;
+                let playlist = alias.playlist_id.to_string();
+                let member = alias.alias_member_id.to_string();
+                let canonical = alias.canonical_member_id.to_string();
+                let saved: Option<String> = connection
+                    .query_row(
+                        "SELECT canonical_member_uuid FROM sync_member_aliases WHERE playlist_uuid=?1 AND alias_member_uuid=?2",
+                        params![playlist, member],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(storage)?;
+                if saved.as_deref().is_some_and(|value| value != canonical) {
+                    return Err(Error::conflict("member alias identity was remapped"));
+                }
+                connection.execute("INSERT INTO sync_member_aliases(playlist_uuid,alias_member_uuid,canonical_member_uuid,commit_seq) VALUES(?1,?2,?3,?4) ON CONFLICT(playlist_uuid,alias_member_uuid) DO UPDATE SET commit_seq=excluded.commit_seq",params![playlist,member,canonical,i64::try_from(page.checkpoint.sequence.as_u64()).map_err(storage)?]).map_err(storage)?;
             }
         }
         Ok(())

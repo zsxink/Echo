@@ -74,6 +74,8 @@ pub enum SyncRuntimeError {
     SyncMutationRejected,
     SyncRateLimited,
     SyncCheckpointMismatch,
+    /// The host reclaimed the peer's pull anchor; a fresh snapshot is required.
+    SyncSnapshotRequired,
     SyncProtocolFailed,
     WorkerFailed,
 }
@@ -108,6 +110,7 @@ impl SyncRuntimeError {
             Self::SyncMutationRejected => "sync.mutationRejected",
             Self::SyncRateLimited => "sync.rateLimited",
             Self::SyncCheckpointMismatch => "sync.checkpointMismatch",
+            Self::SyncSnapshotRequired => "sync.snapshotRequired",
             Self::SyncProtocolFailed => "sync.protocolFailed",
             Self::WorkerFailed => "sync.workerFailed",
         }

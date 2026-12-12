@@ -65,6 +65,16 @@ A v3 host that supports applied-checkpoint reports advertises `x-echo-applied-ch
 
 The host checks the report against the current authorization instance and published anchor. A repeated report leaves the watermark unchanged. Revoking a device and pairing it again starts a new authorization with no reports. Existing v2 hosts and v3 hosts without the advertised capability continue through their existing synchronization paths.
 
+## 主机日志回收后的重新引导
+
+主机开启默认关闭的日志回收后，会把已验证的已发布前缀折叠进 `sync_snapshot_baselines` 并删除对应的在线 `sync_commits` 行。基线 H 本身仍是正常续拉锚点：从端从 H 拉取时得到空的安全后缀页，不需要快照。
+
+从端记录的检查点低于 H 时，只有主机在可信保留证据中按同一绑定和序号验证该锚点确属回收前缀且摘要一致，才返回可识别的 `409 snapshot_required`。坏摘要、未知锚点、跳号、真实分叉或证据不足仍按原有锚点/摘要冲突失败，不能借此触发快照或清除检查点。
+
+支持重新引导的新版从端收到该响应后，以同一绑定重新验证并耐久应用主机快照：保留本机资料、本地待确认队列、冲突状态和可恢复的部分媒体传输；快照完成前不推进耐久检查点，失败时保留下一次重试的持久意图。快照成功后才更新检查点并继续增量同步。
+
+旧客户端遇到低于 H 的已回收锚点会按普通冲突失败，必须升级到支持 `snapshot_required` 重新引导的版本；升级沿用既有配对、资料库与绑定，不要清空同步数据库、退出配对或恢复主机。未启用回收的主机不会产生该响应，现有 session v3 / evidence v2 及 v2 主机回退路径保持不变。仅在确认端点返回空的 404/405 或显式不支持错误时才做能力降级；鉴权、绑定、摘要、协议和传输错误不得降级。关闭回收开关只停止新增删除，已有基线和回收边界继续生效；已截断的 SQLite 只应由理解基线的新版本打开，回退旧二进制前须使用可读备份或完整恢复流程还原兼容的在线日志。
+
 ## Staging maintenance and stopped sessions
 
 Maintenance scans at most 16 journal rows per sync pass and considers only completed publications from the current root. Empty matching pages still advance the scan. It removes only the exact empty operation directories named by those historical journals, including journals superseded by later media or deletion. It never enumerates sibling staging directories, deletes unknown staging bytes or treats an arbitrary UUID directory as evidence of completion. Selection stops after catching up and restarts when host or peer publication adds work. Interrupted or nonempty staging remains available for recovery.

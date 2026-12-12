@@ -9,7 +9,7 @@ use crate::error::Error;
 use crate::infrastructure::sqlite::{support::storage, SqliteDatabase};
 
 use super::host_ledger::{
-    observed_published_prefix, published_prefix_key, stored_published_prefix,
+    observed_published_prefix, published_prefix_key, snapshot_baseline, stored_published_prefix,
 };
 
 impl HostAppliedCheckpointPort for SqliteDatabase {
@@ -62,6 +62,12 @@ impl HostAppliedCheckpointPort for SqliteDatabase {
                 params![sequence, library, authority, epoch],
                 |row| row.get(0),
             ).optional().map_err(storage)?;
+            // A reclaimed prefix is proven by the folded baseline checkpoint.
+            let anchor = match anchor {
+                Some(bytes) => Some(bytes),
+                None => snapshot_baseline(&tx, &library, &authority, epoch)?
+                    .and_then(|(baseline, digest)| (baseline == sequence).then_some(digest)),
+            };
             if anchor != Some(checkpoint.digest)
                 || !contains_published_prefix(&tx, &root, &library, &authority, epoch, sequence)?
             {
@@ -101,7 +107,7 @@ impl HostAppliedCheckpointPort for SqliteDatabase {
     }
 }
 
-fn contains_published_prefix(
+pub(super) fn contains_published_prefix(
     tx: &Transaction<'_>,
     root: &str,
     library: &str,
@@ -118,15 +124,23 @@ fn contains_published_prefix(
     if stored == Some(observed) {
         return Ok(true);
     }
+    // A folded baseline proves every sequence at or below itself.
+    let baseline = snapshot_baseline(tx, library, authority, epoch)?.map_or(0, |(seq, _)| seq);
+    if sequence < baseline {
+        return Ok(false);
+    }
+    if sequence == baseline {
+        return Ok(true);
+    }
     // Projects made by a build without the watermark can still report an
     // existing valid prefix. An ACK never backfills the publisher's cache.
     let rows: i64 = tx
         .query_row(
             "SELECT COUNT(*) FROM sync_commits WHERE publication_state='published'
-           AND library_id=?1 AND authority_id=?2 AND epoch=?3 AND commit_seq BETWEEN 1 AND ?4",
-            params![library, authority, epoch, sequence],
+           AND library_id=?1 AND authority_id=?2 AND epoch=?3 AND commit_seq BETWEEN ?5 AND ?4",
+            params![library, authority, epoch, sequence, baseline + 1],
             |row| row.get(0),
         )
         .map_err(storage)?;
-    Ok(rows == sequence)
+    Ok(rows == sequence - baseline)
 }

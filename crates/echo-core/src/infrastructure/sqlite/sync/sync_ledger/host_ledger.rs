@@ -55,6 +55,232 @@ fn candidate_digest(candidate: &MutationCandidate) -> Result<blake3::Hash, Error
     Ok(blake3::hash(&payload))
 }
 
+/// The folded baseline checkpoint for one binding, if a reclaimed prefix was
+/// already replaced by object records.
+pub(super) fn snapshot_baseline(
+    tx: &rusqlite::Transaction<'_>,
+    library: &str,
+    authority: &str,
+    epoch: i64,
+) -> Result<Option<(i64, [u8; 32])>, Error> {
+    let row: Option<(i64, Vec<u8>)> = tx
+        .prepare_cached(
+            "SELECT commit_seq,commit_digest FROM sync_snapshot_baselines
+             WHERE library_id=?1 AND authority_id=?2 AND epoch=?3",
+        )
+        .map_err(storage)?
+        .query_row(params![library, authority, epoch], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()
+        .map_err(storage)?;
+    row.map(|(sequence, digest)| {
+        let digest: [u8; 32] =
+            digest
+                .as_slice()
+                .try_into()
+                .map_err(|_| Error::InvariantViolation {
+                    why: "invalid snapshot baseline digest".to_owned(),
+                })?;
+        Ok((sequence, digest))
+    })
+    .transpose()
+}
+
+/// Next commit position in the binding chain. Empty suffixes continue from the
+/// folded baseline rather than restarting at one.
+fn next_commit_sequence(
+    tx: &rusqlite::Transaction<'_>,
+    library: &str,
+    authority: &str,
+    epoch: i64,
+) -> Result<i64, Error> {
+    let next: i64 = tx
+        .query_row(
+            "SELECT COALESCE(MAX(commit_seq), 0) + 1 FROM sync_commits",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(storage)?;
+    let baseline = snapshot_baseline(tx, library, authority, epoch)?.map_or(0, |(seq, _)| seq);
+    Ok(next.max(baseline.saturating_add(1)))
+}
+
+/// Digest of the newest commit in the binding chain, or of the baseline when
+/// the published suffix is empty.
+fn last_commit_digest(
+    tx: &rusqlite::Transaction<'_>,
+    library: &str,
+    authority: &str,
+    epoch: i64,
+) -> Result<[u8; 32], Error> {
+    let last: Option<Vec<u8>> = tx
+        .query_row(
+            "SELECT commit_digest FROM sync_commits ORDER BY commit_seq DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(storage)?;
+    match last {
+        Some(bytes) => bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::InvariantViolation {
+                why: "invalid previous LAN commit digest".to_owned(),
+            }),
+        None => {
+            Ok(snapshot_baseline(tx, library, authority, epoch)?
+                .map_or([0; 32], |(_, digest)| digest))
+        }
+    }
+}
+
+fn decode_digest(value: &str) -> Result<[u8; 32], Error> {
+    let hash = blake3::Hash::from_hex(value)
+        .map_err(|_| Error::conflict("invalid retained ledger digest"))?;
+    Ok(*hash.as_bytes())
+}
+
+/// Re-check a historical commit digest from trusted retained directory
+/// evidence when its online row was reclaimed. Retained evidence is the only
+/// remaining source that can prove a below-baseline anchor. `identity`
+/// restricts the check to one operation; `None` asks only whether the exact
+/// binding and sequence had one unambiguous published digest.
+fn retained_commit_digest(
+    tx: &rusqlite::Transaction<'_>,
+    binding: SyncBinding,
+    sequence: i64,
+    identity: Option<(&str, &str)>,
+) -> Result<Option<[u8; 32]>, Error> {
+    let root = super::super::durability::active_root(tx)?.to_string();
+    let library = binding.library_id.as_uuid().to_string();
+    let authority = binding.authority_id.as_uuid().to_string();
+    let mut statement = tx
+        .prepare(
+            "SELECT envelope_json FROM library_recovery_records
+             WHERE library_root_uuid=?1 AND row_kind='state'
+               AND json_extract(envelope_json,'$.payload.schema')='echo.sync.commit.v1'
+               AND json_extract(envelope_json,'$.payload.sequence')=?2",
+        )
+        .map_err(storage)?;
+    let rows = statement
+        .query_map(params![root, sequence], |row| row.get::<_, String>(0))
+        .map_err(storage)?;
+    let mut found = None;
+    for row in rows {
+        let envelope: serde_json::Value =
+            serde_json::from_str(&row.map_err(storage)?).map_err(storage)?;
+        let payload = &envelope["payload"];
+        let identity_matches = identity.is_none_or(|(origin, mutation)| {
+            payload.get("author").and_then(serde_json::Value::as_str) == Some(origin)
+                && payload
+                    .get("mutation_id")
+                    .and_then(serde_json::Value::as_str)
+                    == Some(mutation)
+        });
+        let binding_matches = payload.get("library").and_then(serde_json::Value::as_str)
+            == Some(library.as_str())
+            && payload.get("authority").and_then(serde_json::Value::as_str)
+                == Some(authority.as_str())
+            && payload.get("epoch").and_then(serde_json::Value::as_u64)
+                == Some(binding.epoch.as_u64())
+            && payload
+                .get("publication")
+                .and_then(serde_json::Value::as_str)
+                == Some("published");
+        if !binding_matches || !identity_matches {
+            continue;
+        }
+        let body = payload
+            .get("original_body")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| Error::conflict("retained ledger has no original body"))?;
+        let parsed: serde_json::Value = serde_json::from_str(body).map_err(storage)?;
+        if parsed != payload["body"] {
+            return Err(Error::conflict(
+                "retained ledger body differs from its original bytes",
+            ));
+        }
+        let previous = decode_digest(
+            payload
+                .get("previous_digest")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| Error::conflict("retained ledger has no predecessor"))?,
+        )?;
+        let digest = decode_digest(
+            payload
+                .get("digest")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| Error::conflict("retained ledger has no digest"))?,
+        )?;
+        let verified = crate::domain::sync::lan_commit_digest(
+            u64::try_from(sequence).map_err(storage)?,
+            &previous,
+            body.as_bytes(),
+        )
+        .map_err(storage)?;
+        if verified != digest {
+            return Err(Error::conflict("retained ledger digest does not verify"));
+        }
+        if found.is_some_and(|old| old != digest) {
+            return Err(Error::conflict("retained ledger has a forked history"));
+        }
+        found = Some(digest);
+    }
+    Ok(found)
+}
+
+/// Resolve the published digest at `sequence` for a known operation identity:
+/// live row first, folded baseline second, retained evidence last.
+fn known_commit_digest(
+    tx: &rusqlite::Transaction<'_>,
+    binding: SyncBinding,
+    sequence: i64,
+    origin: &str,
+    mutation: &str,
+) -> Result<Option<[u8; 32]>, Error> {
+    let row: Option<Vec<u8>> = tx
+        .prepare_cached(
+            "SELECT commit_digest FROM sync_commits
+             WHERE commit_seq=?1 AND library_id=?2 AND authority_id=?3 AND epoch=?4
+               AND publication_state='published'",
+        )
+        .map_err(storage)?
+        .query_row(
+            params![
+                sequence,
+                binding.library_id.as_uuid().to_string(),
+                binding.authority_id.as_uuid().to_string(),
+                i64::try_from(binding.epoch.as_u64()).map_err(storage)?
+            ],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(storage)?;
+    if let Some(bytes) = row {
+        return bytes
+            .as_slice()
+            .try_into()
+            .map(Some)
+            .map_err(|_| Error::InvariantViolation {
+                why: "invalid published digest length".to_owned(),
+            });
+    }
+    let baseline = snapshot_baseline(
+        tx,
+        &binding.library_id.as_uuid().to_string(),
+        &binding.authority_id.as_uuid().to_string(),
+        i64::try_from(binding.epoch.as_u64()).map_err(storage)?,
+    )?;
+    if let Some((seq, digest)) = baseline {
+        if seq == sequence {
+            return Ok(Some(digest));
+        }
+    }
+    retained_commit_digest(tx, binding, sequence, Some((origin, mutation)))
+}
+
 /// Namespace of the durable publication watermark. The local root is part of
 /// the key so `detach_lan_sync_context`'s `DELETE FROM sync_state WHERE key
 /// LIKE '%<root>%'` invalidates it together with the rest of the context.
@@ -67,7 +293,7 @@ pub(super) fn published_prefix_key(
     format!("host_published_seq:{root}:{library}:{authority}:{epoch}")
 }
 
-fn write_published_prefix(
+pub(super) fn write_published_prefix(
     tx: &rusqlite::Transaction<'_>,
     key: &str,
     prefix: i64,
@@ -99,6 +325,9 @@ pub(super) fn observed_published_prefix(
     authority: &str,
     epoch: i64,
 ) -> Result<i64, Error> {
+    // A folded baseline proves its own prefix even when every online row below
+    // it was reclaimed and the published suffix is empty.
+    let baseline = snapshot_baseline(tx, library, authority, epoch)?.map_or(0, |(seq, _)| seq);
     // `publication_state` is constrained to exactly these two values, so both
     // boundaries are single index probes on `sync_commits_publication`.
     let first_unpublished: Option<i64> = tx
@@ -115,9 +344,11 @@ pub(super) fn observed_published_prefix(
         .map_err(storage)?
         .query_row(params![library, authority, epoch], |row| row.get(0))
         .map_err(storage)?;
-    Ok(first_unpublished.map_or(newest_published, |first| {
-        first.saturating_sub(1).min(newest_published)
-    }))
+    Ok(
+        baseline.max(first_unpublished.map_or(newest_published, |first| {
+            first.saturating_sub(1).min(newest_published)
+        })),
+    )
 }
 
 /// Length of the proven "every commit at or below this sequence is published
@@ -150,16 +381,19 @@ fn resolve_published_prefix(
     if stored == Some(observed) {
         return Ok(observed);
     }
+    let baseline = snapshot_baseline(tx, library, authority, epoch)?.map_or(0, |(seq, _)| seq);
+    // The baseline replaces every row at or below its sequence, so only the
+    // suffix above it must still be present and published.
     let (predecessors, invalid): (i64, i64) = tx
         .prepare_cached(
-            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN publication_state!='published' OR library_id!=?2 OR authority_id!=?3 OR epoch!=?4 THEN 1 ELSE 0 END),0) FROM sync_commits WHERE commit_seq<?1",
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN publication_state!='published' OR library_id!=?2 OR authority_id!=?3 OR epoch!=?4 THEN 1 ELSE 0 END),0) FROM sync_commits WHERE commit_seq<?1 AND commit_seq>?5",
         )
         .map_err(storage)?
-        .query_row(params![sequence, library, authority, epoch], |row| {
+        .query_row(params![sequence, library, authority, epoch, baseline], |row| {
             Ok((row.get(0)?, row.get(1)?))
         })
         .map_err(storage)?;
-    if predecessors != sequence - 1 || invalid != 0 {
+    if predecessors != sequence - 1 - baseline || invalid != 0 {
         return Err(Error::conflict(
             "publication requires a continuous published predecessor prefix",
         ));
@@ -171,7 +405,7 @@ fn resolve_published_prefix(
     Ok(sequence - 1)
 }
 
-fn validated_host_binding(
+pub(super) fn validated_host_binding(
     tx: &rusqlite::Transaction<'_>,
     binding: SyncBinding,
 ) -> Result<ConfiguredBinding, Error> {
@@ -237,17 +471,12 @@ fn stage_candidate_at(
     }
 
     let (kind, object_uuid) = object_identity(candidate.object);
-    let (already_deleted, current, current_changed_at_ms) = load_confirmed_object(tx, &candidate)?;
+    let (already_deleted, current, current_changed_at_ms) =
+        load_confirmed_object(tx, binding, &candidate)?;
     let current = exclude_final_playlist_members(tx, candidate.object, current)?;
     let cursor = load_origin_cursor(tx, candidate.origin_device_id)?;
     let cursor = recover_adjacent_terminal_predecessor(tx, &origin, &candidate, cursor)?;
-    let next: i64 = tx
-        .query_row(
-            "SELECT COALESCE(MAX(commit_seq), 0) + 1 FROM sync_commits",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(storage)?;
+    let next = next_commit_sequence(tx, &configured.0, &configured.1, configured.2)?;
     let sequence = CommitSeq::from_u64(u64::try_from(next).map_err(storage)?);
     let canonical_candidate = exclude_historical_member_aliases(tx, &candidate)?;
     // Arbitration input: the time frozen when the edit was queued. A
@@ -286,27 +515,7 @@ fn stage_candidate_at(
         return stage_already_deleted(tx, &origin, &candidate, &payload_digest, &confirmed);
     }
     let is_tombstone = candidate.payload == serde_json::json!({"tombstone": true});
-    let previous_digest: Vec<u8> = tx
-        .query_row(
-            "SELECT commit_digest FROM sync_commits ORDER BY commit_seq DESC LIMIT 1",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(storage)?
-        .unwrap_or_else(|| vec![0; 32]);
-    if previous_digest.len() != 32 {
-        return Err(Error::InvariantViolation {
-            why: "invalid previous LAN commit digest".to_owned(),
-        });
-    }
-    let previous_digest: [u8; 32] =
-        previous_digest
-            .as_slice()
-            .try_into()
-            .map_err(|_| Error::InvariantViolation {
-                why: "invalid previous LAN commit digest".to_owned(),
-            })?;
+    let previous_digest = last_commit_digest(tx, &configured.0, &configured.1, configured.2)?;
     let (canonical_json, commit_digest) = encode_commit(
         binding,
         &candidate,
@@ -412,13 +621,8 @@ impl HostCommitLedgerPort for SqliteDatabase {
                     .transaction_with_behavior(TransactionBehavior::Immediate)
                     .map_err(storage)?;
                 let configured = validated_host_binding(&tx, binding)?;
-                let first_sequence: i64 = tx
-                    .query_row(
-                        "SELECT COALESCE(MAX(commit_seq), 0) + 1 FROM sync_commits",
-                        [],
-                        |row| row.get(0),
-                    )
-                    .map_err(storage)?;
+                let first_sequence =
+                    next_commit_sequence(&tx, &configured.0, &configured.1, configured.2)?;
                 let staged =
                     stage_candidate_at(&tx, binding, &configured, &candidate, changed_at_ms, None)?;
                 commit_confirmation(
@@ -444,31 +648,46 @@ impl HostCommitLedgerPort for SqliteDatabase {
         let epoch = i64::try_from(binding.epoch.as_u64()).map_err(storage)?;
         let receipt = self.with_reader(|connection| {
             let tx = connection.unchecked_transaction().map_err(storage)?;
-            let receipt: Option<(String, String, i64, Vec<u8>)> = tx
+            // Inbox receipts survive reclamation on their own; the commit row
+            // that used to prove the anchor may have been folded already.
+            let receipt: Option<(String, String, Option<i64>)> = tx
                 .query_row(
-                    "SELECT i.payload_digest, i.outcome_json, c.commit_seq, c.commit_digest
-                 FROM sync_inbox i
-                 JOIN sync_commits c ON c.commit_seq=i.commit_seq
-                     AND c.origin_device_id=i.origin_device_id AND c.mutation_id=i.mutation_id
-                 JOIN sync_binding b ON b.singleton=1 AND b.role='host'
-                     AND b.local_root_uuid IS NOT NULL AND b.library_id=c.library_id
-                     AND b.authority_id=c.authority_id AND b.epoch=c.epoch
-                 WHERE i.origin_device_id=?1 AND i.mutation_id=?2
-                     AND c.publication_state='published'
-                     AND c.library_id=?3 AND c.authority_id=?4 AND c.epoch=?5",
-                    params![origin, id, library, authority, epoch],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    "SELECT payload_digest, outcome_json, commit_seq
+                     FROM sync_inbox WHERE origin_device_id=?1 AND mutation_id=?2",
+                    params![origin, id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()
                 .map_err(storage)?;
-            if let Some((_, _, sequence, _)) = receipt.as_ref() {
-                ensure_origin_authorized(&tx, &origin, &library)?;
-                ensure_no_pending_predecessor(&tx, Some(*sequence))?;
+            let Some((payload_digest, outcome, Some(sequence))) = receipt else {
+                return Ok(None);
+            };
+            // A staged-but-unpublished receipt is not a published confirmation:
+            // let `stage_confirmation_at` apply its identity-reuse rules.
+            let state: Option<String> = tx
+                .query_row(
+                    "SELECT publication_state FROM sync_commits
+                     WHERE commit_seq=?1 AND library_id=?2 AND authority_id=?3 AND epoch=?4",
+                    params![sequence, library, authority, epoch],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(storage)?;
+            if state.as_deref() == Some("pending") {
+                return Ok(None);
             }
-            Ok(receipt)
+            ensure_origin_authorized(&tx, &origin, &library)?;
+            ensure_no_pending_predecessor(&tx, Some(sequence))?;
+            let digest = known_commit_digest(&tx, binding, sequence, &origin, &id)?;
+            Ok(Some((payload_digest, outcome, sequence, digest)))
         })?;
         let Some((payload_digest, outcome, sequence, digest)) = receipt else {
             return Ok(None);
+        };
+        let Some(digest) = digest else {
+            return Err(Error::conflict(
+                "published mutation receipt does not match the ledger",
+            ));
         };
         validate_candidate_payload(candidate)?;
         if candidate_digest(candidate)?.to_hex().as_str() != payload_digest {
@@ -528,7 +747,25 @@ impl HostCommitLedgerPort for SqliteDatabase {
             let expected_previous: Vec<u8> = if sequence == 1 {
                 vec![0; 32]
             } else {
-                tx.query_row("SELECT commit_digest FROM sync_commits WHERE commit_seq=?1", params![sequence - 1], |row| row.get(0)).map_err(storage)?
+                let previous: Option<Vec<u8>> = tx
+                    .query_row(
+                        "SELECT commit_digest FROM sync_commits WHERE commit_seq=?1",
+                        params![sequence - 1],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(storage)?;
+                match previous {
+                    Some(bytes) => bytes,
+                    None => match snapshot_baseline(&tx, &library, &authority, epoch)? {
+                        Some((baseline, digest)) if baseline == sequence - 1 => digest.to_vec(),
+                        _ => {
+                            return Err(Error::conflict(
+                                "publication predecessor digest mismatch",
+                            ))
+                        }
+                    },
+                }
             };
             if previous_digest != expected_previous {
                 return Err(Error::conflict("publication predecessor digest mismatch"));
@@ -570,91 +807,6 @@ impl HostCommitLedgerPort for SqliteDatabase {
     }
 }
 
-impl HostCommitPageReader for SqliteDatabase {
-    fn published_commit_page(
-        &self,
-        binding: SyncBinding,
-        after: CommitSeq,
-        expected_digest: [u8; 32],
-        limit: usize,
-        max_bytes: usize,
-    ) -> Result<(Vec<PublishedCommit>, bool), Error> {
-        if limit == 0 || limit > 512 {
-            return Err(Error::validation(
-                crate::error::Subject::Other,
-                "commit page size",
-                "must be between 1 and 512",
-            ));
-        }
-        // A held long-poll re-reads this page every 500ms per peer. It must not
-        // queue behind the single writer actor: a confirmation transaction
-        // (fsync + checkpoint advance) would otherwise delay every watching
-        // peer's recheck, and the rechecks themselves would interleave with the
-        // publisher's own writes. The read is satisfied from WAL by a pooled
-        // read-only connection, so it neither takes the writer lock nor blocks
-        // the actor.
-        self.with_reader(move |connection| {
-            let tx = connection.unchecked_transaction().map_err(storage)?;
-            // Genesis has no log row from which to infer its binding. Validate
-            // the configured host even for an empty log or an empty response.
-            let matching_host: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sync_binding WHERE singleton=1 AND role='host' AND local_root_uuid IS NOT NULL AND library_id=?1 AND authority_id=?2 AND epoch=?3)",
-                params![binding.library_id.as_uuid().to_string(), binding.authority_id.as_uuid().to_string(), i64::try_from(binding.epoch.as_u64()).map_err(storage)?],
-                |row| row.get(0),
-            ).map_err(storage)?;
-            if !matching_host {
-                return Err(Error::conflict("host sync binding does not match this library"));
-            }
-            let after_i64 = i64::try_from(after.as_u64()).map_err(storage)?;
-            let anchor: Option<Vec<u8>> = if after_i64 == 0 { None } else {
-                tx.query_row("SELECT commit_digest FROM sync_commits WHERE commit_seq=?1 AND publication_state='published' AND library_id=?2 AND authority_id=?3 AND epoch=?4", params![after_i64, binding.library_id.as_uuid().to_string(), binding.authority_id.as_uuid().to_string(), i64::try_from(binding.epoch.as_u64()).map_err(storage)?], |row| row.get(0)).optional().map_err(storage)?
-            };
-            let actual_anchor = match anchor {
-                Some(bytes) => bytes.as_slice().try_into().map_err(|_| Error::InvariantViolation { why: "invalid published anchor digest".to_owned() })?,
-                None if after_i64 == 0 => [0u8; 32],
-                None => return Err(Error::conflict("requested commit anchor is unavailable")),
-            };
-            if actual_anchor != expected_digest {
-                return Err(Error::conflict("commit anchor digest mismatch"));
-            }
-            let mut statement = tx.prepare("SELECT commit_seq, previous_digest, commit_digest, canonical_json FROM sync_commits WHERE commit_seq>?1 AND publication_state='published' AND library_id=?2 AND authority_id=?3 AND epoch=?4 ORDER BY commit_seq LIMIT ?5").map_err(storage)?;
-            let rows = statement.query_map(params![after_i64, binding.library_id.as_uuid().to_string(), binding.authority_id.as_uuid().to_string(), i64::try_from(binding.epoch.as_u64()).map_err(storage)?, i64::try_from(limit).map_err(storage)?], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, Vec<u8>>(2)?, row.get::<_, String>(3)?))).map_err(storage)?;
-            let mut commits = Vec::new();
-            let mut retained_bytes = 0usize;
-            let mut byte_limited = false;
-            let mut expected_sequence = after_i64;
-            let mut previous = expected_digest;
-            for row in rows {
-                let (sequence, previous_bytes, digest_bytes, canonical_json) = row.map_err(storage)?;
-                retained_bytes = retained_bytes.saturating_add(canonical_json.len());
-                if !commits.is_empty() && retained_bytes > max_bytes {
-                    byte_limited = true;
-                    break;
-                }
-                expected_sequence = expected_sequence.checked_add(1).ok_or_else(|| Error::InvariantViolation { why: "published sequence overflow".to_owned() })?;
-                let previous_digest: [u8; 32] = previous_bytes.as_slice().try_into().map_err(|_| Error::InvariantViolation { why: "invalid previous digest in commit log".to_owned() })?;
-                let digest: [u8; 32] = digest_bytes.as_slice().try_into().map_err(|_| Error::InvariantViolation { why: "invalid digest in commit log".to_owned() })?;
-                if sequence != expected_sequence || previous_digest != previous {
-                    return Err(Error::conflict("published commit log contains a sequence gap or fork"));
-                }
-                let numeric_sequence = u64::try_from(sequence).map_err(storage)?;
-                let verified = crate::domain::sync::lan_commit_digest(
-                    numeric_sequence, &previous_digest, canonical_json.as_bytes()
-                ).map_err(storage)?;
-                if verified != digest {
-                    return Err(Error::conflict("published commit digest does not verify"));
-                }
-                commits.push(PublishedCommit { sequence: CommitSeq::from_u64(numeric_sequence), previous_digest, digest, canonical_json });
-                previous = digest;
-            }
-            drop(statement);
-            tx.commit().map_err(storage)?;
-            let more = byte_limited || commits.len() == limit;
-            Ok((commits, more))
-        })
-    }
-}
-
 impl SqliteDatabase {
     fn stage_ordered_batch(
         &self,
@@ -693,13 +845,12 @@ impl SqliteDatabase {
                     .transaction_with_behavior(TransactionBehavior::Immediate)
                     .map_err(storage)?;
                 let configured = validated_host_binding(&tx, binding)?;
-                let first_sequence: i64 = tx
-                    .query_row(
-                        "SELECT COALESCE(MAX(commit_seq), 0) + 1 FROM sync_commits",
-                        [],
-                        |row| row.get(0),
-                    )
-                    .map_err(storage)?;
+                let first_sequence = next_commit_sequence(
+                    &tx,
+                    &configured.0,
+                    &configured.1,
+                    configured.2,
+                )?;
                 // Every row staged inside this transaction has a sequence at or
                 // above the floor, so only a genuinely older unpublished commit
                 // blocks the batch.
@@ -761,192 +912,7 @@ impl SqliteDatabase {
     }
 }
 
-impl HostBatchConfirmationPort for SqliteDatabase {
-    fn stage_confirmation_batch(
-        &self,
-        binding: SyncBinding,
-        entries: &[BatchConfirmationEntry],
-    ) -> Result<Vec<StagedConfirmation>, Error> {
-        self.stage_ordered_batch(binding, entries, false)?
-            .ok_or_else(|| Error::conflict("unexpected replay in local batch"))
-    }
-
-    fn stage_fresh_peer_batch(
-        &self,
-        binding: SyncBinding,
-        entries: &[BatchConfirmationEntry],
-    ) -> Result<Option<Vec<StagedConfirmation>>, Error> {
-        self.stage_ordered_batch(binding, entries, true)
-    }
-
-    #[allow(clippy::too_many_lines)]
-    fn mark_published_batch(&self, checkpoints: &[CommitCheckpoint]) -> Result<(), Error> {
-        if checkpoints.is_empty() {
-            return Ok(());
-        }
-        let binding = checkpoints[0].binding;
-        if checkpoints.iter().any(|entry| entry.binding != binding) {
-            return Err(Error::conflict(
-                "publication batch spans more than one sync binding",
-            ));
-        }
-        let control = self.library_control();
-        let checkpoints = checkpoints.to_vec();
-        let batch_size = checkpoints.len();
-        let operation_label = "mark_published_batch";
-        self.writer.run_with_sync_wake_traced(operation_label, "metadata", batch_size, move |connection| {
-            let _transaction =
-                SyncPhaseTimer::new("sqlite_transaction", operation_label, "metadata", batch_size);
-            let tx = connection
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(storage)?;
-            let library = binding.library_id.as_uuid().to_string();
-            let authority = binding.authority_id.as_uuid().to_string();
-            let epoch = i64::try_from(binding.epoch.as_u64()).map_err(storage)?;
-            let mut rows = Vec::with_capacity(checkpoints.len());
-            let mut statement = tx.prepare_cached(
-                "SELECT c.previous_digest, c.publication_state, c.origin_device_id, i.outcome_json
-                 FROM sync_commits c
-                 LEFT JOIN sync_inbox i ON c.publication_state='pending'
-                     AND c.mutation_id=i.mutation_id AND c.origin_device_id=i.origin_device_id
-                 WHERE c.commit_seq=?1 AND c.commit_digest=?2 AND c.library_id=?3 AND c.authority_id=?4 AND c.epoch=?5",
-            ).map_err(storage)?;
-            for checkpoint in &checkpoints {
-                let sequence = i64::try_from(checkpoint.sequence.as_u64()).map_err(storage)?;
-                let row: Option<(Vec<u8>, String, String, Option<String>)> = statement
-                    .query_row(
-                        params![sequence, checkpoint.digest.as_slice(), library, authority, epoch],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                    )
-                    .optional()
-                    .map_err(storage)?;
-                let Some((previous_digest, publication_state, origin_device, stage_json)) = row
-                else {
-                    return Err(Error::conflict(
-                        "publication checkpoint does not match a staged commit",
-                    ));
-                };
-                let stage_operation = stage_json
-                    .as_deref()
-                    .and_then(|raw| serde_json::from_str::<StagedConfirmation>(raw).ok())
-                    .and_then(|staged| {
-                        let value: serde_json::Value = serde_json::from_str(&staged.outcome_json).ok()?;
-                        match value.get("batch_operation") {
-                            Some(operation) => uuid::Uuid::parse_str(operation.as_str()?).ok(),
-                            // A single remote confirmation is recovered by the
-                            // same batch publisher after a host restart.
-                            None => Some(super::super::durability::identity(
-                                "host-confirmation",
-                                &staged.mutation_id.as_uuid().to_string(),
-                            )),
-                        }
-                    });
-                rows.push(PublicationRow {
-                    checkpoint: *checkpoint,
-                    sequence,
-                    previous_digest,
-                    publication_state,
-                    origin_device,
-                    stage_operation,
-                });
-            }
-            drop(statement);
-            for pair in rows.windows(2) {
-                if pair[1].sequence != pair[0].sequence.saturating_add(1) {
-                    return Err(Error::conflict(
-                        "publication batch is not a contiguous sequence range",
-                    ));
-                }
-            }
-            // Exact retries may include rows already published. They must be a
-            // prefix of the requested range, never a hole in the middle.
-            let first_pending = rows
-                .iter()
-                .position(|row| row.publication_state != "published")
-                .unwrap_or(rows.len());
-            if first_pending == rows.len() {
-                return Ok(((), false));
-            }
-            if rows[first_pending..]
-                .iter()
-                .any(|row| row.publication_state == "published")
-            {
-                return Err(Error::conflict(
-                    "publication batch contains a published entry after a pending one",
-                ));
-            }
-            let pending = &rows[first_pending..];
-            let first_sequence = pending[0].sequence;
-            let root = super::super::durability::active_root(&tx)?;
-            let prefix = resolve_published_prefix(
-                &tx,
-                &root.to_string(),
-                &library,
-                &authority,
-                epoch,
-                first_sequence,
-            )?;
-            if prefix < first_sequence - 1 {
-                return Err(Error::conflict(
-                    "publication requires a continuous published predecessor prefix",
-                ));
-            }
-            let expected_previous: Vec<u8> = if first_sequence == 1 {
-                vec![0; 32]
-            } else {
-                tx.query_row(
-                    "SELECT commit_digest FROM sync_commits WHERE commit_seq=?1",
-                    params![first_sequence - 1],
-                    |row| row.get(0),
-                )
-                .map_err(storage)?
-            };
-            if pending[0].previous_digest != expected_previous {
-                return Err(Error::conflict("publication predecessor digest mismatch"));
-            }
-            for pair in pending.windows(2) {
-                if pair[1].previous_digest != pair[0].checkpoint.digest {
-                    return Err(Error::conflict("publication batch digest chain mismatch"));
-                }
-            }
-            let local_device: String = tx
-                .query_row(
-                    "SELECT value FROM device_state WHERE key='device_id'",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(storage)?;
-            let sync_work = pending
-                .iter()
-                .any(|row| row.origin_device != local_device);
-            let last_sequence = pending.last().map_or(first_sequence, |row| row.sequence);
-            tx.execute(
-                "UPDATE sync_commits SET publication_state='published' WHERE commit_seq BETWEEN ?1 AND ?2 AND publication_state='pending'",
-                params![first_sequence, last_sequence],
-            )
-            .map_err(storage)?;
-            write_published_prefix(
-                &tx,
-                &published_prefix_key(&root.to_string(), &library, &authority, epoch),
-                prefix.max(last_sequence),
-            )?;
-            let operation = super::super::durability::identity(
-                "host-published-batch",
-                &format!(
-                    "{}:{}:{}",
-                    binding.library_id.as_uuid(),
-                    first_sequence,
-                    last_sequence
-                ),
-            );
-            let items: Vec<(CommitCheckpoint, Option<uuid::Uuid>)> = pending
-                .iter()
-                .map(|row| (row.checkpoint, row.stage_operation))
-                .collect();
-            super::super::durability::commit_publication_batch_projection(
-                control, tx, root, operation, items,
-            )?;
-            Ok(((), sync_work))
-        })
-    }
-}
+#[path = "host_ledger_batches.rs"]
+mod batches;
+#[path = "host_ledger_pages.rs"]
+mod pages;

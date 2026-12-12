@@ -198,6 +198,16 @@ pub enum Error {
         source: Box<Self>,
     },
 
+    /// The caller's pull anchor belongs to a published prefix that was
+    /// reclaimed by the host's online log truncation. The only way forward is
+    /// to re-bootstrap from a fresh snapshot; retrying the same anchor cannot
+    /// succeed, and it is not an ordinary conflict or corruption.
+    #[error("snapshot required: {}", redact_display(reason))]
+    SyncSnapshotRequired {
+        /// Why the online log cannot serve the requested anchor.
+        reason: String,
+    },
+
     /// The operation was cancelled before completion. Distinct from `Conflict`
     /// and `Unavailable`: this is a deliberate user or supervisor abort, so
     /// callers shouldn't retry automatically.
@@ -301,6 +311,9 @@ impl Error {
             Self::LibrarySavedPending { operation, .. } => {
                 out.extend_from_slice(&log_one(self.code(), "operation", &operation.to_string()));
             }
+            Self::SyncSnapshotRequired { reason } => {
+                out.extend_from_slice(&log_one("snapshot_required", "reason", &scrub_text(reason)));
+            }
             Self::Cancelled => out.extend_from_slice(b"error.code=cancelled"),
             Self::InvariantViolation { why } => {
                 out.extend_from_slice(&log_one(
@@ -339,6 +352,7 @@ impl Error {
                 LibraryPersistenceStage::Recovery => "library_saved_pending_recovery",
                 LibraryPersistenceStage::Projection => "library_saved_pending_projection",
             },
+            Self::SyncSnapshotRequired { .. } => "snapshot_required",
             Self::Cancelled => "cancelled",
             Self::InvariantViolation { .. } => "invariant_violation",
         }
@@ -408,6 +422,16 @@ impl Error {
         Self::Conflict {
             what: what.into(),
             source: None,
+        }
+    }
+
+    /// Convenience builder for the explicit "re-bootstrap from a snapshot"
+    /// signal. Never fold this into `Conflict`: only this variant authorizes
+    /// the peer-side destructive re-enrollment path.
+    #[must_use]
+    pub fn snapshot_required(reason: impl Into<String>) -> Self {
+        Self::SyncSnapshotRequired {
+            reason: reason.into(),
         }
     }
 

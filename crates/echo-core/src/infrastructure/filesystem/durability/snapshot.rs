@@ -59,19 +59,11 @@ pub(super) fn preflight<T: Serialize>(values: &BTreeMap<String, T>) -> Result<()
     leaves(values).map(|_| ())
 }
 
-pub(super) fn publish<T: Serialize>(
-    registry: &RootRegistry,
-    root: LibraryRootId,
-    values: &BTreeMap<String, T>,
-    hook: &mut Hook<'_>,
-) -> Result<Snapshot, Error> {
-    publish_reusing(registry, root, values, None, hook)
-}
-
-/// Reuse only leaves referenced by a verified materialization checkpoint, or a
-/// checkpoint published successfully in this writer call. Those references can
-/// appear only after each leaf completed its file and ancestor-directory syncs.
-/// Merely finding an immutable leaf on disk is insufficient after interruption.
+/// Reuse only leaves referenced by a verified materialization checkpoint, a
+/// verified coverage anchor, or a checkpoint published successfully in this
+/// writer call. Those references can appear only after each leaf completed its
+/// file and ancestor-directory syncs. Merely finding an immutable leaf on disk
+/// is insufficient after interruption.
 pub(super) fn publish_reusing<T: Serialize>(
     registry: &RootRegistry,
     root: LibraryRootId,

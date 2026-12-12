@@ -27,6 +27,7 @@ adapter 执行，Application 协调提交与投影。资料库备份同时保留
 | LAN commit evidence v2 | `MutationDto` / `CommitDto` 正文与 Core `lan_commit_digest` 摘要域维持 v2 | 不随会话升级重写正文、重算摘要或改恢复凭据；v3 会话承载的提交仍是 v2 证据 | `commit-v2.json` 固定摘要及 ledger protocol tests |
 | 可选媒体批分片 v1 | session v3 内的 `PUT /v1/resources/{upload}/chunk-batches`；每批 1–4 片、媒体最多 16 MiB，按片计资源限额；数据及检查点均耐久后才确认 | 原逐片 PUT、evidence v2、上传身份及检查点格式不变。仅空响应 404/405 或 `501 resource_chunk_batches_unsupported` 回退逐片；业务错误和不完整确认不回退 | `resource_batches` HTTP/TLS tests、`chunk_batch_tests` 故障与重开测试 |
 | 可选批确认捎带页 | 从端在 mutation batch 请求中提供 `after` / `previous_digest` / `limit`，主机可返回 `{acks, page, more}`；页必须延续请求锚点，匹配该批 binding 且不超过请求上限 | 无扩展请求仍返回 ACK 数组；旧主机数组、合法空页或主机无法读页时独立拉取。缺少 `more` 按有后页处理；错误绑定、越界或坏链不得以回退掩盖。session v3、evidence v2 与持久回执不变 | 批确认 HTTP/TLS 与 replica 分页回归 |
+| 主机日志回收与重新引导 | 主机把已验证的已发布前缀折叠为 `sync_snapshot_baselines` 的 H；H 是有效拉取锚点。只有经可信保留证据按绑定与序号验证属于回收前缀的 H 以下锚点返回 `409 snapshot_required`，坏摘要、未知锚点、跳号和真实分叉保持原有冲突 | 新版从端保留本机资料、待确认队列、冲突和可恢复传输，以同绑定快照重建耐久检查点后再增量同步；失败不推进检查点。未实现该扩展的旧客户端在 H 以下已回收锚点须升级并沿用原配对，v3/v2 回退规则不变 | `published_page_reboots_only_verified_reclaimed_anchors`、`an_unknown_reclaimed_anchor_does_not_trigger_a_rebootstrap`、`rebootstrap_keeps_old_checkpoint_and_local_work_until_snapshot_completes` |
 
 这些版本轴不能互相代替：本地目录资源的 owner/version/location 是恢复证据，不能塞入 LAN payload 后假定旧端会保留；LAN resource-ref 仅交换既有媒体声明及相对路径。当前协议没有引入新 wire resource 字段，因此没有额外的跨版本字段可被静默丢弃。未来新增必需语义应使用显式能力/版本协商，而不是依赖 serde 未知字段处理。
 

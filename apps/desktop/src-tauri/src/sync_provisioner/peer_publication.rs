@@ -274,17 +274,57 @@ impl NativeSyncProvisioner {
         peer: &ProvisionedPeer,
         endpoint: &Url,
     ) -> Result<(), SyncRuntimeError> {
-        if self
+        let rebootstrap = self
             .database
-            .replica_enrollment_complete(peer.host_device_id)
-            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
-        {
-            return Ok(());
-        }
+            .replica_rebootstrap_pending(peer.host_device_id, peer.binding)
+            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+        self.enroll_peer_snapshot_inner(client, peer, endpoint, rebootstrap)
+            .await
+    }
+
+    /// Re-establish the replica checkpoint from a fresh host snapshot after
+    /// the host proved the old pull anchor belongs to a reclaimed prefix.
+    /// This deliberately leaves the old cursor, local catalog and pending
+    /// queue in place; only a successfully completed snapshot advances it.
+    pub(super) async fn rebootstrap_peer_snapshot(
+        &self,
+        client: &LanClient,
+        peer: &ProvisionedPeer,
+        endpoint: &Url,
+        root: LibraryRootId,
+    ) -> Result<(), SyncRuntimeError> {
+        self.database
+            .prepare_replica_rebootstrap(peer.host_device_id, root, peer.binding)
+            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+        self.enroll_peer_snapshot_inner(client, peer, endpoint, true)
+            .await
+    }
+
+    async fn enroll_peer_snapshot_inner(
+        &self,
+        client: &LanClient,
+        peer: &ProvisionedPeer,
+        endpoint: &Url,
+        force: bool,
+    ) -> Result<(), SyncRuntimeError> {
+        let force = force
+            || self
+                .database
+                .replica_rebootstrap_pending(peer.host_device_id, peer.binding)
+                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
         let progress = self
             .database
             .replica_snapshot_progress(peer.host_device_id)
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+        if progress.is_none()
+            && !force
+            && self
+                .database
+                .replica_enrollment_complete(peer.host_device_id)
+                .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
+        {
+            return Ok(());
+        }
         let mut page = if let Some((token, index)) = progress {
             match client.pull_snapshot_page(endpoint, &token, index).await {
                 Err(error) if expired_snapshot(&error) => {

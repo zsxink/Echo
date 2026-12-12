@@ -4,6 +4,7 @@
 use super::*;
 
 use crate::protocol::validate_mutation;
+use echo_core::error::Error;
 
 #[derive(Deserialize)]
 pub(super) struct CommitQuery {
@@ -171,13 +172,15 @@ pub(super) async fn read_commit_page(
     match tokio::task::spawn_blocking(move || {
         let after = echo_core::domain::sync::CommitSeq::from_u64(after);
         let (commits, mut more) = if let Some(reader) = reader {
-            reader
-                .published_commit_page(binding, after, anchor_digest, limit, MAX_SYNC_PAGE_BYTES)
-                .map_err(|_| ())?
+            reader.published_commit_page(
+                binding,
+                after,
+                anchor_digest,
+                limit,
+                MAX_SYNC_PAGE_BYTES,
+            )?
         } else {
-            let commits = ledger
-                .published_commits_after(binding, after, anchor_digest, limit)
-                .map_err(|_| ())?;
+            let commits = ledger.published_commits_after(binding, after, anchor_digest, limit)?;
             let more = commits.len() >= limit;
             (commits, more)
         };
@@ -189,7 +192,8 @@ pub(super) async fn read_commit_page(
             anchor_digest,
             entries: Vec::with_capacity(commits.len()),
         };
-        let mut encoded_len = serde_json::to_vec(&page).map_err(|_| ())?.len();
+        let invalid_page = || Error::conflict("published commit page is invalid");
+        let mut encoded_len = serde_json::to_vec(&page).map_err(|_| invalid_page())?.len();
         for PublishedCommit {
             sequence,
             previous_digest,
@@ -198,9 +202,10 @@ pub(super) async fn read_commit_page(
         } in commits
         {
             if canonical_json.len() > MAX_COMMIT_BYTES {
-                return Err(());
+                return Err(invalid_page());
             }
-            let commit: CommitDto = serde_json::from_str(&canonical_json).map_err(|_| ())?;
+            let commit: CommitDto =
+                serde_json::from_str(&canonical_json).map_err(|_| invalid_page())?;
             if commit.binding != binding
                 || commit.commit_seq != sequence
                 || commit.previous_digest != previous_digest
@@ -210,31 +215,37 @@ pub(super) async fn read_commit_page(
                     .iter()
                     .any(|resource| validate_resource(resource).is_err())
             {
-                return Err(());
+                return Err(invalid_page());
             }
             let entry_len = canonical_json.len()
-                + serde_json::to_vec(&digest).map_err(|_| ())?.len()
+                + serde_json::to_vec(&digest)
+                    .map_err(|_| invalid_page())?
+                    .len()
                 + ENTRY_FRAME_BYTES;
             let extra = entry_len + usize::from(!page.entries.is_empty());
             if encoded_len.saturating_add(extra) > MAX_SYNC_PAGE_BYTES {
                 if page.entries.is_empty() {
-                    return Err(());
+                    return Err(invalid_page());
                 }
                 more = true;
                 break;
             }
             encoded_len += extra;
             page.entries.push(VerifiedCommittedEntry {
-                commit: serde_json::value::RawValue::from_string(canonical_json).map_err(|_| ())?,
+                commit: serde_json::value::RawValue::from_string(canonical_json)
+                    .map_err(|_| invalid_page())?,
                 digest,
             });
         }
-        Ok::<_, ()>((page, more))
+        Ok::<_, Error>((page, more))
     })
     .await
     {
         Ok(Ok(page)) => Ok(page),
-        Ok(Err(())) => Err((StatusCode::CONFLICT, "commit_anchor_or_log_mismatch")),
+        Ok(Err(Error::SyncSnapshotRequired { .. })) => {
+            Err((StatusCode::CONFLICT, "snapshot_required"))
+        }
+        Ok(Err(_)) => Err((StatusCode::CONFLICT, "commit_anchor_or_log_mismatch")),
         Err(_) => Err((StatusCode::SERVICE_UNAVAILABLE, "host_unavailable")),
     }
 }

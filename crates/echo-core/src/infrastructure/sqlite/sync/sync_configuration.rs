@@ -22,6 +22,8 @@ pub struct SyncConfiguration {
     pub local_root: LibraryRootId,
     pub local_device: DeviceId,
     pub session_intent: SyncSessionIntent,
+    /// Independent host switch; only controls online log deletion.
+    pub host_log_truncation: bool,
 }
 
 /// Current host authorization and its opaque secure-store reference.
@@ -35,16 +37,16 @@ impl SqliteDatabase {
     /// Read the current library binding and stable local device identity.
     pub fn current_sync_configuration(&self) -> Result<Option<SyncConfiguration>, Error> {
         self.with_reader(|connection| {
-            type ConfigurationRow = (String, String, i64, String, Option<String>, String, String);
+            type ConfigurationRow = (String, String, i64, String, Option<String>, String, String, i64);
             let row: Option<ConfigurationRow> = connection
                 .query_row(
-                    "SELECT b.library_id,b.authority_id,b.epoch,b.role,b.local_root_uuid,d.value,b.session_intent FROM sync_binding b JOIN device_state d ON d.key='device_id' WHERE b.singleton=1",
+                    "SELECT b.library_id,b.authority_id,b.epoch,b.role,b.local_root_uuid,d.value,b.session_intent,b.host_log_truncation FROM sync_binding b JOIN device_state d ON d.key='device_id' WHERE b.singleton=1",
                     [],
-                    |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?)),
+                    |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
                 )
                 .optional()
                 .map_err(storage)?;
-            row.map(|(library, authority, epoch, role, root, device, intent)| {
+            row.map(|(library, authority, epoch, role, root, device, intent, truncation)| {
                 let parse = |value: &str, field: &str| {
                     Uuid::parse_str(value).map_err(|_| Error::InvariantViolation {
                         why: format!("invalid {field} in sync configuration"),
@@ -67,9 +69,29 @@ impl SqliteDatabase {
                     session_intent: SyncSessionIntent::parse(&intent).ok_or_else(|| Error::InvariantViolation {
                         why: "invalid sync session intent".to_owned(),
                     })?,
+                    host_log_truncation: truncation != 0,
                 })
             })
             .transpose()
+        })
+    }
+
+    /// Turn the independent host online-log truncation switch on or off.
+    /// Disabling stops new deletions but keeps any baseline already committed.
+    pub fn set_host_log_truncation(&self, enabled: bool) -> Result<(), Error> {
+        self.writer.run(move |connection| {
+            let changed = connection
+                .execute(
+                    "UPDATE sync_binding SET host_log_truncation=?1, updated_at=?2 WHERE singleton=1 AND role='host'",
+                    params![i32::from(enabled), super::super::support::now_ms()],
+                )
+                .map_err(storage)?;
+            if changed == 0 {
+                return Err(Error::conflict(
+                    "host log truncation requires an active host binding",
+                ));
+            }
+            Ok(())
         })
     }
 
@@ -178,7 +200,23 @@ impl SqliteDatabase {
                 )
                 .optional()
                 .map_err(storage)?;
-            match row {
+            // After a reclaimed prefix the newest published suffix row may be
+            // gone; the folded baseline is then the durable anchor.
+            let baseline: Option<(i64, Vec<u8>)> = connection
+                .query_row(
+                    "SELECT commit_seq,commit_digest FROM sync_snapshot_baselines WHERE library_id=?1 AND authority_id=?2 AND epoch=?3",
+                    params![binding.library_id.as_uuid().to_string(),binding.authority_id.as_uuid().to_string(),i64::try_from(binding.epoch.as_u64()).map_err(storage)?],
+                    |row| Ok((row.get(0)?,row.get(1)?)),
+                )
+                .optional()
+                .map_err(storage)?;
+            let newest = match (row, baseline) {
+                (Some(published), Some(baseline)) => {
+                    Some(if published.0 >= baseline.0 { published } else { baseline })
+                }
+                (published, baseline) => published.or(baseline),
+            };
+            match newest {
                 Some((sequence, digest)) => Ok(CommitCheckpoint {
                     binding,
                     sequence: CommitSeq::from_u64(u64::try_from(sequence).map_err(storage)?),

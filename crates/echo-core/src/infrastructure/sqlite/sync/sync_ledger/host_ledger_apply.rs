@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::application::ports::HostSnapshotRecord;
 
 pub(super) fn ensure_origin_authorized(
     tx: &rusqlite::Transaction<'_>,
@@ -28,10 +29,6 @@ pub(super) fn ensure_origin_authorized(
         ))
     }
 }
-
-/// One confirmed-object row: version, commit sequence, payload, author, the
-/// tombstone flag, the confirming mutation, and the winning change time.
-type ConfirmedObjectRow = (i64, i64, Option<String>, String, bool, String, i64);
 
 pub(super) fn persist_member_aliases(
     tx: &rusqlite::Transaction<'_>,
@@ -426,15 +423,35 @@ pub(super) fn encode_commit(
 /// both answers.
 pub(super) fn load_confirmed_object(
     tx: &rusqlite::Transaction<'_>,
+    binding: SyncBinding,
     candidate: &MutationCandidate,
 ) -> Result<(bool, Option<ConfirmedObject>, u64), Error> {
+    type CurrentObjectRow = (
+        i64,
+        i64,
+        Option<String>,
+        Option<String>,
+        bool,
+        Option<String>,
+        i64,
+    );
     let object = candidate.object;
     let (kind, object_uuid) = object_identity(object);
-    let current_row: Option<ConfirmedObjectRow> = tx.query_row(
-                "SELECT v.object_version, v.commit_seq, v.payload_json, c.origin_device_id, v.is_tombstone, c.mutation_id, v.changed_at_ms FROM sync_object_versions v JOIN sync_commits c ON c.commit_seq=v.commit_seq WHERE v.object_type = ?1 AND v.object_uuid = ?2",
+    // The commit row of a reclaimed object is gone, but its confirmed version
+    // and payload remain. Recover the author and mutation identity from the
+    // folded baseline record instead of treating the object as new.
+    let current_row: Option<CurrentObjectRow> = tx.query_row(
+                "SELECT v.object_version, v.commit_seq, v.payload_json, c.origin_device_id, v.is_tombstone, c.mutation_id, v.changed_at_ms FROM sync_object_versions v LEFT JOIN sync_commits c ON c.commit_seq=v.commit_seq WHERE v.object_type = ?1 AND v.object_uuid = ?2",
                 params![kind, object_uuid],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?)),
             ).optional().map_err(storage)?;
+    let fallback = match super::super::snapshot::baseline_record(tx, binding, &object)? {
+        Some(HostSnapshotRecord::Object {
+            candidate, version, ..
+        }) => Some((candidate.origin_device_id, candidate.mutation_id, version)),
+        Some(HostSnapshotRecord::SongAlias { .. } | HostSnapshotRecord::PlaylistMemberAlias(_))
+        | None => None,
+    };
     let current_changed_at_ms = current_row
         .as_ref()
         .map_or(0, |row| u64::try_from(row.6).unwrap_or(0));
@@ -450,12 +467,26 @@ pub(super) fn load_confirmed_object(
         .as_ref()
         .filter(|row| row.4)
         .map(
-            |(version, _sequence, _payload, _author, _tombstone, mutation_id, _changed_at)| -> Result<FinalTombstone, Error> {
+            |(version, _sequence, _payload, author, _tombstone, mutation_id, _changed_at)| -> Result<FinalTombstone, Error> {
+                let mutation_id = if let (Some(_), Some(mutation_id)) = (author, mutation_id) {
+                    mutation_id.clone()
+                } else {
+                    let (_, mutation, baseline_version) =
+                        fallback.as_ref().ok_or_else(|| Error::InvariantViolation {
+                            why: "reclaimed tombstone has no baseline identity".to_owned(),
+                        })?;
+                    if *baseline_version != commit_version(*version)? {
+                        return Err(Error::conflict(
+                            "reclaimed tombstone version does not match the baseline",
+                        ));
+                    }
+                    mutation.as_uuid().to_string()
+                };
                 Ok(FinalTombstone {
                     object,
                     version: commit_version(*version)?,
                     mutation_id: MutationId::from_uuid(
-                        uuid::Uuid::parse_str(mutation_id).map_err(storage)?,
+                        uuid::Uuid::parse_str(&mutation_id).map_err(storage)?,
                     ),
                 })
             },
@@ -465,6 +496,20 @@ pub(super) fn load_confirmed_object(
         .filter(|row| !row.4)
         .map(
             |(version, _sequence, payload, author, _tombstone, _mutation, _changed_at)| -> Result<ConfirmedObject, Error> {
+                let author = if let Some(author) = author {
+                    author
+                } else {
+                    let (author, _, baseline_version) =
+                        fallback.as_ref().ok_or_else(|| Error::InvariantViolation {
+                            why: "reclaimed confirmed object has no baseline identity".to_owned(),
+                        })?;
+                    if *baseline_version != commit_version(version)? {
+                        return Err(Error::conflict(
+                            "reclaimed confirmed object version does not match the baseline",
+                        ));
+                    }
+                    author.as_uuid().to_string()
+                };
                 Ok(ConfirmedObject {
                     object,
                     version: commit_version(version)?,

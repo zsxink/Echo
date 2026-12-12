@@ -459,6 +459,14 @@ impl SyncCyclePort for NativeSyncProvisioner {
             )?;
             self.reconcile_remote_delete_isolations(configuration.local_root);
             self.refresh_published_metadata(configuration.local_root);
+            // D37: reclamation is a default-off host switch and only runs at
+            // this existing sync trigger, never inside a long-poll.
+            if configuration.host_log_truncation {
+                let _ = self
+                    .database
+                    .truncate_host_log(configuration.binding)
+                    .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+            }
             let checkpoint = self
                 .database
                 .latest_published_sync_checkpoint(configuration.binding)

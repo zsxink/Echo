@@ -2,12 +2,15 @@
 
 use super::super::{support::storage, SqliteDatabase};
 use super::sync_manifests;
-use crate::application::ports::{RemoteDeleteIsolation, ResourceRetentionPort, RetainedResource};
+use crate::application::ports::{
+    HostSnapshotRecord, RemoteDeleteIsolation, ResourceRetentionPort, RetainedResource,
+};
 use crate::domain::ids::{LibraryRootId, OperationId, RelativeMediaPath};
 use crate::domain::library::durability::DurableResource;
-use crate::domain::sync::{ResourceDigest, SharedResourceManifest};
+use crate::domain::sync::{ObjectKey, ResourceDigest, SharedResourceManifest};
 use crate::error::Error;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use std::collections::HashSet;
 
 type Hold = (String, String, ResourceDigest);
 
@@ -115,8 +118,180 @@ fn collect_library_resources(
     Ok(holds)
 }
 
+/// Collect resources owned by one binding's folded baseline. A baseline record
+/// is not a transfer session: the bytes stay held while the record exists, but
+/// no `sync_snapshot_resource_refs` row is created for it. Objects that a
+/// published suffix commit supersedes (including by tombstone) stop holding
+/// their folded version's resources.
+fn baseline_holds(
+    connection: &Connection,
+    records_sql: &str,
+    commits_sql: &str,
+    records_params: &[&dyn rusqlite::ToSql],
+    commits_params: &[&dyn rusqlite::ToSql],
+) -> Result<Vec<Hold>, Error> {
+    let mut superseded = HashSet::new();
+    let mut statement = connection.prepare(commits_sql).map_err(storage)?;
+    let rows = statement
+        .query_map(commits_params, |row| row.get::<_, String>(0))
+        .map_err(storage)?;
+    for row in rows {
+        let raw = row.map_err(storage)?;
+        let commit: serde_json::Value = serde_json::from_str(&raw).map_err(storage)?;
+        let object = commit
+            .get("mutation")
+            .and_then(|mutation| mutation.get("object"))
+            .ok_or_else(|| Error::conflict("published commit has no object identity"))?;
+        let object: ObjectKey = serde_json::from_value(object.clone()).map_err(storage)?;
+        superseded.insert(serde_json::to_string(&object).map_err(storage)?);
+    }
+    drop(statement);
+    let mut holds = Vec::new();
+    let mut statement = connection.prepare(records_sql).map_err(storage)?;
+    let rows = statement
+        .query_map(records_params, |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(storage)?;
+    for row in rows {
+        let (key, raw) = row.map_err(storage)?;
+        let record: HostSnapshotRecord = serde_json::from_str(&raw).map_err(storage)?;
+        let HostSnapshotRecord::Object {
+            candidate,
+            resources,
+            ..
+        } = record
+        else {
+            return Err(Error::conflict(
+                "snapshot baseline contains an alias record",
+            ));
+        };
+        if candidate.payload == serde_json::json!({"tombstone": true}) {
+            continue;
+        }
+        if serde_json::to_string(&candidate.object).map_err(storage)? != key {
+            return Err(Error::conflict("snapshot baseline object is inconsistent"));
+        }
+        if superseded.contains(&key) {
+            continue;
+        }
+        holds.extend(
+            resources
+                .into_iter()
+                .map(|resource| ("baseline".into(), key.clone(), resource.digest)),
+        );
+    }
+    Ok(holds)
+}
+
+fn collect_baseline_resources(
+    connection: &Connection,
+    root: LibraryRootId,
+) -> Result<Vec<Hold>, Error> {
+    let mut holds = Vec::new();
+    let mut statement = connection
+        .prepare(
+            "SELECT library_id,authority_id,epoch,commit_seq FROM sync_snapshot_baselines
+             WHERE EXISTS(SELECT 1 FROM sync_active_context WHERE singleton=1 AND local_root_uuid=?1)",
+        )
+        .map_err(storage)?;
+    let baselines = statement
+        .query_map(params![root.to_string()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })
+        .map_err(storage)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage)?;
+    drop(statement);
+    for (library, authority, epoch, sequence) in baselines {
+        holds.extend(baseline_holds(
+            connection,
+            "SELECT object_key,record_json FROM sync_snapshot_baseline_records
+             WHERE library_id=?1 AND authority_id=?2 AND epoch=?3",
+            "SELECT canonical_json FROM sync_commits
+             WHERE publication_state='published' AND library_id=?1 AND authority_id=?2
+               AND epoch=?3 AND commit_seq>?4",
+            &[&library, &authority, &epoch],
+            &[&library, &authority, &epoch, &sequence],
+        )?);
+    }
+    let mut statement = connection
+        .prepare(
+            "SELECT context_root,library_id,authority_id,epoch,commit_seq
+             FROM archived_sync_snapshot_baselines WHERE context_root=?1",
+        )
+        .map_err(storage)?;
+    let baselines = statement
+        .query_map(params![root.to_string()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })
+        .map_err(storage)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage)?;
+    drop(statement);
+    for (context, library, authority, epoch, sequence) in baselines {
+        holds.extend(baseline_holds(
+            connection,
+            "SELECT object_key,record_json FROM archived_sync_snapshot_baseline_records
+             WHERE context_root=?1 AND library_id=?2 AND authority_id=?3 AND epoch=?4",
+            "SELECT canonical_json FROM archived_sync_commits
+             WHERE context_root=?1 AND publication_state='published' AND library_id=?2
+               AND authority_id=?3 AND epoch=?4 AND commit_seq>?5",
+            &[&context, &library, &authority, &epoch],
+            &[&context, &library, &authority, &epoch, &sequence],
+        )?);
+    }
+    let mut statement = connection
+        .prepare(
+            "SELECT b.recovery_id,b.library_id,b.authority_id,b.epoch,b.commit_seq
+             FROM recovery_sync_snapshot_baselines b
+             JOIN sync_recovery_archives a ON a.recovery_id=b.recovery_id
+             WHERE a.local_root_uuid=?1",
+        )
+        .map_err(storage)?;
+    let baselines = statement
+        .query_map(params![root.to_string()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })
+        .map_err(storage)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage)?;
+    drop(statement);
+    for (recovery, library, authority, epoch, sequence) in baselines {
+        holds.extend(baseline_holds(
+            connection,
+            "SELECT r.object_key,r.record_json FROM recovery_sync_snapshot_baseline_records r
+             WHERE r.recovery_id=?1 AND r.library_id=?2 AND r.authority_id=?3 AND r.epoch=?4",
+            "SELECT c.canonical_json FROM recovery_sync_commits c
+             WHERE c.recovery_id=?1 AND c.publication_state='published' AND c.library_id=?2
+               AND c.authority_id=?3 AND c.epoch=?4 AND c.commit_seq>?5",
+            &[&recovery, &library, &authority, &epoch],
+            &[&recovery, &library, &authority, &epoch, &sequence],
+        )?);
+    }
+    Ok(holds)
+}
+
 fn collect(connection: &Connection, root: LibraryRootId) -> Result<Vec<Hold>, Error> {
     let mut holds = collect_library_resources(connection, root)?;
+    holds.extend(collect_baseline_resources(connection, root)?);
     // Terminal candidates remain reconciliation evidence while their rows are
     // retained. Explicit epoch recovery archives them outside the root-switch
     // archive tables; both live and archived evidence continue to own bytes.

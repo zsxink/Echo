@@ -38,10 +38,118 @@ fn library_durability_snapshot_reuses_durable_unchanged_shards() {
 }
 
 #[test]
+fn library_durability_compaction_reuses_unchanged_coverage_shards() {
+    let (_directory, registry, root, library, _) = fixture();
+    let mut seed = batch(library, uuid::Uuid::new_v4(), "seed coverage");
+    for _ in 0..127 {
+        seed.records
+            .extend(batch(library, uuid::Uuid::new_v4(), "another coverage shard").records);
+    }
+    commit(&registry, root, &seed).unwrap();
+    let first = checkpoint::compact(
+        &registry,
+        &ValidationCache::default(),
+        root,
+        &chain(&registry, root).unwrap(),
+        &mut |_, _| Ok(()),
+    )
+    .unwrap()
+    .expect("the seed publishes an anchor");
+    assert_eq!(first.records.len(), 128);
+
+    // One more record changes exactly one coverage shard.
+    commit(
+        &registry,
+        root,
+        &batch(library, uuid::Uuid::new_v4(), "one changed coverage shard"),
+    )
+    .unwrap();
+    let mut trace = Vec::new();
+    let image = checkpoint::compact(
+        &registry,
+        &ValidationCache::default(),
+        root,
+        &chain(&registry, root).unwrap(),
+        &mut |phase, _| {
+            trace.push(phase.to_owned());
+            Ok(())
+        },
+    )
+    .unwrap()
+    .expect("the changed record publishes an anchor");
+    assert_eq!(image.records.len(), 129);
+    assert_eq!(
+        trace.iter().filter(|p| *p == "snapshot:file_sync").count(),
+        1,
+        "only the changed coverage shard is rewritten; unchanged leaves are reused"
+    );
+    let after = chain(&registry, root).unwrap();
+    assert!(after.commits.is_empty());
+    assert_eq!(
+        after.checkpoint.expect("the anchor is the whole baseline"),
+        image,
+        "reusing shards leaves the same baseline as a full publication"
+    );
+}
+
+#[test]
+#[ignore = "repeatable local filesystem performance measurement"]
+fn compare_coverage_compaction_publication_paths() {
+    fn seed(
+        registry: &RootRegistry,
+        root: LibraryRootId,
+        library: crate::domain::library::LibraryId,
+    ) {
+        let mut seed = batch(library, uuid::Uuid::new_v4(), "benchmark seed");
+        for _ in 0..1023 {
+            seed.records
+                .extend(batch(library, uuid::Uuid::new_v4(), "benchmark shard").records);
+        }
+        commit(registry, root, &seed).unwrap();
+    }
+    let (_directory, registry, root, library, _) = fixture();
+    seed(&registry, root, library);
+    let replay = chain(&registry, root).unwrap();
+    let started = std::time::Instant::now();
+    let _ = checkpoint::compact(
+        &registry,
+        &ValidationCache::default(),
+        root,
+        &replay,
+        &mut |_, _| Ok(()),
+    )
+    .unwrap();
+    let full = started.elapsed();
+    commit(
+        &registry,
+        root,
+        &batch(library, uuid::Uuid::new_v4(), "benchmark change"),
+    )
+    .unwrap();
+    let replay = chain(&registry, root).unwrap();
+    let started = std::time::Instant::now();
+    let _ = checkpoint::compact(
+        &registry,
+        &ValidationCache::default(),
+        root,
+        &replay,
+        &mut |_, _| Ok(()),
+    )
+    .unwrap();
+    let incremental = started.elapsed();
+    eprintln!(
+        "coverage compaction records=1025 full={:.2}ms incremental={:.2}ms",
+        full.as_secs_f64() * 1000.0,
+        incremental.as_secs_f64() * 1000.0
+    );
+}
+
+#[test]
 fn library_durability_snapshot_retry_reflushes_unreferenced_visible_leaf() {
     let (_directory, registry, root, _, _) = fixture();
     let mut values = BTreeMap::from([("key".to_owned(), "original".to_owned())]);
-    let durable = snapshot::publish(&registry, root, &values, &mut |_, _| Ok(())).unwrap();
+    let durable =
+        snapshot::publish_reusing(&registry, root, &values, None, &mut |_, _| Ok(())).unwrap();
     values.insert("key".to_owned(), "changed".to_owned());
     snapshot::publish_reusing(&registry, root, &values, Some(&durable), &mut |phase, _| {
         if phase == "snapshot:rename" {
@@ -65,7 +173,8 @@ fn library_durability_snapshot_retry_reflushes_unreferenced_visible_leaf() {
 fn library_durability_snapshot_reused_proof_still_checks_leaf_bytes() {
     let (directory, registry, root, _, _) = fixture();
     let values = BTreeMap::from([("key".to_owned(), "original".to_owned())]);
-    let durable = snapshot::publish(&registry, root, &values, &mut |_, _| Ok(())).unwrap();
+    let durable =
+        snapshot::publish_reusing(&registry, root, &values, None, &mut |_, _| Ok(())).unwrap();
     let raw = serde_json::to_value(&durable).unwrap();
     let digest = raw["shards"]
         .as_object()

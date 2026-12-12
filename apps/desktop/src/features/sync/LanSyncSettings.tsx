@@ -728,6 +728,8 @@ function syncErrorText(key: string): string {
     "sync.rateLimited": "主机暂时限制了本机同步请求，请稍后重试。",
     "sync.checkpointMismatch":
       "Mac 与 Windows 主机记录的同步进度不一致。请确认两端 Echo 版本一致；若持续出现，请提供两端同步日志。",
+    "sync.snapshotRequired":
+      "同步主机已回收本机记录的旧同步进度，正在从主机快照重新同步。请保持两端 Echo 运行并等待完成；若仍失败，请更新两端 Echo。",
     "sync.protocolFailed": "同步主机返回了不兼容或无效数据，请确认两端 Echo 版本一致。",
     "sync.workerFailed": "同步服务遇到错误。",
     "sync.pairingPending": "配对正在处理中，请稍后重试。",

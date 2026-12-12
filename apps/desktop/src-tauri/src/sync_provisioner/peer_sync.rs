@@ -290,9 +290,10 @@ impl NativeSyncProvisioner {
             let ready = ack_page
                 .take()
                 .or_else(|| self.take_watched_host_page(peer, &checkpoint));
-            let (page, has_more) = match ready {
-                Some(watched) => watched,
-                None => client
+            let (page, has_more) = if let Some(watched) = ready {
+                watched
+            } else {
+                let result = client
                     .pull_commits_with_more(
                         endpoint,
                         checkpoint.sequence.as_u64(),
@@ -300,8 +301,28 @@ impl NativeSyncProvisioner {
                         echo_sync::protocol::MAX_PAGE_SIZE,
                         Duration::ZERO,
                     )
-                    .await
-                    .map_err(map_sync_client_error)?,
+                    .await;
+                match result {
+                    Ok(value) => value,
+                    Err(error) if snapshot_required_error(&error) => {
+                        // The host proved the old anchor is part of its
+                        // reclaimed prefix. Rebuild the durable checkpoint
+                        // from a fresh snapshot, then resume incrementally
+                        // from the newly persisted checkpoint. If this
+                        // fails, the old cursor remains untouched and the
+                        // next cycle retries the same path.
+                        self.rebootstrap_peer_snapshot(client, peer, endpoint, queue.root)
+                            .await?;
+                        checkpoint = queue
+                            .replica_checkpoint(peer.host_device_id)
+                            .map_err(|_| SyncRuntimeError::SyncLocalStateFailed)?;
+                        if checkpoint.binding != peer.binding {
+                            return Err(SyncRuntimeError::SyncBindingMismatch);
+                        }
+                        continue;
+                    }
+                    Err(error) => return Err(map_sync_client_error(error)),
+                }
             };
             if page.binding != peer.binding {
                 return Err(SyncRuntimeError::SyncBindingMismatch);
@@ -393,7 +414,16 @@ impl NativeSyncProvisioner {
                     }
                 }
                 page = &mut watch => {
-                    let (page, more) = page.map_err(map_sync_client_error)?;
+                    let (page, more) = match page {
+                        Ok(value) => value,
+                        Err(error) if snapshot_required_error(&error) => {
+                            // Let the next cycle perform the durable
+                            // re-bootstrap; a watch must not tear down the
+                            // loop or report the host as unreachable.
+                            return Ok(WatchOutcome::Advanced);
+                        }
+                        Err(error) => return Err(map_sync_client_error(error)),
+                    };
                     if page.binding != peer.binding {
                         return Err(SyncRuntimeError::SyncBindingMismatch);
                     }
@@ -458,6 +488,16 @@ fn page_follows(page: &CommitPageDto, checkpoint: CommitCheckpoint) -> bool {
             sequence: page.anchor_sequence,
             digest: page.anchor_digest,
         })
+}
+
+/// The only host error that authorizes the peer to replace its snapshot
+/// checkpoint. Every other 409 keeps its ordinary conflict handling.
+fn snapshot_required_error(error: &ClientError) -> bool {
+    matches!(
+        error,
+        ClientError::HostRejectedCode(reqwest::StatusCode::CONFLICT, code)
+            if code == "snapshot_required"
+    )
 }
 
 fn map_replica_sync_error(error: ReplicaSyncError) -> SyncRuntimeError {

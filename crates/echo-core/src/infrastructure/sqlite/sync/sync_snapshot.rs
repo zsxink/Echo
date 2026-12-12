@@ -1,5 +1,7 @@
 //! Durable fixed host snapshots reconstructed from a baseline and the published log.
 
+use std::collections::BTreeMap;
+
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 
@@ -210,13 +212,62 @@ impl SnapshotResource {
     }
 }
 
+/// Read only the folded baseline anchor for callers that do not need records.
+pub(super) fn baseline_anchor(
+    connection: &Connection,
+    binding: SyncBinding,
+) -> Result<Option<CommitCheckpoint>, Error> {
+    baseline::anchor(connection, binding)
+}
+
+/// Read the folded record for one object, used to keep confirmation identity
+/// available after its published log row was reclaimed.
+pub(super) fn baseline_record(
+    connection: &Connection,
+    binding: SyncBinding,
+    object: &ObjectKey,
+) -> Result<Option<HostSnapshotRecord>, Error> {
+    baseline::record(connection, binding, object)
+}
+
+/// Fold the published prefix up to `upper` on top of the stored baseline.
+/// The caller must verify the returned checkpoint is reaching `upper`.
+pub(super) fn fold_published_records(
+    connection: &Connection,
+    binding: SyncBinding,
+    upper: CommitSeq,
+) -> Result<(CommitCheckpoint, Vec<HostSnapshotRecord>), Error> {
+    let (checkpoint, records) = published_records_through(connection, binding, Some(upper))?;
+    Ok((checkpoint, records.into_values().collect()))
+}
+
+/// Atomically replace a binding's folded baseline. The caller owns the
+/// transaction, so the baseline and the reclaimed prefix share one rollback.
+pub(super) fn persist_baseline(
+    connection: &Connection,
+    binding: SyncBinding,
+    checkpoint: CommitCheckpoint,
+    records: &[HostSnapshotRecord],
+) -> Result<(), Error> {
+    baseline::persist(connection, binding, checkpoint, records)
+}
+
 fn published_records(
     connection: &Connection,
     binding: SyncBinding,
 ) -> Result<(CommitCheckpoint, Vec<HostSnapshotRecord>), Error> {
+    let (checkpoint, records) = published_records_through(connection, binding, None)?;
+    Ok((checkpoint, records.into_values().collect()))
+}
+
+fn published_records_through(
+    connection: &Connection,
+    binding: SyncBinding,
+    upper: Option<CommitSeq>,
+) -> Result<(CommitCheckpoint, BTreeMap<String, HostSnapshotRecord>), Error> {
     let (mut checkpoint, mut records) = baseline::load(connection, binding)?;
     let mut statement = connection.prepare(
-        "SELECT commit_seq, canonical_json, previous_digest, commit_digest FROM sync_commits WHERE publication_state='published' AND library_id=?1 AND authority_id=?2 AND epoch=?3 AND commit_seq>?4 ORDER BY commit_seq",
+        "SELECT commit_seq, canonical_json, previous_digest, commit_digest FROM sync_commits WHERE publication_state='published' AND library_id=?1 AND authority_id=?2 AND epoch=?3 AND commit_seq>?4 AND (?5 IS NULL OR commit_seq<=?5) ORDER BY commit_seq",
     ).map_err(storage)?;
     let rows = statement
         .query_map(
@@ -224,7 +275,11 @@ fn published_records(
                 binding.library_id.as_uuid().to_string(),
                 binding.authority_id.as_uuid().to_string(),
                 i64::try_from(binding.epoch.as_u64()).map_err(storage)?,
-                i64::try_from(checkpoint.sequence.as_u64()).map_err(storage)?
+                i64::try_from(checkpoint.sequence.as_u64()).map_err(storage)?,
+                upper
+                    .map(|upper| i64::try_from(upper.as_u64()))
+                    .transpose()
+                    .map_err(storage)?
             ],
             |row| {
                 Ok((
@@ -276,7 +331,7 @@ fn published_records(
         checkpoint.sequence = sequence;
         checkpoint.digest = digest;
     }
-    Ok((checkpoint, records.into_values().collect()))
+    Ok((checkpoint, records))
 }
 
 fn verify_commit(

@@ -262,6 +262,7 @@ pub struct PeerIdentity {
 // The mapper only inspects the variant; taking the error by reference would
 // force every `map_err` call site into a closure for no gain.
 #[allow(clippy::needless_pass_by_value)]
+#[allow(clippy::too_many_lines)] // One arm per distinguishable host/protocol failure class.
 fn map_sync_client_error(error: ClientError) -> SyncRuntimeError {
     match error {
         ClientError::Transport(error) => {
@@ -341,6 +342,14 @@ fn map_sync_client_error(error: ClientError) -> SyncRuntimeError {
         ClientError::HostRejectedCode(_, code) if code == "commit_anchor_or_log_mismatch" => {
             tracing::warn!(target: "echo_desktop::sync", %code, "peer and host sync checkpoints do not match");
             SyncRuntimeError::SyncCheckpointMismatch
+        }
+        ClientError::HostRejectedCode(_, code) if code == "snapshot_required" => {
+            tracing::warn!(
+                target: "echo_desktop::sync",
+                %code,
+                "host reclaimed the peer checkpoint; a snapshot re-bootstrap is required"
+            );
+            SyncRuntimeError::SyncSnapshotRequired
         }
         ClientError::HostRejected(_) => SyncRuntimeError::SyncHostRejected,
         ClientError::HostRejectedCode(_, code) => {

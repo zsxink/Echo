@@ -27,6 +27,48 @@ struct Coverage {
     resource_snapshot: Option<snapshot::Snapshot>,
 }
 
+/// Leaf references of the currently published coverage anchor.
+struct CoverageSnapshots {
+    records: snapshot::Snapshot,
+    states: snapshot::Snapshot,
+    resources: snapshot::Snapshot,
+}
+
+/// Read the published shard references that back `baseline`.
+///
+/// The anchor was already decoded and its leaves verified by `load` before the
+/// replay reached this call. Matching the image identity keeps a stale or
+/// concurrently replaced anchor from lending its references to a different
+/// baseline; a v1 anchor has no shard references and simply publishes fully.
+fn published_snapshots(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+    baseline: &LibraryCheckpoint,
+) -> Result<Option<CoverageSnapshots>, Error> {
+    let Some(raw) = portable::read(registry, root, ANCHOR, LIMIT)? else {
+        return Ok(None);
+    };
+    let coverage: Coverage = decode(&raw)?;
+    if coverage.version != 2
+        || coverage.image.library_commit_seq != baseline.library_commit_seq
+        || coverage.image.head_digest != baseline.head_digest
+    {
+        return Ok(None);
+    }
+    match (
+        coverage.record_snapshot,
+        coverage.state_snapshot,
+        coverage.resource_snapshot,
+    ) {
+        (Some(records), Some(states), Some(resources)) => Ok(Some(CoverageSnapshots {
+            records,
+            states,
+            resources,
+        })),
+        _ => Ok(None),
+    }
+}
+
 pub(super) fn load(
     registry: &RootRegistry,
     cache: &super::ValidationCache,
@@ -263,9 +305,36 @@ pub(super) fn compact(
         resources: contents.resources.values().cloned().collect(),
     };
     let digest = merged.content_hash()?;
-    let record_snapshot = snapshot::publish(registry, root, &contents.records, hook)?;
-    let state_snapshot = snapshot::publish(registry, root, &contents.states, hook)?;
-    let resource_snapshot = snapshot::publish(registry, root, &contents.resources, hook)?;
+    // Reuse every leaf the previous anchor already published; only shards whose
+    // bytes changed are written and synchronized again. The previous anchor's
+    // leaves were verified by `load` before this replay was built, and
+    // `publish_reusing` re-reads each reused leaf before the new anchor can
+    // reference it.
+    let previous = match replay.checkpoint.as_ref() {
+        Some(baseline) => published_snapshots(registry, root, baseline)?,
+        None => None,
+    };
+    let record_snapshot = snapshot::publish_reusing(
+        registry,
+        root,
+        &contents.records,
+        previous.as_ref().map(|snapshots| &snapshots.records),
+        hook,
+    )?;
+    let state_snapshot = snapshot::publish_reusing(
+        registry,
+        root,
+        &contents.states,
+        previous.as_ref().map(|snapshots| &snapshots.states),
+        hook,
+    )?;
+    let resource_snapshot = snapshot::publish_reusing(
+        registry,
+        root,
+        &contents.resources,
+        previous.as_ref().map(|snapshots| &snapshots.resources),
+        hook,
+    )?;
     let image = LibraryCheckpoint {
         library_id: merged.library_id,
         library_commit_seq: merged.library_commit_seq,
