@@ -76,7 +76,10 @@ impl<'a> PlanImport<'a> {
                 "directory commit adapter is not configured",
             )
         })?;
-        let replay = durable.projection_replay(root)?;
+        let replay = durable.replay_projection(
+            root,
+            crate::application::ports::ProjectionReplayMode::ReadOnly,
+        )?;
         let indexed_snapshot_current =
             indexed_snapshot_is_current(self.deps.history.as_deref(), root, &replay);
         let songs = if indexed_snapshot_current {

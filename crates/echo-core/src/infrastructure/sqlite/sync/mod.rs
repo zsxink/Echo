@@ -32,6 +32,7 @@ mod cache_cleanup;
 pub(crate) mod configuration;
 #[path = "sync_conflicts.rs"]
 mod conflicts;
+mod host_play_history;
 #[path = "sync_identity_repair.rs"]
 pub mod identity_repair;
 #[path = "sync_ledger.rs"]

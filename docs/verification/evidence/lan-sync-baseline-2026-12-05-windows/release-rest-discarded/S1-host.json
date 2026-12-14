@@ -1,0 +1,54 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "-p",
+    "echo-app",
+    "--bin",
+    "Echo",
+    "--release",
+    "--",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1",
+    "performance::host_idle_benchmark"
+  ],
+  "env": {
+    "ECHO_SYNC_PERF_IDLE_SECONDS": "60"
+  },
+  "status": 0,
+  "signal": null,
+  "wall_ms": 146324,
+  "stdout": "\nrunning 1 test\ntest sync_provisioner::tests::performance::host_idle_benchmark ... ECHO_SYNC_PERF {\"arch\":\"x86_64\",\"cpu_ms\":2203.125,\"cpu_percent_single_core\":3.671875,\"cycle\":{\"max_ms\":373.9687,\"mean_ms\":349.4148666666667,\"min_ms\":340.6634,\"p50_ms\":343.54420000000005,\"p95_ms\":373.9687,\"samples\":6},\"cycles\":6,\"platform\":\"windows\",\"rss_bytes\":22417408,\"rss_delta_bytes\":180224,\"scenario\":\"S1-host\",\"seconds\":60}\nok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 195 filtered out; finished in 125.09s\n\n",
+  "stderr": "    Finished `release` profile [optimized] target(s) in 18.88s\n     Running unittests src\\main.rs (target\\release\\deps\\Echo-ba2e2a68319faee3.exe)\n",
+  "profile": "release",
+  "scenario": "S1-host",
+  "stats": {
+    "real_s": null,
+    "user_s": null,
+    "system_s": null,
+    "max_rss_bytes": null
+  },
+  "markers": [
+    {
+      "arch": "x86_64",
+      "cpu_ms": 2203.125,
+      "cpu_percent_single_core": 3.671875,
+      "cycle": {
+        "max_ms": 373.9687,
+        "mean_ms": 349.4148666666667,
+        "min_ms": 340.6634,
+        "p50_ms": 343.54420000000005,
+        "p95_ms": 373.9687,
+        "samples": 6
+      },
+      "cycles": 6,
+      "platform": "windows",
+      "rss_bytes": 22417408,
+      "rss_delta_bytes": 180224,
+      "scenario": "S1-host",
+      "seconds": 60
+    }
+  ],
+  "loopback": null
+}

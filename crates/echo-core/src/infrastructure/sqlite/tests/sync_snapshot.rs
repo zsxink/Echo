@@ -6,6 +6,9 @@ use crate::domain::sync::{
     ObjectKey, ObjectVersion, SyncBinding,
 };
 
+#[path = "sync_snapshot_baseline.rs"]
+mod baseline;
+
 fn host() -> (tempfile::TempDir, SqliteDatabase, SyncBinding) {
     let (directory, database, root) = database();
     let binding = SyncBinding {

@@ -83,7 +83,7 @@ fn sync_wakeup_ignores_bookkeeping_and_rolled_back_outbox_rows() {
         .expect_err("rolled-back failure must propagate");
     assert_eq!(
         writes.try_iter().count(),
-        4,
+        3,
         "ordinary writes keep their success semantics"
     );
     assert!(matches!(

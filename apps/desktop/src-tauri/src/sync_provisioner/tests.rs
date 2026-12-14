@@ -1,7 +1,7 @@
 use super::*;
 use echo_core::application::ports::{
-    HostCommitLedgerPort, HostSnapshotPort, RemoteApplyPort, RemoteCommit,
-    ReplicaSnapshotApplyPort, ReplicaSnapshotPage, SongRepository,
+    HostCommitLedgerPort, HostSnapshotPort, PublicationCheckpointPort, RemoteApplyPort,
+    RemoteCommit, ReplicaSnapshotApplyPort, ReplicaSnapshotPage, SongRepository,
 };
 use echo_core::application::root_switch::derive_root_id;
 use echo_core::domain::sync::{
@@ -30,85 +30,8 @@ fn prepared_empty_library(root: &Path) {
     .unwrap();
 }
 
-#[test]
-fn selected_empty_library_scaffold_is_enrollable_but_user_content_is_not() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().join("library");
-    std::fs::create_dir(&root).unwrap();
-    prepared_empty_library(&root);
-    std::fs::create_dir(root.join("media")).unwrap();
-    assert!(is_empty_enrollment_root(&root));
-
-    std::fs::write(root.join("media/track.flac"), b"audio").unwrap();
-    assert!(!is_empty_enrollment_root(&root));
-}
-
-#[test]
-fn enrollment_scaffold_rejects_unrelated_files_and_forged_staging_markers() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().join("library");
-    std::fs::create_dir(&root).unwrap();
-    prepared_empty_library(&root);
-    assert!(is_empty_enrollment_root(&root));
-
-    std::fs::write(root.join("notes.txt"), b"keep me").unwrap();
-    assert!(!is_empty_enrollment_root(&root));
-    std::fs::remove_file(root.join("notes.txt")).unwrap();
-    std::fs::write(
-        root.join("echo/tmp").join(EMPTY_LIBRARY_STAGING_MARKER),
-        b"not Echo's marker",
-    )
-    .unwrap();
-    assert!(!is_empty_enrollment_root(&root));
-}
-
-#[test]
-fn first_pairing_prepares_only_an_empty_selected_directory_for_enrollment() {
-    let directory = tempfile::tempdir().unwrap();
-    let empty = directory.path().join("empty-library");
-    std::fs::create_dir(&empty).unwrap();
-    let root = derive_root_id(&empty.canonicalize().unwrap());
-    prepare_empty_enrollment_root(&empty, root).unwrap();
-    assert!(is_empty_enrollment_root(&empty));
-    let manifest: echo_core::domain::library::LibraryManifest =
-        serde_json::from_slice(&std::fs::read(empty.join("echo/manifest.json")).unwrap()).unwrap();
-    assert!(manifest.is_compatible());
-    let marker =
-        std::fs::read_to_string(empty.join("echo/tmp").join(EMPTY_LIBRARY_STAGING_MARKER)).unwrap();
-    assert_eq!(StagingMarker::parse(&marker).unwrap().root, root);
-
-    let occupied = directory.path().join("occupied-library");
-    std::fs::create_dir(&occupied).unwrap();
-    std::fs::write(occupied.join("keep.txt"), b"user data").unwrap();
-    assert_eq!(
-        prepare_empty_enrollment_root(&occupied, LibraryRootId::new()),
-        Err(SyncRuntimeError::LibraryUnavailable)
-    );
-    assert_eq!(
-        std::fs::read(occupied.join("keep.txt")).unwrap(),
-        b"user data"
-    );
-    assert!(!occupied.join("echo").exists());
-}
-
-#[test]
-fn enrollment_initializes_a_valid_manifest_without_replacing_existing_content() {
-    let directory = tempfile::tempdir().unwrap();
-    let root_path = directory.path().join("library");
-    std::fs::create_dir_all(root_path.join("media")).unwrap();
-    let media = root_path.join("media/keep.flac");
-    std::fs::write(&media, b"existing audio").unwrap();
-    let root = derive_root_id(&root_path.canonicalize().unwrap());
-    prepare_enrollment_root(&root_path, root).unwrap();
-    let path = root_path.join("echo/manifest.json");
-    let original = std::fs::read(&path).unwrap();
-    let manifest: echo_core::domain::library::LibraryManifest =
-        serde_json::from_slice(&original).unwrap();
-    assert!(manifest.is_compatible());
-    prepare_enrollment_root(&root_path, root).unwrap();
-    assert_eq!(std::fs::read(path).unwrap(), original);
-    assert_eq!(std::fs::read(media).unwrap(), b"existing audio");
-}
+#[path = "tests/enrollment_roots.rs"]
+mod enrollment_roots;
 
 fn head(sequence: u64, digest: u8) -> CommitCheckpoint {
     static BINDING: std::sync::OnceLock<SyncBinding> = std::sync::OnceLock::new();
@@ -624,7 +547,10 @@ impl echo_core::application::ports::PublicationCheckpointPort for ObservePullBef
 struct CountingResources {
     inner: FileResourceStore,
     prepares: Arc<std::sync::atomic::AtomicUsize>,
+    prepare_hook: PrepareHook,
 }
+
+type PrepareHook = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 impl ResourceTransferPort for CountingResources {
     fn prepare(
@@ -633,6 +559,10 @@ impl ResourceTransferPort for CountingResources {
         request: &PrepareResource,
     ) -> Result<TransferProgress, TransferError> {
         self.prepares.fetch_add(1, Ordering::Relaxed);
+        let hook = self.prepare_hook.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
         self.inner.prepare(owner, request)
     }
 
@@ -718,6 +648,10 @@ impl HostCommitLedgerPort for CountingLedger {
     }
 }
 
+#[path = "tests/commit_requests.rs"]
+mod commit_requests;
+use commit_requests::CommitRequests;
+
 struct LanMergeFixture {
     directory: tempfile::TempDir,
     host: Arc<SqliteDatabase>,
@@ -727,12 +661,19 @@ struct LanMergeFixture {
     host_song: echo_core::domain::ids::SongId,
     host_mutation: MutationId,
     provisioner: NativeSyncProvisioner,
+    /// Built only by [`LanMergeFixture::new_for_host_role`]; `None` for the
+    /// common replica-only fixture.
+    host_provisioner: Option<NativeSyncProvisioner>,
     client: LanClient,
     peer: ProvisionedPeer,
     endpoint: Url,
+    host_certificate_der: Vec<u8>,
+    bearer_token: String,
     resources: Arc<FileResourceStore>,
     host_prepares: Arc<std::sync::atomic::AtomicUsize>,
+    host_prepare_hook: PrepareHook,
     host_pulls: Arc<std::sync::atomic::AtomicUsize>,
+    commit_requests: Arc<CommitRequests>,
     checkpoint: Arc<ObservePullBeforePush>,
     server: tokio::task::JoinHandle<std::io::Result<()>>,
 }
@@ -744,8 +685,19 @@ impl Drop for LanMergeFixture {
 }
 
 impl LanMergeFixture {
-    #[allow(clippy::too_many_lines)]
+    /// Replica-side fixture. Does not touch the process-wide secure vault.
     async fn new() -> Self {
+        Self::build(false, false).await
+    }
+
+    /// Host-role fixture for the S1-host benchmark. This is the only path that
+    /// configures the process-wide vault and seeds host identity/checkpoint.
+    async fn new_for_host_role() -> Self {
+        Self::build(true, false).await
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn build(host_role: bool, applied_reports: bool) -> Self {
         use echo_core::infrastructure::filesystem::{
             Blake3ContentHasher, RootConstrainedFileSystem, RootRegistry,
         };
@@ -803,6 +755,7 @@ impl LanMergeFixture {
             .unwrap();
         let token = "temporary-loopback-test-token-123456789";
         let host_prepares = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let host_prepare_hook = Arc::new(Mutex::new(None));
         let host_pulls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let api = HostApiState::new(
             binding,
@@ -817,6 +770,7 @@ impl LanMergeFixture {
             checkpoint.clone(),
         )
         .unwrap()
+        .with_batch_ledger(host.clone())
         .with_authorization(host.clone())
         .with_snapshots(host.clone())
         .with_resources(Arc::new(CountingResources {
@@ -829,7 +783,19 @@ impl LanMergeFixture {
             )
             .unwrap(),
             prepares: Arc::clone(&host_prepares),
+            prepare_hook: Arc::clone(&host_prepare_hook),
         }));
+        let api = if applied_reports {
+            let authorizations = host
+                .authorized_sync_peer_credentials()
+                .unwrap()
+                .into_iter()
+                .map(|peer| (peer.device, peer.generation))
+                .collect::<Vec<_>>();
+            api.with_applied_checkpoints(host_root, host.clone(), &authorizations)
+        } else {
+            api
+        };
         let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let certificate_der = certificate.cert.der().to_vec();
         let tls = tls13_server_config(
@@ -837,13 +803,52 @@ impl LanMergeFixture {
             PrivatePkcs8KeyDer::from(certificate.key_pair.serialize_der()).into(),
         )
         .unwrap();
+        // Host-role cycles load the host identity from the process-wide local
+        // vault. Only the host-role fixture configures it, and it uses a
+        // stable per-process temp root: the vault root can only be set once
+        // per process and must outlive any single fixture's tempdir.
+        if host_role {
+            static TEST_VAULT: std::sync::Once = std::sync::Once::new();
+            TEST_VAULT.call_once(|| {
+                let vault = std::env::temp_dir()
+                    .join(format!("echo-sync-perf-vault-{}", std::process::id()));
+                let _ = echo_desktop::platform::sync_security::configure_local_vault(vault);
+            });
+            let host_identity = HostIdentity {
+                binding,
+                local_root: host_root,
+                certificate_der: certificate_der.clone(),
+                private_key_der: certificate.key_pair.serialize_der(),
+            };
+            OsSecureStore
+                .set(
+                    &identity_handle(binding).expect("host identity handle"),
+                    &SecretBytes::new(serde_json::to_vec(&host_identity).unwrap()),
+                )
+                .expect("seed fixture host identity");
+            // The host cycle also opens the independent publication checkpoint.
+            // Seed it to the fixture's published head, mirroring a host that
+            // has already published its baseline.
+            let checkpoint_slot = SecurePublicationCheckpoint::initialize_new(binding)
+                .expect("fixture publication checkpoint");
+            let published_head = host
+                .latest_published_sync_checkpoint(binding)
+                .expect("fixture published checkpoint");
+            checkpoint_slot
+                .advance(published_head)
+                .expect("seed fixture publication checkpoint");
+        }
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = Url::parse(&format!("https://{}/", listener.local_addr().unwrap())).unwrap();
-        let server = tokio::spawn(echo_sync::server::serve_tls(
-            listener,
-            tls,
-            echo_sync::server::host_router(api),
+        let commit_requests = Arc::new(CommitRequests::default());
+        let observer = Arc::clone(&commit_requests);
+        let router = echo_sync::server::host_router(api).layer(axum::middleware::from_fn(
+            move |request, next| {
+                let observer = Arc::clone(&observer);
+                async move { observer.observe(request, next).await }
+            },
         ));
+        let server = tokio::spawn(echo_sync::server::serve_tls(listener, tls, router));
         let peer = ProvisionedPeer {
             binding,
             address: endpoint.to_string(),
@@ -866,6 +871,27 @@ impl LanMergeFixture {
             replica_runtime.deps,
             ScanSupervisor::new(),
         );
+        // Host-role cycles need a provisioner over the host database. The
+        // fixture's main provisioner is replica-side; this one is used only by
+        // the host-idle benchmark.
+        let host_provisioner = if host_role {
+            let host_registry = RootRegistry::new();
+            host_registry.register(host_root, directory.path().join("host"));
+            let host_publication = RemoteResourcePublishDeps {
+                fs: Arc::new(RootConstrainedFileSystem::new(host_registry.clone())),
+                hasher: Arc::new(Blake3ContentHasher::new(host_registry)),
+                journal: host.clone(),
+            };
+            Some(NativeSyncProvisioner::new(
+                host.clone(),
+                directory.path().join("host-private"),
+                host_publication,
+                host_runtime.deps.clone(),
+                ScanSupervisor::new(),
+            ))
+        } else {
+            None
+        };
         let resources = Arc::new(
             FileResourceStore::new(directory.path().canonicalize().unwrap().join("resources"))
                 .unwrap(),
@@ -879,12 +905,17 @@ impl LanMergeFixture {
             host_song,
             host_mutation,
             provisioner,
+            host_provisioner,
             client: LanClient::new(&certificate_der, token.into()).unwrap(),
             peer,
             endpoint,
+            host_certificate_der: certificate_der.clone(),
+            bearer_token: token.to_owned(),
             resources,
             host_prepares,
+            host_prepare_hook,
             host_pulls,
+            commit_requests,
             checkpoint,
             server,
         }
@@ -893,17 +924,27 @@ impl LanMergeFixture {
 
 #[path = "tests/batch_confirmation.rs"]
 mod batch_confirmation;
+
+#[path = "tests/applied_checkpoints.rs"]
+mod applied_checkpoints;
 #[path = "tests/blocking_apply.rs"]
 mod blocking_apply;
 #[path = "tests/embedded_resources.rs"]
 mod embedded_resources;
 #[path = "tests/merge_cycle.rs"]
 mod merge_cycle;
+#[path = "tests/merge_cycle_recovery.rs"]
+mod merge_cycle_recovery;
+#[path = "tests/piggyback.rs"]
+mod piggyback;
 #[path = "tests/queue_authorization.rs"]
 mod queue_authorization;
 
+#[path = "tests/peer_transport.rs"]
+mod peer_transport;
+
 #[path = "tests/host_publication.rs"]
-mod host_publication;
+pub mod host_publication;
 
 #[path = "tests/missing_publications.rs"]
 mod missing_publications;
@@ -913,3 +954,9 @@ mod cache_cleanup;
 
 #[path = "tests/batch_publication.rs"]
 mod batch_publication;
+
+#[path = "tests/saved_state.rs"]
+mod saved_state;
+
+#[path = "tests/performance.rs"]
+mod performance;

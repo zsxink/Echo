@@ -49,8 +49,11 @@ pub const RECORDS_ROOT: &str = "echo/records";
 /// The staging directory root (`echo/tmp/`), local-only and never synced.
 pub const STAGING_ROOT: &str = "echo/tmp";
 
-/// Current format version for [`LibraryManifest`].
+/// Default journal format. Upgrading existing libraries to compressed receipts is explicit.
 pub const CURRENT_FORMAT_VERSION: u64 = 3;
+
+/// Highest supported manifest version, permitting lossless operation receipt frames.
+pub const COMPRESSED_RECEIPTS_VERSION: u64 = 4;
 
 /// Maximum depth for object record paths inside `echo/records/<kind>/` to
 /// prevent pathological directory nesting.  The real layout is at most
@@ -288,7 +291,7 @@ impl LibraryManifest {
     /// application.
     #[must_use]
     pub const fn is_compatible(&self) -> bool {
-        self.format_version >= 1 && self.format_version <= CURRENT_FORMAT_VERSION
+        self.format_version >= 1 && self.format_version <= COMPRESSED_RECEIPTS_VERSION
     }
 }
 

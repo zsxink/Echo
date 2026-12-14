@@ -25,7 +25,7 @@ mod cases {
         configure_local_vault, OsSecureStore, SecretBytes, SecretHandle,
     };
     use echo_sync::client::LanClient;
-    use echo_sync::protocol::{MutationDto, ResourceRefDto, PROTOCOL_VERSION};
+    use echo_sync::protocol::{MutationDto, ResourceRefDto, COMMIT_PROTOCOL_VERSION};
     use echo_sync::resource_transfer::{FileResourceStore, PrepareResource, ResourceTransferPort};
     use reqwest::Url;
 
@@ -446,7 +446,7 @@ mod cases {
                 .await
                 .unwrap();
             let mutation = MutationDto {
-                protocol_version: PROTOCOL_VERSION,
+                protocol_version: COMMIT_PROTOCOL_VERSION,
                 binding,
                 origin_device_id: peer,
                 mutation_id: MutationId::new(),
@@ -823,7 +823,7 @@ mod cases {
         payload["blake3_hash"] = resource.content_hash.clone().into();
         payload["file_size"] = resource.length.into();
         let mutation = MutationDto {
-            protocol_version: PROTOCOL_VERSION,
+            protocol_version: COMMIT_PROTOCOL_VERSION,
             binding,
             origin_device_id: peer,
             mutation_id: MutationId::new(),

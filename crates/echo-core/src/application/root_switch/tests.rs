@@ -666,6 +666,58 @@ fn prepare_and_activate(fixture: &ScanFixture, dir: &std::path::Path) -> Library
     root_id
 }
 
+#[test]
+fn activation_drain_timeout_keeps_the_old_root_and_reopens_admission() {
+    let fixture = fixture();
+    let first_dir = tempfile::tempdir().unwrap();
+    let first = prepare_and_activate(&fixture, first_dir.path());
+    let epoch = fixture.database.runtime_state(ROOT_EPOCH_KEY).unwrap();
+    let second_dir = tempfile::tempdir().unwrap();
+    bind_candidate(&fixture, second_dir.path());
+    let second =
+        PrepareLibraryCandidate::new(&fixture.deps, &fixture.database, &fixture.supervisor)
+            .prepare(second_dir.path())
+            .unwrap();
+
+    let activity = Arc::clone(&fixture.deps.activity);
+    let (release, resume) = std::sync::mpsc::channel();
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let _lease = activity
+            .enter(crate::application::local_activity::ActivityKind::LocalWrite)
+            .unwrap();
+        entered_tx.send(()).unwrap();
+        let _ = resume.recv();
+    });
+    entered_rx.recv().unwrap();
+    let result = ActivateLibrary::new(
+        &fixture.deps,
+        &fixture.database,
+        &fixture.supervisor,
+        &fixture.database,
+        &Blockers::new(),
+    )
+    .activate(second.root_id);
+    release.send(()).unwrap();
+    holder.join().unwrap();
+
+    assert!(result.is_err(), "a timed-out drain must refuse activation");
+    assert_eq!(result.unwrap_err().code(), "conflict");
+    assert_eq!(fixture.database.active_root().unwrap().unwrap().id(), first);
+    assert_eq!(
+        fixture.database.runtime_state(ROOT_EPOCH_KEY).unwrap(),
+        epoch
+    );
+    assert!(
+        fixture
+            .deps
+            .activity
+            .enter(crate::application::local_activity::ActivityKind::LocalWrite)
+            .is_ok(),
+        "a refused switch must reopen the old root's admission"
+    );
+}
+
 /// Overwrite the persisted root epoch directly (simulating a corrupted or
 /// externally written `runtime_state` row).
 fn seed_epoch(fixture: &ScanFixture, value: &str) {

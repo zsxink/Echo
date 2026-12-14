@@ -23,6 +23,7 @@ struct WatchingProvisioner {
     release_sender: mpsc::Sender<()>,
     /// Watches that must fail before the scripted outcome is served.
     failures: Mutex<usize>,
+    publication_deadline: Mutex<Option<Instant>>,
 }
 
 impl WatchingProvisioner {
@@ -44,6 +45,7 @@ impl WatchingProvisioner {
             release: Mutex::new(release),
             release_sender,
             failures: Mutex::new(0),
+            publication_deadline: Mutex::new(None),
         });
         (provisioner, completed)
     }
@@ -72,6 +74,12 @@ impl SyncCyclePort for WatchingProvisioner {
             .send(())
             .map_err(|_| SyncRuntimeError::WorkerFailed)?;
         Ok(false)
+    }
+    fn publication_retry_delay(&self) -> Option<Duration> {
+        self.publication_deadline
+            .lock()
+            .unwrap()
+            .map(|at| at.saturating_duration_since(Instant::now()))
     }
     fn watch_host_commits(
         &self,
@@ -117,6 +125,23 @@ impl SyncCyclePort for WatchingProvisioner {
         }
         Ok(outcome)
     }
+}
+
+#[test]
+fn a_deferred_publication_wakes_a_peer_with_an_unsupported_watch() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(SqliteDatabase::open(directory.path().join("echo.sqlite")).unwrap());
+    let (provisioner, cycles) =
+        WatchingProvisioner::new(database, vec![WatchOutcome::Unsupported], false);
+    *provisioner.publication_deadline.lock().unwrap() =
+        Some(Instant::now() + Duration::from_millis(100));
+    let runtime = peer_runtime(Arc::clone(&provisioner));
+    runtime.0.start_sync_loop(SyncRole::Peer).unwrap();
+    cycles.recv_timeout(Duration::from_secs(2)).unwrap();
+    cycles
+        .recv_timeout(Duration::from_secs(2))
+        .expect("publication becomes runnable before the ordinary fallback interval");
+    runtime.0.stop().unwrap();
 }
 
 struct RunningSync(SyncRuntime);

@@ -1,0 +1,11 @@
+
+running 1 test
+test sync_provisioner::tests::performance::first_snapshot_pagination_benchmark ... ECHO_SYNC_PERF {"arch":"x86_64","host_songs":64,"objects":64,"page_json_bytes":41161,"page_size":128,"pages":1,"platform":"windows","replica_enrollment_complete":true,"scenario":"S6","wall_ms":162.2326}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 195 filtered out; finished in 83.87s
+
+
+--- stderr ---
+    Finished `release` profile [optimized] target(s) in 2.30s
+     Running unittests src\main.rs (target\release\deps\Echo-ba2e2a68319faee3.exe)

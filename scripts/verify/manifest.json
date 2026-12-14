@@ -5398,6 +5398,342 @@
       "delegatedTo": "workspace-test"
     },
     {
+      "id": "LD-R13-S01",
+      "title": "读取恢复状态不校验物化字节",
+      "command": "cargo test -p echo-desktop --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "recovery_status_reads_the_head_without_recovery_writes_or_projection"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R13-S02",
+      "title": "同步周期不触发严格恢复",
+      "command": "cargo test -p echo-app --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "sync_cycle_catch_up_skips_strict_recovery_while_explicit_recovery_audits_bytes"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R13-S03",
+      "title": "播放计数上报不触发严格恢复",
+      "command": "cargo test -p echo-desktop --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "playback_count_proof_uses_incremental_replay_without_auditing_materialized_bytes"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R13-S04",
+      "title": "主机确认不触发严格恢复",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "host_confirmation_advances_projection_without_auditing_materialized_bytes"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R13-S05",
+      "title": "严格恢复仍由启动与显式恢复承担",
+      "command": "cargo test -p echo-core --all-features && cargo test -p echo-app --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "replay_cache_strict_recovery_still_audits_materialized_bytes"
+        },
+        {
+          "kind": "rust",
+          "target": "sync_cycle_catch_up_skips_strict_recovery_while_explicit_recovery_audits_bytes"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R13-S06",
+      "title": "只读查询不改变资料库状态",
+      "command": "cargo test -p echo-desktop --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "recovery_status_reads_the_head_without_recovery_writes_or_projection"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R13-S07",
+      "title": "重放缓存命中时不重读快照分片",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "replay_cache_readonly_replay_reuses_the_verified_coverage_image"
+        },
+        {
+          "kind": "rust",
+          "target": "replay_cache_operation_status_does_not_reread_the_coverage_shards"
+        },
+        {
+          "kind": "rust",
+          "target": "replay_cache_catch_up_reuses_the_cached_replay_and_refreshes_it"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R13-S08",
+      "title": "复用的重放结果与完整重读等价",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "replay_cache_compaction_publishes_the_baseline_a_full_reread_returns"
+        },
+        {
+          "kind": "rust",
+          "target": "replay_cache_published_coverage_anchor_invalidates_the_cached_replay"
+        },
+        {
+          "kind": "rust",
+          "target": "replay_cache_changed_journal_invalidates_the_cached_replay"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R13-S09",
+      "title": "只读重放不因缓存获得写能力",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "replay_cache_readonly_replay_takes_no_write_lock_and_writes_nothing"
+        },
+        {
+          "kind": "rust",
+          "target": "replay_cache_strict_recovery_still_audits_materialized_bytes"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R14-S01",
+      "title": "已准入操作及时释放",
+      "command": "cargo test -p echo-core --all-features && cargo test -p echo-desktop --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "drain_returns_once_holders_release_within_the_limit"
+        },
+        {
+          "kind": "rust",
+          "target": "shutdown_logs_successful_drain_without_a_timeout"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R14-S02",
+      "title": "已准入操作未在上限内释放",
+      "command": "cargo test -p echo-core --all-features && cargo test -p echo-desktop --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "drain_reports_the_kinds_still_held_when_it_times_out"
+        },
+        {
+          "kind": "rust",
+          "target": "shutdown_logs_each_stage_in_order_without_paths_on_timeout"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R14-S03",
+      "title": "切换资料库沿用同一顺序",
+      "command": "cargo test -p echo-desktop --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "activation_rechecks_blockers_after_drain_and_reopens_old_library"
+        },
+        {
+          "kind": "rust",
+          "target": "activation_waits_for_actual_directory_write_before_changing_epoch"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R14-S04",
+      "title": "资料库切换等待超时",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "activation_drain_timeout_keeps_the_old_root_and_reopens_admission"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R14-S05",
+      "title": "准入关闭后的后台重试",
+      "command": "cargo test -p echo-desktop --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "closed_admission_is_not_warned_about_on_every_poll"
+        },
+        {
+          "kind": "rust",
+          "target": "closed_admission_retries_are_silent_after_the_first_failure"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R15-S01",
+      "title": "每批一次材料化发布",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "a_caught_up_batch_publishes_one_checkpoint_per_group_not_per_commit"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R15-S02",
+      "title": "压缩不再造成长空转",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "library_durability_compaction_reuses_unchanged_coverage_shards"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R15-S03",
+      "title": "恢复语义不变",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "an_interrupted_group_leaves_a_lagging_watermark_that_converges"
+        },
+        {
+          "kind": "rust",
+          "target": "library_durability_every_compaction_boundary_keeps_snapshot_and_unique_resources"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R16-S01",
+      "title": "常规恢复发现已回收前缀",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "reclamation_preserves_recovery_facts_and_restarts_never_refill_the_log"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R16-S02",
+      "title": "SQLite 丢失或显式可信重建",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "trusted_rebuild_restores_full_history_and_damaged_evidence_stays_conservative"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R17-S01",
+      "title": "只读预览与历史压缩",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "receipt_conversion_is_opt_in_idempotent_and_reversible"
+        },
+        {
+          "kind": "rust",
+          "target": "receipt_preflight_refuses_misplaced_files_before_changing_format"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R17-S02",
+      "title": "中断与损坏",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "receipt_upgrade_and_downgrade_retry_after_interrupted_publication"
+        },
+        {
+          "kind": "rust",
+          "target": "receipt_conversion_refuses_busy_writer_and_corrupt_evidence"
+        },
+        {
+          "kind": "rust",
+          "target": "receipt_failed_parallel_validation_cannot_publish_the_fence"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R17-S03",
+      "title": "恢复 v3",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "receipt_conversion_is_opt_in_idempotent_and_reversible"
+        },
+        {
+          "kind": "rust",
+          "target": "receipt_batch_retry_syncs_every_shard_before_downgrade"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R17-S04",
+      "title": "离线优化已有压缩回执",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "receipt_conversion_is_opt_in_idempotent_and_reversible"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
       "id": "LE-R01-S01",
       "title": "切换全部歌曲",
       "command": "cargo test -p echo-core --all-features",

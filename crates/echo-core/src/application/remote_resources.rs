@@ -4,7 +4,7 @@
 #![allow(clippy::missing_errors_doc)]
 
 use std::io::Read;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::application::ports::{
     ContentHasher, LibraryFileSystem, RemoteResourceItem, RemoteResourceJournalPort,
@@ -14,9 +14,43 @@ use crate::domain::ids::{LibraryRootId, OperationId, RelativeMediaPath};
 use crate::domain::sync::ObjectKey;
 use crate::error::{Error, Subject};
 
-// Serialize file/journal transitions even if callers construct separate use
-// cases. This synchronous boundary never holds a lock across an await.
-static PUBLICATION_LOCK: Mutex<()> = Mutex::new(());
+mod locks;
+mod maintenance;
+
+#[cfg(test)]
+mod tests;
+
+/// Content already fully verified during one publication round.
+///
+/// A single `resume` decides whether to publish, publishes, re-checks the
+/// result, confirms the whole set, then cleans staging — several decisions
+/// about the same bytes. The round holds its object publication lock, so
+/// remembering the digest each path was verified at removes the repeated full
+/// reads without widening the window in which an external edit could go
+/// unnoticed. Any write this module performs on a path invalidates it.
+#[derive(Default)]
+struct VerifiedFiles {
+    entries: std::collections::HashMap<String, (u64, String)>,
+}
+
+impl VerifiedFiles {
+    fn matches(&self, path: &RelativeMediaPath, length: u64, hash: &str) -> bool {
+        self.entries
+            .get(path.identity_key())
+            .is_some_and(|(verified_length, verified_hash)| {
+                *verified_length == length && verified_hash == hash
+            })
+    }
+
+    fn record(&mut self, path: &RelativeMediaPath, length: u64, hash: &str) {
+        self.entries
+            .insert(path.identity_key().to_owned(), (length, hash.to_owned()));
+    }
+
+    fn invalidate(&mut self, path: &RelativeMediaPath) {
+        self.entries.remove(path.identity_key());
+    }
+}
 
 #[derive(Clone)]
 pub struct RemoteResourcePublishDeps {
@@ -50,7 +84,8 @@ impl PublishRemoteResources {
         object: ObjectKey,
         resources: Vec<RemoteResourceTarget>,
     ) -> Result<(), Error> {
-        let _guard = publication_lock()?;
+        let lock = locks::for_object(root, object)?;
+        let _guard = locks::acquire(&lock)?;
         if resources.is_empty() || resources.len() > 32 {
             return Err(Error::validation(
                 Subject::Other,
@@ -68,6 +103,7 @@ impl PublishRemoteResources {
             .to_hex();
         let (kind, id) = object_local_key(object);
         let mut paths = std::collections::HashSet::new();
+        let mut verified = VerifiedFiles::default();
         let items = resources
             .into_iter()
             .enumerate()
@@ -95,6 +131,7 @@ impl PublishRemoteResources {
                     && ((target.expected_old_digest.is_none()
                         && !self.deps.fs.path_exists(root, &path)?)
                         || self.matches(
+                            &mut verified,
                             root,
                             &path,
                             &target.manifest.digest.to_hex(),
@@ -132,8 +169,10 @@ impl PublishRemoteResources {
         index: usize,
         content: &mut dyn Read,
     ) -> Result<(), Error> {
-        let _guard = publication_lock()?;
-        let mut publication = self.deps.journal.load(root, operation)?;
+        let object = self.publication_object(root, operation)?;
+        let lock = locks::for_object(root, object)?;
+        let _guard = locks::acquire(&lock)?;
+        let mut publication = self.reload_publication(root, operation, object)?;
         let item = publication
             .items
             .get_mut(index)
@@ -163,29 +202,197 @@ impl PublishRemoteResources {
         root: LibraryRootId,
         operation: OperationId,
     ) -> Result<RemotePublicationOutcome, Error> {
-        let _guard = publication_lock()?;
-        let mut publication = self.deps.journal.load(root, operation)?;
+        let object = self.publication_object(root, operation)?;
+        let lock = locks::for_object(root, object)?;
+        let _guard = locks::acquire(&lock)?;
+        let mut publication = self.reload_publication(root, operation, object)?;
+        let mut verified = VerifiedFiles::default();
         if publication.completed {
-            for item in &publication.items {
-                if !self.matches(
-                    root,
-                    &RelativeMediaPath::new(&item.local_path)?,
-                    &item.target.manifest.digest.to_hex(),
-                    item.target.manifest.length,
-                )? {
-                    return Err(Error::conflict(
-                        "completed local resource changed externally",
-                    ));
-                }
-            }
-            self.cleanup_completed_staging(&publication);
+            self.verify_completed(&publication, &mut verified)?;
+            self.cleanup_completed_staging(&publication, &mut verified);
             return Ok(RemotePublicationOutcome {
                 media_ready: true,
                 remaining_resources: 0,
             });
         }
+        let remaining_resources = self.publish_pending_items(&mut publication, &mut verified)?;
+        if remaining_resources == 0 {
+            self.verify_final_set(&publication, &mut verified)?;
+            self.deps.journal.finish(&publication)?;
+            self.cleanup_completed_staging(&publication, &mut verified);
+        }
+        Ok(RemotePublicationOutcome {
+            media_ready: remaining_resources == 0,
+            remaining_resources,
+        })
+    }
+
+    /// Resume a bounded publication batch. Every publication keeps its own
+    /// directory commit and journal; only the completed associations are
+    /// persisted in one transaction. One object's hard failure does not hide
+    /// progress for the others, exactly like [`Self::resume`] per object.
+    pub fn resume_batch(
+        &self,
+        root: LibraryRootId,
+        operations: &[OperationId],
+    ) -> Result<RemoteRecoveryResults, Error> {
+        // Read only enough identity to select locks, then reload every journal
+        // under those locks. Stable ordering prevents reversed batches deadlocking.
+        let identities: Vec<_> = operations
+            .iter()
+            .map(|operation| self.publication_object(root, *operation))
+            .collect();
+        let mut objects: Vec<_> = identities
+            .iter()
+            .filter_map(|object| object.as_ref().ok().copied())
+            .collect();
+        objects.sort_by_cached_key(|object| object_local_key(*object));
+        objects.dedup();
+        let locks: Vec<_> = objects
+            .into_iter()
+            .map(|object| locks::for_object(root, object))
+            .collect::<Result<_, _>>()?;
+        let _guards: Vec<_> = locks.iter().map(locks::acquire).collect::<Result<_, _>>()?;
+        let mut verified = VerifiedFiles::default();
+        let mut outcomes: Vec<Option<Result<RemotePublicationOutcome, Error>>> =
+            operations.iter().map(|_| None).collect();
+        let mut ready: Vec<(usize, RemoteResourcePublication)> = Vec::new();
+        for (position, (operation, identity)) in
+            operations.iter().copied().zip(identities).enumerate()
+        {
+            let loaded =
+                identity.and_then(|object| self.reload_publication(root, operation, object));
+            let mut publication = match loaded {
+                Ok(publication) => publication,
+                Err(error) => {
+                    outcomes[position] = Some(Err(error));
+                    continue;
+                }
+            };
+            if publication.completed {
+                let result = self
+                    .verify_completed(&publication, &mut verified)
+                    .map(|()| {
+                        self.cleanup_completed_staging(&publication, &mut verified);
+                        RemotePublicationOutcome {
+                            media_ready: true,
+                            remaining_resources: 0,
+                        }
+                    });
+                outcomes[position] = Some(result);
+                continue;
+            }
+            let remaining_resources =
+                match self.publish_pending_items(&mut publication, &mut verified) {
+                    Ok(remaining) => remaining,
+                    Err(error) => {
+                        outcomes[position] = Some(Err(error));
+                        continue;
+                    }
+                };
+            if remaining_resources > 0 {
+                outcomes[position] = Some(Ok(RemotePublicationOutcome {
+                    media_ready: false,
+                    remaining_resources,
+                }));
+                continue;
+            }
+            if let Err(error) = self.verify_final_set(&publication, &mut verified) {
+                outcomes[position] = Some(Err(error));
+                continue;
+            }
+            ready.push((position, publication));
+        }
+        if !ready.is_empty() {
+            let publications: Vec<_> = ready
+                .iter()
+                .map(|(_, publication)| publication.clone())
+                .collect();
+            let finished = self.deps.journal.finish_batch(&publications)?;
+            for ((position, publication), result) in ready.into_iter().zip(finished) {
+                outcomes[position] = Some(result.map(|()| {
+                    self.cleanup_completed_staging(&publication, &mut verified);
+                    RemotePublicationOutcome {
+                        media_ready: true,
+                        remaining_resources: 0,
+                    }
+                }));
+            }
+        }
+        operations
+            .iter()
+            .copied()
+            .zip(outcomes)
+            .map(|(operation, outcome)| {
+                let outcome = outcome.ok_or_else(|| {
+                    Error::invariant("batch publication recorded no outcome for an operation")
+                })?;
+                Ok((operation, outcome))
+            })
+            .collect()
+    }
+
+    /// Journal identity is immutable, but adapter results are checked again after
+    /// waiting so a replaced intent cannot cause writes under the wrong lock.
+    fn publication_object(
+        &self,
+        root: LibraryRootId,
+        operation: OperationId,
+    ) -> Result<ObjectKey, Error> {
+        let publication = self.deps.journal.load(root, operation)?;
+        if publication.root != root || publication.operation != operation {
+            return Err(Error::conflict("resource publication identity changed"));
+        }
+        Ok(publication.object)
+    }
+
+    fn reload_publication(
+        &self,
+        root: LibraryRootId,
+        operation: OperationId,
+        object: ObjectKey,
+    ) -> Result<RemoteResourcePublication, Error> {
+        let publication = self.deps.journal.load(root, operation)?;
+        if publication.root != root
+            || publication.operation != operation
+            || publication.object != object
+        {
+            return Err(Error::conflict("resource publication identity changed"));
+        }
+        Ok(publication)
+    }
+
+    /// A completed association must still point at the declared bytes.
+    fn verify_completed(
+        &self,
+        publication: &RemoteResourcePublication,
+        verified: &mut VerifiedFiles,
+    ) -> Result<(), Error> {
+        for item in &publication.items {
+            if !self.matches(
+                verified,
+                publication.root,
+                &RelativeMediaPath::new(&item.local_path)?,
+                &item.target.manifest.digest.to_hex(),
+                item.target.manifest.length,
+            )? {
+                return Err(Error::conflict(
+                    "completed local resource changed externally",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Publish every item that has verified staging bytes. Returns how many
+    /// items remain unpublished.
+    fn publish_pending_items(
+        &self,
+        publication: &mut RemoteResourcePublication,
+        verified: &mut VerifiedFiles,
+    ) -> Result<usize, Error> {
         for index in 0..publication.items.len() {
-            if let Err(error) = self.publish_item(&mut publication, index) {
+            if let Err(error) = self.publish_item(publication, index, verified) {
                 if !self.deps.fs.is_publication_blocked(&error) {
                     return Err(error);
                 }
@@ -194,53 +401,58 @@ impl PublishRemoteResources {
                 // progress without pretending this object is media-ready.
             }
         }
-        let remaining_resources = publication
+        Ok(publication
             .items
             .iter()
             .filter(|item| item.stage != RemoteResourceStage::Published)
-            .count();
-        if remaining_resources == 0 {
-            for item in &publication.items {
-                let resource = &item.target.manifest;
-                if !self.matches(
-                    root,
-                    &RelativeMediaPath::new(&item.local_path)?,
-                    &resource.digest.to_hex(),
-                    resource.length,
-                )? {
+            .count())
+    }
+
+    /// Confirm the whole set still holds the declared bytes before the
+    /// association becomes atomic.
+    fn verify_final_set(
+        &self,
+        publication: &RemoteResourcePublication,
+        verified: &mut VerifiedFiles,
+    ) -> Result<(), Error> {
+        let root = publication.root;
+        for item in &publication.items {
+            let resource = &item.target.manifest;
+            if !self.matches(
+                verified,
+                root,
+                &RelativeMediaPath::new(&item.local_path)?,
+                &resource.digest.to_hex(),
+                resource.length,
+            )? {
+                return Err(Error::conflict(
+                    "resource version changed before atomic association",
+                ));
+            }
+            if let (Some(previous), Some(expected)) =
+                (&item.old_path, item.target.expected_old_digest)
+            {
+                let previous = RelativeMediaPath::new(previous)?;
+                if self.deps.hasher.hash(root, &previous)? != expected.to_hex()
+                    // A local tag edit can already have transformed the
+                    // previous file into exactly this declared version.
+                    // Accept only full verified target content; arbitrary
+                    // external changes still keep the association blocked.
+                    && !self.matches(
+                        verified,
+                        root,
+                        &previous,
+                        &resource.digest.to_hex(),
+                        resource.length,
+                    )?
+                {
                     return Err(Error::conflict(
-                        "resource version changed before atomic association",
+                        "previous local resource changed externally",
                     ));
                 }
-                if let (Some(previous), Some(expected)) =
-                    (&item.old_path, item.target.expected_old_digest)
-                {
-                    let previous = RelativeMediaPath::new(previous)?;
-                    if self.deps.hasher.hash(root, &previous)? != expected.to_hex()
-                        // A local tag edit can already have transformed the
-                        // previous file into exactly this declared version.
-                        // Accept only full verified target content; arbitrary
-                        // external changes still keep the association blocked.
-                        && !self.matches(
-                            root,
-                            &previous,
-                            &resource.digest.to_hex(),
-                            resource.length,
-                        )?
-                    {
-                        return Err(Error::conflict(
-                            "previous local resource changed externally",
-                        ));
-                    }
-                }
             }
-            self.deps.journal.finish(&publication)?;
-            self.cleanup_completed_staging(&publication);
         }
-        Ok(RemotePublicationOutcome {
-            media_ready: remaining_resources == 0,
-            remaining_resources,
-        })
+        Ok(())
     }
 
     /// Each result is independent: one occupied or externally changed file
@@ -255,7 +467,11 @@ impl PublishRemoteResources {
             .collect())
     }
 
-    fn cleanup_completed_staging(&self, publication: &RemoteResourcePublication) {
+    fn cleanup_completed_staging(
+        &self,
+        publication: &RemoteResourcePublication,
+        verified: &mut VerifiedFiles,
+    ) {
         // A completed association proves another verified copy exists. Only
         // remove an exact redundant copy named by that journal: unknown
         // operations, conflicting bytes and controlled trash remain intact.
@@ -263,6 +479,7 @@ impl PublishRemoteResources {
             let result = (|| {
                 let staging = RelativeMediaPath::new(&item.staging_path)?;
                 if self.matches(
+                    verified,
                     publication.root,
                     &staging,
                     &item.target.manifest.digest.to_hex(),
@@ -271,6 +488,7 @@ impl PublishRemoteResources {
                     self.deps
                         .fs
                         .discard_staging_path(publication.root, &staging)?;
+                    verified.invalidate(&staging);
                 }
                 Ok::<_, Error>(())
             })();
@@ -290,13 +508,20 @@ impl PublishRemoteResources {
         &self,
         publication: &mut RemoteResourcePublication,
         index: usize,
+        verified: &mut VerifiedFiles,
     ) -> Result<(), Error> {
         let root = publication.root;
         let item = &publication.items[index];
         let target = RelativeMediaPath::new(&item.local_path)?;
         let staging = RelativeMediaPath::new(&item.staging_path)?;
         let expected = item.target.manifest.digest.to_hex();
-        if self.matches(root, &target, &expected, item.target.manifest.length)? {
+        if self.matches(
+            verified,
+            root,
+            &target,
+            &expected,
+            item.target.manifest.length,
+        )? {
             publication.items[index].stage = RemoteResourceStage::Published;
             self.deps.journal.save(publication)?;
             return Ok(());
@@ -306,7 +531,25 @@ impl PublishRemoteResources {
         }
         // A crash after staging but before the state write can be recovered
         // from the durable planned path, without accepting a partial file.
-        if !self.matches(root, &staging, &expected, item.target.manifest.length)? {
+        // A Planned item without a matching staging file means the transfer
+        // has not started yet or was interrupted before staging completed;
+        // this is a normal transient state and the caller (host-side transfer)
+        // will re-send the bytes. Log at debug so it is observable without noise.
+        if !self.matches(
+            verified,
+            root,
+            &staging,
+            &expected,
+            item.target.manifest.length,
+        )? {
+            if item.stage == RemoteResourceStage::Planned {
+                tracing::debug!(
+                    operation = %publication.operation,
+                    index,
+                    "resource item is planned but staging file is absent or incomplete; \
+                     waiting for transfer to deliver bytes",
+                );
+            }
             return Ok(());
         }
         if self.deps.fs.path_exists(root, &target)? {
@@ -326,7 +569,11 @@ impl PublishRemoteResources {
             }
             result => result?,
         }
+        // The target now holds bytes this module just wrote; a cached result
+        // for an earlier version at that path no longer applies.
+        verified.invalidate(&target);
         if !self.matches(
+            verified,
             root,
             &target,
             &expected,
@@ -342,25 +589,31 @@ impl PublishRemoteResources {
 
     fn matches(
         &self,
+        verified: &mut VerifiedFiles,
         root: LibraryRootId,
         path: &RelativeMediaPath,
         hash: &str,
         length: u64,
     ) -> Result<bool, Error> {
         if !self.deps.fs.path_exists(root, path)? {
+            verified.invalidate(path);
             return Ok(false);
         }
-        Ok(self.deps.fs.file_meta(root, path)?.size == length
-            && self.deps.hasher.hash(root, path)? == hash)
+        if verified.matches(path, length, hash) {
+            return Ok(true);
+        }
+        let size = self.deps.fs.file_meta(root, path)?.size;
+        if size != length {
+            verified.invalidate(path);
+            return Ok(false);
+        }
+        if self.deps.hasher.hash(root, path)? != hash {
+            verified.invalidate(path);
+            return Ok(false);
+        }
+        verified.record(path, length, hash);
+        Ok(true)
     }
-}
-
-fn publication_lock() -> Result<std::sync::MutexGuard<'static, ()>, Error> {
-    PUBLICATION_LOCK
-        .lock()
-        .map_err(|_| Error::InvariantViolation {
-            why: "resource publication lock poisoned".to_owned(),
-        })
 }
 
 fn object_local_key(object: ObjectKey) -> (&'static str, String) {

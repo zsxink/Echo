@@ -37,8 +37,7 @@ use std::time::Duration;
 use crate::application::ports::*;
 use crate::domain::ids::*;
 use crate::domain::library::{
-    LibraryManifest, PortableRecord, PortableSerialize, RecordKind, CURRENT_FORMAT_VERSION,
-    MEDIA_ROOT,
+    LibraryManifest, PortableRecord, PortableSerialize, RecordKind, MEDIA_ROOT,
 };
 use crate::error::Error;
 
@@ -563,6 +562,8 @@ pub struct MemoryControlPlane {
     manifest: Shared<BTreeMap<LibraryRootId, LibraryManifest>>,
     records: Shared<BTreeMap<(LibraryRootId, RecordKind, String), PortableRecord>>,
     usable: Arc<Mutex<bool>>,
+    recover_calls: Arc<std::sync::atomic::AtomicUsize>,
+    replay_modes: Shared<Vec<ProjectionReplayMode>>,
 }
 
 impl MemoryControlPlane {
@@ -572,6 +573,32 @@ impl MemoryControlPlane {
         Self {
             usable: Arc::new(Mutex::new(true)),
             ..Default::default()
+        }
+    }
+
+    /// Strict `recover` calls observed by this fake.
+    #[must_use]
+    pub fn recover_calls(&self) -> usize {
+        self.recover_calls
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Projection replay modes requested through `replay_projection`.
+    #[must_use]
+    pub fn replay_modes(&self) -> Vec<ProjectionReplayMode> {
+        self.replay_modes.lock().unwrap().clone()
+    }
+
+    fn replay(&self, root: LibraryRootId) -> crate::domain::library::durability::LibraryReplay {
+        crate::domain::library::durability::LibraryReplay {
+            checkpoint: None,
+            commits: self
+                .durable
+                .lock()
+                .unwrap()
+                .get(&root)
+                .cloned()
+                .unwrap_or_default(),
         }
     }
 }
@@ -679,11 +706,9 @@ impl ControlPlanePort for MemoryControlPlane {
     fn manifest_state(&self, root: LibraryRootId) -> Result<ManifestState, Error> {
         Ok(match self.manifest_of(root) {
             None => ManifestState::Absent,
-            Some(manifest) if manifest.format_version > CURRENT_FORMAT_VERSION => {
-                ManifestState::Incompatible {
-                    format_version: manifest.format_version,
-                }
-            }
+            Some(manifest) if !manifest.is_compatible() => ManifestState::Incompatible {
+                format_version: manifest.format_version,
+            },
             Some(manifest) => ManifestState::Compatible(manifest),
         })
     }
@@ -770,16 +795,28 @@ impl crate::application::ports::LibraryDurabilityPort for MemoryControlPlane {
         &self,
         root: LibraryRootId,
     ) -> Result<crate::domain::library::durability::LibraryReplay, Error> {
-        Ok(crate::domain::library::durability::LibraryReplay {
-            checkpoint: None,
-            commits: self
-                .durable
-                .lock()
-                .unwrap()
-                .get(&root)
-                .cloned()
-                .unwrap_or_default(),
-        })
+        self.recover_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(self.replay(root))
+    }
+    fn replay_projection(
+        &self,
+        root: LibraryRootId,
+        mode: ProjectionReplayMode,
+    ) -> Result<crate::domain::library::durability::LibraryReplay, Error> {
+        self.replay_modes.lock().unwrap().push(mode);
+        Ok(self.replay(root))
+    }
+    fn persisted_head_sequence(&self, root: LibraryRootId) -> Result<Option<u64>, Error> {
+        // Mirrors the filesystem adapter: a marker-only head read that never
+        // runs strict recovery.
+        Ok(self
+            .durable
+            .lock()
+            .unwrap()
+            .get(&root)
+            .and_then(|chain| chain.last())
+            .map(|commit| commit.library_commit_seq))
     }
     fn read_operation(
         &self,

@@ -152,6 +152,17 @@ pub trait PairingPort: Send + Sync {
     /// an already-authorized device may return that device's existing grant.
     fn approve(&self, request: &PendingPairingRequest) -> Result<PairingGrantDto, PairingError>;
 
+    /// Return the exact local credential generation just approved for this request.
+    ///
+    /// # Errors
+    /// Fails closed when the active generation could not be established.
+    fn approved_authorization_generation(
+        &self,
+        _request: &PendingPairingRequest,
+    ) -> Result<[u8; 16], PairingError> {
+        Err(PairingError::ProvisioningUnavailable)
+    }
+
     /// Compensate only this request's newly provisioned credential generation.
     ///
     /// # Errors

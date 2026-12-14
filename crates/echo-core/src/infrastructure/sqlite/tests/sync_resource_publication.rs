@@ -100,6 +100,124 @@ fn publication(
     }
 }
 
+/// Batch finalization only shares one SQL transaction when the directory-first
+/// control plane is present; without it the journal falls back to `finish`.
+fn configure_control_plane(
+    directory: &tempfile::TempDir,
+    database: &SqliteDatabase,
+    root: LibraryRootId,
+) {
+    use crate::application::ports::ControlPlanePort;
+    use crate::domain::library::{LibraryId, LibraryManifest};
+    use crate::infrastructure::filesystem::{RootControlPlane, RootRegistry};
+
+    let path = directory.path().join("library");
+    std::fs::create_dir_all(path.join("media")).unwrap();
+    let registry = RootRegistry::new();
+    registry.register(root, &path);
+    let plane = RootControlPlane::new(registry);
+    plane
+        .write_manifest(
+            root,
+            &LibraryManifest::new(LibraryId::from_uuid(uuid::Uuid::new_v4()), "resource batch"),
+        )
+        .unwrap();
+    database.configure_library_control(std::sync::Arc::new(plane));
+}
+
+#[test]
+fn finish_batch_persists_a_whole_batch_in_one_transaction() {
+    let (directory, database, root, object, initial) = fixture();
+    configure_control_plane(&directory, &database, root);
+    let library = directory.path().join("library");
+    std::fs::write(library.join("media/track.flac"), b"initial audio").unwrap();
+    std::fs::write(library.join("media/second.flac"), b"second audio").unwrap();
+    let second_song = song(root, "media/second.flac", "Second", "Artist");
+    SongRepository::upsert(&database, &second_song).unwrap();
+    let second_object = ObjectKey::Song(second_song.id());
+    let second_manifest = manifest(b"second audio", "media/second.flac");
+    database
+        .set_local_sync_resources(second_object, vec![second_manifest.clone()])
+        .unwrap();
+
+    let mut first = publication(root, object, initial, None);
+    let mut second = publication(root, second_object, second_manifest, None);
+    second.items[0].local_path = "media/second.flac".to_owned();
+    database.prepare(&first).unwrap();
+    database.prepare(&second).unwrap();
+    for publication in [&mut first, &mut second] {
+        publication.items[0].stage = RemoteResourceStage::Published;
+        database.save(publication).unwrap();
+    }
+
+    let writes = database.subscribe_writes();
+    let results = database.finish_batch(&[first, second]).unwrap();
+    assert_eq!(results.len(), 2, "one result per input, in order");
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+    assert_eq!(
+        writes.try_iter().count(),
+        1,
+        "both associations share one SQLite writer transaction"
+    );
+    assert!(database.remote_resource_media_ready(root, object).unwrap());
+    assert!(database
+        .remote_resource_media_ready(root, second_object)
+        .unwrap());
+    assert!(database.incomplete(root).unwrap().is_empty());
+}
+
+#[test]
+fn finish_batch_isolates_a_stale_object_from_the_rest_of_the_batch() {
+    let (directory, database, root, object, initial) = fixture();
+    configure_control_plane(&directory, &database, root);
+    std::fs::write(
+        directory.path().join("library/media/track.flac"),
+        b"initial audio",
+    )
+    .unwrap();
+    let stale_song = song(root, "media/stale.flac", "Stale", "Artist");
+    SongRepository::upsert(&database, &stale_song).unwrap();
+    let stale_object = ObjectKey::Song(stale_song.id());
+    let stale_manifest = manifest(b"stale audio", "media/stale.flac");
+    database
+        .set_local_sync_resources(stale_object, vec![stale_manifest.clone()])
+        .unwrap();
+
+    let mut good = publication(root, object, initial, None);
+    let mut stale = publication(root, stale_object, stale_manifest, None);
+    stale.items[0].local_path = "media/stale.flac".to_owned();
+    database.prepare(&good).unwrap();
+    database.prepare(&stale).unwrap();
+    for publication in [&mut good, &mut stale] {
+        publication.items[0].stage = RemoteResourceStage::Published;
+        database.save(publication).unwrap();
+    }
+    // The declaration moved on after the journal was prepared: this object is
+    // stale, but the rest of the batch must still complete.
+    database
+        .set_local_sync_resources(
+            stale_object,
+            vec![manifest(b"newer bytes", "media/stale.flac")],
+        )
+        .unwrap();
+
+    let results = database
+        .finish_batch(&[good.clone(), stale.clone()])
+        .unwrap();
+    assert!(results[0].is_ok(), "{:?}", results[0]);
+    assert!(results[1].is_err());
+    assert!(database.remote_resource_media_ready(root, object).unwrap());
+    assert!(!database
+        .remote_resource_media_ready(root, stale_object)
+        .unwrap());
+    assert_eq!(database.incomplete(root).unwrap(), [stale.operation]);
+    assert!(
+        RemoteResourceJournalPort::load(&database, root, good.operation)
+            .unwrap()
+            .completed
+    );
+}
+
 #[test]
 fn remote_resource_publication_is_durable_and_marks_media_ready_only_after_finish() {
     let (_directory, database, root, object, manifest) = fixture();
@@ -157,7 +275,8 @@ fn remote_resource_publication_is_durable_and_marks_media_ready_only_after_finis
 
 #[test]
 fn host_only_schedules_peer_authored_resources_for_publication() {
-    let (_directory, database, root) = database();
+    let (directory, database, root) = database();
+    configure_control_plane(&directory, &database, root);
     let binding = SyncBinding {
         library_id: LibraryId::new(),
         authority_id: AuthorityId::new(),
@@ -229,15 +348,79 @@ fn host_only_schedules_peer_authored_resources_for_publication() {
         .unwrap();
     database.mark_published(peer_commit).unwrap();
 
+    assert_host_publication_after_reclamation(
+        &database,
+        root,
+        &host_candidate,
+        peer_candidate,
+        peer_commit,
+    );
+}
+
+fn assert_host_publication_after_reclamation(
+    database: &SqliteDatabase,
+    root: LibraryRootId,
+    host_candidate: &MutationCandidate,
+    peer_candidate: MutationCandidate,
+    peer_commit: crate::domain::sync::CommitCheckpoint,
+) {
+    use crate::application::ports::{AppliedCheckpointOutcome, HostAppliedCheckpointPort};
+    use crate::domain::sync::ObjectVersion;
+
+    let binding = peer_commit.binding;
+    let peer_device = peer_candidate.origin_device_id;
     let all = database.pending_remote_resource_sets(root).unwrap();
     assert_eq!(all.len(), 2);
     let peer_pending = database.pending_peer_resource_sets(root).unwrap();
     assert_eq!(peer_pending.len(), 1);
-    assert_eq!(peer_pending[0].0, ObjectKey::Song(peer_song));
+    assert_eq!(peer_pending[0].0, peer_candidate.object);
     assert_eq!(
         peer_pending[0].1[0].manifest.relative_path.as_str(),
         "media/peer.flac"
     );
+
+    // An applied catalog checkpoint does not prove that the host has finished
+    // publishing the peer's bytes. Neither author changes when the log folds.
+    let generation = database.authorized_sync_peer_credentials().unwrap()[0].generation;
+    assert_eq!(
+        database
+            .report_applied_checkpoint(root, peer_device, generation, peer_commit)
+            .unwrap(),
+        AppliedCheckpointOutcome::Accepted
+    );
+    database.set_host_log_truncation(true).unwrap();
+    assert_eq!(
+        database.truncate_host_log(binding).unwrap(),
+        Some(peer_commit)
+    );
+    assert_eq!(
+        database.pending_peer_resource_sets(root).unwrap(),
+        peer_pending
+    );
+    assert_eq!(database.pending_remote_resource_sets(root).unwrap(), all);
+
+    // A newer local version must not inherit the folded peer author. This
+    // object has no prior local publication association to advance.
+    let mut updated = MutationCandidate {
+        mutation_id: MutationId::new(),
+        origin_device_id: host_candidate.origin_device_id,
+        origin_seq: 2,
+        previous_mutation_id: Some(host_candidate.mutation_id),
+        base_object_version: Some(ObjectVersion::from_commit_seq(peer_commit.sequence)),
+        ..peer_candidate
+    };
+    updated.payload["title"] = serde_json::json!("Edited locally");
+    let checkpoint = database
+        .stage_confirmation(binding, &updated)
+        .unwrap()
+        .checkpoint
+        .unwrap();
+    database.mark_published(checkpoint).unwrap();
+    assert!(database
+        .pending_peer_resource_sets(root)
+        .unwrap()
+        .is_empty());
+    assert_eq!(database.pending_remote_resource_sets(root).unwrap(), all);
 }
 
 #[test]
@@ -401,7 +584,9 @@ fn maintenance_repairs_previously_acked_tags_without_new_commits_or_file_changes
             database.pending_local_mutations(32).unwrap().len(),
             queue.len()
         );
+        let writes = database.subscribe_writes();
         assert_eq!(database.repair_published_song_projections(root).unwrap(), 0);
+        assert!(writes.try_recv().is_err());
     }
 }
 

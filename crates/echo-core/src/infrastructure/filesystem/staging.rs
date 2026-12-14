@@ -160,11 +160,7 @@ impl StagingManager {
         if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
             return StagingCheck::NotOurs;
         }
-        let is_owned = std::fs::read(path.join(MARKER_FILE_NAME))
-            .ok()
-            .and_then(|bytes| StagingMarker::parse(&String::from_utf8_lossy(&bytes)))
-            .is_some_and(|marker| marker.root == root && marker.is_current_format());
-        if is_owned {
+        if marker_matches(&path.join(MARKER_FILE_NAME), root) {
             StagingCheck::Owned
         } else {
             StagingCheck::NotOurs
@@ -200,6 +196,33 @@ impl StagingManager {
         self.existing_dir(root).map(|(path, _)| path)
     }
 
+    /// Authorize maintenance without creating staging or inspecting siblings.
+    pub(super) fn verify_existing_root(&self, root: LibraryRootId) -> Result<bool, Error> {
+        let staging = crate::domain::ids::RelativeMediaPath::new(STAGING_ROOT)?;
+        if self
+            .registry
+            .resolve_existing_relative(root, &staging)?
+            .is_none()
+        {
+            return Ok(false);
+        }
+        let marker = crate::domain::ids::RelativeMediaPath::new(&format!(
+            "{STAGING_ROOT}/{MARKER_FILE_NAME}"
+        ))?;
+        if self
+            .registry
+            .resolve_existing_relative(root, &marker)?
+            .is_some_and(|path| path.is_file() && marker_matches(&path, root))
+        {
+            Ok(true)
+        } else {
+            Err(Error::permission(
+                "prune staging directory",
+                PermKind::NotOwner,
+            ))
+        }
+    }
+
     /// Whether `path` resolves inside `root`'s owned `echo/tmp` staging tree
     /// (walking up from the file to the `echo/tmp` ancestor that carries a
     /// fully matching marker). A file/dir under a foreign, corrupt or symlinked
@@ -212,6 +235,13 @@ impl StagingManager {
         };
         path.ancestors().any(|p| p == owned)
     }
+}
+
+fn marker_matches(path: &Path, root: LibraryRootId) -> bool {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| StagingMarker::parse(&String::from_utf8_lossy(&bytes)))
+        .is_some_and(|marker| marker.root == root && marker.is_current_format())
 }
 
 /// The parsed ownership marker.

@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, UNIX_EPOCH};
 
+use crate::application::local_activity::ActivityKind;
 use crate::application::ports::TxAccess;
 use crate::application::ports::{
     CatalogQueryRepository, Clock, ContentHasher, ControlPlanePort, CoverAssetRef, CoverCache,
@@ -230,7 +231,7 @@ impl<'a> StartScan<'a> {
     /// Root-level failures propagate; the run is persisted as `Failed` first
     /// and nothing is marked missing.
     pub fn run(&self, root: LibraryRootId) -> Result<ScanSummary, Error> {
-        let _activity = self.deps.activity.enter()?;
+        let _activity = self.deps.activity.enter(ActivityKind::Scan)?;
         if self.deps.roots.replica_enrollment_pending(root)? {
             return Ok(ScanSummary {
                 generation: self.deps.runs.latest_generation(root)?.unwrap_or(0),
@@ -261,7 +262,10 @@ impl<'a> StartScan<'a> {
     /// Returns a retryable error while enrollment or another scan owns the
     /// root. Parse and persistence failures leave the publication unindexed.
     pub fn refresh_published_song(&self, root: LibraryRootId, id: SongId) -> Result<(), Error> {
-        let _activity = self.deps.activity.enter()?;
+        let _activity = self
+            .deps
+            .activity
+            .enter(ActivityKind::PublishedSongRefresh)?;
         if self.deps.roots.replica_enrollment_pending(root)? {
             return Err(Error::unavailable(
                 "library",

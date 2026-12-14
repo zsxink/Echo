@@ -83,6 +83,7 @@ impl SqliteDatabase {
         Ok(Self {
             library_control: Mutex::new(None),
             library_projection_workers: Mutex::new(BTreeMap::new()),
+            strict_audits: Mutex::new(BTreeMap::new()),
             path: path.to_path_buf(),
             writer: SqliteWriteActor::spawn(writer),
             readers: ReaderPool::new(readers),
@@ -140,7 +141,10 @@ impl SqliteDatabase {
                     })?;
                     // Projection reads the authenticated journal without
                     // materializing files or contending on the writer lock.
-                    let replay = durable.projection_replay(root)?;
+                    let replay = durable.replay_projection(
+                        root,
+                        crate::application::ports::ProjectionReplayMode::ReadOnly,
+                    )?;
                     let projected = writer.run(move |connection| {
                         durability_projection::project_commits_unless_superseded(
                             connection, root, &replay,
@@ -221,6 +225,13 @@ impl SqliteDatabase {
     /// signals may share the same channel so background workers wake promptly.
     pub fn register_sync_waker(&self, sender: mpsc::Sender<()>) {
         self.writer.register_sync_listener(sender);
+    }
+
+    /// Register an async-friendly sync wake-up callback. It fires on the writer
+    /// thread for newly queued local mutations and declared background work, so
+    /// it must not block.
+    pub fn register_sync_wake_callback(&self, callback: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        self.writer.register_sync_wake_callback(callback);
     }
 
     /// Create a consistent SQLite backup using the SQLite backup API.

@@ -1,12 +1,15 @@
 //! Qualified playback events are committed to the music library before their
 //! absolute per-device buckets are projected. Repeating a session cannot count twice.
 
-use crate::application::ports::{ControlPlanePort, SongRepository, UnitOfWork};
-use crate::domain::ids::{PlaybackSessionId, SongId};
+use crate::application::ports::{
+    ControlPlanePort, PlaybackRecordRequest, SongRepository, UnitOfWork,
+};
+use crate::domain::ids::{LibraryRootId, PlaybackSessionId, SongId};
 use crate::domain::library::DeviceId;
 use crate::error::Error;
 
-/// Record through the adapter's serialized directory-first planning boundary.
+/// Record one qualified listen through the adapter's serialized directory-first
+/// planning boundary.
 /// # Errors
 /// Missing adapters, directory failures and saved-pending projection propagate.
 pub fn record_qualified_playback(
@@ -24,7 +27,40 @@ pub fn record_qualified_playback(
     if !current.availability().is_visible() {
         return Ok(false);
     }
+    record_qualified_playbacks(
+        control,
+        unit,
+        device,
+        current.root(),
+        &[PlaybackRecordRequest {
+            session,
+            song,
+            qualified_at,
+        }],
+    )
+    .map(|counted| counted.into_iter().all(|counted| counted))
+}
+
+/// Record a batch of qualified listens in one directory commit and one
+/// projection.
+///
+/// Every entry must name a distinct song; a caller with two listens of the same
+/// song sends two batches. Returns one flag per entry, in input order.
+/// # Errors
+/// A repeated song, missing adapters, directory failures and saved-pending
+/// projection propagate. A failed call may still have committed part of the
+/// batch durably; retrying the same sessions is idempotent.
+pub fn record_qualified_playbacks(
+    control: &dyn ControlPlanePort,
+    unit: &dyn UnitOfWork,
+    device: DeviceId,
+    root: LibraryRootId,
+    entries: &[PlaybackRecordRequest],
+) -> Result<Vec<bool>, Error> {
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
     unit.playback_edits()
         .ok_or_else(|| Error::unavailable("playback", "ordered adapter missing"))?
-        .record_library_playback(control, current.root(), session, song, device, qualified_at)
+        .record_library_playbacks(control, root, device, entries)
 }

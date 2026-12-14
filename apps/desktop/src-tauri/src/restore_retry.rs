@@ -55,8 +55,8 @@ pub(super) fn wait_for_restore_retry(wakeups: &Receiver<()>, delay: Duration) ->
     wakeups.recv_timeout(delay).is_ok()
 }
 
-pub(super) fn next_delay(delay: Duration) -> Duration {
-    delay.saturating_mul(2).min(MAX_DELAY)
+pub(super) fn next_delay(delay: Duration, base: Duration, limit: Duration) -> Duration {
+    delay.saturating_mul(2).max(base).min(limit)
 }
 
 /// Whether a retry still belongs to the current library and user intent.
@@ -79,9 +79,15 @@ mod tests {
 
     #[test]
     fn retry_backoff_is_bounded() {
-        assert_eq!(next_delay(BASE_DELAY), Duration::from_secs(10));
-        assert_eq!(next_delay(Duration::from_secs(60)), MAX_DELAY);
-        assert_eq!(next_delay(MAX_DELAY), MAX_DELAY);
+        let mut delay = Duration::ZERO;
+        for seconds in [5, 10, 20, 40, 60, 60] {
+            delay = next_delay(delay, BASE_DELAY, MAX_DELAY);
+            assert_eq!(delay, Duration::from_secs(seconds));
+        }
+        assert_eq!(
+            next_delay(BASE_DELAY, BASE_DELAY, Duration::from_secs(7)),
+            Duration::from_secs(7)
+        );
     }
 
     #[test]

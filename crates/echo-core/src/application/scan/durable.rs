@@ -2,6 +2,7 @@
 
 use super::{ParsedOutcome, ScanDeps};
 use crate::application::portable::EnsureControlPlane;
+use crate::application::ports::ProjectionReplayMode;
 use crate::domain::entities::Song;
 use crate::domain::ids::{LibraryRootId, OperationId, RelativeMediaPath, Revision};
 use crate::domain::library::durability::{
@@ -26,6 +27,10 @@ pub fn library_id(
 
 /// Restore identities saved by a previous invocation whose SQLite projection
 /// failed. A fresh scan must never allocate a replacement identity for them.
+///
+/// Uses incremental replay rather than strict recovery: the caller only needs
+/// the commit chain's state payloads (Claim entries) to recover identities,
+/// and there is no need to audit existing materialised bytes here.
 pub fn song_snapshot(deps: &ScanDeps, root: LibraryRootId) -> Result<Vec<Song>, Error> {
     let commits = deps
         .control
@@ -36,7 +41,7 @@ pub fn song_snapshot(deps: &ScanDeps, root: LibraryRootId) -> Result<Vec<Song>, 
                 "directory commit adapter is not configured",
             )
         })?
-        .recover(root)?;
+        .replay_projection(root, ProjectionReplayMode::Materialize)?;
     let mut songs = deps.songs.all_in_root(root)?;
     for raw in deps.control.list_records(root, RecordKind::Song)? {
         let record = serde_json::from_str::<crate::domain::library::PortableRecordDocument>(&raw)
@@ -295,6 +300,11 @@ fn commit_song_with_directory_session(
 /// journal before any call-site-specific local index/journal updates run.
 /// Production `ScanDeps` always carries this projection capability; small fakes
 /// without it retain their direct callback behavior.
+///
+/// Uses incremental replay rather than strict recovery: `project_verified_library_suffix`
+/// only needs the commit chain, not a full materialised-byte audit. The strict
+/// boundary is `durable.recover` at startup and user-initiated recovery, which
+/// is kept intact.
 fn catch_up_library_projection(
     deps: &ScanDeps,
     root: LibraryRootId,
@@ -321,7 +331,7 @@ fn catch_up_library_projection(
         trace_import_projection(root, "project_verified_commit", started);
     }
     let started = std::time::Instant::now();
-    let replay = durable.recover(root)?;
+    let replay = durable.replay_projection(root, ProjectionReplayMode::Materialize)?;
     trace_import_projection(root, "recover_directory", started);
     let started = std::time::Instant::now();
     let status = projection.projection_status(root)?;

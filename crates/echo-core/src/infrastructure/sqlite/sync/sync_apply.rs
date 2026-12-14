@@ -4,14 +4,30 @@
 
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 
-use crate::application::ports::{AppliedRemoteCursor, RemoteApplyPort, RemoteCommit};
+use crate::application::ports::{
+    AppliedRemoteCursor, RemoteApplyPort, RemoteCommit, SnapshotMutationReceipt,
+};
 use crate::domain::sync::{CommitCheckpoint, CommitSeq, DeviceId, ObjectKey, SyncBinding};
 use crate::error::Error;
+use crate::logging::SyncPhaseTimer;
 
 use super::super::support::{now_ms, storage};
 use super::super::SqliteDatabase;
 
 impl RemoteApplyPort for SqliteDatabase {
+    fn confirm_snapshot_receipts(
+        &self,
+        host: DeviceId,
+        anchor: CommitCheckpoint,
+        receipts: Vec<SnapshotMutationReceipt>,
+    ) -> Result<usize, Error> {
+        let root = self
+            .current_sync_configuration()?
+            .ok_or_else(|| Error::conflict("snapshot receipt requires an active binding"))?
+            .local_root;
+        self.confirm_snapshot_receipts_for_root(root, host, anchor, receipts)
+    }
+
     fn apply_remote_batch(
         &self,
         binding: SyncBinding,
@@ -26,6 +42,21 @@ impl RemoteApplyPort for SqliteDatabase {
         }
         let commits = commits.to_vec();
         let control = self.library_control();
+        // Verify the signed chain on the caller's thread, before the single
+        // writer is asked to apply it. A corrupt or forked page must not queue
+        // behind playback writes, nor hold the IMMEDIATE lock while every
+        // signature is checked. The transaction still re-checks the durable
+        // binding, cursor, and replayed rows, because any of them may change
+        // while this call waits for the writer.
+        let checked_seq = {
+            let _phase = SyncPhaseTimer::new(
+                "remote_page_chain_verify",
+                "remote_page_apply",
+                "metadata",
+                commits.len(),
+            );
+            verify_commit_chain(binding, anchor, &commits)?
+        };
         // An empty page is the idle steady state of a caught-up replica, and it
         // is polled every few seconds. It stays on a reader connection: the
         // writer queue is single-threaded and notifies every listener after any
@@ -40,20 +71,27 @@ impl RemoteApplyPort for SqliteDatabase {
                     peer_device_id,
                     anchor,
                     &commits,
+                    checked_seq,
                     control.clone(),
                 )
             });
         }
-        self.writer.run(move |connection| {
-            apply_remote_page(
-                connection,
-                binding,
-                peer_device_id,
-                anchor,
-                &commits,
-                control.clone(),
-            )
-        })
+        self.writer.run_traced(
+            "remote_page_apply",
+            "metadata",
+            commits.len(),
+            move |connection| {
+                apply_remote_page(
+                    connection,
+                    binding,
+                    peer_device_id,
+                    anchor,
+                    &commits,
+                    checked_seq,
+                    control.clone(),
+                )
+            },
+        )
     }
 }
 
@@ -65,9 +103,17 @@ fn apply_remote_page(
     peer_device_id: DeviceId,
     anchor: CommitCheckpoint,
     commits: &[RemoteCommit],
+    checked_seq: i64,
     control: Option<std::sync::Arc<dyn crate::application::ports::ControlPlanePort>>,
 ) -> Result<AppliedRemoteCursor, Error> {
     let idle = commits.is_empty();
+    let operation = if idle {
+        "remote_page_idle"
+    } else {
+        "remote_page_apply"
+    };
+    let _transaction =
+        SyncPhaseTimer::new("sqlite_transaction", operation, "metadata", commits.len());
     let behavior = if idle {
         TransactionBehavior::Deferred
     } else {
@@ -76,10 +122,10 @@ fn apply_remote_page(
     let tx = rusqlite::Transaction::new_unchecked(connection, behavior).map_err(storage)?;
     let target = resolve_replica_target(&tx, binding, peer_device_id)?;
     let anchor_seq = i64::try_from(anchor.sequence.as_u64()).map_err(storage)?;
-    // Validate the chain before deciding whether this is a fresh apply or a
+    // The chain was verified before this request was queued. Validate only what
+    // the wait could have changed: this batch is either a fresh apply or a
     // retry. An already-applied exact batch is a no-op; a batch that overlaps
     // with different content is a fork.
-    let checked_seq = verify_commit_chain(binding, anchor, commits)?;
     if anchor_seq != target.stored_seq || anchor.digest != target.stored_digest {
         if commits.is_empty() {
             return Err(Error::conflict(

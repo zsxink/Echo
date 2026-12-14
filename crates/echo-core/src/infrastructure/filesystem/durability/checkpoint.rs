@@ -27,6 +27,48 @@ struct Coverage {
     resource_snapshot: Option<snapshot::Snapshot>,
 }
 
+/// Leaf references of the currently published coverage anchor.
+struct CoverageSnapshots {
+    records: snapshot::Snapshot,
+    states: snapshot::Snapshot,
+    resources: snapshot::Snapshot,
+}
+
+/// Read the published shard references that back `baseline`.
+///
+/// The anchor was already decoded and its leaves verified by `load` before the
+/// replay reached this call. Matching the image identity keeps a stale or
+/// concurrently replaced anchor from lending its references to a different
+/// baseline; a v1 anchor has no shard references and simply publishes fully.
+fn published_snapshots(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+    baseline: &LibraryCheckpoint,
+) -> Result<Option<CoverageSnapshots>, Error> {
+    let Some(raw) = portable::read(registry, root, ANCHOR, LIMIT)? else {
+        return Ok(None);
+    };
+    let coverage: Coverage = decode(&raw)?;
+    if coverage.version != 2
+        || coverage.image.library_commit_seq != baseline.library_commit_seq
+        || coverage.image.head_digest != baseline.head_digest
+    {
+        return Ok(None);
+    }
+    match (
+        coverage.record_snapshot,
+        coverage.state_snapshot,
+        coverage.resource_snapshot,
+    ) {
+        (Some(records), Some(states), Some(resources)) => Ok(Some(CoverageSnapshots {
+            records,
+            states,
+            resources,
+        })),
+        _ => Ok(None),
+    }
+}
+
 pub(super) fn load(
     registry: &RootRegistry,
     cache: &super::ValidationCache,
@@ -236,44 +278,111 @@ fn materialize_file(
     Ok(())
 }
 
+fn publish_receipts(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+    replay: &LibraryReplay,
+    format: &crate::domain::library::LibraryManifest,
+    hook: &mut Hook<'_>,
+) -> Result<(), Error> {
+    let compress = format.format_version == crate::domain::library::COMPRESSED_RECEIPTS_VERSION;
+    if compress {
+        // A previous upgrade may have stopped just after the manifest rename.
+        io::flush_existing(
+            registry,
+            root,
+            crate::domain::library::MANIFEST_PATH,
+            "receipt_fence",
+            hook,
+        )?;
+    }
+    for commit in &replay.commits {
+        let path = receipt(commit.batch.operation_id);
+        let bytes = portable::encode(commit, LIMIT)?;
+        if let Some(raw) = super::read_receipt(registry, root, commit.batch.operation_id)? {
+            if raw.as_bytes() != bytes {
+                return Err(invalid("immutable operation receipt collision"));
+            }
+            io::flush_existing(registry, root, &path, "receipt_retry", hook)?;
+        } else {
+            let stored = if compress {
+                super::receipt_codec::pack(&bytes)?.unwrap_or(bytes)
+            } else {
+                bytes
+            };
+            io::publish(registry, root, &path, &stored, true, "receipt", hook)?;
+        }
+    }
+    Ok(())
+}
+
+/// Publish a coverage image for the whole active suffix.
+///
+/// The returned image is the baseline a full journal re-read produces once the
+/// anchor is visible: the same records, state and resources in the same order.
+/// The caller refreshes its replay from it instead of reading every coverage
+/// shard again.
 pub(super) fn compact(
     registry: &RootRegistry,
     cache: &super::ValidationCache,
     root: LibraryRootId,
     replay: &LibraryReplay,
     hook: &mut Hook<'_>,
-) -> Result<(), Error> {
+) -> Result<Option<LibraryCheckpoint>, Error> {
+    let started = std::time::Instant::now();
     let Some((seq, head)) = replay.head() else {
-        return Ok(());
+        return Ok(None);
     };
     let contents = Contents::merge(replay, None)?;
-    let mut image = LibraryCheckpoint {
-        library_id: manifest(registry, root)?.library_id,
+    let format = manifest(registry, root)?;
+    let merged = LibraryCheckpoint {
+        library_id: format.library_id,
         library_commit_seq: seq,
         head_digest: head.to_owned(),
         records: contents.records.values().cloned().collect(),
         state: contents.states.values().cloned().collect(),
         resources: contents.resources.values().cloned().collect(),
     };
-    let digest = image.content_hash()?;
-    let record_snapshot = snapshot::publish(registry, root, &contents.records, hook)?;
-    let state_snapshot = snapshot::publish(registry, root, &contents.states, hook)?;
-    let resource_snapshot = snapshot::publish(registry, root, &contents.resources, hook)?;
-    image.records.clear();
-    image.state.clear();
-    image.resources.clear();
-    for commit in &replay.commits {
-        let path = receipt(commit.batch.operation_id);
-        let bytes = portable::encode(commit, LIMIT)?;
-        if let Some(raw) = portable::read(registry, root, &path, LIMIT)? {
-            if raw.as_bytes() != bytes {
-                return Err(invalid("immutable operation receipt collision"));
-            }
-            io::flush_existing(registry, root, &path, "receipt_retry", hook)?;
-        } else {
-            io::publish(registry, root, &path, &bytes, true, "receipt", hook)?;
-        }
-    }
+    let digest = merged.content_hash()?;
+    // Reuse every leaf the previous anchor already published; only shards whose
+    // bytes changed are written and synchronized again. The previous anchor's
+    // leaves were verified by `load` before this replay was built, and
+    // `publish_reusing` re-reads each reused leaf before the new anchor can
+    // reference it.
+    let previous = match replay.checkpoint.as_ref() {
+        Some(baseline) => published_snapshots(registry, root, baseline)?,
+        None => None,
+    };
+    let record_snapshot = snapshot::publish_reusing(
+        registry,
+        root,
+        &contents.records,
+        previous.as_ref().map(|snapshots| &snapshots.records),
+        hook,
+    )?;
+    let state_snapshot = snapshot::publish_reusing(
+        registry,
+        root,
+        &contents.states,
+        previous.as_ref().map(|snapshots| &snapshots.states),
+        hook,
+    )?;
+    let resource_snapshot = snapshot::publish_reusing(
+        registry,
+        root,
+        &contents.resources,
+        previous.as_ref().map(|snapshots| &snapshots.resources),
+        hook,
+    )?;
+    let image = LibraryCheckpoint {
+        library_id: merged.library_id,
+        library_commit_seq: merged.library_commit_seq,
+        head_digest: merged.head_digest.clone(),
+        records: Vec::new(),
+        state: Vec::new(),
+        resources: Vec::new(),
+    };
+    publish_receipts(registry, root, replay, &format, hook)?;
     let coverage = Coverage {
         version: 2,
         digest,
@@ -313,7 +422,9 @@ pub(super) fn compact(
     )?;
     // Receipts and the coverage image retain every user resource declaration;
     // media, candidate/conflict originals and unfinished publications are held.
-    cleanup_covered(registry, cache, root, seq, hook)
+    cleanup_covered(registry, cache, root, seq, hook)?;
+    super::trace_phase("coverage_compact", started);
+    Ok(Some(merged))
 }
 
 #[derive(Default)]

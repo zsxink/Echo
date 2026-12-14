@@ -21,6 +21,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use crate::application::local_activity::ActivityKind;
 use crate::application::ports::{CoverAssetRef, FileEvent, FileEventKind, OperationItem, TxAccess};
 use crate::application::relink::{song_from_parsed, RelinkPlanner, Resolution};
 use crate::application::scan::{
@@ -173,7 +174,7 @@ impl WatchCoordinator {
             // files under echo/media. Only an associated active song is editable.
             return Ok(EventOutcome::Ignored);
         }
-        let _activity = self.deps.activity.enter()?;
+        let _activity = self.deps.activity.enter(ActivityKind::WatchEvent)?;
         if self.deps.roots.replica_enrollment_pending(event.root)? {
             return Ok(EventOutcome::Ignored);
         }

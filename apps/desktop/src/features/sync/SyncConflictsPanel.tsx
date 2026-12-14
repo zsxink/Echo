@@ -37,8 +37,19 @@ function resolutionLabel(result: SyncConflictResolution): string {
   }
 }
 
+// Conflict bodies are immutable values from one list read; serialize each one
+// once so busy-state re-renders do not re-stringify every payload.
+const serialized = new WeakMap<object, string>();
+
 function pretty(value: unknown): string {
-  return JSON.stringify(value, null, 2) ?? "{}";
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value, null, 2) ?? "{}";
+  }
+  const cached = serialized.get(value);
+  if (cached !== undefined) return cached;
+  const text = JSON.stringify(value, null, 2) ?? "{}";
+  serialized.set(value, text);
+  return text;
 }
 
 /** Host-local conflict history. Historical values are display-only until the

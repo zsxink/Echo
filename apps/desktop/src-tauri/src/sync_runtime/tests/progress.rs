@@ -149,6 +149,7 @@ fn paused_cycle_rejects_late_checkpoint_after_resume_in_same_session() {
     let runtime = SyncRuntime::new(database, None, Some(provisioner));
     {
         let mut inner = runtime.inner.lock().unwrap();
+        inner.root = Some(root);
         inner.status.enabled = true;
         inner.status.role = SyncRole::Host;
         inner.status.state = SyncState::Hosting;

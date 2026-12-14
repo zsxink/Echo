@@ -479,3 +479,6 @@ fn library_durability_replica_baseline_does_not_reauthor_unreconciled_intent() {
         "a historical status is not a verified receipt"
     );
 }
+
+#[path = "sync_host_play_history.rs"]
+mod play_history;

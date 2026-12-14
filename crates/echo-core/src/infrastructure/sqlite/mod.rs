@@ -161,6 +161,9 @@ pub struct SqliteDatabase {
     /// event so the UI re-pulls the catalog read model (playlists / songs /
     /// counts) that changed out of band from the originating command.
     projection_notify: Mutex<Option<ProjectionNotifier>>,
+    /// Outcome of the strict byte audit startup deferred past the first
+    /// screen, per root. Diagnostics read it instead of re-auditing.
+    strict_audits: Mutex<BTreeMap<LibraryRootId, crate::application::ports::StrictAuditOutcome>>,
 }
 
 fn read_device_play_counts(

@@ -39,137 +39,15 @@ const RETRY_BASE_DELAY: Duration = Duration::from_secs(5);
 mod discovery;
 pub use discovery::discover_hosts;
 
+mod lan;
+pub use lan::{available_local_lan_addresses, selected_lan_address};
+
+mod types;
+pub use types::{ProvisionedHost, ProvisionedPeer, SyncProgress, SyncRuntimeError, WatchOutcome};
+
 pub type StatusNotifier = Arc<dyn Fn(SyncStatus) + Send + Sync>;
 /// The snapshot sequence starts at one and increases within a single cycle.
 pub type ProgressNotifier = Arc<dyn Fn(u64, SyncProgress) + Send + Sync>;
-
-/// Only values proven by the native queue and transfer checkpoints are present.
-#[derive(Clone, Debug, Default)]
-pub struct SyncProgress {
-    pub pending_changes: Option<u64>,
-    pub pending_uploads: Option<u64>,
-    pub pending_downloads: Option<u64>,
-    pub uploaded_bytes: Option<u64>,
-    pub total_upload_bytes: Option<u64>,
-    pub downloaded_bytes: Option<u64>,
-    pub total_download_bytes: Option<u64>,
-    pub media_ready: Option<bool>,
-}
-
-impl SyncProgress {
-    const fn apply(self, status: &mut SyncStatus) {
-        status.pending_changes = self.pending_changes;
-        status.pending_uploads = self.pending_uploads;
-        status.pending_downloads = self.pending_downloads;
-        status.uploaded_bytes = self.uploaded_bytes;
-        status.total_upload_bytes = self.total_upload_bytes;
-        status.downloaded_bytes = self.downloaded_bytes;
-        status.total_download_bytes = self.total_download_bytes;
-        status.media_ready = self.media_ready;
-    }
-}
-
-/// Why a peer's wait for host changes ended.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WatchOutcome {
-    /// The host published at least one new commit.
-    Advanced,
-    /// A local write queued work for the next cycle.
-    LocalWrite,
-    /// The wait budget elapsed without remote or local work.
-    BudgetElapsed,
-    /// This provisioner or host cannot watch; the caller keeps plain polling.
-    Unsupported,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SyncRuntimeError {
-    Unconfigured,
-    InvalidAddress,
-    LibraryUnavailable,
-    LibraryConflict,
-    /// Host commits could not be applied to the local catalog.
-    SyncRemoteApplyFailed,
-    /// The local sync ledger itself failed to read or write.
-    SyncLocalStateFailed,
-    Busy,
-    SyncPredecessorPending,
-    ResourcePublicationPending,
-    BindFailed,
-    DiscoveryFailed,
-    PairingFailed,
-    PairingRequestRejected,
-    PairingRateLimited,
-    PairingHostUnavailable,
-    PairingConnectionFailed,
-    PairingProtocolFailed,
-    SyncConnectionFailed,
-    SyncHostUnavailable,
-    SyncAuthorizationFailed,
-    SyncHostRejected,
-    SyncBindingMismatch,
-    SyncResourceMismatch,
-    SyncResourceUnavailable,
-    SyncMutationRejected,
-    SyncRateLimited,
-    SyncCheckpointMismatch,
-    SyncProtocolFailed,
-    WorkerFailed,
-}
-
-impl SyncRuntimeError {
-    pub const fn message_key(self) -> &'static str {
-        match self {
-            Self::Unconfigured => "sync.unconfigured",
-            Self::InvalidAddress => "sync.invalidAddress",
-            Self::LibraryUnavailable => "sync.libraryUnavailable",
-            Self::LibraryConflict => "sync.libraryConflict",
-            Self::SyncRemoteApplyFailed => "sync.remoteApplyFailed",
-            Self::SyncLocalStateFailed => "sync.localStateFailed",
-            Self::Busy => "sync.busy",
-            Self::SyncPredecessorPending => "sync.predecessorPending",
-            Self::ResourcePublicationPending => "sync.resourcePublicationPending",
-            Self::BindFailed => "sync.bindFailed",
-            Self::DiscoveryFailed => "sync.discoveryFailed",
-            Self::PairingFailed => "sync.pairingCodeInvalid",
-            Self::PairingRequestRejected => "sync.pairingRequestRejected",
-            Self::PairingRateLimited => "sync.pairingRateLimited",
-            Self::PairingHostUnavailable => "sync.pairingHostUnavailable",
-            Self::PairingConnectionFailed => "sync.pairingConnectionFailed",
-            Self::PairingProtocolFailed => "sync.pairingProtocolFailed",
-            Self::SyncConnectionFailed => "sync.connectionFailed",
-            Self::SyncHostUnavailable => "sync.hostUnavailable",
-            Self::SyncAuthorizationFailed => "sync.authorizationFailed",
-            Self::SyncHostRejected => "sync.hostRejected",
-            Self::SyncBindingMismatch => "sync.bindingMismatch",
-            Self::SyncResourceMismatch => "sync.resourceMismatch",
-            Self::SyncResourceUnavailable => "sync.resourceUnavailable",
-            Self::SyncMutationRejected => "sync.mutationRejected",
-            Self::SyncRateLimited => "sync.rateLimited",
-            Self::SyncCheckpointMismatch => "sync.checkpointMismatch",
-            Self::SyncProtocolFailed => "sync.protocolFailed",
-            Self::WorkerFailed => "sync.workerFailed",
-        }
-    }
-}
-
-/// Returned only by trusted native provisioning after recovering the library,
-/// baseline and independent publication checkpoint and loading TLS from the OS
-/// secure store. API state must include live authorization and snapshot ports.
-pub struct ProvisionedHost {
-    pub binding: SyncBinding,
-    pub api: HostApiState,
-    pub tls: rustls::ServerConfig,
-    pub certificate_der: Vec<u8>,
-    pub advertisement_name: String,
-    pub device_id: String,
-}
-
-pub struct ProvisionedPeer {
-    pub binding: SyncBinding,
-    pub address: String,
-    pub host_device_id: echo_core::domain::sync::DeviceId,
-}
 
 /// Native composition owns pairing, secure credentials and Core orchestration.
 /// An absent adapter is explicitly unavailable; no memory-only credentials or
@@ -242,12 +120,15 @@ pub trait SyncCyclePort: Send + Sync {
     ) -> Result<WatchOutcome, SyncRuntimeError> {
         Ok(WatchOutcome::Unsupported)
     }
+    /// Time until the next deferred resource publication can be tried.
+    fn publication_retry_delay(&self) -> Option<Duration> {
+        None
+    }
 }
 
 struct HostWorker {
     stop: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
-    _advertisement: LanDiscovery,
 }
 
 struct SyncLoopWorker {
@@ -257,9 +138,13 @@ struct SyncLoopWorker {
 }
 
 impl SyncLoopWorker {
-    fn stop(mut self) -> Result<(), SyncRuntimeError> {
+    fn signal_stop(&self) {
         self.stop.store(true, Ordering::Release);
         let _ = self.wake.send(());
+    }
+
+    fn stop(mut self) -> Result<(), SyncRuntimeError> {
+        self.signal_stop();
         if let Some(thread) = self.thread.take() {
             thread.join().map_err(|_| SyncRuntimeError::WorkerFailed)?;
         }
@@ -269,8 +154,7 @@ impl SyncLoopWorker {
 
 impl Drop for SyncLoopWorker {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        let _ = self.wake.send(());
+        self.signal_stop();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -278,10 +162,14 @@ impl Drop for SyncLoopWorker {
 }
 
 impl HostWorker {
-    fn stop(mut self) -> Result<(), SyncRuntimeError> {
+    fn signal_stop(&mut self) {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
+    }
+
+    fn stop(mut self) -> Result<(), SyncRuntimeError> {
+        self.signal_stop();
         if let Some(thread) = self.thread.take() {
             thread.join().map_err(|_| SyncRuntimeError::WorkerFailed)?;
         }
@@ -291,14 +179,18 @@ impl HostWorker {
 
 impl Drop for HostWorker {
     fn drop(&mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
-        }
+        self.signal_stop();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
     }
 }
+
+/// How long stopping the sync producers waits for a thread that has not
+/// finished. A cycle's blocking store write cannot be interrupted, so exit
+/// gives up on it. Ordinary pause retains timed-out workers for a later retry
+/// because the library stays in use and cycles must never overlap.
+const EXIT_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct Inner {
@@ -306,10 +198,13 @@ struct Inner {
     host: Option<HostWorker>,
     sync_loop: Option<SyncLoopWorker>,
     auto_sync: bool,
+    // Reject restarts of a stale root until its tracked producers are cleaned up.
+    session_fenced: bool,
     manual_cycle_cancel: Option<Arc<AtomicBool>>,
     root: Option<LibraryRootId>,
     host_address: Option<IpAddr>,
     pairing_api: Option<HostApiState>,
+    pairing_cleanup: Option<JoinHandle<Result<(), PairingError>>>,
     host_certificate_der: Option<Vec<u8>>,
 }
 
@@ -357,6 +252,7 @@ impl CycleProgressObserver {
                     || cancelled.load(Ordering::Acquire)
                     || inner.status.session_id != session_id
                     || !inner.status.enabled
+                    || inner.session_fenced
                     || inner.status.state == SyncState::Paused
                 {
                     return;
@@ -417,7 +313,7 @@ pub struct SyncRuntime {
     // Serialize transitions independently from status. Status never waits for
     // TLS shutdown, discovery, SQLite, or a remote round trip.
     transition: Mutex<()>,
-    // Set only while holding transition; never cleared, even if cleanup fails.
+    // Set before waiting for transition; never cleared, even if cleanup fails.
     shutting_down: AtomicBool,
     #[cfg(test)]
     restore_retry_contentions: AtomicU64,
@@ -443,10 +339,14 @@ struct RestoreRetryWorker {
 }
 
 mod control;
+mod control_wait;
+mod manual_cycle;
+mod pause;
 pub use handoff::RootHandoff;
 
 mod handoff;
 mod pairing;
+mod pairing_cleanup;
 mod session;
 mod shutdown;
 mod sync_loop;
@@ -459,6 +359,52 @@ impl SyncRuntime {
             crate::restore_retry::BASE_DELAY,
             crate::restore_retry::MAX_DELAY,
         )
+    }
+
+    /// Dispatch the restoration of the saved session onto the background
+    /// worker.
+    ///
+    /// The startup path must not wait for provisioning, so this returns as
+    /// soon as the worker is spawned and the outcome is reported through the
+    /// status notifier. A library without an enabled intent is left alone
+    /// entirely: no worker, no discovery, no listener, no connection.
+    pub fn start_saved_session_restore(self: &Arc<Self>) -> Result<(), SyncRuntimeError> {
+        let Some(root) = self.active_root().ok() else {
+            return Ok(());
+        };
+        let restorable = self
+            .database
+            .current_sync_configuration()
+            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
+            .is_some_and(|configuration| {
+                configuration.local_root == root
+                    && configuration.session_intent == SyncSessionIntent::Enabled
+            });
+        if !restorable {
+            // The library is closed on purpose, so nothing is dispatched at
+            // all: an unenabled sync must not produce any network traffic.
+            return Ok(());
+        }
+        // The first attempt starts right away; the backoff behind it still
+        // applies to every later attempt.
+        self.start_restore_retry_with_first_delay(
+            crate::restore_retry::MAX_ATTEMPTS,
+            Duration::ZERO,
+            crate::restore_retry::BASE_DELAY,
+            crate::restore_retry::MAX_DELAY,
+        )
+    }
+
+    /// Advance the restore generation so a delayed attempt can never act on a
+    /// superseded root or user intent.
+    ///
+    /// A lifecycle transition fences *before* it waits for the transition
+    /// lock: an in-flight background restoration holds that lock while it
+    /// provisions, and it has to observe the fence before it publishes.
+    pub(super) fn fence_restore_attempts(&self) {
+        if let Ok(retry) = self.restore_retry.lock() {
+            retry.generation.fetch_add(1, Ordering::AcqRel);
+        }
     }
 
     /// Retry a restoration that already gave up. This is an explicit user
@@ -494,6 +440,20 @@ impl SyncRuntime {
         base_delay: Duration,
         max_delay: Duration,
     ) -> Result<(), SyncRuntimeError> {
+        self.start_restore_retry_with_first_delay(max_attempts, base_delay, base_delay, max_delay)
+    }
+
+    /// Start the bounded restoration worker.
+    ///
+    /// The startup attempt can run immediately. Only admitted failures
+    /// advance the exponential backoff, independently of lock contention.
+    fn start_restore_retry_with_first_delay(
+        self: &Arc<Self>,
+        max_attempts: u32,
+        first_delay: Duration,
+        base_delay: Duration,
+        max_delay: Duration,
+    ) -> Result<(), SyncRuntimeError> {
         let _transition = self.running_transition()?;
         let root = self.active_root()?;
         self.database
@@ -508,6 +468,7 @@ impl SyncRuntime {
             .restore_retry
             .lock()
             .map_err(|_| SyncRuntimeError::WorkerFailed)?;
+        self.ensure_running()?;
         if retry
             .worker
             .as_ref()
@@ -532,7 +493,8 @@ impl SyncRuntime {
         let thread = thread::Builder::new()
             .name("echo-sync-startup-retry".into())
             .spawn(move || {
-                let mut delay = base_delay;
+                let mut backoff = first_delay;
+                let mut delay = first_delay;
                 let mut attempt = 1;
                 while attempt <= max_attempts {
                     if crate::restore_retry::wait_for_restore_retry(&wakeups, delay) {
@@ -556,20 +518,29 @@ impl SyncRuntime {
                     }
                     match runtime.run_restore_retry_attempt(generation, root, attempt, max_attempts)
                     {
-                        shutdown::RestoreRetryProgress::Deferred => {}
+                        shutdown::RestoreRetryProgress::Deferred => {
+                            delay = base_delay.min(Duration::from_millis(100));
+                        }
                         shutdown::RestoreRetryProgress::Complete => return,
                         shutdown::RestoreRetryProgress::Failed => {
                             attempt += 1;
-                            delay = crate::restore_retry::next_delay(delay).min(max_delay);
+                            backoff =
+                                crate::restore_retry::next_delay(backoff, base_delay, max_delay);
+                            delay = backoff;
                         }
                     }
                 }
             })
             .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        self.restore_retry
+        let mut retry = self
+            .restore_retry
             .lock()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?
-            .worker = Some(RestoreRetryWorker { wake, thread });
+            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
+        // If exit already took the previous worker, dropping the wake sender
+        // interrupts this unregistered worker before it can enter a transition.
+        self.ensure_running()?;
+        retry.worker = Some(RestoreRetryWorker { wake, thread });
+        drop(retry);
         Ok(())
     }
 
@@ -580,10 +551,6 @@ impl SyncRuntime {
         if self.ensure_running().is_err() {
             return false;
         }
-        let current_generation = self
-            .restore_retry
-            .lock()
-            .map_or(u64::MAX, |retry| retry.generation.load(Ordering::Acquire));
         let intent_enabled = self
             .database
             .current_sync_configuration()
@@ -593,10 +560,17 @@ impl SyncRuntime {
                 configuration.local_root == root
                     && configuration.session_intent == SyncSessionIntent::Enabled
             });
+        let same_root = self.active_root().ok() == Some(root);
+        // SQLite can block. Observe cancellation after both reads, immediately
+        // before deciding whether this attempt may continue.
+        let current_generation = self
+            .restore_retry
+            .lock()
+            .map_or(u64::MAX, |retry| retry.generation.load(Ordering::Acquire));
         crate::restore_retry::retry_allowed(
             generation,
             current_generation,
-            self.active_root().ok() == Some(root),
+            same_root,
             intent_enabled,
         )
     }
@@ -604,6 +578,36 @@ impl SyncRuntime {
     fn record_restore_attempt(&self, attempt: u32) {
         if let Ok(mut retry) = self.restore_retry.lock() {
             retry.attempts = attempt;
+        }
+        {
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // A running restoration is a visible state: the startup path never
+            // waits for it, so the UI has to name the pending attempt instead
+            // of showing an idle closed session.
+            if !inner.status.enabled {
+                inner.status.state = SyncState::Restoring;
+                inner.status.last_error = None;
+            }
+            inner.status.restore_attempts = Some(attempt);
+            inner.status.catalog_changed = false;
+            inner.status.event_sequence += 1;
+        }
+        self.notify_status(self.status());
+    }
+
+    /// End a pending restoration that turned out to have nothing to restore.
+    fn finish_restore_without_session(&self) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !inner.status.enabled {
+            inner.status.state = SyncState::Disabled;
+            inner.status.last_error = None;
+            inner.status.event_sequence += 1;
         }
     }
 
@@ -773,19 +777,9 @@ impl SyncRuntime {
         Ok(())
     }
 
-    fn stop_sync_loop(&self) -> Result<(), SyncRuntimeError> {
-        let worker = self
-            .inner
-            .lock()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?
-            .sync_loop
-            .take();
-        if let Some(worker) = worker {
-            worker.stop()?;
-        }
-        Ok(())
-    }
-
+    // The cycle guard is intentionally held through host/pairing teardown so no
+    // new cycle can start while the previous one is still being abandoned.
+    #[allow(clippy::significant_drop_tightening)]
     fn stop_inner(&self) -> Result<(), SyncRuntimeError> {
         self.cancel_restore_retry();
         if let Some(cancelled) = self
@@ -797,99 +791,77 @@ impl SyncRuntime {
         {
             cancelled.store(true, Ordering::Release);
         }
-        self.stop_sync_loop()?;
+        let worker = self
+            .inner
+            .lock()
+            .map_err(|_| SyncRuntimeError::WorkerFailed)?
+            .sync_loop
+            .take();
+        if let Some(worker) = worker {
+            worker.stop()?;
+        }
         let _cycle = self
             .cycle
             .lock()
             .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        let (host, pairing_api) = {
-            let mut inner = self
-                .inner
-                .lock()
-                .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-            (inner.host.take(), inner.pairing_api.take())
-        };
-        let mut pairing_result = Ok(());
-        if let Some(api) = pairing_api {
-            if api.cancel_pairing_requests().is_err() {
-                pairing_result = Err(SyncRuntimeError::LibraryUnavailable);
-            }
-        }
+        self.close_host_admission()?;
+        let host = self
+            .inner
+            .lock()
+            .map_err(|_| SyncRuntimeError::WorkerFailed)?
+            .host
+            .take();
         if let Some(host) = host {
             host.stop()?;
         }
+        match self.finish_pairing_cleanup(control_wait::ControlDeadline::new(
+            control_wait::CONTROL_WAIT_TIMEOUT,
+        )) {
+            Ok(()) => self.reset_stopped_session(),
+            Err(error) => {
+                self.change_state(SyncState::Failed, Some(error.message_key().into()));
+                Err(error)
+            }
+        }
+    }
+
+    fn reset_stopped_session(&self) -> Result<(), SyncRuntimeError> {
         let mut inner = self
             .inner
             .lock()
             .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        let sequence = inner.status.event_sequence + 1;
-        let session = inner.status.session_id;
-        inner.status = SyncStatus {
+        inner.reset_stopped_session();
+        drop(inner);
+        Ok(())
+    }
+}
+
+impl Inner {
+    fn reset_stopped_session(&mut self) {
+        let sequence = self.status.event_sequence + 1;
+        let session = self.status.session_id;
+        self.status = SyncStatus {
+            session_intent: self.status.session_intent,
             session_id: session,
             event_sequence: sequence,
             ..SyncStatus::default()
         };
-        inner.root = None;
-        inner.host_address = None;
-        inner.host_certificate_der = None;
-        inner.auto_sync = false;
-        inner.manual_cycle_cancel = None;
-        drop(inner);
-        pairing_result
+        self.root = None;
+        self.host_address = None;
+        self.host_certificate_der = None;
+        self.auto_sync = false;
+        self.session_fenced = false;
+        self.manual_cycle_cancel = None;
     }
 }
+
 impl Drop for SyncRuntime {
     fn drop(&mut self) {
-        let _ = self.stop_inner();
-    }
-}
-
-pub fn selected_lan_address(address: &str) -> Result<IpAddr, SyncRuntimeError> {
-    let address: IpAddr = address
-        .parse()
-        .map_err(|_| SyncRuntimeError::InvalidAddress)?;
-    let valid = match address {
-        IpAddr::V4(address) => address.is_private() || address.is_link_local(),
-        IpAddr::V6(address) => (address.segments()[0] & 0xfe00) == 0xfc00,
-    };
-    if valid {
-        Ok(address)
-    } else {
-        Err(SyncRuntimeError::InvalidAddress)
-    }
-}
-
-pub fn available_local_lan_addresses() -> Vec<IpAddr> {
-    let Ok(interfaces) = if_addrs::get_if_addrs() else {
-        return Vec::new();
-    };
-    let mut addresses = interfaces
-        .into_iter()
-        .filter(|interface| {
-            interface.is_oper_up()
-                && !interface.is_loopback()
-                && !interface.is_link_local()
-                && !interface.is_p2p()
-        })
-        .map(|interface| interface.ip())
-        .filter(|address| match address {
-            IpAddr::V4(address) => address.is_private(),
-            IpAddr::V6(address) => (address.segments()[0] & 0xfe00) == 0xfc00,
-        })
-        .collect::<Vec<_>>();
-    addresses.sort_by_key(|address| match address {
-        IpAddr::V4(address) if address.octets()[0] == 192 && address.octets()[1] == 168 => 0,
-        IpAddr::V4(address) if address.octets()[0] == 10 => 1,
-        IpAddr::V4(address)
-            if address.octets()[0] == 172 && (16..=31).contains(&address.octets()[1]) =>
-        {
-            2
+        // An explicit exit has already signalled producers and spent its budget.
+        if !self.shutting_down.load(Ordering::Acquire) {
+            let _ = self.stop_inner();
         }
-        IpAddr::V4(_) => 3,
-        IpAddr::V6(_) => 4,
-    });
-    addresses.dedup();
-    addresses
+    }
 }
 
 #[cfg(test)]

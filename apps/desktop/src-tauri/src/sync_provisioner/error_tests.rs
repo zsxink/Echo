@@ -57,3 +57,23 @@ async fn transport_timeout_keeps_the_public_connection_error() {
         SyncRuntimeError::SyncConnectionFailed
     );
 }
+
+#[test]
+fn unsupported_session_protocol_is_a_protocol_failure() {
+    let error = map_sync_client_error(ClientError::HostRejectedCode(
+        StatusCode::BAD_REQUEST,
+        "unsupported_session_protocol".to_owned(),
+    ));
+    assert_eq!(error, SyncRuntimeError::SyncProtocolFailed);
+    assert_eq!(error.message_key(), "sync.protocolFailed");
+
+    for status in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
+        assert_eq!(
+            map_sync_client_error(ClientError::HostRejectedCode(
+                status,
+                "unsupported_session_protocol".to_owned(),
+            )),
+            SyncRuntimeError::SyncAuthorizationFailed,
+        );
+    }
+}

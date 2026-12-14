@@ -418,7 +418,7 @@ When the macOS close behavior is set to background, the desktop shell SHALL exit
 
 ### Requirement: Windows 无边框窗口与自绘窗口控件
 
-Windows 上主窗口 SHALL 不绘制原生系统标题栏（`decorations: false`），窗口内容 SHALL 自窗口顶边开始布局，与 macOS overlay 标题栏的视觉一致。应用 SHALL 在窗口右上角渲染仅 Windows 可见的自绘窗口控件：最小化、最大化/还原、关闭。最大化/还原图标 SHALL 随窗口实际最大化状态切换。关闭按钮 SHALL 与原生关闭同路径（`CloseRequested → CloseBehavior`），不新增关闭行为特例。窗口拖拽与双击最大化/还原 SHALL 继续由顶部拖拽条（`data-tauri-drag-region`）承担。窗口命令 SHALL 经 bridge 统一封装调用，WebView capability SHALL 仅为此新增 `core:window:allow-minimize`、`core:window:allow-toggle-maximize`、`core:window:allow-close` 三个显式权限，不得引入特权权限族。macOS 与 Linux 的窗口外观与交互 SHALL 不受影响（Linux 保留原生装饰）。Windows 平台配置中的主窗口定义 SHALL 与基础配置保持一致，除 `decorations` 外不得漂移。
+Windows 上主窗口 SHALL 不绘制原生系统标题栏（`decorations: false`），窗口内容 SHALL 自窗口顶边开始布局，与 macOS overlay 标题栏的视觉一致。应用 SHALL 在窗口右上角渲染仅 Windows 可见的自绘窗口控件：最小化、最大化/还原、关闭。最大化/还原图标 SHALL 随实际状态切换，关闭按钮 SHALL 走原生关闭路径（`CloseRequested → CloseBehavior`）。窗口拖拽与双击最大化/还原 SHALL 继续由顶部拖拽条（`data-tauri-drag-region`）承担。窗口命令 SHALL 经 bridge 统一调用，WebView capability 仅扩展显式所需窗口权限。macOS 与 Linux 的窗口外观与交互 SHALL 保持原样。平台主窗口配置除 Windows 的 `decorations` 外不得漂移。
 
 #### Scenario: Windows 无原生标题栏且内容从顶边开始
 - **WHEN** 用户在 Windows 启动 Echo
@@ -439,14 +439,11 @@ Windows 上主窗口 SHALL 不绘制原生系统标题栏（`decorations: false`
 #### Scenario: 窗口命令权限最小且配置不漂移
 - **WHEN** 在任一平台运行权限与配置一致性测试
 - **THEN** 主窗口 capability 恰为基础集合加三个窗口命令权限且无特权族；Windows 平台配置的主窗口定义与基础配置逐字段一致且 `decorations` 为 `false`
+- **AND** WebView capability SHALL 仅为此新增 `core:window:allow-minimize`、`core:window:allow-toggle-maximize`、`core:window:allow-close` 三个显式权限，不得引入特权权限族。
 
 ### Requirement: 封面资产协议必须按显示档位提供受控图像
 
-桌面应用 SHALL 继续通过只读的 `cover://` 协议按不透明内容寻址 key 提供封面，并允许请求携带显示档位：缺省或 `s=list` 返回最长边不超过 128px 的列表缩略图，`s=detail` 返回最长边不超过 512px 的详情缩略图，`s=original` 返回原始字节。缩略图 MUST NOT 放大原图。缺省档位 MUST 为 `list`；无法识别的 `s` 值 MUST 回落到 `list`，不得回落到原图。
-
-协议 MUST 在剥离 query/fragment 之前解析档位，档位 MUST NOT 参与 key 白名单校验、key 长度计算或文件系统路径构造。key 白名单、长度上限、未知或畸形 key 的 404 行为、CSP，以及既有的 `Access-Control-Allow-Origin` 像素读取白名单与 `Vary: Origin` MUST 保持不变。
-
-缩略图 MUST 按需生成、原子落盘并在后续请求中复用；原图不可解码或生成失败 MUST NOT 以半成品替换既有文件。缩略图 MUST 维持现有 JPEG 输出；透明原图的 alpha 在缩略图中不被保留，这是既有行为，本 change 不得改变。
+桌面应用 SHALL 继续通过只读 `cover://` 按不透明内容寻址 key 提供封面。`list`、`detail` 分别返回最长边不超过 128px、512px 的缩略图，`original` 返回原始字节。缩略图 MUST NOT 放大原图。缺省或未知档位 MUST 回落到 `list`。协议 MUST 在剥离 query/fragment 前解析档位，档位不得影响 key 校验或文件系统路径。协议 MUST 保留既有的 key 白名单、长度上限、404、CSP 和跨域像素读取策略。缩略图 MUST 按需生成、原子落盘并复用，失败不得用半成品替换既有文件。输出 MUST 保留现有的 JPEG 格式和不保留透明原图 alpha 的行为。
 
 #### Scenario: 列表类视图请求 128px 档
 
@@ -477,6 +474,7 @@ Windows 上主窗口 SHALL 不绘制原生系统标题栏（`decorations: false`
 
 - **WHEN** 协议成功返回原图或任一档位缩略图
 - **THEN** 响应包含 `Cache-Control: private, max-age=31536000, immutable`，且 CSP 与既有跨域像素读取授权不变
+- **AND** 既有的 `Access-Control-Allow-Origin` 像素读取白名单与 `Vary: Origin` MUST 保持不变。
 
 #### Scenario: 缩略图失败不产生半成品
 
@@ -584,11 +582,7 @@ Windows 上主窗口 SHALL 不绘制原生系统标题栏（`decorations: false`
 
 ### Requirement: 封面选图预览必须使用受控尺寸的缩略图
 
-桌面应用 SHALL 在用户选择封面图片后，只把最长边不超过 512 px 的缩略图交给 WebView 作为预览；该尺寸 MUST 与 `cover://` 的详情展示档位一致，缩略图 MUST NOT 放大原图。WebView MUST NOT 为选图预览解码原始尺寸的封面像素，预览的资源占用 MUST NOT 随原图像素量线性增长。
-
-缩略图 MUST 由桌面壳在受控内存边界内生成：MUST 复用既有的 5 MiB 体积上限与 JPEG / PNG / WebP 类型白名单，MUST 在整幅解码之前按容器头声明的尺寸施加预设的内存分配上限，超限 MUST 明确拒绝且 MUST NOT 为超限图片分配像素缓冲。生成过程 MUST NOT 写入封面缓存、资料库或任何磁盘文件，MUST NOT 改变 `cover://` 协议、内容寻址、按需生成与缓存回收语义，MUST NOT 改变设置、替换、恢复自动封面与取消不修改已保存封面的对外语义。
-
-缩略图生成失败时 MUST 明确说明原因、保留名称输入与已保存封面、提供重新选择与取消入口；MUST NOT 以空白或破损图像替换已保存封面，MUST NOT 因预览失败而在提交阶段新增拒绝条件或静默改变已保存封面。
+桌面应用 SHALL 在用户选图后只把最长边不超过 512 px 且不放大原图的缩略图交给 WebView 预览，尺寸与 `cover://` 详情档一致。WebView MUST NOT 为预览解码原始尺寸的封面像素，资源占用不得随原图像素量线性增长。桌面壳 MUST 在受控内存边界内生成缩略图并复用 5 MiB 体积上限和 JPEG / PNG / WebP 白名单。生成过程 MUST NOT 写磁盘，也不得改变封面协议、缓存或保存语义。失败 MUST 说明原因、保留名称输入与已保存封面并提供重新选择和取消入口，不得新增提交拒绝条件或静默改变已保存封面。
 
 #### Scenario: 大像素图片预览只解码受控尺寸缩略图
 
@@ -599,11 +593,13 @@ Windows 上主窗口 SHALL 不绘制原生系统标题栏（`decorations: false`
 
 - **WHEN** 用户在编辑歌单对话框选图并展示预览，随后不提交
 - **THEN** 封面缓存条目、资料库资产与歌单封面引用均不变化，磁盘上不产生该图片的预览文件
+- **AND** 生成过程 MUST NOT 写入封面缓存、资料库或任何磁盘文件，MUST NOT 改变 `cover://` 协议、内容寻址、按需生成与缓存回收语义，MUST NOT 改变设置、替换、恢复自动封面与取消不修改已保存封面的对外语义。
 
 #### Scenario: 超出像素分配上限的图片被拒绝
 
 - **WHEN** 用户选择的图片容器头声明的尺寸超过预设内存分配上限
 - **THEN** 系统明确说明图片过大，不为整幅解码分配像素缓冲，保留名称输入与已保存封面，并提供重新选择入口
+- **AND** 桌面壳 MUST 在整幅解码之前按容器头声明的尺寸施加预设的内存分配上限，超限 MUST 明确拒绝且 MUST NOT 为超限图片分配像素缓冲。
 
 #### Scenario: 缩略图生成失败可恢复
 

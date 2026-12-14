@@ -335,13 +335,15 @@ fn spawn_macos_now_playing_refresh(
     });
 }
 
-fn retry_saved_sync_restore(runtime: &Arc<sync_runtime::SyncRuntime>) {
-    if let Err(error) = runtime.start_restore_retry() {
-        tracing::warn!(
-            error = error.message_key(),
-            "failed to start saved LAN sync retry worker"
-        );
-    }
+/// Record one startup phase's wall-clock duration.
+///
+/// Only the static phase name and elapsed milliseconds are emitted; no path,
+/// file content or user data enters the log (`docs/LOGGING.md` §2.1). Timing
+/// must be captured before a failing phase propagates so the failure still
+/// carries its cost.
+fn log_startup_phase(phase: &'static str, started: std::time::Instant) {
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    tracing::info!(phase, elapsed_ms, "startup phase timing");
 }
 
 /// Build `AppServices`, and register the playback coordinator + actor + theme
@@ -370,8 +372,10 @@ fn wire_composition(
     echo_desktop::platform::sync_security::configure_local_vault(app_data.join("lan-sync-vault"))?;
     let db_path = app_data.join("echo.sqlite");
     let cover_dir = app_data.join("covers");
-    let routed =
-        assemble(&db_path, &cover_dir).map_err(|error| format!("assemble runtime: {error}"))?;
+    let assemble_started = std::time::Instant::now();
+    let routed = assemble(&db_path, &cover_dir);
+    log_startup_phase("assemble", assemble_started);
+    let routed = routed.map_err(|error| format!("assemble runtime: {error}"))?;
 
     // Run crash recovery (a fresh DB has no pending operations) and open the
     // readiness gate BEFORE constructing AppServices, so the gate is resolved
@@ -388,9 +392,10 @@ fn wire_composition(
     let trash: Arc<dyn SystemTrashPort> = Arc::new(TrashWithBackend::new(TrashCrateBackend::new(
         routed.registry.clone(),
     )));
-    supervisor
-        .run_recovery(&routed.deps, &scan_supervisor, trash.as_ref())
-        .map_err(|error| format!("runtime recovery failed: {error}"))?;
+    let recovery_started = std::time::Instant::now();
+    let recovery = supervisor.run_recovery(&routed.deps, &scan_supervisor, trash.as_ref());
+    log_startup_phase("run_recovery", recovery_started);
+    recovery.map_err(|error| format!("runtime recovery failed: {error}"))?;
     supervisor.on_ready();
     let trash_worker = TrashFinalizationWorker::start(routed.deps.clone(), Arc::clone(&trash))
         .map_err(|error| format!("trash finalization worker failed: {error}"))?;
@@ -441,17 +446,28 @@ fn wire_composition(
     // Constructing this boundary performs no discovery, listening or requests.
     // A previously saved host/peer role is restored below after the status
     // notifier is installed, so startup can report progress to the UI.
-    let native_sync_provisioner = Arc::new(sync_provisioner::NativeSyncProvisioner::new(
-        routed.database.clone(),
-        app_data.join("lan-resources"),
-        echo_core::application::remote_resources::RemoteResourcePublishDeps {
-            fs: routed.deps.fs.clone(),
-            hasher: routed.deps.hasher.clone(),
-            journal: routed.database.clone(),
-        },
-        routed.deps.clone(),
-        scan_supervisor,
-    ));
+    let native_sync_provisioner = Arc::new(
+        sync_provisioner::NativeSyncProvisioner::new(
+            routed.database.clone(),
+            app_data.join("lan-resources"),
+            echo_core::application::remote_resources::RemoteResourcePublishDeps {
+                fs: routed.deps.fs.clone(),
+                hasher: routed.deps.hasher.clone(),
+                journal: routed.database.clone(),
+            },
+            routed.deps.clone(),
+            scan_supervisor,
+        )
+        .with_publication_notifier({
+            let publication_app = app.handle().clone();
+            Arc::new(move |root, batch_id| {
+                let payload = sync_provisioner::publication_notification::sync_batch_notification(
+                    root, batch_id,
+                );
+                let _ = publication_app.emit(events::LIBRARY_INVALIDATED_EVENT, payload);
+            })
+        }),
+    );
     let provisioner: Arc<dyn sync_runtime::SyncProvisioner> = native_sync_provisioner.clone();
     let cycle_port: Arc<dyn sync_runtime::SyncCyclePort> = native_sync_provisioner;
     let sync_runtime = Arc::new(sync_runtime::SyncRuntime::new(
@@ -463,14 +479,20 @@ fn wire_composition(
     sync_runtime.set_status_notifier(Arc::new(move |status| {
         let _ = sync_app.emit(events::SYNC_STATUS_EVENT, status);
     }));
-    if let Err(error) = sync_runtime.restore_saved_session() {
+    // The saved session is restored in the background: the startup path must
+    // not wait for TLS provisioning, the listener or the peer connection. The
+    // outcome reaches the UI through the regular status event, and a failure
+    // falls back to the bounded automatic retry.
+    let restore_started = std::time::Instant::now();
+    let restore_result = sync_runtime.start_saved_session_restore();
+    log_startup_phase("dispatch_saved_session_restore", restore_started);
+    if let Err(error) = restore_result {
         tracing::warn!(
             error = error.message_key(),
-            "failed to restore saved LAN sync session"
+            "failed to dispatch the saved LAN sync session restoration"
         );
         let status = sync_runtime.report_error(error);
         let _ = app.emit(events::SYNC_STATUS_EVENT, &status);
-        retry_saved_sync_restore(&sync_runtime);
     }
     app.manage(Arc::clone(&sync_runtime));
     // The `cover://` protocol resolves bytes by opaque asset key (docs/DESIGN.md §2.4).
@@ -681,6 +703,10 @@ mod file_open_gate;
 
 pub(crate) use file_open_gate::drain_pending_opens;
 
+#[cfg(test)]
+#[path = "commands_tests.rs"]
+mod commands_tests;
+
 fn main() {
     bootstrap::bootstrap_main();
 }
@@ -688,3 +714,7 @@ fn main() {
 #[cfg(test)]
 #[path = "main_tests.rs"]
 mod cover_canvas_tests;
+
+#[cfg(test)]
+#[path = "startup_timing_tests.rs"]
+mod startup_timing_tests;

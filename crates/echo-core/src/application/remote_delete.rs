@@ -1,6 +1,7 @@
 //! Restartable, recoverable isolation of files hidden by remote tombstones.
 
 use super::scan::ScanDeps;
+use crate::application::local_activity::ActivityKind;
 use crate::domain::ids::LibraryRootId;
 use crate::domain::ids::OperationId;
 use crate::error::Error;
@@ -17,7 +18,7 @@ pub fn recover_remote_deletes(
     deps: &ScanDeps,
     root: LibraryRootId,
 ) -> Result<RemoteDeleteResults, Error> {
-    let _activity = deps.activity.enter()?;
+    let _activity = deps.activity.enter(ActivityKind::RemoteDeleteRecovery)?;
     deps.sync.rebuild_resource_holds(root)?;
     Ok(deps
         .sync

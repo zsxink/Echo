@@ -1,0 +1,74 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "-p",
+    "echo-core",
+    "--test",
+    "lan_sync_durability_performance",
+    "--release",
+    "--",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "env": {
+    "ECHO_SYNC_PERF_COMMITS": "142",
+    "ECHO_SYNC_PERF_RECORDS": "10",
+    "ECHO_SYNC_PERF_RECORD_PAD_BYTES": "11000",
+    "ECHO_SYNC_PERF_SAMPLES": "3",
+    "ECHO_SYNC_PERF_SCALE": "known-1.7k-warm",
+    "ECHO_SYNC_PERF_ONLY": "warm_strict"
+  },
+  "status": 0,
+  "signal": null,
+  "wall_ms": 95462,
+  "stdout": "\nrunning 1 test\ntest durability_recovery_benchmark ... ECHO_SYNC_PERF {\"arch\":\"x86_64\",\"commits\":142,\"head_sequence\":142,\"materialized_fixture\":false,\"materialized_tree\":{\"bytes\":33378359,\"files\":3105,\"transaction_dirs\":142},\"measurements\":[{\"distribution\":{\"max_ms\":2229.6110000000003,\"mean_ms\":2210.3811,\"min_ms\":2195.0726999999997,\"p50_ms\":2206.4596,\"p95_ms\":2229.6110000000003,\"samples\":3},\"operation\":\"strict_recover_materialized\"}],\"only\":\"warm_strict\",\"platform\":\"windows\",\"record_pad_bytes\":11000,\"records\":1420,\"scale\":\"known-1.7k-warm\",\"scenario\":\"S3\",\"tree\":{\"bytes\":16361826,\"files\":286,\"transaction_dirs\":142}}\nok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 94.03s\n\n",
+  "stderr": "    Finished `release` profile [optimized] target(s) in 1.14s\n     Running tests\\lan_sync_durability_performance.rs (target\\release\\deps\\lan_sync_durability_performance-c0374a52f6c84d4c.exe)\n",
+  "profile": "release",
+  "scenario": "S3-warm",
+  "stats": {
+    "real_s": null,
+    "user_s": null,
+    "system_s": null,
+    "max_rss_bytes": null
+  },
+  "markers": [
+    {
+      "arch": "x86_64",
+      "commits": 142,
+      "head_sequence": 142,
+      "materialized_fixture": false,
+      "materialized_tree": {
+        "bytes": 33378359,
+        "files": 3105,
+        "transaction_dirs": 142
+      },
+      "measurements": [
+        {
+          "distribution": {
+            "max_ms": 2229.6110000000003,
+            "mean_ms": 2210.3811,
+            "min_ms": 2195.0726999999997,
+            "p50_ms": 2206.4596,
+            "p95_ms": 2229.6110000000003,
+            "samples": 3
+          },
+          "operation": "strict_recover_materialized"
+        }
+      ],
+      "only": "warm_strict",
+      "platform": "windows",
+      "record_pad_bytes": 11000,
+      "records": 1420,
+      "scale": "known-1.7k-warm",
+      "scenario": "S3",
+      "tree": {
+        "bytes": 16361826,
+        "files": 286,
+        "transaction_dirs": 142
+      }
+    }
+  ],
+  "loopback": null
+}

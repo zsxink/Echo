@@ -239,7 +239,9 @@ fn completed_publication_reclaims_only_verified_redundant_journal_staging() {
         b"conflict candidate"
     );
     // Even a journal-owned path may have been externally replaced; hash and
-    // length must match before cleanup can discard anything.
+    // length must match before cleanup can discard anything. The operation slot
+    // directory is removed when empty (task 21.1); re-create it for this check.
+    std::fs::create_dir_all(staging.parent().unwrap()).unwrap();
     std::fs::write(&staging, b"external candidate").unwrap();
     assert!(
         fixture

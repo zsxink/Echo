@@ -86,9 +86,9 @@ uuid_identity!(AuthorityId);
 uuid_identity!(DeviceId);
 uuid_identity!(MutationId);
 
-/// Version shared by LAN wire messages and the original commit bodies retained
-/// as persistence evidence. Version 2 requires TLS-bound SPAKE2 pairing in the
-/// transport adapter.
+/// Version of immutable LAN mutation/commit bodies and their digest domain.
+/// Session negotiation evolves separately in the transport adapter; changing
+/// this version would invalidate persisted confirmation evidence.
 pub const PROTOCOL_VERSION: u16 = 2;
 
 /// Hash the original canonical JSON bytes of a LAN commit in protocol order.
@@ -503,6 +503,7 @@ fn merge_authorized_play_stats(
     current: Option<&ConfirmedObject>,
     candidate: &MutationCandidate,
     song: SongId,
+    local_history: Option<&std::collections::BTreeMap<Uuid, u64>>,
 ) -> Result<Value, ConfirmationError> {
     let proposed = decode_play_stats(&candidate.payload)?;
     if proposed.declared_song != song.as_uuid() {
@@ -523,7 +524,11 @@ fn merge_authorized_play_stats(
             .and_then(|decoded| decoded.buckets.get(device))
             .copied()
             .unwrap_or(0);
-        if *count > confirmed {
+        let historical = local_history
+            .and_then(|counts| counts.get(device))
+            .copied()
+            .unwrap_or(0);
+        if *count > confirmed.max(historical) {
             return Err(ConfirmationError::UnauthorizedPlayStatsBucket);
         }
     }
@@ -557,7 +562,6 @@ pub fn payload_changed_at_ms(payload: &Value) -> Option<u64> {
 /// # Errors
 /// Rejects mismatched objects or origins, invalid predecessor order, and
 /// exhausted or nonmonotone sequences.
-#[allow(clippy::too_many_lines)]
 pub fn confirm_candidate_at(
     current: Option<&ConfirmedObject>,
     cursor: Option<OriginCursor>,
@@ -565,6 +569,29 @@ pub fn confirm_candidate_at(
     commit_seq: CommitSeq,
     changed_at_ms: u64,
     current_changed_at_ms: u64,
+) -> Result<Confirmation, ConfirmationError> {
+    confirm_with_host_history_at(
+        current,
+        cursor,
+        candidate,
+        commit_seq,
+        changed_at_ms,
+        current_changed_at_ms,
+        None,
+    )
+}
+
+/// Only the host's own frozen baseline may attest pre-existing device counts.
+/// The evidence limits authorization; it never adds values to the submitted event.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn confirm_with_host_history_at(
+    current: Option<&ConfirmedObject>,
+    cursor: Option<OriginCursor>,
+    candidate: &MutationCandidate,
+    commit_seq: CommitSeq,
+    changed_at_ms: u64,
+    current_changed_at_ms: u64,
+    local_history: Option<&std::collections::BTreeMap<Uuid, u64>>,
 ) -> Result<Confirmation, ConfirmationError> {
     if current.is_some_and(|value| value.object != candidate.object) {
         return Err(ConfirmationError::WrongObject);
@@ -628,7 +655,8 @@ pub fn confirm_candidate_at(
     };
     if !is_tombstone {
         if let ObjectKey::PlayStats(song) = candidate.object {
-            confirmed_payload["by_device"] = merge_authorized_play_stats(current, candidate, song)?;
+            confirmed_payload["by_device"] =
+                merge_authorized_play_stats(current, candidate, song, local_history)?;
         }
     }
     let version = ObjectVersion::from_commit_seq(commit_seq);

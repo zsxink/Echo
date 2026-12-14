@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use echo_core::domain::sync::{DeviceId, SyncBinding};
 use echo_sync::protocol::ResourceRefDto;
 use echo_sync::resource_transfer::{
-    DownloadChunk, FileResourceStore, PrepareResource, ResourceTransferPort, TransferError,
-    TransferProgress,
+    DownloadChunk, FileResourceStore, PrepareResource, ResourceChunk, ResourceTransferPort,
+    TransferError, TransferProgress,
 };
 
 use crate::sync_runtime::{ProgressNotifier, SyncProgress};
@@ -178,6 +178,18 @@ impl ResourceTransferPort for TrackedDownloadStore {
     ) -> Result<TransferProgress, TransferError> {
         self.store
             .write_chunk(binding, owner, upload, index, hash, bytes)
+            .map(|progress| self.observe(progress))
+    }
+
+    fn write_chunks(
+        &self,
+        binding: SyncBinding,
+        owner: DeviceId,
+        upload: &str,
+        chunks: &[ResourceChunk<'_>],
+    ) -> Result<TransferProgress, TransferError> {
+        self.store
+            .write_chunks(binding, owner, upload, chunks)
             .map(|progress| self.observe(progress))
     }
 

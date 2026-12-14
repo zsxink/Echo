@@ -649,3 +649,101 @@ fn empty_replica_apply_persists_nothing() {
     // which is the same value the durable row would have carried.
     assert_eq!(count(&database, "sync_peer_cursors"), 0);
 }
+
+#[test]
+fn rebootstrap_keeps_old_checkpoint_and_local_work_until_snapshot_completes() {
+    use crate::application::ports::LocalSyncQueuePort;
+
+    let (_directory, db, root) = database();
+    let binding = SyncBinding {
+        library_id: LibraryId::new(),
+        authority_id: AuthorityId::new(),
+        epoch: Epoch::INITIAL,
+    };
+    let peer = DeviceId::new();
+    db.bind_sync_replica_for_enrollment(binding, root).unwrap();
+    let mut local = song(root, "local/only.flac", "Only", "Artist");
+    local.apply_scan_facts(
+        "d".repeat(64),
+        11,
+        42,
+        crate::domain::media::AudioFormat::Flac,
+    );
+    SongRepository::upsert(&db, &local).unwrap();
+    db.ensure_replica_sync_baseline(binding, root).unwrap();
+    let pending_before = serde_json::to_string(&db.pending_local_mutations(100).unwrap()).unwrap();
+
+    let peer_id = peer.as_uuid().to_string();
+    db.writer
+        .run(move |connection| {
+            connection
+                .execute(
+                    "INSERT INTO sync_peer_cursors(peer_device_id,applied_commit_seq,applied_digest,resource_bytes_complete,updated_at)
+                     VALUES(?1,9,?2,0,0)",
+                    params![peer_id, [9u8; 32].as_slice()],
+                )
+                .map_err(storage)?;
+            Ok(())
+        })
+        .unwrap();
+    let cursor = |db: &SqliteDatabase| -> (i64, Vec<u8>) {
+        db.with_reader(|connection| {
+            connection
+                .query_row(
+                    "SELECT applied_commit_seq, applied_digest FROM sync_peer_cursors WHERE peer_device_id=?1",
+                    params![peer.as_uuid().to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(storage)
+        })
+        .unwrap()
+    };
+    assert_eq!(cursor(&db), (9, vec![9; 32]));
+    assert!(db.replica_enrollment_complete(peer).unwrap());
+
+    db.prepare_replica_rebootstrap(peer, root, binding).unwrap();
+    assert!(db.replica_rebootstrap_pending(peer, binding).unwrap());
+    assert!(!db.replica_enrollment_complete(peer).unwrap());
+    // The request is idempotent and never resets the old checkpoint or queue.
+    db.prepare_replica_rebootstrap(peer, root, binding).unwrap();
+    assert_eq!(cursor(&db), (9, vec![9; 32]));
+    assert_eq!(
+        pending_before,
+        serde_json::to_string(&db.pending_local_mutations(100).unwrap()).unwrap()
+    );
+    assert!(SongRepository::by_id(&db, local.id()).unwrap().is_some());
+
+    // A snapshot older than the durable cursor must fail before any projection
+    // and leave both the checkpoint and the durable re-bootstrap marker alone.
+    let mut older = page(binding);
+    older.checkpoint.sequence = CommitSeq::from_u64(5);
+    older.checkpoint.digest = [5; 32];
+    let error = db.apply_snapshot_page(peer, &older).unwrap_err();
+    assert!(
+        matches!(error, Error::Conflict { ref what, .. } if what == "snapshot checkpoint would move the replica cursor backwards"),
+        "{error}"
+    );
+    assert_eq!(cursor(&db), (9, vec![9; 32]));
+    assert!(db.replica_rebootstrap_pending(peer, binding).unwrap());
+    assert_eq!(
+        pending_before,
+        serde_json::to_string(&db.pending_local_mutations(100).unwrap()).unwrap()
+    );
+    assert!(SongRepository::by_id(&db, local.id()).unwrap().is_some());
+
+    // Only a completed snapshot at the same binding advances the cursor and
+    // clears the marker; local catalog and pending work survive the merge.
+    let host_song = SongId::new();
+    let mut current = page(binding);
+    current.records = vec![song_record(host_song)];
+    db.apply_snapshot_page(peer, &current).unwrap();
+    assert_eq!(cursor(&db), (12, vec![7; 32]));
+    assert!(!db.replica_rebootstrap_pending(peer, binding).unwrap());
+    assert!(db.replica_enrollment_complete(peer).unwrap());
+    assert!(SongRepository::by_id(&db, local.id()).unwrap().is_some());
+    assert!(SongRepository::by_id(&db, host_song).unwrap().is_some());
+    assert_eq!(
+        pending_before,
+        serde_json::to_string(&db.pending_local_mutations(100).unwrap()).unwrap()
+    );
+}

@@ -39,7 +39,7 @@ use echo_desktop::player::queue::{QueueEntry, QueueItem, ViewContext};
 use echo_desktop::player::session::{snapshot_queue, SessionPersistence};
 use echo_desktop::runtime::player::CorePlaybackRecorder;
 use echo_desktop::runtime::services::AppServices;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::cover_payload::decode_cover_bytes;
 
@@ -114,13 +114,27 @@ pub fn retry_library_operation(
 }
 
 #[tauri::command]
-pub fn library_recovery_status(
-    services: State<'_, AppServices>,
+pub async fn library_recovery_status(
+    app: AppHandle,
     root: String,
 ) -> Result<LibraryRecoveryStatusDto, IpcErrorDto> {
-    services
-        .library_recovery_status(parse_id(&root, "root")?)
-        .map_err(IpcErrorDto::from)
+    let root = parse_id(&root, "root")?;
+    // The status read touches the directory marker chain; keep that disk IO off
+    // the event-loop thread. A `State` borrow cannot escape into the blocking
+    // worker, so resolve the managed services from the cloned handle instead.
+    tauri::async_runtime::spawn_blocking(move || {
+        let services = app.state::<AppServices>();
+        services
+            .library_recovery_status(root)
+            .map_err(IpcErrorDto::from)
+    })
+    .await
+    .unwrap_or_else(|_| {
+        Err(IpcErrorDto::from(echo_core::error::Error::unavailable(
+            "library recovery",
+            "status worker failed",
+        )))
+    })
 }
 
 #[tauri::command]
@@ -357,6 +371,7 @@ pub fn set_favorite(
         LibraryInvalidated {
             reason: "favorite",
             song: Some(view.clone()),
+            ..LibraryInvalidated::mutation("favorite")
         },
     );
     Ok(view)
@@ -370,10 +385,26 @@ pub fn set_favorite(
 pub use echo_desktop::ipc::events::LIBRARY_INVALIDATED_EVENT;
 
 #[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LibraryInvalidated {
     pub reason: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub song: Option<SongView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub library_root_id: Option<echo_core::domain::ids::LibraryRootId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch_id: Option<String>,
+}
+
+impl LibraryInvalidated {
+    pub const fn mutation(reason: &'static str) -> Self {
+        Self {
+            reason,
+            song: None,
+            library_root_id: None,
+            batch_id: None,
+        }
+    }
 }
 
 #[tauri::command]

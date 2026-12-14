@@ -18,7 +18,11 @@ import { useLibraryPlaylists } from "../features/playlists/useLibraryPlaylists";
 import { useLibraryStatus } from "../features/workspace/useLibraryStatus";
 import type { LibraryViewKind } from "../features/library/types";
 import { setLibraryCounts, useLibraryCountSync } from "../features/library/libraryCounts";
-import { invalidateLibrary } from "../features/library/libraryInvalidation";
+import {
+  invalidateLibrary,
+  setLibraryRootId,
+  setSyncBatchCoverRefresh,
+} from "../features/library/libraryInvalidation";
 import { lanSyncAdapter } from "../features/sync/lanSyncAdapter";
 import { compareSyncStatus } from "../features/sync/syncStatusOrder";
 import type { SyncStatus } from "../ipc/ipc-types.generated";
@@ -97,7 +101,7 @@ export function useAppShell(): AppShell {
   // 音乐库导航计数 (tasks.md 4.2): fetched up front and re-fetched whenever
   // anything could have changed a total, so "喜欢的音乐" shows its size before
   // the user ever opens it.
-  useLibraryCountSync(status.configured && !status.unavailable);
+  useLibraryCountSync(status.configured && !status.unavailable, status.activeRoot);
   useSyncCatalogRefresh();
 
   // Global playback shortcuts (Space toggle, arrows step/volume, M mute,
@@ -194,16 +198,19 @@ function useSyncCatalogRefresh(): void {
   useEffect(() => {
     let disposed = false;
     let latest: SyncStatus | null = null;
-    let refreshes = Promise.resolve();
+    let activeRoot: string | null = null;
+    let countRevision = 0;
 
     const refreshAfterSync = () => {
-      // The native sync cycle owns publication and tag indexing. The UI only
-      // rereads its projections; inferring whether to scan from a count delta
-      // misses resource-only updates and can permanently swallow a scan race.
-      refreshes = refreshes
-        .then(async () => {
-          const counts = await bridge.call("library_counts");
-          if (disposed) return;
+      const revision = ++countRevision;
+      // Counts, songs and playlists are independent projections: a slow or
+      // failed count must never hold up catalog invalidation.
+      invalidateLibrary();
+      refreshCovers();
+      void bridge
+        .call("library_counts")
+        .then((counts) => {
+          if (disposed || revision !== countRevision) return;
           setLibraryCounts({
             all: counts.all,
             favorites: counts.favorites,
@@ -211,8 +218,6 @@ function useSyncCatalogRefresh(): void {
             artists: counts.artists,
             albums: counts.albums,
           });
-          refreshCovers();
-          invalidateLibrary();
         })
         .catch(() => {
           // Sync status remains authoritative; library views can retry through
@@ -223,11 +228,19 @@ function useSyncCatalogRefresh(): void {
     const onSyncStatus = (next: SyncStatus) => {
       if (disposed || compareSyncStatus(latest, next) !== "advanced") return;
       latest = next;
+      if (activeRoot !== (next.localRoot ?? null)) {
+        activeRoot = next.localRoot ?? null;
+        // Drop queued batches before publishing the new root identity.
+        setLibraryRootId(activeRoot);
+        setSyncBatchCoverRefresh(refreshCovers);
+        countRevision += 1;
+      }
       if (next.catalogChanged && (next.state === "connected" || next.state === "hosting")) {
         refreshAfterSync();
       }
     };
 
+    setSyncBatchCoverRefresh(refreshCovers);
     const stop = lanSyncAdapter.subscribeStatus(onSyncStatus);
     // Catch up if a cycle completed before this view subscribed.
     void lanSyncAdapter
@@ -237,6 +250,9 @@ function useSyncCatalogRefresh(): void {
 
     return () => {
       disposed = true;
+      countRevision += 1;
+      setSyncBatchCoverRefresh(null);
+      setLibraryRootId(null);
       stop();
     };
   }, []);

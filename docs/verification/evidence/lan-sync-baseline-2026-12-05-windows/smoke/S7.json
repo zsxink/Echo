@@ -1,0 +1,65 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "-p",
+    "echo-desktop",
+    "--test",
+    "playback_count_performance",
+    "--release",
+    "--",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "env": {
+    "ECHO_SYNC_PERF_SAMPLES": "2",
+    "ECHO_SYNC_PERF_PLAYBACK_BATCH": "16"
+  },
+  "status": 0,
+  "signal": null,
+  "wall_ms": 15626,
+  "stdout": "\nrunning 1 test\ntest playback_count_benchmark ... ECHO_SYNC_PERF {\"arch\":\"x86_64\",\"platform\":\"windows\",\"retry_batch\":{\"durable_transactions_written\":16,\"injected_failed_commits\":16,\"items\":16,\"pending_after\":0,\"pending_after_second_pass\":0,\"per_item_ms\":431.9092125,\"play_count_delta\":16,\"play_count_delta_after_second_pass\":0,\"second_pass_ms\":1.3117,\"wall_ms\":6910.5474},\"scenario\":\"S7\",\"single_play_count_delta\":2,\"single_record\":{\"max_ms\":316.0974,\"mean_ms\":315.2492,\"min_ms\":314.401,\"p50_ms\":314.401,\"p95_ms\":316.0974,\"samples\":2},\"single_transactions_written\":[1,1]}\nok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.14s\n\n",
+  "stderr": "    Finished `release` profile [optimized] target(s) in 1.04s\n     Running tests\\playback_count_performance.rs (target\\release\\deps\\playback_count_performance-a1266044236c3372.exe)\n",
+  "profile": "release",
+  "scenario": "S7",
+  "stats": {
+    "real_s": null,
+    "user_s": null,
+    "system_s": null,
+    "max_rss_bytes": null
+  },
+  "markers": [
+    {
+      "arch": "x86_64",
+      "platform": "windows",
+      "retry_batch": {
+        "durable_transactions_written": 16,
+        "injected_failed_commits": 16,
+        "items": 16,
+        "pending_after": 0,
+        "pending_after_second_pass": 0,
+        "per_item_ms": 431.9092125,
+        "play_count_delta": 16,
+        "play_count_delta_after_second_pass": 0,
+        "second_pass_ms": 1.3117,
+        "wall_ms": 6910.5474
+      },
+      "scenario": "S7",
+      "single_play_count_delta": 2,
+      "single_record": {
+        "max_ms": 316.0974,
+        "mean_ms": 315.2492,
+        "min_ms": 314.401,
+        "p50_ms": 314.401,
+        "p95_ms": 316.0974,
+        "samples": 2
+      },
+      "single_transactions_written": [
+        1,
+        1
+      ]
+    }
+  ],
+  "loopback": null
+}

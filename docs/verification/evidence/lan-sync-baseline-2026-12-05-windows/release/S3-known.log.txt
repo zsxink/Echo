@@ -1,0 +1,11 @@
+
+running 1 test
+test durability_recovery_benchmark ... ECHO_SYNC_PERF {"arch":"x86_64","commits":142,"head_sequence":142,"materialized_fixture":false,"materialized_tree":null,"measurements":[{"distribution":{"max_ms":56472.7043,"mean_ms":56167.822400000005,"min_ms":55748.0483,"p50_ms":56282.7146,"p95_ms":56472.7043,"samples":3},"operation":"strict_recover"},{"distribution":{"max_ms":1098.5557999999999,"mean_ms":1089.0974666666668,"min_ms":1077.6866,"p50_ms":1091.0500000000002,"p95_ms":1098.5557999999999,"samples":3},"operation":"projection_replay_read_only"},{"distribution":{"max_ms":72929.586,"mean_ms":72287.8502,"min_ms":71869.8624,"p50_ms":72064.1022,"p95_ms":72929.586,"samples":3},"operation":"projection_replay_materialize"}],"only":"strict,read_only,materialize","platform":"windows","record_pad_bytes":11000,"records":1420,"scale":"known-1.7k","scenario":"S3","tree":{"bytes":16361826,"files":286,"transaction_dirs":142}}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 416.38s
+
+
+--- stderr ---
+    Finished `release` profile [optimized] target(s) in 1.04s
+     Running tests\lan_sync_durability_performance.rs (target\release\deps\lan_sync_durability_performance-c0374a52f6c84d4c.exe)

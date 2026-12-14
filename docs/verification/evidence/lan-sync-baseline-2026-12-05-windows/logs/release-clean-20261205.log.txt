@@ -1,0 +1,10 @@
+release S1: exit=0 wall=138.9s markers=1
+release S1-host: exit=0 wall=71.2s markers=1
+release S2: exit=0 wall=12.4s markers=1
+release S4: exit=0 wall=126.5s markers=1
+release S5: exit=0 wall=18.6s markers=1
+release S6: exit=0 wall=640.3s markers=1
+release S7: exit=0 wall=24.2s markers=1
+
+Baseline artifacts: .tmp/lan-sync-baseline/windows-20261205-release-clean
+CLEAN_EXIT=0

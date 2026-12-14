@@ -385,3 +385,77 @@ fn legacy_terminal_rejection_does_not_block_its_immediate_successor() {
     assert!(accepted.checkpoint.is_some());
 }
 
+
+/// A corrupt page must be rejected on the caller's thread, before it is queued
+/// behind unrelated writes on the single SQLite writer.
+#[test]
+fn sync_apply_rejects_a_bad_page_without_queueing_the_writer() {
+    use crate::application::ports::{RemoteApplyPort, RemoteCommit};
+    use crate::domain::sync::{
+        AuthorityId, CommitCheckpoint, CommitSeq, DeviceId, Epoch, LibraryId, MutationId,
+        ObjectKey, SyncBinding,
+    };
+
+    let (_directory, replica, _root) = database();
+    let replica = Arc::new(replica);
+    let binding = SyncBinding {
+        library_id: LibraryId::new(),
+        authority_id: AuthorityId::new(),
+        epoch: Epoch::INITIAL,
+    };
+    let anchor = CommitCheckpoint {
+        binding,
+        sequence: CommitSeq::GENESIS,
+        digest: [0; 32],
+    };
+    // Sequence 2 after the genesis anchor leaves a gap at sequence 1.
+    let bogus = RemoteCommit {
+        sequence: CommitSeq::from_u64(2),
+        previous_digest: [0; 32],
+        digest: [1; 32],
+        origin_device_id: DeviceId::new(),
+        mutation_id: MutationId::new(),
+        object: ObjectKey::Song(SongId::new()),
+        payload_json: "{}".to_owned(),
+        canonical_json: "{}".to_owned(),
+        is_tombstone: false,
+    };
+
+    // Hold the single writer until this test releases it. If chain
+    // verification still ran inside the queued request, the bad page would
+    // wait here and the timeout below would fire.
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let holder = {
+        let replica = Arc::clone(&replica);
+        std::thread::spawn(move || {
+            replica.writer.run(move |_| {
+                entered_tx.send(()).expect("signal the blocked writer");
+                release_rx.recv().expect("release the blocked writer");
+                Ok(())
+            })
+        })
+    };
+    entered_rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the writer must be held by the test");
+
+    let (result_tx, result_rx) = std::sync::mpsc::channel();
+    let applier = {
+        let replica = Arc::clone(&replica);
+        std::thread::spawn(move || {
+            let _ = result_tx.send(replica.apply_remote_batch(binding, DeviceId::new(), anchor, &[bogus]));
+        })
+    };
+    let result = result_rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("a bad page must not wait for the writer");
+    release_tx.send(()).expect("release the writer");
+    holder
+        .join()
+        .expect("writer thread")
+        .expect("blocked writer request");
+    applier.join().expect("apply thread");
+    let error = result.expect_err("a gapped chain is rejected");
+    assert!(error.to_string().contains("gap or fork"), "{error}");
+}

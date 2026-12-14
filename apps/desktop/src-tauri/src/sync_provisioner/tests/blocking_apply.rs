@@ -99,5 +99,5 @@ async fn native_pull_keeps_transport_responsive_during_slow_directory_apply() {
         .unwrap()
         .iter()
         .any(|song| song.id() == fixture.host_song));
-    assert_eq!(fixture.host_pulls.load(Ordering::Relaxed), 2);
+    assert_eq!(fixture.host_pulls.load(Ordering::Relaxed), 1);
 }

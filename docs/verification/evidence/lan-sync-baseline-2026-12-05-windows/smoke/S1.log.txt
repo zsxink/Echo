@@ -1,0 +1,12 @@
+
+running 1 test
+test sync_provisioner::tests::performance::idle_cpu_benchmark ... ECHO_SYNC_PERF {"arch":"x86_64","platform":"windows","scenario":"S1","seconds":5,"sync_off":{"cpu_ms":31.25,"cpu_percent_single_core":0.625,"machine_loopback_input_bytes":null,"machine_loopback_output_bytes":null,"rss_bytes":23982080,"rss_delta_bytes":20480},"sync_on":{"cpu_ms":31.25,"cpu_percent_single_core":0.625,"host_commit_ledger_reads":11,"machine_loopback_input_bytes":null,"machine_loopback_output_bytes":null,"rss_bytes":24231936,"rss_delta_bytes":249856,"watch_cycles":1}}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 195 filtered out; finished in 26.06s
+
+
+--- stderr ---
+   Compiling echo-app v0.3.2 (%USERPROFILE%\Project\Echo\apps\desktop\src-tauri)
+    Finished `release` profile [optimized] target(s) in 3m 53s
+     Running unittests src\main.rs (target\release\deps\Echo-ba2e2a68319faee3.exe)

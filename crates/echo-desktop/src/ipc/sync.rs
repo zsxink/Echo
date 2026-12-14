@@ -26,6 +26,10 @@ pub enum SyncRole {
 #[serde(rename_all = "snake_case")]
 pub enum SyncState {
     Disabled,
+    /// A saved session is being restored in the background. The startup path
+    /// never waits for it, so the UI needs a state that names the pending
+    /// restoration instead of an idle "closed" session.
+    Restoring,
     Hosting,
     Connected,
     Syncing,
@@ -147,7 +151,7 @@ pub struct SyncPeer {
 
 pub(super) const fn typescript() -> &'static str {
     r"export type SyncRole = 'none' | 'host' | 'peer';
-export type SyncState = 'disabled' | 'hosting' | 'connected' | 'syncing' | 'paused' | 'failed';
+export type SyncState = 'disabled' | 'restoring' | 'hosting' | 'connected' | 'syncing' | 'paused' | 'failed';
 export type SyncSessionIntent = 'enabled' | 'stopped' | 'paused';
 export interface SyncStatus {
   readonly enabled: boolean;

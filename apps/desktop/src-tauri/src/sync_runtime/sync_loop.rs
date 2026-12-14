@@ -9,17 +9,43 @@ use super::control::{jittered_retry_delay, wait_for_sync_wakeup};
 impl SyncRuntime {
     pub(super) fn start_sync_loop(&self, role: SyncRole) -> Result<(), SyncRuntimeError> {
         self.ensure_running()?;
-        let cycle_port = self
-            .cycle_port
-            .clone()
-            .ok_or(SyncRuntimeError::Unconfigured)?;
         let mut inner = self
             .inner
             .lock()
             .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        if inner.sync_loop.is_some() {
-            inner.auto_sync = true;
-            return Ok(());
+        self.start_sync_loop_locked(role, &mut inner)
+    }
+
+    pub(super) fn start_sync_loop_locked(
+        &self,
+        role: SyncRole,
+        inner: &mut Inner,
+    ) -> Result<(), SyncRuntimeError> {
+        self.ensure_running()?;
+        let cycle_port = self
+            .cycle_port
+            .clone()
+            .ok_or(SyncRuntimeError::Unconfigured)?;
+        if inner.session_fenced {
+            return Err(SyncRuntimeError::LibraryUnavailable);
+        }
+        if let Some(worker) = &inner.sync_loop {
+            if !worker.stop.load(Ordering::Acquire) {
+                inner.auto_sync = true;
+                return Ok(());
+            }
+            if worker
+                .thread
+                .as_ref()
+                .is_some_and(|thread| !thread.is_finished())
+            {
+                return Err(SyncRuntimeError::Busy);
+            }
+            // A timed-out pause retains the stopped worker until it finishes.
+            // Reap it before a later explicit cycle restarts automatic work.
+            if let Some(worker) = inner.sync_loop.take() {
+                worker.stop()?;
+            }
         }
         if !inner.status.enabled || inner.status.role != role {
             return Err(SyncRuntimeError::Unconfigured);
@@ -65,17 +91,30 @@ impl SyncRuntime {
                         }
                     }
                     if !woke_locally {
+                        let publication_delay = (!retrying)
+                            .then(|| cycle_port.publication_retry_delay())
+                            .flatten();
+                        let wait_for_publication = |idle| {
+                            publication_delay.map_or(idle, |delay: Duration| delay.min(idle))
+                        };
+                        let watch_budget = wait_for_publication(PEER_WATCH_BUDGET);
                         // Wait for work. Only a healthy peer watches: a host
                         // has nothing remote to discover, and a retrying peer
                         // must let its backoff run instead of holding a dead
-                        // connection.
-                        if role == SyncRole::Peer && !retrying {
+                        // connection. Publication due within one wire timer
+                        // tick goes straight into the cycle.
+                        if role == SyncRole::Peer && !retrying && watch_budget.as_millis() > 0 {
+                            let watch_started = Instant::now();
                             match cycle_port
-                                .watch_host_commits(Arc::clone(&worker_stop), PEER_WATCH_BUDGET)
+                                .watch_host_commits(Arc::clone(&worker_stop), watch_budget)
                             {
                                 Ok(WatchOutcome::Unsupported) => {
                                     watch_failures = 0;
-                                    let delay = FALLBACK_POLL_INTERVAL;
+                                    let delay = publication_delay
+                                        .map(|delay| delay.saturating_sub(watch_started.elapsed()))
+                                        .map_or(FALLBACK_POLL_INTERVAL, |timeout| {
+                                            timeout.min(FALLBACK_POLL_INTERVAL)
+                                        });
                                     if !wait_for_sync_wakeup(
                                         &wakeups,
                                         delay,
@@ -120,6 +159,7 @@ impl SyncRuntime {
                                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                                         if inner.status.session_id != session_id
                                             || !inner.status.enabled
+                                            || inner.session_fenced
                                         {
                                             false
                                         } else {
@@ -159,7 +199,7 @@ impl SyncRuntime {
                             let delay = if retrying {
                                 jittered_retry_delay(retry_delay)
                             } else {
-                                FALLBACK_POLL_INTERVAL
+                                wait_for_publication(FALLBACK_POLL_INTERVAL)
                             };
                             if !wait_for_sync_wakeup(&wakeups, delay, retrying, &worker_stop) {
                                 break;
@@ -172,6 +212,7 @@ impl SyncRuntime {
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                         if inner.status.session_id != session_id
                             || !inner.status.enabled
+                            || inner.session_fenced
                             || inner.status.state == SyncState::Paused
                         {
                             false
@@ -224,7 +265,10 @@ impl SyncRuntime {
                         let mut inner = state
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        if inner.status.session_id != session_id || !inner.status.enabled {
+                        if inner.status.session_id != session_id
+                            || !inner.status.enabled
+                            || inner.session_fenced
+                        {
                             break;
                         }
                         inner.status.event_sequence += 1;
@@ -238,6 +282,18 @@ impl SyncRuntime {
                                     SyncState::Connected
                                 };
                                 inner.status.last_error = None;
+                                retrying = false;
+                                retry_delay = RETRY_BASE_DELAY;
+                                retry_attempts = 0;
+                            }
+                            Err(error @ SyncRuntimeError::SyncResourceUnavailable)
+                                if role == SyncRole::Peer =>
+                            {
+                                // The session and its change watch are usable.
+                                // Publication controls retries per missing object.
+                                inner.status.state = SyncState::Connected;
+                                inner.status.catalog_changed = false;
+                                inner.status.last_error = Some(error.message_key().into());
                                 retrying = false;
                                 retry_delay = RETRY_BASE_DELAY;
                                 retry_attempts = 0;
@@ -276,7 +332,6 @@ impl SyncRuntime {
             wake,
             thread: Some(thread),
         });
-        drop(inner);
         Ok(())
     }
 }

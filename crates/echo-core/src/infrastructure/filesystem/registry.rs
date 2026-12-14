@@ -76,10 +76,30 @@ impl RootRegistry {
         root: LibraryRootId,
         relative: &RelativeMediaPath,
     ) -> Result<PathBuf, Error> {
+        self.resolve_path(root, relative, MissingPath::CheckCollision)?
+            .ok_or_else(|| Error::invariant("destination resolution returned no path"))
+    }
+
+    /// Resolve an existing path without checking potential creation names.
+    /// An absent path needs no sibling enumeration for read-only maintenance.
+    pub(super) fn resolve_existing_relative(
+        &self,
+        root: LibraryRootId,
+        relative: &RelativeMediaPath,
+    ) -> Result<Option<PathBuf>, Error> {
+        self.resolve_path(root, relative, MissingPath::Stop)
+    }
+
+    fn resolve_path(
+        &self,
+        root: LibraryRootId,
+        relative: &RelativeMediaPath,
+        missing: MissingPath,
+    ) -> Result<Option<PathBuf>, Error> {
         let base = self.path_of(root)?;
         let root_meta = std::fs::symlink_metadata(&base)
             .map_err(|source| Error::io("inspect library root", source, &base))?;
-        if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+        if linked(&root_meta) || !root_meta.is_dir() {
             return Err(Error::permission(
                 "resolve library root",
                 crate::error::PermKind::NotOwner,
@@ -93,7 +113,7 @@ impl RootRegistry {
             path.push(component);
             match std::fs::symlink_metadata(&path) {
                 Ok(metadata) => {
-                    if metadata.file_type().is_symlink() {
+                    if linked(&metadata) {
                         return Err(Error::permission(
                             "resolve library path",
                             crate::error::PermKind::NotOwner,
@@ -109,13 +129,14 @@ impl RootRegistry {
                         ));
                     }
                 }
-                Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-                    reject_portable_collision(&path, component)?;
-                }
+                Err(source) if source.kind() == std::io::ErrorKind::NotFound => match missing {
+                    MissingPath::CheckCollision => reject_portable_collision(&path, component)?,
+                    MissingPath::Stop => return Ok(None),
+                },
                 Err(source) => return Err(Error::io("inspect library path", source, &path)),
             }
         }
-        Ok(path)
+        Ok(Some(path))
     }
 
     /// Every registered root (diagnostics / shutdown only).
@@ -132,6 +153,24 @@ impl RootRegistry {
             .map(|(k, v)| (*k, v.clone()))
             .collect()
     }
+}
+
+#[derive(Clone, Copy)]
+enum MissingPath {
+    CheckCollision,
+    Stop,
+}
+
+fn linked(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const REPARSE_POINT: u32 = 0x400;
+        if metadata.file_attributes() & REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    metadata.file_type().is_symlink()
 }
 
 /// A case-sensitive filesystem must not create two names that would address

@@ -1,5 +1,6 @@
 //! HTTPS-only client for submitting host mutations.
 
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::pairing::{
@@ -8,12 +9,12 @@ use crate::pairing::{
 };
 
 use crate::protocol::{
-    commit_digest, validate_mutation, validate_resource, validate_snapshot_page, CommitPageDto,
-    MutationAck, MutationDto, ProtocolError, SnapshotPageDto, MAX_COMMIT_BYTES, MAX_COMMIT_WAIT_MS,
-    MAX_PAGE_SIZE, MAX_SYNC_PAGE_BYTES, PROTOCOL_VERSION,
+    commit_digest, validate_mutation, validate_resource, validate_snapshot_page, BatchAckDto,
+    CommitPageDto, MutationAck, MutationDto, ProtocolError, SnapshotPageDto, MAX_COMMIT_BYTES,
+    MAX_COMMIT_WAIT_MS, MAX_MUTATION_BATCH, MAX_PAGE_SIZE, MAX_SYNC_PAGE_BYTES, PROTOCOL_VERSION,
 };
 use crate::resource_transfer::{
-    PrepareResource, ResourceTransferPort, TransferProgress, MAX_RESOURCE_BYTES,
+    PrepareResource, ResourceBatchSize, TransferProgress, MAX_RESOURCE_BYTES,
 };
 use echo_core::application::ports::{
     AppliedRemoteCursor, AppliedSnapshotPage, HostSnapshotRecord, RemoteApplyPort, RemoteCommit,
@@ -21,14 +22,19 @@ use echo_core::application::ports::{
 };
 use echo_core::domain::sync::{
     CommitCheckpoint, DeviceId, MutationCandidate, PlaylistMemberAlias, ResourceDigest,
-    SharedResourceManifest,
+    SharedResourceManifest, SyncBinding,
 };
 use reqwest::{Client, StatusCode, Url};
 use serde::de::DeserializeOwned;
 
+mod applied_checkpoints;
 mod apply;
+mod cycle_io;
 #[path = "client_pairing.rs"]
 mod pairing;
+mod resource_batches;
+
+pub use cycle_io::{drain_cycle_io, spawn_cycle_io};
 
 pub use apply::{apply_commit_page, apply_snapshot_page};
 
@@ -36,14 +42,19 @@ pub use apply::{apply_commit_page, apply_snapshot_page};
 use apply::*;
 #[cfg(test)]
 #[path = "client_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 #[path = "client_tls.rs"]
 mod tls;
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 pub struct LanClient {
     http: Client,
     bearer_token: String,
+    legacy_mutation_url: Arc<OnceLock<Url>>,
+    applied_reports: Arc<Mutex<applied_checkpoints::AppliedReports>>,
+    resource_batch_size: ResourceBatchSize,
 }
 
 #[derive(Debug)]
@@ -90,6 +101,25 @@ impl std::fmt::Display for ClientError {
 }
 impl std::error::Error for ClientError {}
 
+/// The checkpoint a peer offers with a batch submission so the host can answer
+/// with the commit page that follows it instead of making the peer pull it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PushAnchor {
+    pub(crate) checkpoint: CommitCheckpoint,
+    limit: usize,
+}
+
+impl PushAnchor {
+    /// The anchor a peer at `checkpoint` offers, bounded by `limit`.
+    #[must_use]
+    pub const fn new(checkpoint: &CommitCheckpoint, limit: usize) -> Self {
+        Self {
+            checkpoint: *checkpoint,
+            limit,
+        }
+    }
+}
+
 impl LanClient {
     /// Build a TLS 1.3 client pinned to the provisioned certificate's SPKI.
     /// The peer proves ownership of that key through the TLS handshake; DNS,
@@ -106,13 +136,20 @@ impl LanClient {
         let http = Client::builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(15))
+            .timeout(REQUEST_TIMEOUT)
             .connect_timeout(Duration::from_secs(5))
+            .pool_idle_timeout(Duration::from_secs(10))
             .no_proxy()
             .use_preconfigured_tls(tls)
             .build()
             .map_err(ClientError::Transport)?;
-        Ok(Self { http, bearer_token })
+        Ok(Self {
+            http,
+            bearer_token,
+            legacy_mutation_url: Arc::default(),
+            applied_reports: Arc::default(),
+            resource_batch_size: ResourceBatchSize::default(),
+        })
     }
 
     /// Submit a validated mutation to the HTTPS host endpoint.
@@ -125,19 +162,9 @@ impl LanClient {
         endpoint: &Url,
         mutation: &MutationDto,
     ) -> Result<MutationAck, ClientError> {
-        if endpoint.scheme() != "https"
-            || endpoint.username() != ""
-            || endpoint.password().is_some()
-        {
-            return Err(ClientError::InvalidEndpoint);
-        }
+        let url = sync_url(endpoint, "/v1/mutations")?;
         validate_mutation(mutation).map_err(ClientError::InvalidMutation)?;
-        let mut url = endpoint.clone();
-        let path = format!("{}/v1/mutations", endpoint.path().trim_end_matches('/'));
-        url.set_path(&path);
-        url.set_query(None);
-        url.set_fragment(None);
-        let response = send_sync_request(
+        let response = send_replayable_request(
             self.http
                 .post(url)
                 .bearer_auth(&self.bearer_token)
@@ -150,6 +177,112 @@ impl LanClient {
         let ack: MutationAck = read_bounded_json(response).await?;
         validate_mutation_ack(&ack, mutation)?;
         Ok(ack)
+    }
+
+    /// Submit a bounded, ordered batch to the host in one HTTPS request.
+    ///
+    /// The returned acknowledgements stop at the first rejection, if any.
+    /// Older hosts use the single-mutation route in the same order.
+    ///
+    /// # Errors
+    /// Rejects invalid batch sizes, mutations, endpoints, or acknowledgements
+    /// and propagates transport and host failures. A failed response may follow
+    /// durable partial progress; retry with the same mutation identities.
+    pub async fn submit_mutation_batch(
+        &self,
+        endpoint: &Url,
+        mutations: &[MutationDto],
+    ) -> Result<Vec<MutationAck>, ClientError> {
+        self.submit_mutation_batch_at(endpoint, mutations, None)
+            .await
+            .map(|(acks, _)| acks)
+    }
+
+    /// Submit a batch and, when `anchor` is given, ask for the commit page the
+    /// host published while confirming it.
+    ///
+    /// The anchor is the peer's current checkpoint: the host answers with the
+    /// page that follows it, so the peer applies its own confirmations without
+    /// a second request. `None` for the page means "pull it yourself" — a host
+    /// that does not support the piggyback ignores the query and answers with
+    /// the bare acknowledgement array, and a host that could not read a page
+    /// omits it. A piggybacked page is held to the same digest-chain check as a
+    /// pulled one, so a fork stops the session instead of being ignored.
+    ///
+    /// # Errors
+    /// Returns the same failures as [`Self::submit_mutation_batch`], plus
+    /// [`ClientError::InvalidCommitChain`] for an anchor outside the mutation
+    /// binding or a response page outside the requested binding, anchor, or limit.
+    pub async fn submit_mutation_batch_at(
+        &self,
+        endpoint: &Url,
+        mutations: &[MutationDto],
+        anchor: Option<PushAnchor>,
+    ) -> Result<(Vec<MutationAck>, Option<(CommitPageDto, bool)>), ClientError> {
+        let url = sync_url(endpoint, "/v1/mutations/batch")?;
+        if !(1..=MAX_MUTATION_BATCH).contains(&mutations.len()) {
+            return Err(ClientError::InvalidMutation(
+                ProtocolError::InvalidMutationBatchSize(mutations.len()),
+            ));
+        }
+        for mutation in mutations {
+            validate_mutation(mutation).map_err(ClientError::InvalidMutation)?;
+        }
+        // An anchor outside the page-size bound is never sent: the host would
+        // ignore it, and the peer is better off pulling than asking for a page
+        // it cannot bound.
+        let anchor = anchor.filter(|anchor| (1..=MAX_PAGE_SIZE).contains(&anchor.limit));
+        if anchor.is_some_and(|anchor| {
+            mutations
+                .iter()
+                .any(|mutation| mutation.binding != anchor.checkpoint.binding)
+        }) {
+            return Err(ClientError::InvalidCommitChain);
+        }
+        if self.legacy_mutation_url.get() != Some(&url) {
+            let mut request_url = url.clone();
+            if let Some(anchor) = anchor {
+                request_url
+                    .query_pairs_mut()
+                    .append_pair("after", &anchor.checkpoint.sequence.as_u64().to_string())
+                    .append_pair("previous_digest", &hex_digest(&anchor.checkpoint.digest))
+                    .append_pair("limit", &anchor.limit.to_string());
+            }
+            let response = send_replayable_request(
+                self.http
+                    .post(request_url)
+                    .bearer_auth(&self.bearer_token)
+                    // Each confirmation may still need to persist its own checkpoint.
+                    .timeout(REQUEST_TIMEOUT * u32::try_from(mutations.len()).unwrap_or(u32::MAX))
+                    .json(mutations),
+            )
+            .await?;
+            match response.status() {
+                StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
+                    let _ = self.legacy_mutation_url.set(url);
+                }
+                status if status.is_success() => {
+                    let body = read_bounded_body(response).await?;
+                    let BatchAckDto { acks, page, more } =
+                        decode_batch_ack(&body, mutations, anchor)?;
+                    let page = page
+                        .filter(|page| !page.entries.is_empty())
+                        .map(|page| (page, more));
+                    return Ok((acks, page));
+                }
+                _ => return Err(host_rejected(response).await),
+            }
+        }
+        let mut acks = Vec::with_capacity(mutations.len());
+        for mutation in mutations {
+            let ack = self.submit_mutation(endpoint, mutation).await?;
+            let rejected = ack.confirmation.checkpoint.is_none();
+            acks.push(ack);
+            if rejected {
+                break;
+            }
+        }
+        Ok((acks, None))
     }
 
     /// Fetch and validate a page following the supplied commit checkpoint.
@@ -170,6 +303,24 @@ impl LanClient {
         limit: usize,
         wait: Duration,
     ) -> Result<CommitPageDto, ClientError> {
+        self.pull_commits_with_more(endpoint, after, previous_digest, limit, wait)
+            .await
+            .map(|(page, _)| page)
+    }
+
+    /// Fetch a validated page and report whether another immediate pull may find entries.
+    /// Older hosts omit the continuation hint, so drain them until an empty page.
+    ///
+    /// # Errors
+    /// Returns the same endpoint, transport and validation failures as [`Self::pull_commits`].
+    pub async fn pull_commits_with_more(
+        &self,
+        endpoint: &Url,
+        after: u64,
+        previous_digest: [u8; 32],
+        limit: usize,
+        wait: Duration,
+    ) -> Result<(CommitPageDto, bool), ClientError> {
         if endpoint.scheme() != "https"
             || endpoint.username() != ""
             || endpoint.password().is_some()
@@ -198,13 +349,20 @@ impl LanClient {
             // margin covers the host's final recheck and response encoding.
             request = request.timeout(wait + Duration::from_secs(5));
         }
-        let response = send_sync_request(request).await?;
+        let response = send_replayable_request(request).await?;
         if !response.status().is_success() {
             return Err(host_rejected(response).await);
         }
+        let at_head = response
+            .headers()
+            .get(crate::protocol::MORE_COMMITS_HEADER)
+            .is_some_and(|value| value == "0");
+        let applied_reports = applied_checkpoints::advertised(&response);
         let page: CommitPageDto = read_bounded_json(response).await?;
         validate_commit_page(&page, after, previous_digest)?;
-        Ok(page)
+        self.observe_applied_reports(endpoint, applied_reports);
+        let more = !page.entries.is_empty() && !at_head;
+        Ok((page, more))
     }
 
     /// Create a fixed host snapshot and fetch its first page.
@@ -234,8 +392,10 @@ impl LanClient {
         if !response.status().is_success() {
             return Err(host_rejected(response).await);
         }
+        let applied_reports = applied_checkpoints::advertised(&response);
         let page: SnapshotPageDto = read_bounded_json(response).await?;
         validate_snapshot_page(&page).map_err(ClientError::InvalidSnapshot)?;
+        self.observe_applied_reports(endpoint, applied_reports);
         Ok(page)
     }
 
@@ -273,11 +433,13 @@ impl LanClient {
         if !response.status().is_success() {
             return Err(host_rejected(response).await);
         }
+        let applied_reports = applied_checkpoints::advertised(&response);
         let page: SnapshotPageDto = read_bounded_json(response).await?;
         validate_snapshot_page(&page).map_err(ClientError::InvalidSnapshot)?;
         if page.snapshot_token != snapshot_token || page.page_index != page_index {
             return Err(ClientError::InvalidCommitChain);
         }
+        self.observe_applied_reports(endpoint, applied_reports);
         Ok(page)
     }
 
@@ -294,7 +456,7 @@ impl LanClient {
         if request.resource.length > MAX_RESOURCE_BYTES {
             return Err(ClientError::InvalidResponseBody);
         }
-        let url = resource_url(endpoint, "/v1/resources/prepare")?;
+        let url = sync_url(endpoint, "/v1/resources/prepare")?;
         let response = send_sync_request(
             self.http
                 .post(url)
@@ -332,7 +494,7 @@ impl LanClient {
             return Err(ClientError::InvalidResponseBody);
         }
         let hash = blake3::hash(&bytes).to_hex().to_string();
-        let url = resource_url(
+        let url = sync_url(
             endpoint,
             &format!("/v1/resources/{}/chunks/{index}", progress.upload_id),
         )?;
@@ -366,7 +528,7 @@ impl LanClient {
         progress: &TransferProgress,
     ) -> Result<TransferProgress, ClientError> {
         validate_transfer_progress(progress, &progress.resource)?;
-        let url = resource_url(
+        let url = sync_url(
             endpoint,
             &format!("/v1/resources/{}/complete", progress.upload_id),
         )?;
@@ -408,7 +570,7 @@ impl LanClient {
         if length == 0 {
             return Err(ClientError::InvalidResponseBody);
         }
-        let url = resource_url(
+        let url = sync_url(
             endpoint,
             &format!("/v1/resources/{}", resource.content_hash),
         )?;
@@ -461,117 +623,6 @@ impl LanClient {
         Ok(bytes)
     }
 
-    /// Upload a library-authorized file using bounded reads and resumable chunks.
-    /// The caller resolves this local path through Core's filesystem boundary.
-    ///
-    /// # Errors
-    /// Reports changed source content, storage failures or rejected uploads.
-    pub async fn upload_resource_file(
-        &self,
-        endpoint: &Url,
-        request: &PrepareResource,
-        path: std::path::PathBuf,
-    ) -> Result<TransferProgress, ClientError> {
-        let mut progress = self.prepare_resource(endpoint, request).await?;
-        if progress.complete {
-            return Ok(progress);
-        }
-        let chunks = request
-            .resource
-            .length
-            .div_ceil(crate::protocol::MAX_RESOURCE_CHUNK_BYTES as u64);
-        for index in 0..chunks {
-            let index = u32::try_from(index).map_err(|_| ClientError::InvalidResponseBody)?;
-            if progress.confirmed_chunks.contains(&index) {
-                continue;
-            }
-            let source = path.clone();
-            let total_length = request.resource.length;
-            let bytes = tokio::task::spawn_blocking(move || {
-                use std::io::{Read, Seek, SeekFrom};
-                let mut file =
-                    std::fs::File::open(source).map_err(|_| ClientError::InvalidResponseBody)?;
-                if file
-                    .metadata()
-                    .map_err(|_| ClientError::InvalidResponseBody)?
-                    .len()
-                    != total_length
-                {
-                    return Err(ClientError::InvalidResponseBody);
-                }
-                let offset = u64::from(index) * crate::protocol::MAX_RESOURCE_CHUNK_BYTES as u64;
-                let length =
-                    (total_length - offset).min(crate::protocol::MAX_RESOURCE_CHUNK_BYTES as u64);
-                file.seek(SeekFrom::Start(offset))
-                    .map_err(|_| ClientError::InvalidResponseBody)?;
-                let mut bytes =
-                    vec![0; usize::try_from(length).map_err(|_| ClientError::InvalidResponseBody)?];
-                file.read_exact(&mut bytes)
-                    .map_err(|_| ClientError::InvalidResponseBody)?;
-                Ok::<_, ClientError>(bytes)
-            })
-            .await
-            .map_err(|_| ClientError::InvalidResponseBody)??;
-            progress = self
-                .upload_resource_chunk(endpoint, request.binding, &progress, index, bytes)
-                .await?;
-        }
-        self.complete_resource(endpoint, request.binding, &progress)
-            .await
-    }
-
-    /// Resume a resource into a durable local store and verify the full digest
-    /// before marking it available. Only one bounded chunk is held in memory.
-    ///
-    /// # Errors
-    /// Propagates transfer, local storage or full-file verification failures.
-    pub async fn download_resource(
-        &self,
-        endpoint: &Url,
-        owner: DeviceId,
-        request: &PrepareResource,
-        store: std::sync::Arc<dyn ResourceTransferPort>,
-    ) -> Result<TransferProgress, ClientError> {
-        let local_request = request.clone();
-        let local_store = std::sync::Arc::clone(&store);
-        let progress =
-            tokio::task::spawn_blocking(move || local_store.prepare(owner, &local_request))
-                .await
-                .map_err(|_| ClientError::InvalidResponseBody)?
-                .map_err(|_| ClientError::InvalidResponseBody)?;
-        if progress.complete {
-            return Ok(progress);
-        }
-        let chunks = request
-            .resource
-            .length
-            .div_ceil(crate::protocol::MAX_RESOURCE_CHUNK_BYTES as u64);
-        for index in 0..chunks {
-            let index = u32::try_from(index).map_err(|_| ClientError::InvalidResponseBody)?;
-            if progress.confirmed_chunks.contains(&index) {
-                continue;
-            }
-            let bytes = self
-                .download_resource_chunk(endpoint, request.binding, &request.resource, index)
-                .await?;
-            let hash = blake3::hash(&bytes).to_hex().to_string();
-            let local_store = std::sync::Arc::clone(&store);
-            let upload = progress.upload_id.clone();
-            let binding = request.binding;
-            tokio::task::spawn_blocking(move || {
-                local_store.write_chunk(binding, owner, &upload, index, &hash, &bytes)
-            })
-            .await
-            .map_err(|_| ClientError::InvalidResponseBody)?
-            .map_err(|_| ClientError::InvalidResponseBody)?;
-        }
-        let binding = request.binding;
-        tokio::task::spawn_blocking(move || store.complete(binding, owner, &progress.upload_id))
-            .await
-            .map_err(|_| ClientError::InvalidResponseBody)?
-            .map_err(|_| ClientError::InvalidResponseBody)
-    }
-
     /// Apply a verified host page through Core's no-outbox replica boundary.
     ///
     /// The supplied peer identity must be the already authenticated host for
@@ -603,7 +654,53 @@ impl LanClient {
     }
 }
 
-fn resource_url(endpoint: &Url, path: &str) -> Result<Url, ClientError> {
+fn decode_batch_ack(
+    body: &[u8],
+    mutations: &[MutationDto],
+    anchor: Option<PushAnchor>,
+) -> Result<BatchAckDto, ClientError> {
+    let response = match serde_json::from_slice::<BatchAckDto>(body) {
+        Ok(envelope) => envelope,
+        Err(_) => BatchAckDto {
+            acks: serde_json::from_slice(body).map_err(|_| ClientError::InvalidResponseBody)?,
+            page: None,
+            more: false,
+        },
+    };
+    if let Some(page) = &response.page {
+        if let Some(anchor) = anchor {
+            let checkpoint = anchor.checkpoint;
+            if page.binding != checkpoint.binding || page.entries.len() > anchor.limit {
+                return Err(ClientError::InvalidCommitChain);
+            }
+            validate_commit_page(page, checkpoint.sequence.as_u64(), checkpoint.digest)?;
+        } else if !page.entries.is_empty() {
+            return Err(ClientError::InvalidCommitChain);
+        }
+    }
+    validate_batch_acks(&response.acks, mutations)?;
+    Ok(response)
+}
+
+fn validate_batch_acks(acks: &[MutationAck], mutations: &[MutationDto]) -> Result<(), ClientError> {
+    let Some((last, preceding)) = acks.split_last() else {
+        return Err(ClientError::InvalidResponseBody);
+    };
+    if acks.len() > mutations.len()
+        || (acks.len() < mutations.len() && last.confirmation.checkpoint.is_some())
+        || preceding
+            .iter()
+            .any(|ack| ack.confirmation.checkpoint.is_none())
+    {
+        return Err(ClientError::InvalidResponseBody);
+    }
+    for (ack, mutation) in acks.iter().zip(mutations) {
+        validate_mutation_ack(ack, mutation)?;
+    }
+    Ok(())
+}
+
+fn sync_url(endpoint: &Url, path: &str) -> Result<Url, ClientError> {
     if !valid_endpoint(endpoint) {
         return Err(ClientError::InvalidEndpoint);
     }
@@ -614,12 +711,30 @@ fn resource_url(endpoint: &Url, path: &str) -> Result<Url, ClientError> {
     Ok(url)
 }
 
-fn binding_header(binding: echo_core::domain::sync::SyncBinding) -> Result<String, ClientError> {
+fn binding_header(binding: SyncBinding) -> Result<String, ClientError> {
     serde_json::to_string(&binding).map_err(|_| ClientError::InvalidResponseBody)
 }
 
 // Sync operations carry stable mutation IDs, snapshot tokens or chunk identities.
 // Retry explicit throttling only; pairing and transport failures are not replayed.
+async fn send_replayable_request(
+    request: reqwest::RequestBuilder,
+) -> Result<reqwest::Response, ClientError> {
+    let retry = request
+        .try_clone()
+        .ok_or(ClientError::InvalidResponseBody)?;
+    match send_sync_request(request).await {
+        Err(ClientError::Transport(error))
+            if error.is_request() && !error.is_connect() && !error.is_timeout() =>
+        {
+            // A stale pooled connection can close just as a peer resumes from
+            // local disk work. GETs and identity-keyed mutations can be replayed.
+            send_sync_request(retry).await
+        }
+        result => result,
+    }
+}
+
 async fn send_sync_request(
     request: reqwest::RequestBuilder,
 ) -> Result<reqwest::Response, ClientError> {
@@ -630,6 +745,7 @@ async fn send_sync_request_with_delay(
     request: reqwest::RequestBuilder,
     delay: Duration,
 ) -> Result<reqwest::Response, ClientError> {
+    let request = request.header(crate::protocol::SESSION_PROTOCOL_HEADER, PROTOCOL_VERSION);
     for attempt in 0..=2 {
         let next = request
             .try_clone()
@@ -709,13 +825,22 @@ async fn resource_progress(response: reqwest::Response) -> Result<TransferProgre
 }
 
 pub(super) async fn host_rejected(response: reqwest::Response) -> ClientError {
+    read_host_rejection(response).await.0
+}
+
+async fn read_host_rejection(response: reqwest::Response) -> (ClientError, bool) {
     #[derive(serde::Deserialize)]
     struct ErrorBody {
         error: String,
     }
     let status = response.status();
-    match read_bounded_json::<ErrorBody>(response).await {
-        Ok(body)
+    let bytes = read_bounded_body(response).await;
+    let empty = bytes.as_ref().is_ok_and(Vec::is_empty);
+    let error = match bytes
+        .ok()
+        .and_then(|body| serde_json::from_slice::<ErrorBody>(&body).ok())
+    {
+        Some(body)
             if !body.error.is_empty()
                 && body.error.len() <= 96
                 && body.error.bytes().all(|byte| {
@@ -725,5 +850,6 @@ pub(super) async fn host_rejected(response: reqwest::Response) -> ClientError {
             ClientError::HostRejectedCode(status, body.error)
         }
         _ => ClientError::HostRejected(status),
-    }
+    };
+    (error, empty)
 }

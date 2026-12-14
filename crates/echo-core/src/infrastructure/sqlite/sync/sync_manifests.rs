@@ -136,43 +136,46 @@ pub(crate) fn load(
     id: &str,
 ) -> Result<Vec<SharedResourceManifest>, Error> {
     let mut statement = connection.prepare("SELECT ref_kind,content_hash,byte_length,media_type,library_relative_path FROM sync_resource_manifests WHERE object_type=?1 AND object_uuid=?2 ORDER BY library_relative_path,ref_kind,content_hash").map_err(storage)?;
-    let rows = statement
-        .query_map(params![kind, id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Vec<u8>>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-            ))
-        })
-        .map_err(storage)?;
-    rows.map(|row| {
-        let (kind, digest, length, media_type, path) = row.map_err(storage)?;
-        let kind = match kind.as_str() {
-            "audio" => SharedResourceKind::Audio,
-            "lyrics_sidecar" => SharedResourceKind::LyricsSidecar,
-            "user_cover" => SharedResourceKind::UserCover,
-            "playlist_cover" => SharedResourceKind::PlaylistCover,
-            _ => {
-                return Err(Error::InvariantViolation {
-                    why: "invalid resource kind in resource manifest".to_owned(),
-                });
-            }
-        };
-        SharedResourceManifest::new(
-            kind,
-            ResourceDigest::from_bytes(digest.try_into().map_err(|_| {
-                Error::InvariantViolation {
-                    why: "invalid resource digest length".to_owned(),
-                }
-            })?),
-            u64::try_from(length).map_err(storage)?,
-            media_type,
-            &path,
-        )
-    })
-    .collect()
+    read_manifests(&mut statement, params![kind, id])
+}
+
+pub(crate) fn read_manifests(
+    statement: &mut rusqlite::Statement<'_>,
+    parameters: impl rusqlite::Params,
+) -> Result<Vec<SharedResourceManifest>, Error> {
+    let mut rows = statement.query(parameters).map_err(storage)?;
+    let mut manifests = Vec::new();
+    while let Some(row) = rows.next().map_err(storage)? {
+        manifests.push(decode_manifest(row)?);
+    }
+    Ok(manifests)
+}
+
+pub(super) fn decode_manifest(row: &rusqlite::Row<'_>) -> Result<SharedResourceManifest, Error> {
+    let kind: String = row.get(0).map_err(storage)?;
+    let digest: Vec<u8> = row.get(1).map_err(storage)?;
+    let length: i64 = row.get(2).map_err(storage)?;
+    let path: String = row.get(4).map_err(storage)?;
+    let kind = match kind.as_str() {
+        "audio" => SharedResourceKind::Audio,
+        "lyrics_sidecar" => SharedResourceKind::LyricsSidecar,
+        "user_cover" => SharedResourceKind::UserCover,
+        "playlist_cover" => SharedResourceKind::PlaylistCover,
+        _ => {
+            return Err(Error::InvariantViolation {
+                why: "invalid resource kind in resource manifest".to_owned(),
+            });
+        }
+    };
+    SharedResourceManifest::new(
+        kind,
+        ResourceDigest::from_bytes(digest.try_into().map_err(|_| Error::InvariantViolation {
+            why: "invalid resource digest length".to_owned(),
+        })?),
+        u64::try_from(length).map_err(storage)?,
+        row.get(3).map_err(storage)?,
+        &path,
+    )
 }
 
 /// Only explicitly associated current song resources may enter the scan from

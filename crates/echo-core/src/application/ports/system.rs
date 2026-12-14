@@ -1,7 +1,7 @@
 use crate::domain::ids::{LibraryRootId, OperationId};
 use crate::domain::library::{
     LibraryManifest, PortableRecord, PortableRecordDocument, PortableRecordEnvelope, RecordKind,
-    CURRENT_FORMAT_VERSION,
+    COMPRESSED_RECEIPTS_VERSION,
 };
 use crate::error::Error;
 
@@ -43,8 +43,8 @@ impl ManifestState {
     }
 }
 
-/// The format version this build writes (re-exported for adapters).
-pub const SUPPORTED_FORMAT_VERSION: u64 = CURRENT_FORMAT_VERSION;
+/// The highest format version this build supports (re-exported for adapters).
+pub const SUPPORTED_FORMAT_VERSION: u64 = COMPRESSED_RECEIPTS_VERSION;
 
 /// Cheap legacy-root evidence inventory, independent from logical mutation IO.
 pub trait ControlPlaneInventoryPort: Send + Sync {

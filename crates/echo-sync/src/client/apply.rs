@@ -62,8 +62,15 @@ pub(super) fn valid_endpoint(endpoint: &Url) -> bool {
 }
 
 pub(super) async fn read_bounded_json<T: DeserializeOwned>(
-    mut response: reqwest::Response,
+    response: reqwest::Response,
 ) -> Result<T, ClientError> {
+    let body = read_bounded_body(response).await?;
+    serde_json::from_slice(&body).map_err(|_| ClientError::InvalidResponseBody)
+}
+
+pub(super) async fn read_bounded_body(
+    mut response: reqwest::Response,
+) -> Result<Vec<u8>, ClientError> {
     if response
         .content_length()
         .is_some_and(|length| length > MAX_SYNC_PAGE_BYTES as u64)
@@ -77,7 +84,7 @@ pub(super) async fn read_bounded_json<T: DeserializeOwned>(
         }
         body.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&body).map_err(|_| ClientError::InvalidResponseBody)
+    Ok(body)
 }
 
 /// Apply a verified host page through Core's no-outbox replica boundary.

@@ -33,16 +33,17 @@ impl SqliteDatabase {
             ).map_err(storage)?;
             let rows = statement.query_map([], |row| row.get::<_, String>(0)).map_err(storage)?;
             let mut count = 0;
-            let mut resources = std::collections::BTreeMap::new();
+            let mut seen = std::collections::HashSet::new();
+            let mut resources = Vec::new();
             for row in rows {
                 count += 1;
                 let declarations: Vec<crate::domain::sync::SharedResourceManifest> =
                     serde_json::from_str(&row.map_err(storage)?).map_err(storage)?;
                 for resource in declarations {
-                    resources.entry(resource.digest.to_hex()).or_insert(resource);
+                    if seen.insert(resource.clone()) { resources.push(resource); }
                 }
             }
-            Ok((count, resources.into_values().collect()))
+            Ok((count, resources))
         })
     }
 
@@ -87,27 +88,99 @@ impl SqliteDatabase {
     }
 }
 
-impl LocalSyncQueuePort for SqliteDatabase {
-    fn local_mutation_changed_at_ms(
+impl SqliteDatabase {
+    /// One statement answers the whole pending selection. `with_change_time`
+    /// additionally carries `sync_mutations.created_at` — the edit time frozen
+    /// at enqueue, which is the LWW arbitration clock on the wire. Reading it
+    /// here is what keeps the push path from issuing one lookup per candidate.
+    fn select_pending_local_mutations(
         &self,
-        mutation_id: crate::domain::sync::MutationId,
-    ) -> Result<Option<u64>, Error> {
-        self.with_reader(|connection| {
-            let changed_at: Option<i64> = connection
+        limit: usize,
+        with_change_time: bool,
+    ) -> Result<Vec<crate::application::ports::QueuedMutation>, Error> {
+        if !(1..=MAX_BATCH).contains(&limit) {
+            return Err(Error::validation(
+                Subject::Other,
+                "sync mutation batch",
+                "batch limit must be between 1 and 512",
+            ));
+        }
+        let created_at = if with_change_time {
+            "m.created_at"
+        } else {
+            "NULL"
+        };
+        self.with_reader(move |connection| {
+            let local_device: String = connection
                 .query_row(
-                    "SELECT created_at FROM sync_mutations WHERE mutation_id=?1 AND local_root_uuid=(SELECT local_root_uuid FROM sync_active_context WHERE singleton=1)",
-                    params![mutation_id.as_uuid().to_string()],
+                    "SELECT value FROM device_state WHERE key='device_id'",
+                    [],
                     |row| row.get(0),
                 )
-                .optional()
                 .map_err(storage)?;
-            changed_at
-                .map(|value| u64::try_from(value).map_err(storage))
-                .transpose()
+            let mut statement = connection
+                .prepare(&format!(
+                    "SELECT m.mutation_id, m.origin_seq, m.previous_mutation_id, m.object_type, m.object_uuid, m.base_object_version, m.payload_json, m.resource_refs_json, {created_at} FROM sync_mutations m WHERE m.origin_device_id=?1 AND m.local_root_uuid=(SELECT local_root_uuid FROM sync_active_context WHERE singleton=1) AND m.status='pending' ORDER BY m.origin_seq LIMIT ?2",
+                ))
+                .map_err(storage)?;
+            let rows = statement
+                .query_map(
+                    params![local_device, i64::try_from(limit).map_err(storage)?],
+                    |row| {
+                        Ok((
+                            (
+                                row.get::<_, String>(0)?,
+                                row.get::<_, i64>(1)?,
+                                row.get::<_, Option<String>>(2)?,
+                                row.get::<_, String>(3)?,
+                                row.get::<_, String>(4)?,
+                                row.get::<_, Option<i64>>(5)?,
+                                row.get::<_, String>(6)?,
+                                row.get::<_, String>(7)?,
+                            ),
+                            row.get::<_, Option<i64>>(8)?,
+                        ))
+                    },
+                )
+                .map_err(storage)?;
+            rows.map(|row| {
+                let (candidate, created_at) = row.map_err(storage)?;
+                Ok(crate::application::ports::QueuedMutation {
+                    candidate: decode_pending_mutation(candidate, &local_device)?,
+                    changed_at_ms: created_at
+                        .map(|value| u64::try_from(value).map_err(storage))
+                        .transpose()?,
+                })
+            })
+            .collect()
         })
     }
+}
 
+impl LocalSyncQueuePort for SqliteDatabase {
     fn advance_rejected_local_mutations(&self) -> Result<usize, Error> {
+        // Most cycles have no rejected successor. Check it with an indexed
+        // lookup so idle repair never joins the single writer's queue.
+        let can_advance = self.with_reader(|connection| {
+            connection
+                .query_row(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM device_state d
+                        LEFT JOIN sync_origin_cursors c ON c.origin_device_id=d.value
+                        JOIN sync_mutations m ON m.origin_device_id=d.value
+                            AND m.origin_seq=COALESCE(c.origin_seq,0)+1
+                            AND m.previous_mutation_id IS c.last_mutation_id
+                        WHERE d.key='device_id' AND m.status='rejected'
+                            AND m.local_root_uuid=(SELECT local_root_uuid FROM sync_active_context WHERE singleton=1)
+                    )",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )
+                .map_err(storage)
+        })?;
+        if !can_advance {
+            return Ok(0);
+        }
         self.writer.run(|connection| {
             let tx = connection
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -119,48 +192,43 @@ impl LocalSyncQueuePort for SqliteDatabase {
                     |row| row.get(0),
                 )
                 .map_err(storage)?;
-            let mut cursor: Option<(i64, Option<String>)> = tx
+            let (mut sequence, mut predecessor): (i64, Option<String>) = tx
                 .query_row(
                     "SELECT origin_seq,last_mutation_id FROM sync_origin_cursors WHERE origin_device_id=?1",
                     params![local_device],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()
-                .map_err(storage)?;
-            let mut statement = tx
-                .prepare(
-                    "SELECT mutation_id,origin_seq,previous_mutation_id FROM sync_mutations WHERE origin_device_id=?1 AND local_root_uuid=(SELECT local_root_uuid FROM sync_active_context WHERE singleton=1) AND status='rejected' ORDER BY origin_seq",
-                )
-                .map_err(storage)?;
-            let rejected = statement
-                .query_map(params![local_device], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                    ))
-                })
                 .map_err(storage)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(storage)?;
-            drop(statement);
+                .unwrap_or_default();
 
             let mut advanced = 0;
-            for (mutation_id, sequence, predecessor) in rejected {
-                let expected_sequence = cursor
-                    .as_ref()
-                    .map_or(1, |(sequence, _)| sequence.saturating_add(1));
-                let expected_predecessor = cursor.as_ref().and_then(|(_, id)| id.as_deref());
-                if sequence != expected_sequence || predecessor.as_deref() != expected_predecessor {
-                    continue;
+            {
+                let mut statement = tx
+                    .prepare_cached(
+                        "SELECT mutation_id,origin_seq,previous_mutation_id FROM sync_mutations WHERE origin_device_id=?1 AND local_root_uuid=(SELECT local_root_uuid FROM sync_active_context WHERE singleton=1) AND status='rejected' AND origin_seq>?2 ORDER BY origin_seq",
+                    )
+                    .map_err(storage)?;
+                let mut rows = statement.query(params![local_device, sequence]).map_err(storage)?;
+                while let Some(row) = rows.next().map_err(storage)? {
+                    let next_sequence: i64 = row.get(1).map_err(storage)?;
+                    let previous_mutation_id: Option<String> = row.get(2).map_err(storage)?;
+                    if Some(next_sequence) != sequence.checked_add(1)
+                        || previous_mutation_id != predecessor
+                    {
+                        break;
+                    }
+                    sequence = next_sequence;
+                    predecessor = Some(row.get(0).map_err(storage)?);
+                    advanced += 1;
                 }
+            }
+            if advanced != 0 {
                 tx.execute(
                     "INSERT INTO sync_origin_cursors(origin_device_id,origin_seq,last_mutation_id) VALUES(?1,?2,?3) ON CONFLICT(origin_device_id) DO UPDATE SET origin_seq=excluded.origin_seq,last_mutation_id=excluded.last_mutation_id",
-                    params![local_device, sequence, mutation_id],
+                    params![local_device, sequence, predecessor],
                 )
                 .map_err(storage)?;
-                cursor = Some((sequence, Some(mutation_id)));
-                advanced += 1;
             }
             tx.commit().map_err(storage)?;
             Ok(advanced)
@@ -168,45 +236,18 @@ impl LocalSyncQueuePort for SqliteDatabase {
     }
 
     fn pending_local_mutations(&self, limit: usize) -> Result<Vec<MutationCandidate>, Error> {
-        if !(1..=MAX_BATCH).contains(&limit) {
-            return Err(Error::validation(
-                Subject::Other,
-                "sync mutation batch",
-                "batch limit must be between 1 and 512",
-            ));
-        }
-        self.with_reader(|connection| {
-            let local_device: String = connection
-                .query_row(
-                    "SELECT value FROM device_state WHERE key='device_id'",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(storage)?;
-            let mut statement = connection
-                .prepare(
-                    "SELECT m.mutation_id, m.origin_seq, m.previous_mutation_id, m.object_type, m.object_uuid, m.base_object_version, m.payload_json, m.resource_refs_json FROM sync_mutations m WHERE m.origin_device_id=?1 AND m.local_root_uuid=(SELECT local_root_uuid FROM sync_active_context WHERE singleton=1) AND m.status='pending' ORDER BY m.origin_seq LIMIT ?2",
-                )
-                .map_err(storage)?;
-            let rows = statement
-                .query_map(params![local_device, i64::try_from(limit).map_err(storage)?], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, Option<i64>>(5)?,
-                        row.get::<_, String>(6)?,
-                        row.get::<_, String>(7)?,
-                    ))
-                })
-                .map_err(storage)?;
-            rows.map(|row| {
-                decode_pending_mutation(row.map_err(storage)?, &local_device)
-            })
-            .collect()
-        })
+        Ok(self
+            .select_pending_local_mutations(limit, false)?
+            .into_iter()
+            .map(|queued| queued.candidate)
+            .collect())
+    }
+
+    fn pending_local_mutations_with_change_time(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<crate::application::ports::QueuedMutation>, Error> {
+        self.select_pending_local_mutations(limit, true)
     }
 
     fn reject_local_mutation(
@@ -472,7 +513,7 @@ type PendingMutationRow = (
 /// Decode one queued mutation. The declared resource set is part of the
 /// mutation's immutable body: availability may change after a request or ACK
 /// loss, and a retry must still submit the exact original declarations.
-fn decode_pending_mutation(
+pub(super) fn decode_pending_mutation(
     row: PendingMutationRow,
     local_device: &str,
 ) -> Result<MutationCandidate, Error> {

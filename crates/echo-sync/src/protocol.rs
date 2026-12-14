@@ -12,9 +12,27 @@ use echo_core::domain::sync::{
     ResourceDigest, SharedResourceKind, SharedResourceManifest, SyncBinding,
 };
 
-pub use echo_core::domain::sync::PROTOCOL_VERSION;
+/// Version of immutable mutation/commit bodies and their digest domain.
+pub use echo_core::domain::sync::PROTOCOL_VERSION as COMMIT_PROTOCOL_VERSION;
 
+/// LAN session version, independent of persisted commit evidence.
+pub const PROTOCOL_VERSION: u16 = 3;
+/// Required on authorized HTTP sync requests, including reads and resources.
+pub const SESSION_PROTOCOL_HEADER: &str = "x-echo-protocol-version";
+
+#[cfg(any(feature = "server", feature = "client"))]
+pub(crate) const MORE_COMMITS_HEADER: &str = "x-echo-more-commits";
+#[cfg(any(feature = "server", feature = "client"))]
+pub(crate) const APPLIED_CHECKPOINT_HEADER: &str = "x-echo-applied-checkpoint";
+#[cfg(any(feature = "server", feature = "client"))]
+pub(crate) const APPLIED_CHECKPOINT_PATH: &str = "/v1/commits/applied";
 pub const MAX_MUTATION_BYTES: usize = 1_048_576;
+/// Maximum number of ordered mutations in one push request.
+pub const MAX_MUTATION_BATCH: usize = 64;
+/// The byte budget one push request may carry, including JSON array brackets
+/// and separators. The client cuts a batch by this budget, not by count alone:
+/// a single mutation may already use a megabyte.
+pub const MAX_MUTATION_BATCH_BYTES: usize = 8 * 1024 * 1024;
 /// Reserve space for the confirmation envelope around a maximum-size mutation.
 pub const MAX_COMMIT_BYTES: usize = MAX_MUTATION_BYTES + 64 * 1024;
 /// Maximum decoded JSON body for one host commit page.
@@ -172,6 +190,31 @@ pub struct MutationAck {
     pub confirmation: echo_core::application::ports::StagedConfirmation,
 }
 
+/// A batch acknowledgement that can also carry the commit page the host
+/// published while confirming the batch, so the peer applies its own
+/// confirmations without a second request.
+///
+/// A host that does not support the piggyback answers with the bare
+/// acknowledgement array instead, so the two shapes are told apart by which
+/// one parses. The page is the same shape [`CommitPageDto`] describes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct BatchAckDto {
+    pub acks: Vec<MutationAck>,
+    /// The published page following the anchor the peer asked about, when the
+    /// host could read one. `None` means "pull it yourself".
+    #[serde(default)]
+    pub page: Option<CommitPageDto>,
+    /// Whether a further page follows `page`. An absent marker counts as
+    /// "there might be": a peer that cannot trust it pulls again rather than
+    /// dropping commits.
+    #[serde(default = "more_may_follow")]
+    pub more: bool,
+}
+
+const fn more_may_follow() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SnapshotPageDto {
     /// Opaque random handle for this frozen snapshot session.
@@ -200,6 +243,7 @@ pub enum ProtocolError {
     PayloadTooLarge(usize),
     JsonTooDeep,
     InvalidResource,
+    InvalidMutationBatchSize(usize),
     InvalidPageSize(usize),
     InvalidPageToken,
     InvalidResourceChunk,
@@ -220,7 +264,7 @@ impl std::error::Error for ProtocolError {}
 /// # Errors
 /// Rejects unsupported protocol versions, oversized payloads, or excessive JSON depth.
 pub fn validate_mutation(dto: &MutationDto) -> Result<(), ProtocolError> {
-    if dto.protocol_version != PROTOCOL_VERSION {
+    if dto.protocol_version != COMMIT_PROTOCOL_VERSION {
         return Err(ProtocolError::UnsupportedVersion(dto.protocol_version));
     }
     let encoded =
@@ -407,7 +451,7 @@ fn valid_media_type(value: &str) -> bool {
 /// Rejects an unsupported protocol version or a body that cannot be encoded
 /// within the digest envelope's length limit.
 pub fn commit_digest(commit: &CommitDto) -> Result<[u8; 32], ProtocolError> {
-    if commit.protocol_version != PROTOCOL_VERSION {
+    if commit.protocol_version != COMMIT_PROTOCOL_VERSION {
         return Err(ProtocolError::UnsupportedVersion(commit.protocol_version));
     }
     let body =
@@ -437,7 +481,7 @@ mod tests {
     fn mutation() -> MutationDto {
         MutationDto {
             resource_refs: Vec::new(),
-            protocol_version: PROTOCOL_VERSION,
+            protocol_version: COMMIT_PROTOCOL_VERSION,
             binding: SyncBinding {
                 library_id: LibraryId::new(),
                 authority_id: echo_core::domain::sync::AuthorityId::new(),
@@ -457,7 +501,7 @@ mod tests {
     #[test]
     fn digest_is_stable_and_binds_sequence_and_previous_digest() {
         let mut commit = CommitDto {
-            protocol_version: PROTOCOL_VERSION,
+            protocol_version: COMMIT_PROTOCOL_VERSION,
             binding: mutation().binding,
             commit_seq: CommitSeq::from_u64(4),
             previous_digest: [7; 32],
@@ -491,7 +535,9 @@ mod tests {
         dto.protocol_version += 1;
         assert_eq!(
             validate_mutation(&dto),
-            Err(ProtocolError::UnsupportedVersion(PROTOCOL_VERSION + 1))
+            Err(ProtocolError::UnsupportedVersion(
+                COMMIT_PROTOCOL_VERSION + 1
+            ))
         );
     }
 
@@ -569,7 +615,7 @@ mod tests {
     fn checked_in_commit_fixture_remains_readable_and_hashable() {
         let fixture: CommitDto =
             serde_json::from_str(include_str!("../tests/fixtures/commit-v2.json")).unwrap();
-        assert_eq!(fixture.protocol_version, PROTOCOL_VERSION);
+        assert_eq!(fixture.protocol_version, COMMIT_PROTOCOL_VERSION);
         let digest = commit_digest(&fixture).unwrap();
         let digest_hex = digest
             .iter()

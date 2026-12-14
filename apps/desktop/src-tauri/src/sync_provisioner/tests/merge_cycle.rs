@@ -63,6 +63,11 @@ async fn native_merge_pulls_host_before_uploading_and_preserves_local_song() {
         .unwrap();
 
     assert!(fixture.checkpoint.observed.load(Ordering::Relaxed));
+    assert_eq!(
+        fixture.host_pulls.load(Ordering::Relaxed),
+        2,
+        "the host reports the final page, so a successful push needs no closing probe"
+    );
     for (database, root) in [
         (&fixture.host, fixture.host_root),
         (&fixture.replica, fixture.root),
@@ -121,6 +126,85 @@ async fn native_merge_pulls_host_before_uploading_and_preserves_local_song() {
         2
     );
     assert_eq!(std::fs::read(sentinel).unwrap(), b"keep local audio");
+}
+
+#[tokio::test]
+async fn a_song_added_during_upload_waits_for_its_own_resource_batch() {
+    use echo_core::domain::entities::Song;
+    use echo_core::domain::ids::{RelativeMediaPath, Revision, SongId};
+
+    let fixture = LanMergeFixture::new().await;
+    fixture
+        .provisioner
+        .enroll_peer_snapshot(&fixture.client, &fixture.peer, &fixture.endpoint)
+        .await
+        .unwrap();
+
+    let save = |database: &SqliteDatabase, root, path: &Path, id, filename: &str| {
+        let relative = format!("media/{filename}.flac");
+        let bytes = filename.as_bytes();
+        std::fs::write(path.join(&relative), bytes).unwrap();
+        let mut song = Song::new(
+            id,
+            root,
+            RelativeMediaPath::new(&relative).unwrap(),
+            Revision::INITIAL,
+        );
+        song.apply_scan_facts(
+            blake3::hash(bytes).to_hex().to_string(),
+            bytes.len() as u64,
+            1,
+            echo_core::domain::media::AudioFormat::Flac,
+        );
+        let manifest = SharedResourceManifest::new(
+            SharedResourceKind::Audio,
+            echo_core::domain::sync::ResourceDigest::from_bytes(*blake3::hash(bytes).as_bytes()),
+            bytes.len() as u64,
+            "audio/flac".into(),
+            &relative,
+        )
+        .unwrap();
+        database
+            .set_local_sync_resources(ObjectKey::Song(id), vec![manifest])
+            .unwrap();
+        SongRepository::upsert(database, &song).unwrap();
+    };
+    let root = fixture.root;
+    let path = fixture.directory.path().join("peer");
+    let first = SongId::new();
+    save(&fixture.replica, root, &path, first, "first");
+    let second = SongId::new();
+    let replica = Arc::clone(&fixture.replica);
+    *fixture.host_prepare_hook.lock().unwrap() = Some(Box::new(move || {
+        save(&replica, root, &path, second, "second");
+    }));
+
+    fixture
+        .provisioner
+        .merge_peer_library(
+            &fixture.client,
+            &fixture.peer,
+            &fixture.endpoint,
+            &fixture.resources,
+            root,
+        )
+        .await
+        .unwrap();
+
+    assert!(
+        fixture.host_prepare_hook.lock().unwrap().is_none(),
+        "upload hook must run"
+    );
+    for song in [first, second] {
+        assert!(SongRepository::by_id(fixture.host.as_ref(), song)
+            .unwrap()
+            .is_some());
+    }
+    assert!(fixture
+        .replica
+        .pending_local_mutations(64)
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]
@@ -224,11 +308,7 @@ async fn library_durability_replica_cycle_sends_original_saved_playlist() {
 }
 
 #[tokio::test]
-/// A steady idle cycle must reach the host once, not three times. The catch-up
-/// pull that used to open every cycle was redundant with the pull inside
-/// `synchronize_once`, and the closing pull only exists for cycles that pushed
-/// something. Empty pages are free individually and expensive in aggregate:
-/// this is the per-cycle tax a fallback (5 s) peer paid 12 times a minute.
+/// A caught-up peer reads one host page and leaves the local writer idle.
 async fn an_idle_cycle_reaches_the_host_exactly_once() {
     let fixture = LanMergeFixture::new().await;
     fixture
@@ -246,9 +326,11 @@ async fn an_idle_cycle_reaches_the_host_exactly_once() {
         SongRepository::by_id(fixture.replica.as_ref(), fixture.host_song)
             .unwrap()
             .is_some(),
-        "dropping the opening pull must not drop the host's commits"
+        "the first cycle materializes the host's existing catalog"
     );
     let after_warmup = fixture.host_pulls.load(Ordering::Relaxed);
+    let (sender, wakes) = std::sync::mpsc::channel();
+    fixture.replica.register_sync_waker(sender);
     fixture
         .provisioner
         .merge_peer_library(
@@ -264,6 +346,10 @@ async fn an_idle_cycle_reaches_the_host_exactly_once() {
         fixture.host_pulls.load(Ordering::Relaxed) - after_warmup,
         1,
         "a caught-up cycle reads one commit page, not one per phase"
+    );
+    assert!(
+        wakes.try_recv().is_err(),
+        "an idle replica cycle must not schedule another cycle through the writer"
     );
 }
 
@@ -340,7 +426,7 @@ async fn native_pull_drains_more_than_one_commit_page_without_losing_local_work(
 }
 
 #[tokio::test]
-#[ignore = "real LAN host rate limit makes 513 uploads take several minutes"]
+#[ignore = "large loopback fixture exercises disk-backed sync and is run separately"]
 async fn native_merge_drains_more_than_512_local_additions() {
     use echo_core::application::ports::PlaylistRepository;
     use echo_core::domain::ids::PlaylistId;
@@ -512,274 +598,4 @@ async fn native_incremental_applies_objects_before_audio_arrives() {
         .resources
         .verify_complete(fixture.peer.binding, &ResourceRefDto::from(&manifest))
         .is_err());
-}
-
-#[tokio::test]
-async fn confirmed_remote_tombstone_supersedes_local_delete_intent() {
-    let fixture = LanMergeFixture::new().await;
-    let operation = echo_core::domain::ids::OperationId::new();
-    echo_core::application::delete::intent::begin(
-        &fixture.provisioner.scan_deps,
-        fixture.root,
-        operation,
-        ObjectKey::Song(fixture.host_song),
-        1_000,
-    )
-    .expect("persist local undo intent");
-
-    let origin = DeviceId::from_uuid(fixture.replica.current_device_id().as_uuid());
-    let deletion = MutationCandidate {
-        resource_refs: Vec::new(),
-        mutation_id: MutationId::new(),
-        origin_device_id: origin,
-        origin_seq: 1,
-        previous_mutation_id: None,
-        object: ObjectKey::Song(fixture.host_song),
-        base_object_version: None,
-        payload: serde_json::json!({"tombstone": true}),
-    };
-    let staged = fixture
-        .host
-        .stage_confirmation(fixture.peer.binding, &deletion)
-        .expect("host accepts final deletion");
-    fixture
-        .host
-        .mark_published(staged.checkpoint.expect("published tombstone"))
-        .expect("publish final deletion");
-
-    let queue = ScopedLocalQueue {
-        database: fixture.replica.as_ref(),
-        root: fixture.root,
-    };
-    fixture
-        .provisioner
-        .pull_host_changes(&fixture.client, &fixture.peer, &fixture.endpoint, &queue)
-        .await
-        .expect("apply authenticated tombstone page");
-
-    let replay = fixture
-        .provisioner
-        .scan_deps
-        .control
-        .durability()
-        .unwrap()
-        .recover(fixture.root)
-        .unwrap();
-    let state = replay
-        .states()
-        .filter(|state| {
-            state.kind == echo_core::domain::library::durability::StateKind::DeleteIntent
-                && state.id == operation.as_uuid()
-        })
-        .last()
-        .expect("local intent remains durably recorded");
-    let intent: echo_core::domain::sync::LocalDeleteIntent =
-        serde_json::from_value(state.payload.clone()).unwrap();
-    assert_eq!(
-        intent.state,
-        echo_core::domain::sync::DeleteIntentState::SupersededByRemoteTombstone
-    );
-}
-
-/// A resource is prepared once per session. The unacked mutation keeps
-/// declaring it every cycle, so without the session cache a 512-deep backlog
-/// re-sends `prepare` for the whole queue each round and re-reads each blob
-/// twice to re-derive BLAKE3.
-#[tokio::test]
-async fn native_upload_prepares_a_resource_once_until_the_host_acks_it() {
-    use echo_core::domain::entities::Song;
-    use echo_core::domain::ids::{RelativeMediaPath, Revision, SongId};
-    let fixture = LanMergeFixture::new().await;
-    let song = Song::new(
-        SongId::new(),
-        fixture.root,
-        RelativeMediaPath::new("media/upload.flac").unwrap(),
-        Revision::INITIAL,
-    );
-    let bytes = b"uploadable audio bytes";
-    let mut song = song;
-    song.apply_scan_facts(
-        blake3::hash(bytes).to_hex().to_string(),
-        bytes.len() as u64,
-        1,
-        echo_core::domain::media::AudioFormat::Flac,
-    );
-    SongRepository::upsert(fixture.replica.as_ref(), &song).unwrap();
-    std::fs::write(
-        fixture.directory.path().join("peer/media/upload.flac"),
-        bytes,
-    )
-    .unwrap();
-    fixture
-        .replica
-        .ensure_replica_sync_baseline(fixture.peer.binding, fixture.root)
-        .unwrap();
-    let device = DeviceId::from_uuid(fixture.replica.current_device_id().as_uuid());
-    for manifest in fixture
-        .replica
-        .local_sync_resource_manifests(fixture.root)
-        .unwrap()
-    {
-        fixture
-            .resources
-            .import_reader(
-                device,
-                &PrepareResource {
-                    binding: fixture.peer.binding,
-                    resource: ResourceRefDto::from(&manifest),
-                },
-                &mut std::io::Cursor::new(bytes),
-            )
-            .unwrap();
-    }
-    let pending = fixture.replica.pending_local_mutations(512).unwrap();
-    assert!(!pending.is_empty());
-    assert!(pending
-        .iter()
-        .flat_map(|mutation| &mutation.resource_refs)
-        .any(|resource| resource.kind == SharedResourceKind::Audio));
-    // The baseline enqueues one mutation per local projection, so several of
-    // them re-declare the same audio resource. Each distinct resource is
-    // prepared exactly once.
-    let distinct: std::collections::HashSet<_> = pending
-        .iter()
-        .flat_map(|mutation| &mutation.resource_refs)
-        .map(|resource| resource.digest.to_hex())
-        .collect();
-    assert!(!distinct.is_empty());
-
-    fixture
-        .provisioner
-        .upload_pending_resources(
-            &fixture.client,
-            &fixture.peer,
-            &fixture.endpoint,
-            fixture.root,
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        fixture.host_prepares.load(Ordering::Relaxed),
-        distinct.len()
-    );
-
-    // The host has not acknowledged the mutation, so the next cycle selects the
-    // same resource again; it must not cost another request or another hash.
-    fixture
-        .provisioner
-        .upload_pending_resources(
-            &fixture.client,
-            &fixture.peer,
-            &fixture.endpoint,
-            fixture.root,
-        )
-        .await
-        .unwrap();
-    assert_eq!(fixture.host_prepares.load(Ordering::Relaxed), 1);
-}
-
-/// Pull until the replica sits at the host's head, so the next commit page is
-/// empty and the host holds it open for the watch under test.
-async fn pull_replica_to_host_head(fixture: &LanMergeFixture) {
-    let queue = ScopedLocalQueue {
-        database: fixture.replica.as_ref(),
-        root: fixture.root,
-    };
-    fixture
-        .provisioner
-        .pull_host_changes(&fixture.client, &fixture.peer, &fixture.endpoint, &queue)
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-async fn a_host_publication_ends_a_held_watch() {
-    use echo_core::domain::ids::SongId;
-    let fixture = LanMergeFixture::new().await;
-    pull_replica_to_host_head(&fixture).await;
-
-    let cancelled = Arc::new(AtomicBool::new(false));
-    // Records when the host's publication committed, so the assertion below
-    // measures propagation latency rather than the test's own settle delay.
-    let published_at = Arc::new(Mutex::new(None::<Instant>));
-    let joined = tokio::time::timeout(Duration::from_secs(10), async {
-        let published_at = Arc::clone(&published_at);
-        tokio::join!(
-            async {
-                // Let the watch settle into the held page before publishing.
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                let committed = Instant::now();
-                publish_test_song(
-                    &fixture.host,
-                    fixture.peer.binding,
-                    SongId::new(),
-                    2,
-                    Some(fixture.host_mutation),
-                    vec![],
-                );
-                *published_at
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(committed);
-            },
-            fixture.provisioner.watch_peer_commits(
-                &fixture.client,
-                &fixture.peer,
-                fixture.root,
-                cancelled,
-                Duration::from_secs(30),
-            ),
-        )
-    })
-    .await;
-    let ((), outcome) = joined.expect("a held watch must end when the host publishes");
-    assert_eq!(outcome.unwrap(), WatchOutcome::Advanced);
-    // The host rechecks the held page every 500 ms, so the peer learns about a
-    // publication in about one second — the plain-poll floor is ten. The bound
-    // stays well under that floor while tolerating a contended two-core runner,
-    // where a recheck can slip past two seconds (observed 2.53 s on Windows CI).
-    let latency = published_at
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .expect("the publication committed")
-        .elapsed();
-    assert!(
-        latency < Duration::from_secs(4),
-        "the held watch took {latency:?} to notice the publication"
-    );
-}
-
-#[tokio::test]
-async fn a_local_write_ends_a_held_watch() {
-    use echo_core::application::ports::PlaylistRepository;
-    use echo_core::domain::ids::PlaylistId;
-    let fixture = LanMergeFixture::new().await;
-    pull_replica_to_host_head(&fixture).await;
-
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let joined = tokio::time::timeout(Duration::from_secs(5), async {
-        tokio::join!(
-            async {
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                // A local write wakes every sync listener, including the
-                // channel this provisioner registered for its watch.
-                PlaylistRepository::create(
-                    fixture.replica.as_ref(),
-                    PlaylistId::new(),
-                    fixture.root,
-                    "Local edit",
-                )
-                .unwrap();
-            },
-            fixture.provisioner.watch_peer_commits(
-                &fixture.client,
-                &fixture.peer,
-                fixture.root,
-                cancelled,
-                Duration::from_secs(30),
-            ),
-        )
-    })
-    .await;
-    let ((), outcome) = joined.expect("a held watch must end on a local write");
-    assert_eq!(outcome.unwrap(), WatchOutcome::LocalWrite);
 }

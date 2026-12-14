@@ -8,13 +8,12 @@
 
 ### Requirement: 内嵌响度标签的提取与来源判定
 
-系统 SHALL 在扫描与导入本地音频时读取 ReplayGain 2.0 的 track/album gain 与 track/album peak（覆盖 FLAC、MP3、APE、MP4/iTunes freeform 及 Vorbis Comment 容器），并 SHALL 读取 Opus/Vorbis 的 R128 track/album gain，把两类来源统一换算为 dB 表示的逐曲参数与来源标识。系统 SHALL 在同时存在两类标签时优先采用 ReplayGain 2.0，在同一来源下按用户选择的 track/album 模式取值。系统 MUST NOT 猜测未定义或私有编码：iTunNORM、OpusHead output gain 及其他无法按公开语义换算的字段 MUST 按「无标签」处理并给出可诊断说明，不得当作增益使用。
-
-非法、非有限、超出合理范围的 gain/peak 值 MUST 作为非致命解析告警丢弃，不得阻断歌曲记录、封面、歌词或播放；缺少某一项（例如只有 gain 没有 peak、只有 album 没有 track）时 SHALL 保留可用项并按边界规则处理，不得把缺失值静默当作 0 dB 峰值或 0 dB 增益。
+扫描与导入本地音频时，系统 SHALL 提取 ReplayGain 2.0 的 track/album gain 和 peak，以及 Opus/Vorbis R128 的 track/album gain，统一为 dB 逐曲增益、可用峰值与来源标识。两类并存时优先 ReplayGain 2.0，同一来源依用户的 track/album 模式取值。不猜测未定义或私有编码。非法、非有限或范围外值 MUST 作为非致命解析告警丢弃，缺项时保留可用项并按边界规则处理，不得将缺失值静默视为 0 dB 峰值或增益。
 
 #### Scenario: 常见 ReplayGain 标签
 - **WHEN** 扫描含 `REPLAYGAIN_TRACK_GAIN` / `REPLAYGAIN_TRACK_PEAK` / `REPLAYGAIN_ALBUM_GAIN` / `REPLAYGAIN_ALBUM_PEAK` 的 FLAC、MP3、APE、MP4/iTunes freeform 或 Vorbis Comment 文件
 - **THEN** 歌曲记录携带四项参数的 dB / 振幅数值及来源标识 ReplayGain 2.0，文件不被修改
+- **AND** 扫描与导入均支持 FLAC、MP3、APE、MP4/iTunes freeform 及 Vorbis Comment 容器的 ReplayGain 2.0。
 
 #### Scenario: R128 标签
 - **WHEN** 扫描含 `R128_TRACK_GAIN` / `R128_ALBUM_GAIN` 的 Opus 或 Vorbis 文件
@@ -27,10 +26,12 @@
 #### Scenario: 私有编码不猜测
 - **WHEN** 文件只含 iTunNORM，或 Opus 文件的增益只写在 OpusHead output gain 中
 - **THEN** 该曲按无标签处理、不应用归一化增益，并给出「不支持的响度标签」诊断，不产生错误增益
+- **AND** 任一无法按公开语义换算的字段都 MUST 按无标签处理并给出可诊断说明，不得当作增益使用。
 
 #### Scenario: 标签损坏或部分缺失
 - **WHEN** gain 文本不可解析、为 NaN/Inf、超出合理范围，或只有 album gain 而无 track gain
 - **THEN** 丢弃非法项、保留可用项，歌曲仍可扫描、显示与播放，并产生不影响入库的非致命告警
+- **AND** 该规则适用于 gain 与 peak。单项问题不阻断歌曲记录、封面、歌词或播放。
 
 ### Requirement: 逐曲响度参数的持久化与隔离
 
@@ -56,11 +57,7 @@
 
 ### Requirement: 归一化增益的纯规则计算
 
-系统 SHALL 只用「逐曲标签 + 用户偏好 + 当前音效保护预算」这一组显式输入，确定性地计算逐曲增益，不读取播放位置、时间、系统音量或解码后的音频样本。ReplayGain 2.0 与 R128 MUST 对齐到同一个目标参考（默认 -18 LUFS），R128 标签 SHALL 按其 -23 LUFS 参考加上 +5 dB 来源对齐量；用户 preamp SHALL 在对齐之后叠加，取值范围 MUST 限制在 -12 dB 至 +12 dB、步进 0.5 dB，非法值 MUST 被拒绝而不是静默钳制。
-
-系统 SHALL 按 peak 钳制以避免稳态削波：存在有效 peak 时，归一化增益 MUST NOT 超过 `-20·log10(peak) - 1 dB`；不存在 peak（R128）时 MUST 由统一提升上限 +6 dB 约束，并由末端 sample-peak limiter 承接残余风险。系统 SHALL 把归一化增益与 EQ/空间的有效前置增益**相加**得到合并前置增益，MUST NOT 用归一化值覆盖或抬高 EQ 自身算出的保护衰减；合并值 MUST 为有限数、落在 -60 dB 至 +6 dB 之间，末端不可关闭的 sample-peak limiter（-1 dBFS）承接残余风险。系统 MUST NOT 把 limiter 当作常规增益预算，也不宣称 true-peak 合规。归一化增益 MUST 为有限数并落在 -24 dB 至 +6 dB 之间；相同输入 MUST 产生完全相同的输出。
-
-系统 MUST NOT 声称测量了节目响度、达到 BS.1770/EBU R128 合规或 true-peak 合规；-18 LUFS 只是标签来源对齐约定，不是对解码音频的测量结论。
+归一化 MUST 仅以逐曲标签、用户偏好和音效保护预算确定性地计算增益，不读取播放位置、时间、系统音量或解码样本。共同目标参考默认 -18 LUFS，R128 按 -23 LUFS 参考加 +5 dB 后叠加用户 preamp（-12 至 +12 dB、步进 0.5 dB，非法值 MUST 拒绝而非钳制）。存在有效 peak 时增益 MUST NOT 超过 `-20·log10(peak) - 1 dB`，无 peak 时提升上限为 +6 dB。归一化增益 MUST 为有限的 -24 至 +6 dB，与 EQ/空间有效前置增益相加，不得覆盖或抬高 EQ 保护衰减。合并值 MUST 为有限的 -60 至 +6 dB，末端不可关闭的 sample-peak limiter（-1 dBFS）承接残余风险，MUST NOT 作为常规增益预算。相同输入 MUST 产生完全相同输出。-18 LUFS 仅为标签来源对齐约定，系统 MUST NOT 宣称测量节目响度、BS.1770/EBU R128 或 true-peak 合规。
 
 #### Scenario: track 与 album 模式
 - **WHEN** 用户切换 track / album 模式并播放同一专辑内两首标签不同的曲目
@@ -69,18 +66,22 @@
 #### Scenario: 来源对齐与用户 preamp
 - **WHEN** 曲库含 ReplayGain 2.0 与 R128 两种来源的曲目，用户把 preamp 设为 +3 dB
 - **THEN** 两类标签先对齐到同一参考再叠加 +3 dB，得到的增益符合公式且可复现
+- **AND** 共同目标参考默认 -18 LUFS，R128 以其 -23 LUFS 参考加 +5 dB。-18 LUFS 仅为标签来源对齐约定，不是解码音频测量。用户 preamp 范围 MUST 为 -12 至 +12 dB，步进 0.5 dB，不得静默钳制非法值。
 
 #### Scenario: 按 peak 钳制
 - **WHEN** 标签要求 +9 dB 提升，而 track peak 为 0.89
 - **THEN** 归一化增益被钳制在 `-20·log10(0.89) - 1 dB` 以内，不被 limiter 当作常规保护手段
+- **AND** 存在有效 peak 时归一化增益 MUST NOT 超过 `-20·log10(peak) - 1 dB`，避免稳态削波。
 
 #### Scenario: 无 peak 的 R128 曲目
 - **WHEN** 只有 R128 gain 且请求超过 +6 dB 的提升
 - **THEN** 增益被限制在 +6 dB，且记录「无 peak 信息，由 limiter 承担 sample-peak 保护」的口径
+- **AND** 不存在 peak 时统一提升上限为 +6 dB，末端 sample-peak limiter 承接残余风险。
 
 #### Scenario: 与音效保护预算合并
 - **WHEN** 启用高提升 EQ 预设的同时开启归一化，且归一化要求正增益
 - **THEN** 合并前置增益等于 EQ 有效前置增益与归一化增益之和且不超过 +6 dB，EQ 自身的保护衰减未被覆盖，末端 limiter 仍在链路末位，输出为有限值
+- **AND** 末端不可关闭的 sample-peak limiter 阈值为 -1 dBFS。
 
 #### Scenario: 无标签与非法偏好
 - **WHEN** 曲目无有效标签，或偏好 preamp 为 NaN / 超出 -12..+12 dB / 非 0.5 dB 步进
@@ -158,9 +159,7 @@
 
 ### Requirement: 归一化能力的验收口径
 
-系统 SHALL 以纯函数单元测试覆盖来源换算、track/album 取值、peak 钳制、无 peak 上限、整链预算合并、非法输入与确定性，并以回归测试证明归一化关闭时 P0 音效的前置增益、状态机、快照与旁路行为完全不变。系统 SHALL 在 macOS 实际分发运行库上以持续 PCM 捕获验证增益命令确实改变输出、最小链不含 EQ/空间节点、压力素材下输出不超过 0 dBFS；命令返回值或 UI 回执 MUST NOT 作为生效证据。Windows / Linux 的真机捕获在本 change 中延后，MUST NOT 从 macOS 结论继承；这两个平台的发布证据仍是后续门槛，缺证时 MUST 标记该平台待验证且不得用于发布宣称。
-
-切歌过渡平滑度、实时更新延迟、underrun、设备重建、中间浮点链非有限值与 true-peak 不属于 PCM AO（整数 PCM16、非实时）可证明的范围，MUST NOT 由本次捕获宣称。系统 MUST NOT 宣称 true-peak 合规、BS.1770/EBU R128 合规或具备运行时响度测量；对外文案 MUST 只说明 sample-peak 保护与「读取已有标签」的事实。
+系统 SHALL 以纯函数测试覆盖来源换算、track/album、peak 钳制、无 peak 上限、整链预算、非法输入与确定性。回归须证明归一化关闭时 P0 的前置增益、状态机、快照和旁路不变。macOS SHALL 在实际分发运行库捕获持续 PCM，证实增益命令改变输出、最小链无 EQ/空间节点且压力输出不超过 0 dBFS。命令返回值或 UI 回执 MUST NOT 作为生效证据。Windows / Linux 真机证据延后且不能继承 macOS，缺证须标为待验证并不得用于发布宣称。文案 MUST 只说明 sample-peak 保护与读取已有标签。
 
 #### Scenario: 纯规则与回归
 - **WHEN** 运行归一化增益与音效链路的自动化测试
@@ -169,7 +168,9 @@
 #### Scenario: macOS 原生证据与延后平台
 - **WHEN** 复核含归一化能力的 macOS 版本
 - **THEN** 报告提供运行库/分发清单/素材哈希、增益变化前后 PCM 捕获与压力输出记录，并由独立重跑逐项一致；Windows / Linux 明确列为延后、不从 macOS 继承，且报告保持 `gate_passed=false`
+- **AND** PCM AO（整数 PCM16、非实时）捕获不得作为切歌过渡平滑度、实时更新延迟、underrun、设备重建、中间浮点链非有限值或 true-peak 的证据。Windows / Linux 的原生证据仍是后续发布门槛。
 
 #### Scenario: 文案不越界
 - **WHEN** 用户查看归一化开关说明或发布说明
 - **THEN** 文案只描述读取内嵌标签与 sample-peak 保护，不出现「true-peak 合规」「动态响度归一化」「提升音质」等无依据表述
+- **AND** 系统 MUST NOT 宣称 true-peak 合规、BS.1770/EBU R128 合规或具备运行时响度测量。

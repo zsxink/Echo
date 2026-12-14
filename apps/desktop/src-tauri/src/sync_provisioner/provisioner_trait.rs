@@ -4,6 +4,11 @@
 use super::*;
 use crate::sync_runtime::{SyncCyclePort, SyncProvisioner};
 
+use super::peer_sync::load_peer_identity;
+
+#[path = "cycle_gate.rs"]
+mod cycle_gate;
+
 impl SyncProvisioner for NativeSyncProvisioner {
     fn host(&self, root: LibraryRootId) -> Result<ProvisionedHost, SyncRuntimeError> {
         let _guard = self
@@ -24,17 +29,20 @@ impl SyncProvisioner for NativeSyncProvisioner {
             .ensure_host_sync_baseline(identity.binding, root)
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
         let mut credentials = Vec::new();
-        for (device_id, handle) in self
+        let mut authorizations = Vec::new();
+        for peer in self
             .database
-            .authorized_sync_peer_handles()
+            .authorized_sync_peer_credentials()
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
         {
-            let handle = SecretHandle::new(handle).map_err(|_| SyncRuntimeError::Unconfigured)?;
+            let handle =
+                SecretHandle::new(peer.handle).map_err(|_| SyncRuntimeError::Unconfigured)?;
             let token = OsSecureStore
                 .get(&handle)
                 .map_err(|_| SyncRuntimeError::Unconfigured)?;
+            authorizations.push((peer.device, peer.generation));
             credentials.push(PeerCredential {
-                device_id,
+                device_id: peer.device,
                 bearer_token: token.expose().to_vec(),
             });
         }
@@ -49,6 +57,11 @@ impl SyncProvisioner for NativeSyncProvisioner {
             identity.binding,
             Arc::clone(&resources),
         ));
+        let change_signal = echo_sync::server::host_change_signal();
+        *self
+            .host_change_signal
+            .lock()
+            .map_err(|_| SyncRuntimeError::WorkerFailed)? = Some(Arc::clone(&change_signal));
         let api = HostApiState::new(
             identity.binding,
             credentials,
@@ -56,7 +69,11 @@ impl SyncProvisioner for NativeSyncProvisioner {
             checkpoint,
         )
         .map_err(|_| SyncRuntimeError::Unconfigured)?
+        .with_change_signal(change_signal)
+        .with_batch_ledger(self.database.clone())
+        .with_page_reader(self.database.clone())
         .with_authorization(self.database.clone())
+        .with_applied_checkpoints(root, self.database.clone(), &authorizations)
         .with_snapshots(self.database.clone())
         .with_resources(host_resources)
         .with_pairing(
@@ -104,18 +121,7 @@ impl SyncProvisioner for NativeSyncProvisioner {
         if configuration.host || configuration.local_root != root {
             return Err(SyncRuntimeError::LibraryUnavailable);
         }
-        let stored = OsSecureStore
-            .get(&peer_identity_handle(configuration.binding, root)?)
-            .map_err(|_| SyncRuntimeError::Unconfigured)?;
-        let identity: PeerIdentity =
-            serde_json::from_slice(stored.expose()).map_err(|_| SyncRuntimeError::Unconfigured)?;
-        if identity.binding != configuration.binding
-            || identity.local_root != root
-            || identity.local_device != configuration.local_device
-        {
-            return Err(SyncRuntimeError::Unconfigured);
-        }
-        validate_peer_endpoint(&identity.endpoint)?;
+        let identity = load_peer_identity(configuration.binding, root, configuration.local_device)?;
         Ok(ProvisionedPeer {
             binding: identity.binding,
             address: identity.endpoint,
@@ -131,9 +137,13 @@ impl SyncProvisioner for NativeSyncProvisioner {
         let device_id: DeviceId =
             serde_json::from_value(serde_json::Value::String(device_id.to_owned()))
                 .map_err(|_| SyncRuntimeError::Unconfigured)?;
-        self.database
+        let revoked = self
+            .database
             .revoke_sync_peer(device_id)
-            .map_err(|_| SyncRuntimeError::LibraryUnavailable)
+            .map_err(|_| SyncRuntimeError::LibraryUnavailable);
+        // A revoked device must not keep a held page until its budget elapses.
+        self.notify_host_change();
+        revoked
     }
 
     fn leave_sync(&self, root: LibraryRootId) -> Result<(), SyncRuntimeError> {
@@ -214,6 +224,10 @@ impl SyncProvisioner for NativeSyncProvisioner {
         OsSecureStore
             .set(&handle, &secret)
             .map_err(|_| SyncRuntimeError::Unconfigured)?;
+        // A re-pair replaces the stored identity — new token, possibly a new
+        // pinned certificate, endpoint or binding. Never let a transport built
+        // from the superseded identity serve the next round.
+        self.invalidate_peer_transport();
         let already_bound_to_this_host = current_configuration.as_ref().is_some_and(|current| {
             !current.host && current.binding == host.binding && current.local_root == root
         });
@@ -299,21 +313,31 @@ impl SyncCyclePort for NativeSyncProvisioner {
             ..SyncProgress::default()
         };
         if role == SyncRole::Peer && !configuration.host {
-            progress.pending_uploads = Some(
-                resources
-                    .iter()
-                    .filter(|resource| {
-                        !self.is_uploaded(configuration.binding, &resource.digest.to_hex())
-                    })
-                    .count() as u64,
-            );
+            {
+                let guard = self
+                    .uploaded_resources
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let uploaded = guard.get(&configuration.binding);
+                progress.pending_uploads = Some(
+                    resources
+                        .iter()
+                        .filter(|resource| uploaded.is_none_or(|known| !known.contains(*resource)))
+                        .count() as u64,
+                );
+                drop(guard);
+            }
             // Enrollment has to finish before a local manifest inventory can
             // prove completeness. While pages remain unknown, leave both
             // download count and media readiness absent.
-            let peer = self.peer(configuration.local_root)?;
+            let peer = load_peer_identity(
+                configuration.binding,
+                configuration.local_root,
+                configuration.local_device,
+            )?;
             if self
                 .database
-                .replica_enrollment_complete(peer.host_device_id)
+                .replica_enrollment_complete(peer.host_device)
                 .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
             {
                 let sets = self
@@ -377,10 +401,7 @@ impl SyncCyclePort for NativeSyncProvisioner {
         cancelled: Arc<AtomicBool>,
         progress: Option<ProgressNotifier>,
     ) -> Result<bool, SyncRuntimeError> {
-        let _guard = self
-            .gate
-            .lock()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
+        let _guard = cycle_gate::acquire(&self.gate, &cancelled, cycle_gate::WAIT_BUDGET)?;
         // A cancelled download may still finish its blocking store write.
         // Give every cycle a separate collector so a late checkpoint cannot
         // contaminate a subsequent cycle or a different library root.
@@ -396,9 +417,19 @@ impl SyncCyclePort for NativeSyncProvisioner {
             .ok_or(SyncRuntimeError::Unconfigured)?;
         if role == SyncRole::Peer && !configuration.host {
             self.retry_retired_cache_cleanups();
-            self.synchronize_peer(configuration.local_root, &cancelled)?;
-            self.reconcile_remote_delete_isolations(configuration.local_root);
-            self.refresh_published_metadata(configuration.local_root);
+            let result = self.synchronize_peer(
+                configuration.local_root,
+                configuration.binding,
+                configuration.local_device,
+                &cancelled,
+            );
+            if matches!(
+                &result,
+                Ok(()) | Err(SyncRuntimeError::SyncResourceUnavailable)
+            ) {
+                self.refresh_published_metadata(configuration.local_root);
+            }
+            result?;
             return Ok(self.pending_catalog_changed.swap(false, Ordering::AcqRel));
         }
         if role != SyncRole::Host || !configuration.host {
@@ -428,6 +459,14 @@ impl SyncCyclePort for NativeSyncProvisioner {
             )?;
             self.reconcile_remote_delete_isolations(configuration.local_root);
             self.refresh_published_metadata(configuration.local_root);
+            // D37: reclamation is a default-off host switch and only runs at
+            // this existing sync trigger, never inside a long-poll.
+            if configuration.host_log_truncation {
+                let _ = self
+                    .database
+                    .truncate_host_log(configuration.binding)
+                    .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+            }
             let checkpoint = self
                 .database
                 .latest_published_sync_checkpoint(configuration.binding)
@@ -469,27 +508,32 @@ impl SyncCyclePort for NativeSyncProvisioner {
         if configuration.host {
             return Ok(WatchOutcome::Unsupported);
         }
-        let peer = self.peer(configuration.local_root)?;
-        let stored = OsSecureStore
-            .get(&peer_identity_handle(
-                configuration.binding,
-                configuration.local_root,
-            )?)
-            .map_err(|_| SyncRuntimeError::Unconfigured)?;
-        let identity: PeerIdentity =
-            serde_json::from_slice(stored.expose()).map_err(|_| SyncRuntimeError::Unconfigured)?;
-        let executor = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        let client = LanClient::new(&identity.host_certificate_der, identity.bearer_token)
-            .map_err(|_| SyncRuntimeError::Unconfigured)?;
-        executor.block_on(self.watch_peer_commits(
-            &client,
+        // The loop already owns this session. Read its credentials without
+        // queuing a context selection on the SQLite writer before each poll.
+        let identity = load_peer_identity(
+            configuration.binding,
+            configuration.local_root,
+            configuration.local_device,
+        )?;
+        let transport = self.peer_transport(&identity)?;
+        let peer = ProvisionedPeer {
+            binding: identity.binding,
+            address: identity.endpoint,
+            host_device_id: identity.host_device,
+        };
+        transport.runtime.block_on(self.watch_peer_commits(
+            transport.client.as_ref(),
             &peer,
             configuration.local_root,
             cancelled,
             wait,
         ))
+    }
+
+    fn publication_retry_delay(&self) -> Option<Duration> {
+        self.publication_maintenance
+            .lock()
+            .expect("publication maintenance lock poisoned")
+            .retry_delay(Instant::now())
     }
 }

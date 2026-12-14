@@ -2,15 +2,18 @@
 use super::*;
 use crate::application::ports::{
     BatchConfirmationEntry, ControlPlanePort, DeviceIdProvider, HostBatchConfirmationPort,
-    HostCommitLedgerPort, LibraryDurabilityPort, PublicationCheckpointPort,
+    HostCommitLedgerPort, LibraryDurabilityPort, LibraryProjectionPort, PublicationCheckpointPort,
 };
 use crate::application::sync::ConfirmHostMutationBatch;
 use crate::domain::{
-    ids::PlaylistId,
+    ids::{PlaylistId, SongId},
     library::LibraryManifest,
     sync::{CommitCheckpoint, DeviceId, MutationCandidate, MutationId, ObjectKey},
 };
 use crate::infrastructure::filesystem::{RootControlPlane, RootRegistry};
+
+mod focused_capture;
+mod fresh_peer;
 
 fn plane(f: &Fixture) -> Arc<RootControlPlane> {
     let registry = RootRegistry::new();
@@ -213,6 +216,50 @@ fn batch_confirmation_records_a_rejection_and_keeps_the_chain_contiguous() {
 }
 
 #[test]
+fn only_rejected_batch_captures_no_records_and_keeps_its_receipt() {
+    let f = fixture();
+    let plane = plane(&f);
+    f.db.configure_library_control(plane.clone());
+    let playlist = PlaylistId::new();
+    let entries = vec![BatchConfirmationEntry {
+        candidate: playlist_candidate(
+            &f,
+            1,
+            None,
+            playlist,
+            json!({
+                "playlist_uuid": playlist,
+                "display_name": "malformed",
+                "members": "not-an-array",
+                "created_at": 42
+            }),
+        ),
+        changed_at_ms: Some(100),
+    }];
+    let staged =
+        f.db.stage_confirmation_batch(f.b_binding, &entries)
+            .unwrap();
+    assert_eq!(staged.len(), 1);
+    assert!(staged[0].checkpoint.is_none());
+    let stage = plane
+        .read_operation(f.b, batch_operation(&entries))
+        .unwrap()
+        .expect("stage operation is saved");
+    assert!(
+        stage.batch.records.is_empty(),
+        "a rejected batch has no affected objects"
+    );
+    assert!(
+        stage
+            .batch
+            .state
+            .iter()
+            .any(|state| { state.kind == crate::domain::library::durability::StateKind::Receipt }),
+        "the terminal rejection still keeps its receipt"
+    );
+}
+
+#[test]
 fn batch_confirmation_reports_already_deleted_without_stopping_later_entries() {
     let f = fixture();
     let plane = plane(&f);
@@ -296,6 +343,74 @@ fn batch_confirmation_stops_at_out_of_order_predecessor() {
     f.db.mark_published_batch(&checkpoints).unwrap();
 }
 
+fn first_file_under(directory: &std::path::Path) -> Option<std::path::PathBuf> {
+    for entry in std::fs::read_dir(directory).ok()? {
+        let path = entry.ok()?.path();
+        if path.is_dir() {
+            if let Some(found) = first_file_under(&path) {
+                return Some(found);
+            }
+        } else {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Host confirmations advance the rebuildable projection incrementally: they
+/// materialize the new commit but never re-audit bytes already on disk. Startup
+/// and explicit recovery remain the strict verification boundary.
+#[test]
+fn host_confirmation_advances_projection_without_auditing_materialized_bytes() {
+    let f = fixture();
+    let plane = plane(&f);
+    f.db.configure_library_control(plane.clone());
+    let first = candidate(&f, 1, None);
+    let first_id = first.mutation_id;
+    let staged =
+        f.db.stage_confirmation_batch(
+            f.b_binding,
+            &[BatchConfirmationEntry {
+                candidate: first,
+                changed_at_ms: Some(100),
+            }],
+        )
+        .unwrap();
+    let checkpoints: Vec<_> = staged.iter().filter_map(|entry| entry.checkpoint).collect();
+    assert_eq!(checkpoints.len(), 1);
+    f.db.mark_published_batch(&checkpoints).unwrap();
+
+    // Stage the next confirmation while the materialized tree is still intact:
+    // staging captures only this batch's incremental records, publication only
+    // projects ledger state.
+    let second = candidate(&f, 2, Some(first_id));
+    let staged =
+        f.db.stage_confirmation_batch(
+            f.b_binding,
+            &[BatchConfirmationEntry {
+                candidate: second,
+                changed_at_ms: Some(101),
+            }],
+        )
+        .unwrap();
+    let checkpoints: Vec<_> = staged.iter().filter_map(|entry| entry.checkpoint).collect();
+    assert_eq!(checkpoints.len(), 1);
+
+    // Corrupt an already-materialized record. Only strict recovery audits it.
+    let root_directory = f.directory.path().join(f.b.to_string());
+    let record = first_file_under(&root_directory.join("echo/records"))
+        .expect("the confirmation materializes a record");
+    std::fs::write(record, b"corrupted").unwrap();
+
+    f.db.mark_published_batch(&checkpoints)
+        .expect("host publication must not audit materialized bytes");
+
+    assert!(
+        plane.recover(f.b).is_err(),
+        "startup and explicit recovery remain the strict byte-auditing boundary"
+    );
+}
+
 #[derive(Default)]
 struct RecordingCheckpoint(std::sync::Mutex<Vec<CommitCheckpoint>>);
 
@@ -304,6 +419,18 @@ impl PublicationCheckpointPort for RecordingCheckpoint {
         self.0.lock().unwrap().push(checkpoint);
         Ok(())
     }
+}
+
+fn batch_operation(entries: &[BatchConfirmationEntry]) -> uuid::Uuid {
+    let content = serde_json::to_vec(
+        &entries
+            .iter()
+            .map(|entry| (&entry.candidate, entry.changed_at_ms))
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let hash = blake3::hash(&content).to_hex();
+    identity("host-confirmation-batch", hash.as_ref())
 }
 
 #[test]
@@ -341,4 +468,38 @@ fn staged_batch_is_recovered_through_the_batch_publication_path() {
         pending.last().and_then(|entry| entry.checkpoint)
     );
     assert!(f.db.pending_publications(512).unwrap().is_empty());
+}
+
+#[test]
+fn recovering_single_confirmation_publishes_only_its_retained_ledger() {
+    let f = fixture();
+    let plane = plane(&f);
+    f.db.configure_library_control(plane.clone());
+    let candidate = candidate(&f, 1, None);
+    let checkpoint =
+        f.db.stage_confirmation_at(f.b_binding, &candidate, Some(100))
+            .unwrap()
+            .checkpoint
+            .unwrap();
+
+    let pending = f.db.pending_publications(512).unwrap();
+    let secure_checkpoint = RecordingCheckpoint::default();
+    assert_eq!(
+        ConfirmHostMutationBatch::new(&f.db, &secure_checkpoint)
+            .publish_staged(&pending)
+            .unwrap(),
+        1
+    );
+    let operation = identity(
+        "host-published-batch",
+        &format!("{}:1:1", f.b_binding.library_id.as_uuid()),
+    );
+    let publication = plane.read_operation(f.b, operation).unwrap().unwrap();
+    assert!(publication.batch.records.is_empty());
+    assert_eq!(publication.batch.state.len(), 1);
+    assert_eq!(
+        publication.batch.state[0].payload["publication"],
+        "published"
+    );
+    assert_eq!(*secure_checkpoint.0.lock().unwrap(), [checkpoint]);
 }

@@ -33,6 +33,10 @@ impl SyncRuntime {
     /// persisted lifecycle choice untouched: a stop here is a handoff step, not
     /// a user stop of this library.
     pub fn begin_root_handoff(&self) -> Result<RootHandoff, SyncRuntimeError> {
+        // Fence before the transition: the switch ends the current library's
+        // session, so a background restoration of it must not publish a result
+        // for a library the user just left.
+        self.fence_restore_attempts();
         let _transition = self.running_transition()?;
         let (previous_root, previous_enabled, previous_role, previous_address) = {
             let inner = self
@@ -68,6 +72,7 @@ impl SyncRuntime {
         root: LibraryRootId,
     ) -> Result<SyncStatus, SyncRuntimeError> {
         let _transition = self.running_transition()?;
+        self.ensure_session_not_fenced()?;
         // Activation already selected the context inside its transaction; this
         // re-select is an idempotent guard for a handoff that skipped it.
         self.database
@@ -98,6 +103,7 @@ impl SyncRuntime {
         handoff: &RootHandoff,
     ) -> Result<SyncStatus, SyncRuntimeError> {
         let _transition = self.running_transition()?;
+        self.ensure_session_not_fenced()?;
         let Some(previous_root) = handoff.root else {
             return Ok(self.status());
         };

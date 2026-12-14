@@ -55,13 +55,30 @@ pub(super) struct PreparedRemoteApply<'a> {
     pub(super) scan_deps: &'a echo_core::application::scan::ScanDeps,
     pub(super) root: LibraryRootId,
     pub(super) host: DeviceId,
-    /// Set when the page no longer matches the authenticated host, so the
-    /// caller re-pulls instead of treating it as a durable conflict.
-    pub(super) changed: std::sync::atomic::AtomicBool,
     pub(super) catalog_changed: &'a AtomicBool,
 }
 
 impl RemoteApplyPort for PreparedRemoteApply<'_> {
+    fn confirm_snapshot_receipts(
+        &self,
+        host: DeviceId,
+        anchor: CommitCheckpoint,
+        receipts: Vec<echo_core::application::ports::SnapshotMutationReceipt>,
+    ) -> Result<usize, echo_core::error::Error> {
+        if host != self.host {
+            return Err(echo_core::error::Error::conflict(
+                "snapshot receipt host mismatch",
+            ));
+        }
+        let count = self
+            .database
+            .confirm_snapshot_receipts_for_root(self.root, host, anchor, receipts)?;
+        if count > 0 {
+            self.catalog_changed.store(true, Ordering::Release);
+        }
+        Ok(count)
+    }
+
     fn apply_remote_batch(
         &self,
         binding: SyncBinding,
@@ -72,8 +89,6 @@ impl RemoteApplyPort for PreparedRemoteApply<'_> {
         // Only the provisioned host may advance this replica's cursor; Core
         // separately proves the anchor and the commit chain.
         if peer_device_id != self.host || anchor.binding != binding {
-            self.changed
-                .store(true, std::sync::atomic::Ordering::Relaxed);
             return Err(echo_core::error::Error::conflict(
                 "remote apply does not match the authenticated host",
             ));
@@ -143,15 +158,28 @@ impl LocalSyncQueuePort for ScopedLocalQueue<'_> {
         &self,
         limit: usize,
     ) -> Result<Vec<MutationCandidate>, echo_core::error::Error> {
-        let mutations = self.database.pending_local_mutations(limit)?;
-        for mutation in &mutations {
-            ensure_candidate_root(self.database, self.root, mutation).map_err(|_| {
+        Ok(self
+            .pending_local_mutations_with_change_time(limit)?
+            .into_iter()
+            .map(|queued| queued.candidate)
+            .collect())
+    }
+
+    fn pending_local_mutations_with_change_time(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<echo_core::application::ports::QueuedMutation>, echo_core::error::Error> {
+        let queued = self
+            .database
+            .pending_local_mutations_with_change_time(limit)?;
+        for entry in &queued {
+            ensure_candidate_root(self.database, self.root, &entry.candidate).map_err(|_| {
                 echo_core::error::Error::conflict(
                     "local mutation is outside the bound library root",
                 )
             })?;
         }
-        Ok(mutations)
+        Ok(queued)
     }
     fn reject_local_mutation(
         &self,
@@ -189,18 +217,6 @@ impl LocalSyncQueuePort for ScopedLocalQueue<'_> {
             ));
         }
         self.database.rebase_local_chain(anchor)
-    }
-
-    /// Forwarded explicitly: the trait default returns `None`, which is
-    /// indistinguishable from "this adapter keeps no edit time". The host then
-    /// falls back to the payload's legacy HLC and every replica edit compares
-    /// as zero, so the newest edit loses to the host's current value on every
-    /// push — a silent rollback rather than an error.
-    fn local_mutation_changed_at_ms(
-        &self,
-        mutation_id: MutationId,
-    ) -> Result<Option<u64>, echo_core::error::Error> {
-        self.database.local_mutation_changed_at_ms(mutation_id)
     }
 }
 

@@ -20,8 +20,11 @@ impl NativeSyncProvisioner {
             .ok_or(SyncRuntimeError::LibraryUnavailable)?;
         let retry =
             RetryLibraryOperation::new(self.scan_deps.control.as_ref(), self.database.as_ref());
+        // A sync cycle only advances the rebuildable projection from the saved
+        // prefix; it is not a verification boundary. Strict byte-auditing
+        // recovery stays with startup and the explicit retry entry.
         retry
-            .catch_up(root)
+            .catch_up_incremental(root)
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
         let retained = self
             .database

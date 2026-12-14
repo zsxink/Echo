@@ -25,14 +25,25 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 
+mod host_lifecycle;
+mod peer_credentials;
+use peer_credentials::{authenticate, ActiveCredential, PeerCredentialHashes};
+mod rate_limits;
+mod session_protocol;
+use rate_limits::{allow_mutation_batch_request, allow_request, allow_resource_request};
+#[cfg(test)]
+use rate_limits::{
+    CONTROL_REQUESTS_PER_WINDOW, MUTATION_BATCH_REQUESTS_PER_WINDOW, RESOURCE_REQUESTS_PER_WINDOW,
+};
+
+mod applied_checkpoints;
 mod commit_routes;
 use commit_routes::pull_commits;
 
 mod mutation_routes;
-use mutation_routes::submit_mutation;
+use mutation_routes::{submit_mutation, submit_mutation_batch};
 
 mod resource_routes;
-use resource_routes::{complete_resource, download_resource, prepare_resource, upload_chunk};
 
 use crate::pairing::{
     PairingBootstrapResponse, PairingClaimDto, PairingCodeRequest, PairingConfirmationDto,
@@ -41,16 +52,14 @@ use crate::pairing::{
 };
 
 use crate::protocol::{
-    commit_digest, validate_resource, validate_snapshot_page, CheckpointDto, CommitDto,
-    CommitPageDto, CommittedEntryDto, MemberAliasDto, MutationDto, ProtocolError, ResourceRefDto,
-    SnapshotObjectDto, SnapshotPageDto, SongAliasDto, TypedAliasDto, MAX_COMMIT_BYTES,
-    MAX_COMMIT_WAIT_MS, MAX_MUTATION_BYTES, MAX_PAGE_SIZE, MAX_SYNC_PAGE_BYTES, PROTOCOL_VERSION,
+    validate_resource, validate_snapshot_page, CheckpointDto, CommitDto, MemberAliasDto,
+    MutationDto, ProtocolError, ResourceRefDto, SnapshotObjectDto, SnapshotPageDto, SongAliasDto,
+    TypedAliasDto, COMMIT_PROTOCOL_VERSION, MAX_COMMIT_BYTES, MAX_COMMIT_WAIT_MS,
+    MAX_MUTATION_BYTES, MAX_PAGE_SIZE, MAX_SYNC_PAGE_BYTES, PROTOCOL_VERSION,
 };
 use crate::resource_transfer::{
     PrepareResource, ResourceTransferPort, TransferError, MAX_RESOURCE_BYTES,
 };
-
-type PeerCredentialHashes = Arc<Mutex<Vec<(DeviceId, [u8; 32])>>>;
 
 #[derive(Clone)]
 pub struct HostApiState {
@@ -61,19 +70,41 @@ pub struct HostApiState {
     pairing_window: Arc<Mutex<(Instant, u16)>>,
     pairing_approvals: Arc<Mutex<()>>,
     request_windows: Arc<Mutex<HashMap<DeviceId, (Instant, u16)>>>,
+    mutation_batch_windows: Arc<Mutex<HashMap<DeviceId, (Instant, u16)>>>,
     /// Resource chunks are sized in bytes, not requests, so they are budgeted
     /// apart from the control traffic. Sharing one window meant a bulk upload
     /// could spend the whole allowance and answer the peer's long-poll with
     /// 429 for the rest of the minute.
     resource_windows: Arc<Mutex<HashMap<DeviceId, (Instant, u16)>>>,
+    page_reader: Option<Arc<dyn echo_core::application::ports::HostCommitPageReader>>,
+    batch_ledger: Option<Arc<dyn echo_core::application::ports::HostBatchConfirmationPort>>,
     ledger: Arc<dyn HostCommitLedgerPort>,
     checkpoint: Arc<dyn PublicationCheckpointPort>,
     authorization: Option<Arc<dyn HostPeerAuthorizationPort>>,
     snapshots: Option<Arc<dyn HostSnapshotPort>>,
+    applied_checkpoints: Option<applied_checkpoints::AppliedCheckpoints>,
     resources: Option<Arc<dyn ResourceTransferPort>>,
     /// Host wall clock in Unix milliseconds. Injected so tests can pin `now`
     /// and assert the `changed_at_ms` clamp exactly.
     now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// Broadcast after a publication transaction commits and after any change
+    /// that must end a held page (revocation, unbind, epoch change, stop).
+    /// `None` keeps the legacy periodic recheck.
+    change_signal: Option<Arc<tokio::sync::watch::Sender<u64>>>,
+}
+
+/// Event-driven wake-up for held commit pages.
+///
+/// The counter is never read; only "it changed" matters. A subscriber created
+/// before a read observes every publication that commits after it, so no
+/// notification can be lost between a recheck and the wait.
+pub type HostChangeSignal = tokio::sync::watch::Sender<u64>;
+
+/// Create a change signal and its first subscriber value.
+#[must_use]
+pub fn host_change_signal() -> Arc<HostChangeSignal> {
+    let (sender, _receiver) = tokio::sync::watch::channel(0u64);
+    Arc::new(sender)
 }
 
 impl HostApiState {
@@ -92,25 +123,20 @@ impl HostApiState {
             if credential.bearer_token.len() < 32 {
                 return Err(CredentialConfigError::TokenTooShort);
             }
-            credentials.push((
-                credential.device_id,
-                *blake3::hash(&credential.bearer_token).as_bytes(),
-            ));
+            credentials.push(ActiveCredential {
+                device: credential.device_id,
+                token_hash: *blake3::hash(&credential.bearer_token).as_bytes(),
+                generation: None,
+            });
         }
         if credentials.len() > 32 {
             return Err(CredentialConfigError::TooManyDevices);
         }
-        if credentials
-            .iter()
-            .enumerate()
-            .any(|(index, (device, token_hash))| {
-                credentials[..index]
-                    .iter()
-                    .any(|(prior_device, prior_hash)| {
-                        prior_device == device || prior_hash == token_hash
-                    })
+        if credentials.iter().enumerate().any(|(index, credential)| {
+            credentials[..index].iter().any(|prior| {
+                prior.device == credential.device || prior.token_hash == credential.token_hash
             })
-        {
+        }) {
             return Err(CredentialConfigError::DuplicateDeviceOrToken);
         }
         Ok(Self {
@@ -121,14 +147,65 @@ impl HostApiState {
             pairing_window: Arc::new(Mutex::new((Instant::now(), 0))),
             pairing_approvals: Arc::new(Mutex::new(())),
             request_windows: Arc::new(Mutex::new(HashMap::new())),
+            mutation_batch_windows: Arc::new(Mutex::new(HashMap::new())),
             resource_windows: Arc::new(Mutex::new(HashMap::new())),
+            page_reader: None,
+            batch_ledger: None,
             ledger,
             checkpoint,
             authorization: None,
             snapshots: None,
+            applied_checkpoints: None,
             resources: None,
             now_ms: Arc::new(system_now_ms),
+            change_signal: None,
         })
+    }
+
+    /// Deliver held commit pages by event instead of by periodic recheck.
+    ///
+    /// The caller MUST broadcast only after the publication transaction has
+    /// committed: an early broadcast wakes a hold that then reads the old page
+    /// and returns it empty, which a peer reads as "this host does not hold".
+    #[must_use]
+    pub fn with_change_signal(mut self, signal: Arc<HostChangeSignal>) -> Self {
+        self.change_signal = Some(signal);
+        self
+    }
+
+    /// Broadcast a change. Callers: both publication paths, and every state
+    /// change that must terminate a held page.
+    pub fn notify_change(&self) {
+        if let Some(signal) = self.change_signal.as_ref() {
+            signal.send_modify(|version| *version = version.wrapping_add(1));
+        }
+    }
+
+    /// Subscribe before reading a page so a publication that commits during the
+    /// read is still observed.
+    #[must_use]
+    pub fn subscribe_change(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        self.change_signal.as_ref().map(|signal| signal.subscribe())
+    }
+
+    /// Bound persisted commit reads by the wire page budget.
+    #[must_use]
+    pub fn with_page_reader(
+        mut self,
+        reader: Arc<dyn echo_core::application::ports::HostCommitPageReader>,
+    ) -> Self {
+        self.page_reader = Some(reader);
+        self
+    }
+
+    /// Enable transactional confirmation of fresh peer mutations.
+    #[must_use]
+    pub fn with_batch_ledger(
+        mut self,
+        ledger: Arc<dyn echo_core::application::ports::HostBatchConfirmationPort>,
+    ) -> Self {
+        self.batch_ledger = Some(ledger);
+        self
     }
 
     /// Replace the host wall clock. Only tests need this; the default reads
@@ -275,12 +352,12 @@ impl HostApiState {
                 .lock()
                 .map_err(|_| PairingError::Unavailable)?;
             let mut active = Vec::new();
-            for credential in credentials.iter().copied() {
+            for credential in credentials.iter() {
                 if authorization
-                    .peer_is_authorized(self.binding, credential.0)
+                    .peer_is_authorized(self.binding, credential.device)
                     .map_err(|_| pairing_provisioning_failure("authorization_lookup"))?
                 {
-                    active.push(credential);
+                    active.push(credential.clone());
                 }
             }
             *credentials = active;
@@ -297,7 +374,7 @@ impl HostApiState {
                 .map_err(|_| PairingError::Unavailable)?;
             let device_already_active = credentials
                 .iter()
-                .any(|(device, _)| *device == request.device_id);
+                .any(|credential| credential.device == request.device_id);
             if !device_already_active && credentials.len() >= 32 {
                 return Err(PairingError::Capacity);
             }
@@ -305,51 +382,13 @@ impl HostApiState {
             device_already_active
         };
         let result = registry.approve(request_id, port.as_ref(), |grant| {
-            if !self.active.load(Ordering::Acquire) {
-                return Err(PairingError::Unavailable);
-            }
-            if grant.binding != self.binding {
-                return Err(PairingError::InvalidRequest);
-            }
-            if !authorization
-                .peer_is_authorized(self.binding, grant.device_id)
-                .map_err(|_| pairing_provisioning_failure("authorization_activation_lookup"))?
-            {
-                return Err(pairing_provisioning_failure(
-                    "authorization_activation_rejected",
-                ));
-            }
-            let hash = *blake3::hash(grant.bearer_token.as_bytes()).as_bytes();
-            let mut credentials = self
-                .peer_credentials
-                .lock()
-                .map_err(|_| PairingError::Unavailable)?;
-            if let Some((_, active_hash)) = credentials
-                .iter()
-                .find(|(device, _)| *device == grant.device_id)
-            {
-                if *active_hash == hash {
-                    // Retried pairing reuses the same durable grant and is
-                    // idempotent for the live authentication set.
-                    return Ok(());
-                }
-                return Err(pairing_provisioning_failure("duplicate_active_credential"));
-            }
-            if credentials.iter().any(|(_, token)| *token == hash) {
-                return Err(pairing_provisioning_failure("duplicate_active_credential"));
-            }
-            if credentials.len() >= 32 {
-                return Err(PairingError::Capacity);
-            }
-            credentials.push((grant.device_id, hash));
-            drop(credentials);
-            Ok(())
+            self.activate_pairing_credential(&request, grant, port.as_ref(), authorization.as_ref())
         });
         if result.is_err() && !had_active_credential {
             self.peer_credentials
                 .lock()
                 .map_err(|_| PairingError::Unavailable)?
-                .retain(|(device, _)| *device != request.device_id);
+                .retain(|credential| credential.device != request.device_id);
         }
         result
     }
@@ -366,21 +405,14 @@ impl HostApiState {
             .deny(request_id)
     }
 
-    /// Invalidate unfinished enrollments before stopping this host/root.
-    ///
-    /// # Errors
-    /// Reports a failure to remove the exact unclaimed approval generation.
-    pub fn cancel_pairing_requests(&self) -> Result<(), PairingError> {
-        self.active.store(false, Ordering::Release);
-        let Some((registry, port)) = self.pairing.as_ref() else {
-            return Ok(());
-        };
-        registry.cancel_all(port.as_ref())
+    fn authenticated_device(&self, headers: &HeaderMap) -> Option<DeviceId> {
+        self.authenticated_credential(headers)
+            .map(|credential| credential.device)
     }
 
-    fn authenticated_device(&self, headers: &HeaderMap) -> Option<DeviceId> {
+    fn authenticated_credential(&self, headers: &HeaderMap) -> Option<ActiveCredential> {
         let credentials = self.peer_credentials.lock().ok()?;
-        authenticated_device(headers, &credentials)
+        authenticate(headers, &credentials).cloned()
     }
 
     /// Enable immutable snapshot enrollment endpoints.
@@ -440,21 +472,30 @@ pub fn host_router(state: HostApiState) -> Router {
             post(confirm_pairing).layer(DefaultBodyLimit::max(8 * 1024)),
         )
         .route("/v1/mutations", post(submit_mutation))
+        .route(
+            "/v1/mutations/batch",
+            post(submit_mutation_batch).layer(DefaultBodyLimit::max(
+                crate::protocol::MAX_MUTATION_BATCH_BYTES,
+            )),
+        )
         .route("/v1/commits", get(pull_commits))
+        .route(
+            crate::protocol::APPLIED_CHECKPOINT_PATH,
+            post(applied_checkpoints::report).layer(DefaultBodyLimit::max(1024)),
+        )
         .route(
             "/v1/snapshots",
             get(pull_snapshot_page).post(begin_snapshot),
         )
-        .route("/v1/resources/prepare", post(prepare_resource))
-        .route("/v1/resources/{upload}/complete", post(complete_resource))
-        .route(
-            "/v1/resources/{upload}/chunks/{index}",
-            axum::routing::put(upload_chunk).layer(DefaultBodyLimit::max(
-                crate::protocol::MAX_RESOURCE_CHUNK_BYTES,
-            )),
-        )
-        .route("/v1/resources/{hash}", get(download_resource))
+        .merge(resource_routes::router())
         .layer(DefaultBodyLimit::max(MAX_MUTATION_BYTES))
+        .layer(axum::middleware::from_fn(
+            session_protocol::require_current_session,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            applied_checkpoints::advertise,
+        ))
         .with_state(state)
 }
 
@@ -750,7 +791,7 @@ async fn snapshot_page_response(
                                     .iter()
                                     .map(crate::protocol::ResourceRefDto::from)
                                     .collect(),
-                                protocol_version: PROTOCOL_VERSION,
+                                protocol_version: COMMIT_PROTOCOL_VERSION,
                                 binding,
                                 origin_device_id: candidate.origin_device_id,
                                 mutation_id: candidate.mutation_id,
@@ -834,73 +875,6 @@ fn parse_digest(value: &str) -> Result<[u8; 32], ProtocolError> {
     Ok(digest)
 }
 
-fn authenticated_device(headers: &HeaderMap, peers: &[(DeviceId, [u8; 32])]) -> Option<DeviceId> {
-    let value = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|header| header.to_str().ok())?;
-    let provided = value.strip_prefix("Bearer ")?;
-    let digest = blake3::hash(provided.as_bytes());
-    peers.iter().find_map(|(device, expected)| {
-        constant_time_eq(digest.as_bytes(), expected).then_some(*device)
-    })
-}
-
-/// Per-device request budgets, one window each for the two traffic classes.
-///
-/// Control traffic is timing-sensitive: a peer holds a long-poll and re-issues
-/// it every budget (~25 s), so a minute of `429` there reads as an outage and
-/// stops change discovery entirely. Resource traffic is throughput-bound: one
-/// chunk carries `MAX_RESOURCE_CHUNK_BYTES`, so a request-counted allowance is
-/// really a bandwidth cap and belongs in its own window.
-const CONTROL_REQUESTS_PER_WINDOW: u16 = 120;
-/// `900 * 4 MiB / 60 s` ≈ 60 MiB/s, above what the Wi-Fi links this feature
-/// targets sustain, so the transport — not the limiter — is the constraint.
-const RESOURCE_REQUESTS_PER_WINDOW: u16 = 900;
-const REQUEST_WINDOW: Duration = Duration::from_secs(60);
-
-fn allow_request(state: &HostApiState, device: DeviceId) -> bool {
-    allow_request_in(&state.request_windows, device, CONTROL_REQUESTS_PER_WINDOW)
-}
-
-fn allow_resource_request(state: &HostApiState, device: DeviceId) -> bool {
-    allow_request_in(
-        &state.resource_windows,
-        device,
-        RESOURCE_REQUESTS_PER_WINDOW,
-    )
-}
-
-fn allow_request_in(
-    windows: &Mutex<HashMap<DeviceId, (Instant, u16)>>,
-    device: DeviceId,
-    budget: u16,
-) -> bool {
-    let now = Instant::now();
-    let Ok(mut windows) = windows.lock() else {
-        return false;
-    };
-    let (started, count) = windows.entry(device).or_insert((now, 0));
-    if now.duration_since(*started) >= REQUEST_WINDOW {
-        *started = now;
-        *count = 0;
-    }
-    if *count >= budget {
-        return false;
-    }
-    *count += 1;
-    true
-}
-
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    let mut difference = left.len() ^ right.len();
-    for index in 0..left.len().max(right.len()) {
-        difference |= usize::from(
-            left.get(index).copied().unwrap_or(0) ^ right.get(index).copied().unwrap_or(0),
-        );
-    }
-    difference == 0
-}
-
 /// Host wall clock in Unix milliseconds, saturating at `u64::MAX`.
 fn system_now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -921,34 +895,6 @@ fn api_error(status: StatusCode, error: &'static str) -> Response<Body> {
         );
     }
     response
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bearer_comparison_rejects_prefix_length_and_content_mismatches() {
-        let token = b"0123456789abcdef0123456789abcdef";
-        let device = DeviceId::new();
-        let peers = [(device, *blake3::hash(token).as_bytes())];
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "authorization",
-            "Bearer 0123456789abcdef0123456789abcdef".parse().unwrap(),
-        );
-        assert_eq!(authenticated_device(&headers, &peers), Some(device));
-        headers.insert(
-            "authorization",
-            "Bearer 0123456789abcdef0123456789abcdeg".parse().unwrap(),
-        );
-        assert_eq!(authenticated_device(&headers, &peers), None);
-        headers.insert(
-            "authorization",
-            "Basic 0123456789abcdef0123456789abcdef".parse().unwrap(),
-        );
-        assert_eq!(authenticated_device(&headers, &peers), None);
-    }
 }
 
 #[cfg(test)]

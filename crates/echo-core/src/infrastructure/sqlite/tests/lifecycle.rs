@@ -10,6 +10,7 @@ mod playlist_members;
 mod playlist_remove;
 mod playlist_rename;
 use super::*;
+use crate::application::local_activity::ActivityKind;
 use crate::application::playlist::durable::DurableLibraryEdits;
 use crate::application::ports::{ControlPlanePort, RuntimeStateStore};
 use crate::application::root_switch::{ActivateLibrary, Blockers, ROOT_EPOCH_KEY};
@@ -624,7 +625,10 @@ fn activation_sql_failure_rolls_back_root_and_epoch_then_reopens_real_writes() {
         })
         .unwrap();
     let playlist = {
-        let _lease = deps.activity.enter().expect("failure reopened admission");
+        let _lease = deps
+            .activity
+            .enter(ActivityKind::LocalWrite)
+            .expect("failure reopened admission");
         DurableLibraryEdits {
             control: deps.control.as_ref(),
             songs: deps.songs.as_ref(),
@@ -660,5 +664,5 @@ fn activation_sql_failure_rolls_back_root_and_epoch_then_reopens_real_writes() {
         stack.database.load(ROOT_EPOCH_KEY).unwrap().as_deref(),
         Some("8")
     );
-    assert!(deps.activity.enter().is_ok());
+    assert!(deps.activity.enter(ActivityKind::LocalWrite).is_ok());
 }

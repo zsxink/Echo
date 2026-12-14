@@ -1,7 +1,35 @@
 use super::*;
 
+impl SyncRuntime {
+    fn set_started(
+        &self,
+        root: LibraryRootId,
+        binding: SyncBinding,
+        role: SyncRole,
+        address: String,
+    ) {
+        drop(
+            self.admit_session(root, binding, role, address, None)
+                .unwrap(),
+        );
+    }
+}
+
+/// Restore the saved session synchronously.
+///
+/// Production restores in the background (see
+/// [`SyncRuntime::start_saved_session_restore`]); the tests keep the
+/// synchronous form so one lifecycle transition can be asserted at a time.
+pub(super) fn restore_now(runtime: &SyncRuntime) -> Result<Option<SyncStatus>, SyncRuntimeError> {
+    let _transition = runtime.running_transition()?;
+    runtime.restore_locked()
+}
+
 #[path = "tests/session_intent.rs"]
 mod session_intent;
+
+#[path = "tests/startup_restore.rs"]
+mod startup_restore;
 
 #[path = "tests/idle.rs"]
 mod idle;
@@ -14,6 +42,15 @@ mod progress;
 
 #[path = "tests/host_resources.rs"]
 mod host_resources;
+
+#[path = "tests/pause_failure.rs"]
+mod pause_failure;
+
+#[path = "tests/control_wait.rs"]
+mod control_wait;
+
+#[path = "tests/exit.rs"]
+mod exit;
 
 #[test]
 fn unconfigured_runtime_stays_offline_and_stop_is_idempotent() {

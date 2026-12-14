@@ -978,3 +978,5 @@ mod open_path;
 mod lifecycle;
 
 mod lifecycle_scan;
+
+mod recovery;

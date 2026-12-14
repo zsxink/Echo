@@ -437,7 +437,55 @@ impl crate::application::ports::filesystem::LegacyLibraryFileSystem for RootCons
             ));
         }
         let _ = std::fs::remove_file(&staging_abs);
+        let _ =
+            crate::application::ports::filesystem::LegacyLibraryFileSystem::prune_staging_parent(
+                self,
+                root,
+                staging_path,
+            );
         Ok(())
+    }
+
+    fn prune_staging_parent(
+        &self,
+        root: LibraryRootId,
+        path: &RelativeMediaPath,
+    ) -> Result<(), Error> {
+        let components: Vec<_> = path.normalized().split('/').collect();
+        if components.len() != 4
+            || components[..2] != ["echo", "tmp"]
+            || components[2].parse::<OperationId>().is_err()
+        {
+            return Err(Error::permission(
+                "prune staging parent",
+                PermKind::NotOwner,
+            ));
+        }
+        let parent = RelativeMediaPath::new(&format!("echo/tmp/{}", components[2]))?;
+        if !self.staging.verify_existing_root(root)? {
+            return Ok(());
+        }
+        let Some(parent) = self
+            .staging
+            .registry()
+            .resolve_existing_relative(root, &parent)?
+        else {
+            return Ok(());
+        };
+        // Atomic remove-dir refuses every nonempty directory, including a file
+        // that appeared after journal selection. Never enumerate or delete bytes.
+        match std::fs::remove_dir(&parent) {
+            Ok(()) => Ok(()),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+                ) =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(Error::io("prune staging parent", error, parent)),
+        }
     }
 
     fn discard_published(

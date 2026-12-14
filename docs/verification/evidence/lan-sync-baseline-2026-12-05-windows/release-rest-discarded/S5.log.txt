@@ -1,0 +1,11 @@
+
+running 1 test
+test sync_provisioner::tests::performance::resource_transfer_benchmark ... ECHO_SYNC_PERF {"arch":"x86_64","chunk_bytes":4194304,"connection_note":"one LanClient reqwest pool per fixture; TLS handshakes are not exposed by the client","platform":"windows","scenario":"S5","transfers":[{"bytes":52428800,"chunks":13,"download_complete":true,"download_mb_per_second":10.202942651095888,"download_ms":4900.547,"download_requests":14,"label":"medium","upload_complete":true,"upload_mb_per_second":10.802417157505097,"upload_ms":4628.593699999999,"upload_requests":15},{"bytes":536870912,"chunks":128,"download_complete":true,"download_mb_per_second":10.233479411121863,"download_ms":50031.8591,"download_requests":129,"label":"large","upload_complete":true,"upload_mb_per_second":10.68222655364718,"upload_ms":47930.0825,"upload_requests":130}]}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 195 filtered out; finished in 118.77s
+
+
+--- stderr ---
+    Finished `release` profile [optimized] target(s) in 21.13s
+     Running unittests src\main.rs (target\release\deps\Echo-ba2e2a68319faee3.exe)

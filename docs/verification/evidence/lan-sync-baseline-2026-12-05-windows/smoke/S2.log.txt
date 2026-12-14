@@ -1,0 +1,11 @@
+
+running 1 test
+test sync_provisioner::tests::performance::caught_up_cycle_benchmark ... ECHO_SYNC_PERF {"arch":"x86_64","cycle":{"max_ms":24.8659,"mean_ms":23.562260000000002,"min_ms":22.1268,"p50_ms":23.4959,"p95_ms":24.8659,"samples":5},"cycle_cpu_ms_per_cycle":40.625,"cycle_cpu_total_ms":203.125,"cycle_setup":{"max_ms":0.0941,"mean_ms":0.05518000000000001,"min_ms":0.0405,"p50_ms":0.0425,"p95_ms":0.0941,"samples":5},"cycles":5,"durable_journal_bytes_written":[0,0,0,0,0],"durable_transactions_written":[0,0,0,0,0],"host_commit_ledger_reads":[1,1,1,1,1],"platform":"windows","replica_head_sequences":[1,1,1,1,1],"rss_delta_bytes":122880,"scenario":"S2"}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 195 filtered out; finished in 8.70s
+
+
+--- stderr ---
+    Finished `release` profile [optimized] target(s) in 2.28s
+     Running unittests src\main.rs (target\release\deps\Echo-ba2e2a68319faee3.exe)

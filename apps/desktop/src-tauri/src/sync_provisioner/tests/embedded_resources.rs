@@ -102,11 +102,11 @@ async fn embedded_tag_edit_scenario(refuse_host: bool) {
         }))
         .unwrap();
     let pending = fixture.replica.pending_local_mutations(512).unwrap();
-    assert!(pending
+    let edited_resource = pending
         .iter()
-        .any(|mutation| mutation.resource_refs.iter().any(|resource| {
-            resource.digest.to_hex() == blake3::hash(edited).to_hex().as_str()
-        })));
+        .flat_map(|mutation| &mutation.resource_refs)
+        .find(|resource| resource.digest.as_bytes() == *blake3::hash(edited).as_bytes())
+        .expect("the edited file is waiting to be uploaded");
     assert!(host_resources
         .download(
             fixture.peer.binding,
@@ -177,7 +177,11 @@ async fn embedded_tag_edit_scenario(refuse_host: bool) {
     );
     assert!(!fixture
         .provisioner
-        .is_uploaded(fixture.peer.binding, blake3::hash(edited).to_hex().as_ref(),));
+        .uploaded_resources
+        .lock()
+        .unwrap()
+        .get(&fixture.peer.binding)
+        .is_some_and(|uploaded| uploaded.contains(edited_resource)));
     assert!(host_resources
         .download(
             fixture.peer.binding,
@@ -212,7 +216,11 @@ async fn embedded_tag_edit_scenario(refuse_host: bool) {
         assert_eq!(std::fs::read(&path).unwrap(), edited);
         assert!(!fixture
             .provisioner
-            .is_uploaded(fixture.peer.binding, blake3::hash(edited).to_hex().as_ref(),));
+            .uploaded_resources
+            .lock()
+            .unwrap()
+            .get(&fixture.peer.binding)
+            .is_some_and(|uploaded| uploaded.contains(edited_resource)));
         assert!(fixture
             .host
             .local_library_resource_manifests(fixture.host_root)

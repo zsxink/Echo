@@ -229,4 +229,11 @@ fn re_anchored_event_is_accepted_after_a_retryable_predecessor_rejection() {
         "the repaired envelope must be confirmable: {}",
         accepted.outcome_json
     );
+    database.mark_published(accepted.checkpoint.unwrap()).unwrap();
+    assert_eq!(
+        database.published_confirmation(binding, &reanchored).unwrap(),
+        Some(accepted),
+        "retry must match the accepted envelope after a lost response"
+    );
+
 }

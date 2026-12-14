@@ -43,6 +43,46 @@ An ACK covers its exact mutation and published host checkpoint. It does not mean
 
 If the entire machine state, library root, and independently stored checkpoint are all rolled back together to the same older point, local evidence cannot prove that newer commits once existed. Use a backup inventory or another peer's observed checkpoint to identify that case. When in doubt, recover into a new host epoch and re-pair; never resume the old epoch from a potentially stale backup.
 
+## Protocol version upgrade
+
+The LAN session protocol is v3. A v3 host rejects older session requests before accessing library data, including requests made with a previously issued bearer token. Upgrade both devices before creating a new pairing; a v2 host rejects a v3 pairing attempt. For an existing binding, a new v3 peer can continue against a v2 host: commit and mutation evidence stays v2, and the client retains its existing batch-endpoint fallback to smaller batches or individual mutations. Upgrade both sides while keeping the existing library, binding, credentials and epoch. Do not clear the sync database, leave and pair again, or restore the host to accommodate the version change.
+
+Media chunks can use an optional batch endpoint within the existing session protocol. Uploads and local download writes default to groups of two 4 MiB chunks, with a short final group. `ECHO_LAN_RESOURCE_BATCH_CHUNKS` accepts 1–4; unset or invalid values use 2. Set it to 1 and restart Echo to use the original per-chunk path. No library, binding or transfer-checkpoint migration is needed.
+
+A group is acknowledged only after its bytes and checkpoint are durable. After interruption, keep the transfer cache: prepare resumes the same upload identity and requests only chunks missing from its checkpoint. Bytes written by an unsuccessful group are not confirmation. Completion still verifies the full resource digest before publishing one content-addressed blob. This uses the existing platform sync primitives and does not expand the hardware power-loss guarantees described below.
+
+An older host without the batch route remains usable: only an empty 404/405 response or the explicit `501 resource_chunk_batches_unsupported` code causes per-chunk fallback. `404 resource_not_found`, authorization, binding, digest, capacity, rate-limit and storage failures are reported without fallback. Follow the original error and retry the existing upload; do not create a new binding or erase the cache to force compatibility.
+
+## Commit pages in batch acknowledgements
+
+A peer may attach its current commit anchor and page limit to a mutation batch. A supporting host returns acknowledgements together with the next commit page and its continuation marker. The peer applies that page under the same binding and digest-chain checks as an independent pull, then follows any remaining pages from the checkpoint it actually applied. Replaying the same mutation identities after a lost response remains safe.
+
+Older hosts can return the original acknowledgement array. An array, a valid empty page, or an unavailable optional host page causes an independent pull; missing continuation information means more commits may follow. A nonempty page that was not requested, belongs to another binding, exceeds the requested limit or breaks the digest chain is a protocol failure, not a reason to erase the checkpoint or silently accept a fallback. This extension changes neither session v3 nor commit evidence v2 and requires no re-pairing or migration.
+
+## Applied checkpoints
+
+A v3 host that supports applied-checkpoint reports advertises `x-echo-applied-checkpoint: 1` on successful commit-page and snapshot responses. A peer reports its latest durable checkpoint with an authenticated `POST /v1/commits/applied` after applying the catalog, including when it has nothing to upload. Receiving a page, staging part of a snapshot or completing a media download does not advance this watermark.
+
+The host checks the report against the current authorization instance and published anchor. A repeated report leaves the watermark unchanged. Revoking a device and pairing it again starts a new authorization with no reports. Existing v2 hosts and v3 hosts without the advertised capability continue through their existing synchronization paths.
+
+## 主机日志回收后的重新引导
+
+主机开启默认关闭的日志回收后，会把已验证的已发布前缀折叠进 `sync_snapshot_baselines` 并删除对应的在线 `sync_commits` 行。基线 H 本身仍是正常续拉锚点：从端从 H 拉取时得到空的安全后缀页，不需要快照。
+
+从端记录的检查点低于 H 时，只有主机在可信保留证据中按同一绑定和序号验证该锚点确属回收前缀且摘要一致，才返回可识别的 `409 snapshot_required`。坏摘要、未知锚点、跳号、真实分叉或证据不足仍按原有锚点/摘要冲突失败，不能借此触发快照或清除检查点。
+
+支持重新引导的新版从端收到该响应后，以同一绑定重新验证并耐久应用主机快照：保留本机资料、本地待确认队列、冲突状态和可恢复的部分媒体传输；快照完成前不推进耐久检查点，失败时保留下一次重试的持久意图。快照成功后才更新检查点并继续增量同步。
+
+旧客户端遇到低于 H 的已回收锚点会按普通冲突失败，必须升级到支持 `snapshot_required` 重新引导的版本；升级沿用既有配对、资料库与绑定，不要清空同步数据库、退出配对或恢复主机。未启用回收的主机不会产生该响应，现有 session v3 / evidence v2 及 v2 主机回退路径保持不变。仅在确认端点返回空的 404/405 或显式不支持错误时才做能力降级；鉴权、绑定、摘要、协议和传输错误不得降级。关闭回收开关只停止新增删除，已有基线和回收边界继续生效；已截断的 SQLite 只应由理解基线的新版本打开，回退旧二进制前须使用可读备份或完整恢复流程还原兼容的在线日志。
+
+## Staging maintenance and stopped sessions
+
+Maintenance scans at most 16 journal rows per sync pass and considers only completed publications from the current root. Empty matching pages still advance the scan. It removes only the exact empty operation directories named by those historical journals, including journals superseded by later media or deletion. It never enumerates sibling staging directories, deletes unknown staging bytes or treats an arbitrary UUID directory as evidence of completion. Selection stops after catching up and restarts when host or peer publication adds work. Interrupted or nonempty staging remains available for recovery.
+
+Host and peer publications waiting for bytes retry per object with 5/10/20/40/60-second backoff, capped at 60 seconds. The sync loop shortens its wait when a publication becomes due before the usual polling deadline. A locally observed changed declaration or matching durable local bytes allow publication before the next scheduled retry. A repeated completion reply does not announce new bytes. Remote bytes arriving without a new declaration or notification remain subject to the bounded retry delay. Other objects continue to publish and refresh their metadata. Authentication, binding, protocol, transport and storage errors retain their original handling. The existing publication journal and claims retain their identities during this wait.
+
+`stopped` disables network synchronization. Favorites, playback statistics, scans and cover changes still create local durable library commits. Those writes do not mean that network synchronization has resumed; the stop log explicitly records this distinction.
+
 ## Network checks
 
 Sync is opt-in and stays disabled until a user starts hosting or pairs a peer. It uses HTTPS on the local network, port `50826`, with device identity pinned after pairing. There is no account sign-in or public relay. If discovery fails, verify both devices are on a reachable LAN, allow Echo through the operating-system local-network/firewall prompt, and enter the host's current LAN IP address with the pairing code. An IP change requires reconnecting to the pinned host identity; it does not authorize a different host. Revoke a lost device from the host before pairing a replacement.
