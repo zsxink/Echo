@@ -11,10 +11,17 @@ use crate::domain::library::{
 };
 use crate::error::Error;
 use crate::infrastructure::filesystem::RootRegistry;
+use std::collections::VecDeque;
 use std::fs;
+use std::thread;
 use uuid::Uuid;
 
 const OPERATIONS: &str = "echo/state/operations";
+const PARALLEL_LIMIT: usize = 16 * 1024 * 1024;
+
+fn worker_limit() -> usize {
+    thread::available_parallelism().map_or(1, |n| n.get().min(3))
+}
 
 /// Explicit local maintenance, independent of LAN sessions and SQLite.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -86,15 +93,8 @@ fn read(registry: &RootRegistry, root: LibraryRootId, id: Uuid) -> Result<String
         .ok_or_else(|| invalid("operation receipt disappeared during maintenance"))
 }
 
-/// Validate the full inventory before the first format change. Only digests
-/// and lengths survive the pass, never a library-sized list of commit bodies.
-fn inventory(
-    registry: &RootRegistry,
-    root: LibraryRootId,
-    manifest: &LibraryManifest,
-    covered: u64,
-) -> Result<Vec<Entry>, Error> {
-    let mut entries = Vec::new();
+fn receipt_ids(registry: &RootRegistry, root: LibraryRootId) -> Result<Vec<Uuid>, Error> {
+    let mut ids = Vec::new();
     for shard in names(registry, root, OPERATIONS)? {
         if shard.len() != 2
             || !shard
@@ -120,31 +120,83 @@ fn inventory(
             if receipt(id) != format!("{folder}/{name}") {
                 return Err(invalid("misplaced operation receipt"));
             }
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}
+
+/// Validate the full inventory before the first format change. Only digests
+/// and lengths survive the pass, never a library-sized list of commit bodies.
+fn inventory(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+    manifest: &LibraryManifest,
+    covered: u64,
+) -> Result<Vec<Entry>, Error> {
+    let mut entries = Vec::new();
+    let width = worker_limit();
+    thread::scope(|scope| {
+        let mut pending = VecDeque::new();
+        for id in receipt_ids(registry, root)? {
             let raw = read(registry, root, id)?;
             let length = raw.len();
             let digest = blake3::hash(raw.as_bytes());
             let (original, packed) = receipt_codec::unpack(raw)?;
-            let commit: LibraryCommit = decode(&original)?;
-            commit.validate()?;
-            if commit.batch.operation_id != id
-                || commit.batch.library_id != manifest.library_id
-                || commit.library_commit_seq > covered
-            {
-                return Err(invalid("foreign or uncovered operation receipt"));
-            }
             if packed && manifest.format_version != COMPRESSED_RECEIPTS_VERSION {
                 return Err(invalid("compressed receipt without format fence"));
+            }
+            let size = original.len();
+            let validate = move || {
+                let commit: LibraryCommit = decode(&original)?;
+                commit.validate()?;
+                if commit.batch.operation_id != id
+                    || commit.batch.library_id != manifest.library_id
+                    || commit.library_commit_seq > covered
+                {
+                    return Err(invalid("foreign or uncovered operation receipt"));
+                }
+                Ok(())
+            };
+            // Size is known only after bounded unpack. Check small records
+            // inline while larger ones validate, never queuing a whole shard.
+            if size > PARALLEL_LIMIT {
+                while let Some(job) = pending.pop_front() {
+                    finish(job)?;
+                }
+            }
+            if width > 1 && (receipt_codec::MIN_BYTES..=PARALLEL_LIMIT).contains(&size) {
+                if pending.len() == width {
+                    if let Some(job) = pending.pop_front() {
+                        finish(job)?;
+                    }
+                }
+                pending.push_back(
+                    thread::Builder::new()
+                        .spawn_scoped(scope, validate)
+                        .map_err(|_| invalid("cannot start receipt validation worker"))?,
+                );
+            } else {
+                validate()?;
             }
             entries.push(Entry {
                 id,
                 digest,
                 packed,
                 length,
-                original: original.len(),
+                original: size,
             });
         }
-    }
-    Ok(entries)
+        for job in pending {
+            finish(job)?;
+        }
+        Ok(entries)
+    })
+}
+
+fn finish<T>(job: thread::ScopedJoinHandle<'_, Result<T, Error>>) -> Result<T, Error> {
+    job.join()
+        .map_err(|_| invalid("receipt maintenance worker failed"))?
 }
 
 fn publish_version(
@@ -164,6 +216,7 @@ fn publish_version(
         MANIFEST_PATH,
         &bytes,
         blake3::hash(raw.as_bytes()),
+        None,
         "receipt_version",
         hook,
     )
@@ -175,18 +228,57 @@ fn replacement(
     entry: &Entry,
     mode: ReceiptMode,
 ) -> Result<Option<Vec<u8>>, Error> {
-    if entry.packed != (mode == ReceiptMode::Restore) {
-        return Ok(None);
-    }
-    let raw = read(registry, root, entry.id)?;
+    let raw = portable::read(registry, root, &receipt(entry.id), entry.length)?
+        .ok_or_else(|| invalid("operation receipt disappeared after preflight"))?;
     if blake3::hash(raw.as_bytes()) != entry.digest {
         return Err(invalid("operation receipt changed after preflight"));
     }
-    if entry.packed {
-        Ok(Some(receipt_codec::unpack(raw)?.0.into_bytes()))
-    } else {
-        receipt_codec::pack(raw.as_bytes())
+    let original = receipt_codec::unpack(raw)?.0;
+    if mode == ReceiptMode::Restore {
+        return Ok(Some(original.into_bytes()));
     }
+    // Repack only when the savings over the current file justify another write.
+    Ok(receipt_codec::pack_offline(original.as_bytes())?
+        .filter(|bytes| bytes.len() <= entry.length * 4 / 5))
+}
+
+/// Keep a bounded queue of read-only work ahead of the sole publisher. Large
+/// records run alone. On failure the scope joins workers before releasing the
+/// writer lock, and no worker can publish a prepared replacement.
+fn convert(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+    entries: &[&Entry],
+    mode: ReceiptMode,
+    mut publish: impl FnMut(&Entry, Vec<u8>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let width = worker_limit();
+    thread::scope(|scope| {
+        let mut remaining = entries.iter().copied().peekable();
+        let mut pending = VecDeque::new();
+        loop {
+            while width > 1 && pending.len() < width {
+                let Some(entry) = remaining.next_if(|e| e.original.max(e.length) <= PARALLEL_LIMIT)
+                else {
+                    break;
+                };
+                let job = thread::Builder::new()
+                    .spawn_scoped(scope, move || replacement(registry, root, entry, mode))
+                    .map_err(|_| invalid("cannot start receipt conversion worker"))?;
+                pending.push_back((entry, job));
+            }
+            let (entry, bytes) = if let Some((entry, job)) = pending.pop_front() {
+                (entry, finish(job)?)
+            } else if let Some(entry) = remaining.next() {
+                (entry, replacement(registry, root, entry, mode)?)
+            } else {
+                return Ok(());
+            };
+            if let Some(bytes) = bytes {
+                publish(entry, bytes)?;
+            }
+        }
+    })
 }
 
 pub(in crate::infrastructure::filesystem) fn maintain(
@@ -218,31 +310,33 @@ pub(in crate::infrastructure::filesystem) fn maintain(
 
     let mut report = ReceiptReport::default();
     let mut directories = io::DirectorySyncSet::default();
-    for entry in entries {
+    let mut candidates = Vec::new();
+    for entry in &entries {
         report.inspected += 1;
         report.before_bytes += entry.length as u64;
         report.original_bytes += entry.original as u64;
-        let path = receipt(entry.id);
-        if let Some(bytes) = replacement(registry, root, &entry, mode)? {
-            if mode != ReceiptMode::Preview {
-                io::replace_verified(
+        report.after_bytes += entry.length as u64;
+        if mode == ReceiptMode::Restore {
+            if entry.packed {
+                candidates.push(entry);
+            } else if fenced {
+                // An earlier restore may have stopped just after rename.
+                let file =
+                    io::flush_file(registry, root, &receipt(entry.id), "receipt_restore", hook)?;
+                directories.include_ancestors(
                     registry,
                     root,
-                    &path,
-                    &bytes,
-                    entry.digest,
-                    "receipt_convert",
-                    hook,
+                    file.parent()
+                        .ok_or_else(|| invalid("missing receipt parent"))?,
                 )?;
             }
-            report.changed += 1;
-            report.after_bytes += bytes.len() as u64;
         } else {
-            report.after_bytes += entry.length as u64;
-            // An interrupted prior attempt may have renamed a file without
-            // syncing its parent. Prove it again before allowing old readers.
-            if mode == ReceiptMode::Restore && fenced {
-                let file = io::flush_file(registry, root, &path, "receipt_restore", hook)?;
+            if entry.original >= receipt_codec::MIN_BYTES {
+                candidates.push(entry);
+            }
+            if mode == ReceiptMode::Compress && entry.packed {
+                // A retry must also cover a previous, already visible rename.
+                let file = portable::path(registry, root, &receipt(entry.id))?;
                 directories.include_ancestors(
                     registry,
                     root,
@@ -252,8 +346,27 @@ pub(in crate::infrastructure::filesystem) fn maintain(
             }
         }
     }
+    convert(registry, root, &candidates, mode, |entry, bytes| {
+        if mode != ReceiptMode::Preview {
+            io::replace_verified(
+                registry,
+                root,
+                &receipt(entry.id),
+                &bytes,
+                entry.digest,
+                Some(&mut directories),
+                "receipt_convert",
+                hook,
+            )?;
+        }
+        report.changed += 1;
+        report.after_bytes = report.after_bytes - entry.length as u64 + bytes.len() as u64;
+        Ok(())
+    })?;
+    if mode != ReceiptMode::Preview {
+        directories.sync(registry, root, "receipt_convert", hook)?;
+    }
     if mode == ReceiptMode::Restore && fenced {
-        directories.sync(registry, root, "receipt_restore", hook)?;
         publish_version(registry, root, &raw, CURRENT_FORMAT_VERSION, hook)?;
     }
     Ok(report)

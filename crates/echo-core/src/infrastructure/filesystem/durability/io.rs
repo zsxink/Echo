@@ -50,12 +50,16 @@ pub(super) fn publish_batched(
 
 /// Offline format conversion replaces the only copy. Re-read the staged
 /// bytes and check the source still matches the validated input before rename.
+/// A deferred directory set is only for independent receipt replacements.
+/// The manifest fence itself always uses immediate barriers.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn replace_verified(
     registry: &RootRegistry,
     root: LibraryRootId,
     relative: &str,
     bytes: &[u8],
     expected: blake3::Hash,
+    directories: Option<&mut DirectorySyncSet>,
     label: &str,
     hook: &mut Hook<'_>,
 ) -> Result<(), Error> {
@@ -67,7 +71,7 @@ pub(super) fn replace_verified(
         false,
         label,
         hook,
-        None,
+        directories,
         Some(expected),
     )
 }

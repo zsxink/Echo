@@ -259,3 +259,103 @@ fn receipt_preflight_refuses_misplaced_files_before_changing_format() {
     assert_eq!(manifest(&registry, root).unwrap().format_version, 3);
     assert_eq!(fs::read(&path).unwrap(), fs::read(target).unwrap());
 }
+
+#[test]
+fn receipt_batch_retry_syncs_every_shard_before_downgrade() {
+    let (dir, registry, root, library, plane) = fixture();
+    // Two receipts share a shard, the third has its own. The first failure
+    // leaves only the first shard renamed, without any directory barrier.
+    let mut paths = Vec::new();
+    for prefix in [0x1101_u128, 0x1102, 0x2201] {
+        let mut change = large(library);
+        change.operation_id = uuid::Uuid::from_u128(prefix << 112);
+        commit(&registry, root, &change).unwrap();
+        paths.push(dir.path().join(receipt(change.operation_id)));
+    }
+    compact(&registry, root, &mut |_, _| Ok(())).unwrap();
+    let originals: Vec<_> = paths.iter().map(|p| fs::read(p).unwrap()).collect();
+
+    for mode in [ReceiptMode::Compress, ReceiptMode::Restore] {
+        let mut renamed = 0;
+        receipt_maintenance::maintain(
+            &registry,
+            &ValidationCache::default(),
+            root,
+            mode,
+            &mut |phase, _| {
+                assert_ne!(phase, "receipt_convert:directory_sync");
+                if phase == "receipt_convert:rename" {
+                    renamed += 1;
+                    if renamed == 2 {
+                        return Err(fail());
+                    }
+                }
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(renamed, 2);
+        assert_eq!(manifest(&registry, root).unwrap().format_version, 4);
+        for (index, path) in paths.iter().enumerate() {
+            let (raw, packed) = receipt_codec::unpack(fs::read_to_string(path).unwrap()).unwrap();
+            assert_eq!(raw.as_bytes(), originals[index]);
+            assert_eq!(packed, (index < 2) == (mode == ReceiptMode::Compress));
+        }
+
+        let mut synced = 0;
+        let report = receipt_maintenance::maintain(
+            &registry,
+            &ValidationCache::default(),
+            root,
+            mode,
+            &mut |phase, _| {
+                if phase == "receipt_convert:directory_sync" {
+                    synced += 1;
+                }
+                if phase == "receipt_version:rename" {
+                    assert_eq!(synced, 6);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        // Two shards plus operations, state, echo and root, once each.
+        assert_eq!(synced, 6);
+        assert_eq!(report.changed, 1);
+        assert_eq!(plane.maintain_receipts(root, mode).unwrap().changed, 0);
+    }
+    assert_eq!(manifest(&registry, root).unwrap().format_version, 3);
+    for (path, original) in paths.iter().zip(originals) {
+        assert_eq!(fs::read(path).unwrap(), original);
+    }
+}
+
+#[test]
+fn receipt_failed_parallel_validation_cannot_publish_the_fence() {
+    let (dir, registry, root, library, plane) = fixture();
+    let mut paths = Vec::new();
+    for _ in 0..4 {
+        let change = large(library);
+        commit(&registry, root, &change).unwrap();
+        paths.push(dir.path().join(receipt(change.operation_id)));
+    }
+    compact(&registry, root, &mut |_, _| Ok(())).unwrap();
+    paths.sort();
+    // Keep the JSON valid. With three workers, the first job is checked
+    // when the queue fills and the last one when the queue drains.
+    for index in [0, 3] {
+        let raw = fs::read_to_string(&paths[index]).unwrap();
+        let tampered = raw.replacen("history", "changed", 1);
+        assert_ne!(tampered, raw);
+        fs::write(&paths[index], &tampered).unwrap();
+        let before: Vec<_> = paths.iter().map(|p| fs::read(p).unwrap()).collect();
+        for mode in [ReceiptMode::Preview, ReceiptMode::Compress] {
+            assert!(plane.maintain_receipts(root, mode).is_err());
+            assert_eq!(manifest(&registry, root).unwrap().format_version, 3);
+            for (path, bytes) in paths.iter().zip(&before) {
+                assert_eq!(&fs::read(path).unwrap(), bytes);
+            }
+        }
+        fs::write(&paths[index], raw).unwrap();
+    }
+}

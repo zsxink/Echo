@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::{invalid, LIMIT};
 use crate::error::Error;
 
-const MIN_BYTES: usize = 16 * 1024;
+pub(super) const MIN_BYTES: usize = 16 * 1024;
 const VERSION: u8 = 1;
 const CODEC: &str = "zlib-base64";
 
@@ -28,13 +28,23 @@ struct PackedReceipt<'a> {
 
 /// Keep small receipts and those saving less than 20% in their original form.
 pub(super) fn pack(raw: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+    // Keep the checkpoint writer latency-sensitive. Only explicit maintenance
+    // spends extra CPU to find longer matches in repetitive historical data.
+    encode(raw, 2)
+}
+
+pub(super) fn pack_offline(raw: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+    encode(raw, 5)
+}
+
+fn encode(raw: &[u8], level: u32) -> Result<Option<Vec<u8>>, Error> {
     if raw.len() > LIMIT {
         return Err(invalid("operation receipt exceeds its size limit"));
     }
     if raw.len() < MIN_BYTES {
         return Ok(None);
     }
-    let mut compressor = ZlibEncoder::new(Vec::new(), Compression::fast());
+    let mut compressor = ZlibEncoder::new(Vec::new(), Compression::new(level));
     compressor
         .write_all(raw)
         .map_err(|_| invalid("cannot compress operation receipt"))?;
@@ -130,6 +140,29 @@ mod tests {
             unpack(String::from_utf8(packed).unwrap()).unwrap(),
             (original, true)
         );
+    }
+
+    #[test]
+    fn reads_legacy_miniz_frame_and_recompresses_losslessly() {
+        // 16 KiB of 'x', produced by flate2 1.1.10 / miniz_oxide at level 1.
+        let payload = concat!(
+            "eAHt0AENAAAAgrDaxrcHOw34RIAAAQIECBAgQIAAAQIECOQFDBIgQIAAAQIECBAg",
+            "QIAAAQJ9AYcECBAgQIAAAQIECBAgQIBAX8AhAQIECBAgQIAAAQIECBAg0Bc4hCkBww=="
+        );
+        let raw = "x".repeat(16384);
+        let legacy = serde_json::to_string(&PackedReceipt {
+            echo_receipt: 1,
+            codec: "zlib-base64",
+            original_len: raw.len(),
+            blake3: blake3::hash(raw.as_bytes()).to_hex().as_str(),
+            payload,
+        })
+        .unwrap();
+        let (decoded, packed) = unpack(legacy).unwrap();
+        assert!(packed);
+        assert_eq!(decoded, raw);
+        let dense = pack_offline(decoded.as_bytes()).unwrap().unwrap();
+        assert_eq!(decode_frame(&dense).unwrap(), raw);
     }
 
     #[test]
