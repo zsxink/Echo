@@ -6,6 +6,7 @@ use crate::protocol::{commit_digest, BatchAckDto, CommitDto, CommittedEntryDto, 
 use crate::replica::{synchronize_once, ReplicaSyncError};
 use echo_core::application::ports::{
     AppliedRemoteCursor, LocalSyncQueuePort, QueuedMutation, RemoteApplyPort, RemoteCommit,
+    SnapshotMutationReceipt,
 };
 use echo_core::domain::sync::{
     CommitCheckpoint, CommitSeq, DeviceId, MutationCandidate, MutationId, SyncBinding,
@@ -72,6 +73,27 @@ impl LocalSyncQueuePort for Replica {
 }
 
 impl RemoteApplyPort for Replica {
+    fn confirm_snapshot_receipts(
+        &self,
+        _host: DeviceId,
+        anchor: CommitCheckpoint,
+        receipts: Vec<SnapshotMutationReceipt>,
+    ) -> Result<usize, Error> {
+        let mut state = self.0.lock().unwrap();
+        assert_eq!(anchor, state.checkpoint);
+        assert_eq!(receipts.len(), 1);
+        let receipt = &receipts[0];
+        assert_eq!(Some(&receipt.submitted), state.pending.as_ref());
+        assert_eq!(
+            receipt.confirmation.mutation_id,
+            receipt.submitted.candidate.mutation_id
+        );
+        assert!(receipt.confirmation.checkpoint.unwrap().sequence <= anchor.sequence);
+        state.pending = None;
+        drop(state);
+        Ok(1)
+    }
+
     fn apply_remote_batch(
         &self,
         binding: SyncBinding,
@@ -279,6 +301,41 @@ async fn legacy_array_and_legal_empty_page_use_an_independent_pull() {
         assert!(!report.pull_may_continue);
         worker.join().unwrap();
     }
+}
+
+#[tokio::test]
+async fn replay_below_snapshot_cursor_reaches_the_queue_even_with_an_empty_pull() {
+    let mutation = mutation();
+    let anchor = CommitCheckpoint {
+        binding: mutation.binding,
+        sequence: CommitSeq::from_u64(2),
+        digest: [2; 32],
+    };
+    let replica = Replica::new(&mutation);
+    replica.0.lock().unwrap().checkpoint = anchor;
+    let (endpoint, worker) = scripted_host(vec![
+        post(
+            &mutation,
+            Some(anchor),
+            json_response(&[accepted_ack(&mutation)]),
+        ),
+        pull(anchor, &page(anchor, vec![])),
+    ]);
+    let report = synchronize_once(
+        &client(),
+        &endpoint,
+        mutation.binding,
+        DeviceId::new(),
+        &replica,
+        &replica,
+        1,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.commits_applied, 0);
+    assert_eq!(report.checkpoint, anchor.sequence);
+    assert!(replica.0.lock().unwrap().pending.is_none());
+    worker.join().unwrap();
 }
 
 #[tokio::test]

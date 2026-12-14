@@ -275,7 +275,8 @@ fn remote_resource_publication_is_durable_and_marks_media_ready_only_after_finis
 
 #[test]
 fn host_only_schedules_peer_authored_resources_for_publication() {
-    let (_directory, database, root) = database();
+    let (directory, database, root) = database();
+    configure_control_plane(&directory, &database, root);
     let binding = SyncBinding {
         library_id: LibraryId::new(),
         authority_id: AuthorityId::new(),
@@ -347,15 +348,79 @@ fn host_only_schedules_peer_authored_resources_for_publication() {
         .unwrap();
     database.mark_published(peer_commit).unwrap();
 
+    assert_host_publication_after_reclamation(
+        &database,
+        root,
+        &host_candidate,
+        peer_candidate,
+        peer_commit,
+    );
+}
+
+fn assert_host_publication_after_reclamation(
+    database: &SqliteDatabase,
+    root: LibraryRootId,
+    host_candidate: &MutationCandidate,
+    peer_candidate: MutationCandidate,
+    peer_commit: crate::domain::sync::CommitCheckpoint,
+) {
+    use crate::application::ports::{AppliedCheckpointOutcome, HostAppliedCheckpointPort};
+    use crate::domain::sync::ObjectVersion;
+
+    let binding = peer_commit.binding;
+    let peer_device = peer_candidate.origin_device_id;
     let all = database.pending_remote_resource_sets(root).unwrap();
     assert_eq!(all.len(), 2);
     let peer_pending = database.pending_peer_resource_sets(root).unwrap();
     assert_eq!(peer_pending.len(), 1);
-    assert_eq!(peer_pending[0].0, ObjectKey::Song(peer_song));
+    assert_eq!(peer_pending[0].0, peer_candidate.object);
     assert_eq!(
         peer_pending[0].1[0].manifest.relative_path.as_str(),
         "media/peer.flac"
     );
+
+    // An applied catalog checkpoint does not prove that the host has finished
+    // publishing the peer's bytes. Neither author changes when the log folds.
+    let generation = database.authorized_sync_peer_credentials().unwrap()[0].generation;
+    assert_eq!(
+        database
+            .report_applied_checkpoint(root, peer_device, generation, peer_commit)
+            .unwrap(),
+        AppliedCheckpointOutcome::Accepted
+    );
+    database.set_host_log_truncation(true).unwrap();
+    assert_eq!(
+        database.truncate_host_log(binding).unwrap(),
+        Some(peer_commit)
+    );
+    assert_eq!(
+        database.pending_peer_resource_sets(root).unwrap(),
+        peer_pending
+    );
+    assert_eq!(database.pending_remote_resource_sets(root).unwrap(), all);
+
+    // A newer local version must not inherit the folded peer author. This
+    // object has no prior local publication association to advance.
+    let mut updated = MutationCandidate {
+        mutation_id: MutationId::new(),
+        origin_device_id: host_candidate.origin_device_id,
+        origin_seq: 2,
+        previous_mutation_id: Some(host_candidate.mutation_id),
+        base_object_version: Some(ObjectVersion::from_commit_seq(peer_commit.sequence)),
+        ..peer_candidate
+    };
+    updated.payload["title"] = serde_json::json!("Edited locally");
+    let checkpoint = database
+        .stage_confirmation(binding, &updated)
+        .unwrap()
+        .checkpoint
+        .unwrap();
+    database.mark_published(checkpoint).unwrap();
+    assert!(database
+        .pending_peer_resource_sets(root)
+        .unwrap()
+        .is_empty());
+    assert_eq!(database.pending_remote_resource_sets(root).unwrap(), all);
 }
 
 #[test]

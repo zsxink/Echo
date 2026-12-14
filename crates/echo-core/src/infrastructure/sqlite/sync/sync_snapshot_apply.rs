@@ -1,5 +1,8 @@
 //! Crash safe enrollment from a fixed host snapshot.
 
+#[path = "snapshot_receipts.rs"]
+mod receipts;
+
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use crate::application::ports::{
@@ -244,7 +247,8 @@ impl ReplicaSnapshotApplyPort for SqliteDatabase {
             if page.next_page_index.is_none() {
                 ensure_snapshot_root_ownership(&tx, &page.snapshot_token, &root)?;
                 ensure_replica_cursor_can_advance(&tx, &peer, &page.checkpoint)?;
-                finish_snapshot(&tx, &page, &root)?;
+                let rebootstrap = rebootstrap_requested(&tx, &root, &peer, page.checkpoint.binding)?;
+                finish_snapshot(&tx, &page, &root, rebootstrap)?;
                 upsert_replica_cursor(&tx, &peer, &page.checkpoint)?;
                 tx.execute("UPDATE sync_replica_snapshot_sessions SET completed=1 WHERE token=?1",params![page.snapshot_token]).map_err(storage)?;
                 tx.execute("DELETE FROM sync_replica_snapshot_records WHERE token=?1",params![page.snapshot_token]).map_err(storage)?;
@@ -628,7 +632,12 @@ fn finish_snapshot(
     connection: &Connection,
     page: &ReplicaSnapshotPage,
     root: &str,
+    rebootstrap: bool,
 ) -> Result<(), Error> {
+    // Remember live shared identities before replacing their versions. A
+    // previous tombstone alone may have protected an independent local row
+    // during first enrollment and cannot establish that it was ever shared.
+    let mut shared_deletions = std::collections::HashSet::new();
     // Persist every confirmed base first. Projection can then resolve cross-page
     // dependencies and tombstones regardless of the transmitted record order.
     visit_records(connection, &page.snapshot_token, |record| {
@@ -640,12 +649,14 @@ fn finish_snapshot(
             } => {
                 let (kind, id) = object_identity(candidate.object);
                 let deleted = candidate.payload == serde_json::json!({"tombstone":true});
+                let replacing = rebootstrap && previously_confirmed_live(connection, kind, &id)?;
+                if deleted && replacing {
+                    shared_deletions.insert(candidate.object);
+                }
                 let payload = (!deleted).then(|| candidate.payload.to_string());
                 let sequence = i64::try_from(version.commit_seq().as_u64()).map_err(storage)?;
                 connection.execute("INSERT INTO sync_object_versions(object_type,object_uuid,object_version,commit_seq,payload_json,is_tombstone,changed_at_ms) VALUES(?1,?2,?3,?3,?4,?5,0) ON CONFLICT(object_type,object_uuid) DO UPDATE SET object_version=excluded.object_version,commit_seq=excluded.commit_seq,payload_json=excluded.payload_json,is_tombstone=excluded.is_tombstone",params![kind,id,sequence,payload,i64::from(deleted)]).map_err(storage)?;
-                for resource in resources {
-                    persist_resource(connection, kind, &id, &resource)?;
-                }
+                apply_snapshot_resources(connection, root, kind, &id, &resources, replacing)?;
             }
             HostSnapshotRecord::SongAlias { alias, canonical } => {
                 let alias = alias.to_string();
@@ -703,14 +714,11 @@ fn finish_snapshot(
         if let HostSnapshotRecord::Object { candidate, .. } = record {
             let (kind, id) = object_identity(candidate.object);
             if candidate.payload == serde_json::json!({"tombstone":true}) {
-                // A first snapshot is a merge with the replica's existing
-                // catalog. A host tombstone may refer to an object that was
-                // created independently on this device (or retained locally
-                // after a previous pairing); do not hide that local object
-                // before its queued local baseline has had a chance to reach
-                // the host. Tombstones for objects absent locally still
-                // advance the confirmed ledger without creating a local row.
-                if local_object_exists(connection, kind, &id, root)? {
+                // As in incremental apply, a final delete hides the shared
+                // projection without retiring pending edits or conflicts.
+                if !shared_deletions.contains(&candidate.object)
+                    && local_object_exists(connection, kind, &id, root)?
+                {
                     return Ok(());
                 }
                 super::projection::project_confirmed_tombstone(connection, kind, &id)?;
@@ -734,6 +742,16 @@ fn finish_snapshot(
     })
 }
 
+fn previously_confirmed_live(connection: &Connection, kind: &str, id: &str) -> Result<bool, Error> {
+    connection
+        .prepare_cached(
+            "SELECT 1 FROM sync_object_versions
+             WHERE object_type=?1 AND object_uuid=?2 AND is_tombstone=0",
+        )
+        .and_then(|mut statement| statement.exists(params![kind, id]))
+        .map_err(storage)
+}
+
 fn local_object_exists(
     connection: &Connection,
     kind: &str,
@@ -755,6 +773,38 @@ fn local_object_exists(
     connection
         .query_row(query, params![id, root], |row| row.get(0))
         .map_err(storage)
+}
+
+fn apply_snapshot_resources(
+    connection: &Connection,
+    root: &str,
+    kind: &str,
+    id: &str,
+    resources: &[SharedResourceManifest],
+    replacing: bool,
+) -> Result<(), Error> {
+    if !replacing {
+        // First enrollment can encounter independent local declarations.
+        for resource in resources {
+            persist_resource(connection, kind, id, resource)?;
+        }
+        return Ok(());
+    }
+    let pending = connection
+        .prepare_cached(
+            "SELECT 1 FROM sync_mutations
+             WHERE local_root_uuid=?1 AND object_type=?2 AND object_uuid=?3 AND status='pending'",
+        )
+        .and_then(|mut statement| statement.exists(params![root, kind, id]))
+        .map_err(storage)?;
+    if pending {
+        // The pending local revision owns the effective set, including any
+        // deliberate omissions. Never append a competing file at its path.
+        return super::manifests::validate(resources);
+    }
+    // A snapshot declares the complete set. Even an empty set supersedes
+    // the old associations in the same transaction as the replica cursor.
+    super::manifests::replace(connection, kind, id, resources)
 }
 
 fn persist_resource(

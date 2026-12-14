@@ -37,10 +37,7 @@ impl SyncRuntime {
     ) -> Result<(), SyncRuntimeError> {
         let worker = loop {
             {
-                let mut inner = self
-                    .inner
-                    .lock()
-                    .map_err(|_| SyncRuntimeError::WorkerFailed)?;
+                let mut inner = deadline.lock(&self.inner, None)?;
                 if inner.pairing_cleanup.is_none() {
                     let Some(api) = inner.pairing_api.clone() else {
                         return Ok(());
@@ -63,10 +60,7 @@ impl SyncRuntime {
             .join()
             .map_err(|_| SyncRuntimeError::WorkerFailed)?
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-        self.inner
-            .lock()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?
-            .pairing_api = None;
+        deadline.lock(&self.inner, None)?.pairing_api = None;
         Ok(())
     }
 }

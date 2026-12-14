@@ -616,10 +616,71 @@ fn prepare_refuses_a_binding_changed_after_the_directory_commit() {
 }
 
 #[test]
+fn repeated_claim_conflicts_do_not_publish_directory_evidence() {
+    let f = DirectoryFixture::new();
+    let targets = f.pending_targets();
+    let path = crate::domain::ids::RelativeMediaPath::new("media/track.flac").unwrap();
+    let local = OperationId::new();
+    let song = crate::domain::ids::SongId::new();
+    f.database
+        .ensure_operation(local, f.root, "import", Some(song))
+        .unwrap();
+    f.database
+        .upsert_item(
+            local,
+            OperationItem {
+                kind: OperationResourceKind::Audio,
+                state: OperationState::CopyPending,
+                song: Some(song),
+                source: None,
+                staging_path: None,
+                target_path: path.clone(),
+                expected_hash: f.initial.digest.to_hex(),
+                item_key: "audio".to_owned(),
+                claim_key: path.identity_key().to_owned(),
+            },
+        )
+        .unwrap();
+    let head = || {
+        f.plane
+            .durability()
+            .unwrap()
+            .recover(f.root)
+            .unwrap()
+            .commits
+            .len()
+    };
+    let assert_blocked = || {
+        let before = head();
+        for _ in 0..2 {
+            let error = f
+                .publisher
+                .prepare(f.root, OperationId::new(), f.object, targets.clone())
+                .unwrap_err();
+            assert!(error.to_string().contains("already claimed"), "{error}");
+        }
+        assert_eq!(head(), before);
+    };
+    assert_blocked();
+    f.database.release_claims(local).unwrap();
+    f.prepare();
+    assert_blocked();
+}
+
+#[test]
 fn retry_after_a_sql_failure_reuses_the_same_directory_commit_and_projects_once() {
     let f = DirectoryFixture::new();
     let targets = f.pending_targets();
-    let operation = OperationId::new();
+    let binding = f
+        .database
+        .current_sync_configuration()
+        .unwrap()
+        .unwrap()
+        .binding;
+    let operation = f
+        .database
+        .planned_resource_operation(f.root, binding, f.object, &targets)
+        .unwrap();
     // Fail the SQL half after the directory half already committed, which is
     // the same state a process exit between the two would leave behind.
     f.database
@@ -644,8 +705,13 @@ fn retry_after_a_sql_failure_reuses_the_same_directory_commit_and_projects_once(
                 .map_err(storage)
         })
         .unwrap();
+    let retry = f
+        .database
+        .planned_resource_operation(f.root, binding, f.object, &targets)
+        .unwrap();
+    assert_eq!(retry, operation);
     f.publisher
-        .prepare(f.root, operation, f.object, targets)
+        .prepare(f.root, retry, f.object, targets)
         .expect("the retry reuses the saved directory operation");
     assert_eq!(publication_row_count(&f.database, operation), 1);
     assert_eq!(f.database.incomplete(f.root).unwrap(), [operation]);

@@ -59,6 +59,26 @@ pub(super) struct PreparedRemoteApply<'a> {
 }
 
 impl RemoteApplyPort for PreparedRemoteApply<'_> {
+    fn confirm_snapshot_receipts(
+        &self,
+        host: DeviceId,
+        anchor: CommitCheckpoint,
+        receipts: Vec<echo_core::application::ports::SnapshotMutationReceipt>,
+    ) -> Result<usize, echo_core::error::Error> {
+        if host != self.host {
+            return Err(echo_core::error::Error::conflict(
+                "snapshot receipt host mismatch",
+            ));
+        }
+        let count = self
+            .database
+            .confirm_snapshot_receipts_for_root(self.root, host, anchor, receipts)?;
+        if count > 0 {
+            self.catalog_changed.store(true, Ordering::Release);
+        }
+        Ok(count)
+    }
+
     fn apply_remote_batch(
         &self,
         binding: SyncBinding,

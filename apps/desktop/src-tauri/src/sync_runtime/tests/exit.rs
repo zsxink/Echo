@@ -344,3 +344,38 @@ fn current_intent(database: &SqliteDatabase) -> SyncSessionIntent {
 
 #[path = "exit/stale_session.rs"]
 mod stale_session;
+
+#[test]
+fn shutdown_does_not_join_a_stuck_restore_waiter_past_the_deadline() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(SqliteDatabase::open(directory.path().join("echo.sqlite")).unwrap());
+    let runtime = Arc::new(SyncRuntime::new(database, None, None));
+    let (wake, cancelled) = crate::restore_retry::RestoreRetryWake::new();
+    let (release, blocked) = mpsc::channel();
+    let (observed, notified) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        cancelled.recv().unwrap();
+        observed.send(()).unwrap();
+        let _ = blocked.recv();
+    });
+    runtime.restore_retry.lock().unwrap().worker = Some(RestoreRetryWorker {
+        wake,
+        thread: worker,
+    });
+    let budget = Duration::from_millis(60);
+    let (done, completed) = mpsc::channel();
+    let closer = thread::spawn(move || {
+        let start = Instant::now();
+        let result = runtime.shutdown_with_budget(budget);
+        let _ = done.send((result, start.elapsed()));
+    });
+    notified.recv_timeout(Duration::from_secs(1)).unwrap();
+    let (result, elapsed) = completed.recv_timeout(Duration::from_secs(1)).unwrap();
+    result.unwrap();
+    assert!(
+        elapsed <= budget + Duration::from_millis(50),
+        "exit took {elapsed:?}"
+    );
+    release.send(()).unwrap();
+    closer.join().unwrap();
+}

@@ -1,7 +1,9 @@
 //! Exit-only fence, serialized with every producer admission.
+use super::control_wait::ControlDeadline;
+use super::pairing::RestoreAttempt;
 use super::{
-    LibraryRootId, Ordering, RestoreRetryWorker, StopWait, SyncRuntime, SyncRuntimeError,
-    SyncStatus, EXIT_STOP_TIMEOUT,
+    Duration, Instant, JoinHandle, LibraryRootId, Ordering, RestoreRetryWorker, SyncRuntime,
+    SyncRuntimeError, SyncStatus, EXIT_STOP_TIMEOUT,
 };
 
 pub(super) enum RestoreRetryProgress {
@@ -22,6 +24,7 @@ impl SyncRuntime {
     pub(super) fn running_transition(
         &self,
     ) -> Result<std::sync::MutexGuard<'_, ()>, SyncRuntimeError> {
+        self.ensure_running()?;
         let transition = self
             .transition
             .lock()
@@ -76,10 +79,27 @@ impl SyncRuntime {
             }
         };
         self.record_restore_attempt(attempt);
-        let restored = self.restore_locked();
+        let previous_session = self.status().session_id;
+        let restored = self.restore_with_attempt_locked(Some(RestoreAttempt { root, generation }));
         if !self.restore_retry_is_current(generation, root) {
-            // Superseded while provisioning: the result belongs to a session
-            // the user already ended, so it is dropped instead of published.
+            // A pause may already have returned Busy. While transition still
+            // excludes replacement sessions, clean up only a producer this
+            // attempt actually admitted, never an existing explicit session.
+            if self.ensure_running().is_ok() {
+                let admitted =
+                    matches!(&restored, Ok(Some(status)) if status.session_id != previous_session);
+                self.clear_restore_retry_state();
+                if admitted {
+                    let status = match self.stop_inner() {
+                        Ok(()) => self.status(),
+                        Err(error) => self.report_error(error),
+                    };
+                    self.notify_status(status);
+                } else if self.status().state == super::SyncState::Restoring {
+                    self.finish_restore_without_session();
+                    self.notify_status(self.status());
+                }
+            }
             return RestoreRetryProgress::Complete;
         }
         match restored {
@@ -117,25 +137,100 @@ impl SyncRuntime {
     /// binding restores automatically on the next launch. Explicit `stop`,
     /// `pause` and `leave_sync` remain the only writers of `stopped`/`paused`.
     pub fn shutdown(&self) -> Result<SyncStatus, SyncRuntimeError> {
-        let transition = self
-            .transition
-            .lock()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
+        self.shutdown_with_budget(EXIT_STOP_TIMEOUT)
+    }
+
+    pub(super) fn shutdown_with_budget(
+        &self,
+        budget: Duration,
+    ) -> Result<SyncStatus, SyncRuntimeError> {
+        let started = Instant::now();
+        let deadline = ControlDeadline::new(budget);
         self.shutting_down.store(true, Ordering::Release);
-        // A retry worker may be waiting for `transition`. Wake and detach it
-        // before stop_inner, then join only after releasing that same mutex.
-        let retry = self.take_restore_retry();
-        let stopped = self.stop_inner(StopWait::Bounded(EXIT_STOP_TIMEOUT));
+        // Busy here only means the exit budget elapsed. Propagating it would
+        // make the desktop coordinator cancel the exit and reopen admission.
+        match self.stop_for_exit(deadline) {
+            Ok(()) => {}
+            Err(SyncRuntimeError::Busy) => {
+                tracing::warn!(
+                    target: "echo::shutdown",
+                    operation = "sync_stop",
+                    phase = "sync_stop_timeout",
+                    elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    "sync producers did not stop in time; exit continues"
+                );
+            }
+            Err(error) => return Err(error),
+        }
+        // status() reads SQLite for a closed session. Exit cannot queue behind
+        // the same blocking write it just stopped waiting for.
+        Ok(self
+            .inner
+            .try_lock()
+            .map_or_else(|_| SyncStatus::default(), |inner| inner.status.clone()))
+    }
+
+    fn stop_for_exit(&self, deadline: ControlDeadline) -> Result<(), SyncRuntimeError> {
+        // Signal every producer before waiting for any of them. Keep worker
+        // ownership in place until an admitted control operation has finished.
+        {
+            let mut inner = deadline.lock(&self.inner, None)?;
+            inner.session_fenced = true;
+            if let Some(cancelled) = &inner.manual_cycle_cancel {
+                cancelled.store(true, Ordering::Release);
+            }
+            if let Some(worker) = &inner.sync_loop {
+                worker.signal_stop();
+            }
+            if let Some(api) = &inner.pairing_api {
+                api.deactivate();
+            }
+            if let Some(host) = &mut inner.host {
+                host.signal_stop();
+            }
+        }
+        let retry = {
+            let mut retry = deadline.lock(&self.restore_retry, None)?;
+            retry.generation.fetch_add(1, Ordering::AcqRel);
+            retry.attempts = 0;
+            retry.worker.take().map(|mut worker| {
+                worker.wake.cancel();
+                worker.thread
+            })
+        };
+        // A restore can hold transition during filesystem or credential I/O.
+        // Release it before joining a cancelled waiter that also needs it.
+        let transition = deadline.lock(&self.transition, None);
+        // Even a timed-out transition must leave no joining wrappers behind.
+        // A bare JoinHandle detaches on drop if the shared deadline expires.
+        let workers = {
+            let mut inner = deadline.lock(&self.inner, None)?;
+            [
+                inner
+                    .sync_loop
+                    .take()
+                    .and_then(|mut worker| worker.thread.take()),
+                inner
+                    .host
+                    .take()
+                    .and_then(|mut worker| worker.thread.take()),
+            ]
+        };
+        let transition = transition?;
+        for worker in workers.into_iter().flatten() {
+            join_for_exit(worker, deadline)?;
+        }
+        let cycle = deadline.lock(&self.cycle, None)?;
+        self.finish_pairing_cleanup(deadline)?;
+        let mut inner = deadline.lock(&self.inner, None)?;
+        inner.reset_stopped_session();
+        drop(inner);
+        drop(cycle);
         drop(transition);
-        let joined = retry.map_or(Ok(()), |worker| {
-            worker
-                .thread
-                .join()
-                .map_err(|_| SyncRuntimeError::WorkerFailed)
-        });
-        stopped?;
-        joined?;
-        Ok(self.status())
+        if let Some(worker) = retry {
+            join_for_exit(worker, deadline)?;
+        }
+        Ok(())
     }
 
     pub(super) fn take_restore_retry(&self) -> Option<RestoreRetryWorker> {
@@ -149,4 +244,14 @@ impl SyncRuntime {
         }
         worker
     }
+}
+
+fn join_for_exit(
+    worker: JoinHandle<()>,
+    deadline: ControlDeadline,
+) -> Result<(), SyncRuntimeError> {
+    while !worker.is_finished() {
+        deadline.wait()?;
+    }
+    worker.join().map_err(|_| SyncRuntimeError::WorkerFailed)
 }

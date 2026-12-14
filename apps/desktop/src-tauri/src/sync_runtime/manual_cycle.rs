@@ -147,6 +147,7 @@ impl SyncRuntime {
                 .inner
                 .lock()
                 .map_err(|_| SyncRuntimeError::WorkerFailed)?;
+            self.ensure_running()?;
             if inner.status.session_id != status.session_id
                 || !inner.status.enabled
                 || inner.session_fenced

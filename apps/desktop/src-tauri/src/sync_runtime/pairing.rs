@@ -3,6 +3,12 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct RestoreAttempt {
+    pub(super) root: LibraryRootId,
+    pub(super) generation: u64,
+}
+
 impl SyncRuntime {
     pub fn peer_start(&self) -> Result<SyncStatus, SyncRuntimeError> {
         let _transition = self.running_transition()?;
@@ -13,6 +19,13 @@ impl SyncRuntime {
     /// transitions. Used by the root handoff after activation committed and by
     /// the automatic retry worker, so neither re-acquires the transition lock.
     pub(super) fn restore_locked(&self) -> Result<Option<SyncStatus>, SyncRuntimeError> {
+        self.restore_with_attempt_locked(None)
+    }
+
+    pub(super) fn restore_with_attempt_locked(
+        &self,
+        attempt: Option<RestoreAttempt>,
+    ) -> Result<Option<SyncStatus>, SyncRuntimeError> {
         self.ensure_running()?;
         self.ensure_session_not_fenced()?;
         let Some(configuration) = self
@@ -35,14 +48,15 @@ impl SyncRuntime {
         if configuration.host {
             let mut last_error = SyncRuntimeError::DiscoveryFailed;
             for address in available_local_lan_addresses() {
-                match self.start_host_locked(address) {
+                match self.start_host_for_attempt(address, attempt) {
                     Ok(status) => return Ok(Some(status)),
+                    Err(SyncRuntimeError::Busy) => return Err(SyncRuntimeError::Busy),
                     Err(error) => last_error = error,
                 }
             }
             Err(last_error)
         } else {
-            self.start_peer_locked().map(Some)
+            self.start_peer_for_attempt(attempt).map(Some)
         }
     }
 
@@ -56,7 +70,7 @@ impl SyncRuntime {
         self.cancel_restore_retry();
         self.persist_session_intent(SyncSessionIntent::Stopped)?;
         if self.status().enabled {
-            self.stop_inner(StopWait::Wait)?;
+            self.stop_inner()?;
         }
         self.provisioner
             .as_ref()
@@ -85,7 +99,7 @@ impl SyncRuntime {
             if self.active_root()? != root {
                 return Err(SyncRuntimeError::LibraryUnavailable);
             }
-            self.stop_inner(StopWait::Wait)?;
+            self.stop_inner()?;
         }
         self.provisioner
             .as_ref()

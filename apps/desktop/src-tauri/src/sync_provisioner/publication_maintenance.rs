@@ -265,7 +265,7 @@ impl NativeSyncProvisioner {
         let database = Arc::clone(&self.database);
         let publication = self.publication.clone();
         let state = Arc::clone(&self.publication_maintenance);
-        if tokio::task::spawn_blocking(move || cleanup(&database, &publication, &state, scan))
+        if echo_sync::client::spawn_cycle_io(move || cleanup(&database, &publication, &state, scan))
             .await
             .is_err()
         {

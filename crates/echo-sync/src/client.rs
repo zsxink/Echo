@@ -29,9 +29,12 @@ use serde::de::DeserializeOwned;
 
 mod applied_checkpoints;
 mod apply;
+mod cycle_io;
 #[path = "client_pairing.rs"]
 mod pairing;
 mod resource_batches;
+
+pub use cycle_io::{drain_cycle_io, spawn_cycle_io};
 
 pub use apply::{apply_commit_page, apply_snapshot_page};
 
@@ -102,7 +105,7 @@ impl std::error::Error for ClientError {}
 /// with the commit page that follows it instead of making the peer pull it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PushAnchor {
-    checkpoint: CommitCheckpoint,
+    pub(crate) checkpoint: CommitCheckpoint,
     limit: usize,
 }
 

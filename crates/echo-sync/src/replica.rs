@@ -2,7 +2,9 @@
 
 #![allow(clippy::missing_errors_doc)]
 
-use echo_core::application::ports::{LocalSyncQueuePort, QueuedMutation, RemoteApplyPort};
+use echo_core::application::ports::{
+    LocalSyncQueuePort, QueuedMutation, RemoteApplyPort, SnapshotMutationReceipt,
+};
 use echo_core::domain::sync::{
     CommitSeq, DeviceId, MutationCandidate, MutationId, OriginAnchor, SyncBinding,
 };
@@ -123,6 +125,17 @@ pub async fn synchronize_once(
         // The retry published more commits, so its answer — including the
         // absence of one — supersedes the page the first attempt carried.
         pushed.page = retried.page;
+        pushed.snapshot_receipts.extend(retried.snapshot_receipts);
+    }
+    if !pushed.snapshot_receipts.is_empty() {
+        ledger_step(
+            "snapshot_receipts",
+            remote_apply.confirm_snapshot_receipts(
+                host_device_id,
+                anchor_checkpoint,
+                pushed.snapshot_receipts,
+            ),
+        )?;
     }
     // The piggybacked page is the page that follows the anchor, so applying it
     // here is exactly what the pull below would have done — without a second
@@ -172,12 +185,15 @@ pub async fn synchronize_once(
     })
 }
 
-/// Progress of an ordered push. Accepted events leave the local queue on pull.
+/// Progress of an ordered push. New commits leave the local queue on pull.
 #[derive(Debug, Default)]
 pub struct ReplicaPushReport {
     pub mutations_confirmed: usize,
     pub mutations_rejected: usize,
     pub origin_reanchored: bool,
+    /// Replayed acknowledgements at or below the pre-push cursor. These
+    /// commits cannot appear in the subsequent pull. Core verifies coverage.
+    pub snapshot_receipts: Vec<SnapshotMutationReceipt>,
     /// The page the host published while confirming this batch, and whether a
     /// successor page exists. `None` means the host did not answer with one —
     /// either it predates the piggyback or it could not read a page — so the
@@ -270,6 +286,16 @@ pub async fn push_prepared_batch(
             let outcome: MutationOutcome = serde_json::from_str(&ack.confirmation.outcome_json)
                 .map_err(|_| ReplicaSyncError::InvalidOutcome)?;
             if outcome.accepted {
+                if let (Some(anchor), Some(checkpoint)) = (anchor, ack.confirmation.checkpoint) {
+                    if checkpoint.binding == anchor.checkpoint.binding
+                        && checkpoint.sequence <= anchor.checkpoint.sequence
+                    {
+                        report.snapshot_receipts.push(SnapshotMutationReceipt {
+                            submitted: queued.clone(),
+                            confirmation: ack.confirmation,
+                        });
+                    }
+                }
                 report.mutations_confirmed += 1;
                 continue;
             }

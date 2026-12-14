@@ -129,7 +129,6 @@ pub trait SyncCyclePort: Send + Sync {
 struct HostWorker {
     stop: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
-    _advertisement: LanDiscovery,
 }
 
 struct SyncLoopWorker {
@@ -151,36 +150,6 @@ impl SyncLoopWorker {
         }
         Ok(())
     }
-
-    /// Stop the loop and wait at most `limit` for its thread to finish. A
-    /// cycle that is inside a step which cannot be interrupted outlives the
-    /// limit; its thread is then detached instead of joined, so exit does not
-    /// wait on it. The thread holds only shared state, never this worker.
-    fn stop_within(mut self, limit: Duration) -> Result<bool, SyncRuntimeError> {
-        self.signal_stop();
-        let Some(thread) = self.thread.take() else {
-            return Ok(true);
-        };
-        Self::stop_thread_within(thread, limit)
-    }
-
-    fn stop_thread_within(
-        thread: JoinHandle<()>,
-        limit: Duration,
-    ) -> Result<bool, SyncRuntimeError> {
-        let deadline = Instant::now() + limit;
-        while !thread.is_finished() {
-            if Instant::now() >= deadline {
-                std::mem::forget(thread);
-                return Ok(false);
-            }
-            thread::park_timeout(
-                Duration::from_millis(20).min(deadline.saturating_duration_since(Instant::now())),
-            );
-        }
-        thread.join().map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        Ok(true)
-    }
 }
 
 impl Drop for SyncLoopWorker {
@@ -193,32 +162,15 @@ impl Drop for SyncLoopWorker {
 }
 
 impl HostWorker {
-    fn stop(mut self) -> Result<(), SyncRuntimeError> {
+    fn signal_stop(&mut self) {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
-        if let Some(thread) = self.thread.take() {
-            thread.join().map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        }
-        Ok(())
     }
 
-    fn stop_within(mut self, limit: Duration) -> Result<(), SyncRuntimeError> {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
-        }
+    fn stop(mut self) -> Result<(), SyncRuntimeError> {
+        self.signal_stop();
         if let Some(thread) = self.thread.take() {
-            let deadline = Instant::now() + limit;
-            while !thread.is_finished() {
-                if Instant::now() >= deadline {
-                    std::mem::forget(thread);
-                    return Ok(());
-                }
-                thread::park_timeout(
-                    Duration::from_millis(20)
-                        .min(deadline.saturating_duration_since(Instant::now())),
-                );
-            }
             thread.join().map_err(|_| SyncRuntimeError::WorkerFailed)?;
         }
         Ok(())
@@ -227,9 +179,7 @@ impl HostWorker {
 
 impl Drop for HostWorker {
     fn drop(&mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
-        }
+        self.signal_stop();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -241,38 +191,6 @@ impl Drop for HostWorker {
 /// gives up on it. Ordinary pause retains timed-out workers for a later retry
 /// because the library stays in use and cycles must never overlap.
 const EXIT_STOP_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Take `lock`, giving up once `limit` has passed. `Err(None)` means the
-/// lock stayed held; `Err(Some(_))` means it is poisoned.
-fn lock_within<T>(
-    lock: &Mutex<T>,
-    limit: Duration,
-) -> Result<
-    std::sync::MutexGuard<'_, T>,
-    Option<std::sync::PoisonError<std::sync::MutexGuard<'_, T>>>,
-> {
-    let deadline = Instant::now() + limit;
-    loop {
-        match lock.try_lock() {
-            Ok(guard) => return Ok(guard),
-            Err(std::sync::TryLockError::Poisoned(error)) => return Err(Some(error)),
-            Err(std::sync::TryLockError::WouldBlock) => {}
-        }
-        if Instant::now() >= deadline {
-            return Err(None);
-        }
-        thread::park_timeout(Duration::from_millis(20));
-    }
-}
-
-/// Whether a stop waits for its workers however long they take.
-#[derive(Clone, Copy)]
-enum StopWait {
-    /// Wait indefinitely: the session stays in use after the stop.
-    Wait,
-    /// Give up after the limit: the process is exiting.
-    Bounded(Duration),
-}
 
 #[derive(Default)]
 struct Inner {
@@ -395,7 +313,7 @@ pub struct SyncRuntime {
     // Serialize transitions independently from status. Status never waits for
     // TLS shutdown, discovery, SQLite, or a remote round trip.
     transition: Mutex<()>,
-    // Set only while holding transition; never cleared, even if cleanup fails.
+    // Set before waiting for transition; never cleared, even if cleanup fails.
     shutting_down: AtomicBool,
     #[cfg(test)]
     restore_retry_contentions: AtomicU64,
@@ -527,9 +445,8 @@ impl SyncRuntime {
 
     /// Start the bounded restoration worker.
     ///
-    /// `first_delay` is the wait before the very first attempt; the backoff
-    /// after a failed attempt always restarts at `base_delay`, so an immediate
-    /// first attempt cannot collapse the whole series into a tight loop.
+    /// The startup attempt can run immediately. Only admitted failures
+    /// advance the exponential backoff, independently of lock contention.
     fn start_restore_retry_with_first_delay(
         self: &Arc<Self>,
         max_attempts: u32,
@@ -551,6 +468,7 @@ impl SyncRuntime {
             .restore_retry
             .lock()
             .map_err(|_| SyncRuntimeError::WorkerFailed)?;
+        self.ensure_running()?;
         if retry
             .worker
             .as_ref()
@@ -575,6 +493,7 @@ impl SyncRuntime {
         let thread = thread::Builder::new()
             .name("echo-sync-startup-retry".into())
             .spawn(move || {
+                let mut backoff = first_delay;
                 let mut delay = first_delay;
                 let mut attempt = 1;
                 while attempt <= max_attempts {
@@ -599,20 +518,29 @@ impl SyncRuntime {
                     }
                     match runtime.run_restore_retry_attempt(generation, root, attempt, max_attempts)
                     {
-                        shutdown::RestoreRetryProgress::Deferred => {}
+                        shutdown::RestoreRetryProgress::Deferred => {
+                            delay = base_delay.min(Duration::from_millis(100));
+                        }
                         shutdown::RestoreRetryProgress::Complete => return,
                         shutdown::RestoreRetryProgress::Failed => {
                             attempt += 1;
-                            delay = crate::restore_retry::next_delay(base_delay).min(max_delay);
+                            backoff =
+                                crate::restore_retry::next_delay(backoff, base_delay, max_delay);
+                            delay = backoff;
                         }
                     }
                 }
             })
             .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        self.restore_retry
+        let mut retry = self
+            .restore_retry
             .lock()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?
-            .worker = Some(RestoreRetryWorker { wake, thread });
+            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
+        // If exit already took the previous worker, dropping the wake sender
+        // interrupts this unregistered worker before it can enter a transition.
+        self.ensure_running()?;
+        retry.worker = Some(RestoreRetryWorker { wake, thread });
+        drop(retry);
         Ok(())
     }
 
@@ -623,10 +551,6 @@ impl SyncRuntime {
         if self.ensure_running().is_err() {
             return false;
         }
-        let current_generation = self
-            .restore_retry
-            .lock()
-            .map_or(u64::MAX, |retry| retry.generation.load(Ordering::Acquire));
         let intent_enabled = self
             .database
             .current_sync_configuration()
@@ -636,10 +560,17 @@ impl SyncRuntime {
                 configuration.local_root == root
                     && configuration.session_intent == SyncSessionIntent::Enabled
             });
+        let same_root = self.active_root().ok() == Some(root);
+        // SQLite can block. Observe cancellation after both reads, immediately
+        // before deciding whether this attempt may continue.
+        let current_generation = self
+            .restore_retry
+            .lock()
+            .map_or(u64::MAX, |retry| retry.generation.load(Ordering::Acquire));
         crate::restore_retry::retry_allowed(
             generation,
             current_generation,
-            self.active_root().ok() == Some(root),
+            same_root,
             intent_enabled,
         )
     }
@@ -846,36 +777,10 @@ impl SyncRuntime {
         Ok(())
     }
 
-    fn stop_sync_loop(&self, wait: StopWait) -> Result<(), SyncRuntimeError> {
-        let worker = self
-            .inner
-            .lock()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?
-            .sync_loop
-            .take();
-        if let Some(worker) = worker {
-            let stopped = match wait {
-                StopWait::Wait => worker.stop().map(|()| true),
-                StopWait::Bounded(limit) => worker.stop_within(limit),
-            }?;
-            if !stopped {
-                tracing::warn!(
-                    target: "echo::shutdown",
-                    operation = "sync_stop",
-                    phase = "sync_stop_timeout",
-                    elapsed_ms = u64::try_from(EXIT_STOP_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
-                    "sync cycle did not stop in time; exit continues without waiting for it"
-                );
-            }
-        }
-        Ok(())
-    }
-
     // The cycle guard is intentionally held through host/pairing teardown so no
     // new cycle can start while the previous one is still being abandoned.
     #[allow(clippy::significant_drop_tightening)]
-    fn stop_inner(&self, wait: StopWait) -> Result<(), SyncRuntimeError> {
-        let started = Instant::now();
+    fn stop_inner(&self) -> Result<(), SyncRuntimeError> {
         self.cancel_restore_retry();
         if let Some(cancelled) = self
             .inner
@@ -886,33 +791,19 @@ impl SyncRuntime {
         {
             cancelled.store(true, Ordering::Release);
         }
-        self.stop_sync_loop(wait)?;
-        // Thread join and cycle lock are two views of the same blocking work.
-        // Exit shares one deadline between them, rather than allowing 5s + 5s.
-        let cycle = match wait {
-            StopWait::Wait => self
-                .cycle
-                .lock()
-                .map_err(|_| SyncRuntimeError::WorkerFailed)
-                .map(Some),
-            StopWait::Bounded(limit) => {
-                let remaining = limit.saturating_sub(started.elapsed());
-                match lock_within(&self.cycle, remaining) {
-                    Ok(cycle) => Ok(Some(cycle)),
-                    Err(Some(_)) => Err(SyncRuntimeError::WorkerFailed),
-                    // The detached cycle still owns this lock. Skip every step
-                    // that serializes with it; only exit may abandon it.
-                    Err(None) => Ok(None),
-                }
-            }
-        };
-        let cycle = cycle?;
-        if cycle.is_none() {
-            // The detached cycle still owns the serialization lock. Reaching
-            // this point means exit already spent its full budget waiting for
-            // that same work, so do not wait on any dependent producer.
-            return Ok(());
+        let worker = self
+            .inner
+            .lock()
+            .map_err(|_| SyncRuntimeError::WorkerFailed)?
+            .sync_loop
+            .take();
+        if let Some(worker) = worker {
+            worker.stop()?;
         }
+        let _cycle = self
+            .cycle
+            .lock()
+            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
         self.close_host_admission()?;
         let host = self
             .inner
@@ -921,29 +812,12 @@ impl SyncRuntime {
             .host
             .take();
         if let Some(host) = host {
-            match wait {
-                StopWait::Wait => host.stop()?,
-                StopWait::Bounded(limit) => {
-                    host.stop_within(limit.saturating_sub(started.elapsed()))?;
-                }
-            }
+            host.stop()?;
         }
-        let pairing_budget = match wait {
-            StopWait::Wait => control_wait::CONTROL_WAIT_TIMEOUT,
-            StopWait::Bounded(limit) => limit.saturating_sub(started.elapsed()),
-        };
-        match self.finish_pairing_cleanup(control_wait::ControlDeadline::new(pairing_budget)) {
+        match self.finish_pairing_cleanup(control_wait::ControlDeadline::new(
+            control_wait::CONTROL_WAIT_TIMEOUT,
+        )) {
             Ok(()) => self.reset_stopped_session(),
-            Err(SyncRuntimeError::Busy) if matches!(wait, StopWait::Bounded(_)) => {
-                tracing::warn!(
-                    target: "echo::shutdown",
-                    operation = "sync_stop",
-                    phase = "sync_stop_timeout",
-                    elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-                    "pairing cleanup did not finish in time; exit continues"
-                );
-                Ok(())
-            }
             Err(error) => {
                 self.change_state(SyncState::Failed, Some(error.message_key().into()));
                 Err(error)
@@ -956,33 +830,37 @@ impl SyncRuntime {
             .inner
             .lock()
             .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        let sequence = inner.status.event_sequence + 1;
-        let session = inner.status.session_id;
-        inner.status = SyncStatus {
-            session_id: session,
-            event_sequence: sequence,
-            ..SyncStatus::default()
-        };
-        inner.root = None;
-        inner.host_address = None;
-        inner.host_certificate_der = None;
-        inner.auto_sync = false;
-        inner.session_fenced = false;
-        inner.manual_cycle_cancel = None;
+        inner.reset_stopped_session();
         drop(inner);
         Ok(())
     }
 }
+
+impl Inner {
+    fn reset_stopped_session(&mut self) {
+        let sequence = self.status.event_sequence + 1;
+        let session = self.status.session_id;
+        self.status = SyncStatus {
+            session_intent: self.status.session_intent,
+            session_id: session,
+            event_sequence: sequence,
+            ..SyncStatus::default()
+        };
+        self.root = None;
+        self.host_address = None;
+        self.host_certificate_der = None;
+        self.auto_sync = false;
+        self.session_fenced = false;
+        self.manual_cycle_cancel = None;
+    }
+}
+
 impl Drop for SyncRuntime {
     fn drop(&mut self) {
-        // Explicit shutdown already spent its wait budget. Reap any completed
-        // workers without giving a stuck task another deadline during exit.
-        let wait = if self.shutting_down.load(Ordering::Acquire) {
-            StopWait::Bounded(Duration::ZERO)
-        } else {
-            StopWait::Wait
-        };
-        let _ = self.stop_inner(wait);
+        // An explicit exit has already signalled producers and spent its budget.
+        if !self.shutting_down.load(Ordering::Acquire) {
+            let _ = self.stop_inner();
+        }
     }
 }
 

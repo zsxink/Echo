@@ -14,6 +14,14 @@ impl SyncRuntime {
         &self,
         address: IpAddr,
     ) -> Result<SyncStatus, SyncRuntimeError> {
+        self.start_host_for_attempt(address, None)
+    }
+
+    pub(super) fn start_host_for_attempt(
+        &self,
+        address: IpAddr,
+        attempt: Option<pairing::RestoreAttempt>,
+    ) -> Result<SyncStatus, SyncRuntimeError> {
         self.ensure_running()?;
         if self.status().enabled {
             return Err(SyncRuntimeError::Busy);
@@ -23,39 +31,21 @@ impl SyncRuntime {
             .as_ref()
             .ok_or(SyncRuntimeError::Unconfigured)?;
         let root = self.active_root()?;
-        self.persist_enabled_intent_before_provisioning()?;
+        self.prepare_session_start(root, attempt)?;
         let host = provisioner.host(root)?;
-        if self.active_root()? != root {
-            return Err(SyncRuntimeError::LibraryUnavailable);
-        }
-        // A first-time host start has no binding to update before provisioning;
-        // provisioning creates it with the default `stopped` intent. A role
-        // switch likewise replaces the binding. Persist the intent now so the
-        // session survives a restart.
-        self.persist_session_intent(SyncSessionIntent::Enabled)?;
-        let listener = TcpListener::bind(SocketAddr::new(address, SYNC_PORT))
-            .map_err(|_| SyncRuntimeError::BindFailed)?;
-        listener
-            .set_nonblocking(true)
-            .map_err(|_| SyncRuntimeError::BindFailed)?;
-        let socket = listener
-            .local_addr()
-            .map_err(|_| SyncRuntimeError::BindFailed)?;
-        let advertisement = LanDiscovery::advertise(
-            &host.advertisement_name,
-            "echo-host.local.",
-            address,
-            socket.port(),
-            &host.device_id,
-            echo_sync::protocol::PROTOCOL_VERSION,
-        )
-        .map_err(|_| SyncRuntimeError::DiscoveryFailed)?;
+        self.validate_provisioned_session(root, attempt)?;
+        // Serialize listener creation with cancellation, never holding the
+        // generation lock over provisioning or waiting for a worker to exit.
+        let permit = self.restore_admission(attempt)?;
+        let (listener, socket, advertisement) = bind_host(address, &host)?;
+        drop(permit);
         let executor = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .map_err(|_| SyncRuntimeError::WorkerFailed)?;
         let (stop, stopped) = oneshot::channel();
+        let (admit, admitted) = oneshot::channel();
         let (ready, readiness) = std::sync::mpsc::sync_channel(1);
         let state = Arc::clone(&self.inner);
         let binding = host.binding;
@@ -67,7 +57,9 @@ impl SyncRuntime {
                     let _ = ready.send(false);
                     return;
                 };
-                let _ = ready.send(true);
+                if ready.send(true).is_err() || admitted.await.is_err() {
+                    return;
+                }
                 tokio::select! {
                     _ = stopped => {},
                     result = serve_tls(listener, host.tls, host_router(host.api)) => {
@@ -84,30 +76,66 @@ impl SyncRuntime {
             // Dropping the dedicated executor cancels its TLS connections and
             // waits for every in-flight blocking Core transaction/publication.
             // Stop returns only after that durable work has converged.
+            // Discovery teardown can block on the daemon. Keep that wait
+            // inside the same worker deadline as listener shutdown.
+            drop(advertisement);
             drop(executor);
         }).map_err(|_| SyncRuntimeError::WorkerFailed)?;
         let host_worker = HostWorker {
             stop: Some(stop),
             thread: Some(worker),
-            _advertisement: advertisement,
         };
         if readiness.recv() != Ok(true) {
             return Err(SyncRuntimeError::WorkerFailed);
         }
-        self.set_started(root, binding, SyncRole::Host, format!("https://{socket}"));
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
-        inner.host = Some(host_worker);
-        inner.host_address = Some(address);
-        inner.pairing_api = Some(pairing_api);
-        inner.host_certificate_der = Some(host_certificate_der);
-        drop(inner);
-        if let Err(error) = self.start_sync_loop(SyncRole::Host) {
-            let _ = self.stop_inner(StopWait::Wait);
+        let mut admission = match self.admit_session(
+            root,
+            binding,
+            SyncRole::Host,
+            format!("https://{socket}"),
+            attempt,
+        ) {
+            Ok(admission) => admission,
+            Err(error) => {
+                drop(admit);
+                return Err(error);
+            }
+        };
+        admission.inner.host = Some(host_worker);
+        admission.inner.host_address = Some(address);
+        admission.inner.pairing_api = Some(pairing_api);
+        admission.inner.host_certificate_der = Some(host_certificate_der);
+        let _ = admit.send(());
+        let result = self.start_sync_loop_locked(SyncRole::Host, &mut admission.inner);
+        drop(admission);
+        if let Err(error) = result {
+            let _ = self.stop_inner();
             return Err(error);
         }
         Ok(self.status())
     }
+}
+
+fn bind_host(
+    address: IpAddr,
+    host: &ProvisionedHost,
+) -> Result<(TcpListener, SocketAddr, LanDiscovery), SyncRuntimeError> {
+    let listener = TcpListener::bind(SocketAddr::new(address, SYNC_PORT))
+        .map_err(|_| SyncRuntimeError::BindFailed)?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|_| SyncRuntimeError::BindFailed)?;
+    let socket = listener
+        .local_addr()
+        .map_err(|_| SyncRuntimeError::BindFailed)?;
+    let advertisement = LanDiscovery::advertise(
+        &host.advertisement_name,
+        "echo-host.local.",
+        address,
+        socket.port(),
+        &host.device_id,
+        echo_sync::protocol::PROTOCOL_VERSION,
+    )
+    .map_err(|_| SyncRuntimeError::DiscoveryFailed)?;
+    Ok((listener, socket, advertisement))
 }

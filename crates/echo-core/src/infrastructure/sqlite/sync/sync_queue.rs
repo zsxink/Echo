@@ -513,7 +513,7 @@ type PendingMutationRow = (
 /// Decode one queued mutation. The declared resource set is part of the
 /// mutation's immutable body: availability may change after a request or ACK
 /// loss, and a retry must still submit the exact original declarations.
-fn decode_pending_mutation(
+pub(super) fn decode_pending_mutation(
     row: PendingMutationRow,
     local_device: &str,
 ) -> Result<MutationCandidate, Error> {

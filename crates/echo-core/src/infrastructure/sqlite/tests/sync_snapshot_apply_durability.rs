@@ -32,13 +32,17 @@ struct Replica {
 }
 
 fn replica() -> Replica {
-    let (directory, db, root) = database();
     let binding = SyncBinding {
         library_id: LibraryId::new(),
         authority_id: AuthorityId::new(),
         epoch: Epoch::INITIAL,
     };
-    db.bind_sync_library(binding, false, root).unwrap();
+    configured(binding, false)
+}
+
+fn configured(binding: SyncBinding, host: bool) -> Replica {
+    let (directory, db, root) = database();
+    db.bind_sync_library(binding, host, root).unwrap();
     let path = directory.path().join("library");
     std::fs::create_dir_all(&path).unwrap();
     let registry = RootRegistry::new();
@@ -555,3 +559,9 @@ fn snapshot_keeps_metadata_only_favorite_and_empty_playlist_through_the_director
             && state.payload["alias"] == serde_json::json!(alias.to_string())
     }));
 }
+
+#[path = "sync_snapshot_rebootstrap.rs"]
+mod rebootstrap;
+
+#[path = "sync_snapshot_receipts.rs"]
+mod snapshot_receipts;

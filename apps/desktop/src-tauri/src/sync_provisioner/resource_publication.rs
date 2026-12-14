@@ -1,37 +1,6 @@
-//! Publishes peer-uploaded resource bytes into the host library.
-//!
-//! One media file travels the following path; each step is tagged with what it
-//! actually holds — a SQLite writer transaction, a directory reliable commit,
-//! or media IO. The use case itself lives in
-//! `echo_core::application::remote_resources`.
-//!
-//! 1. `prepare` → journal `prepare`: **SQLite writer transaction** recording
-//!    the immutable declaration, target claims and planned items. The same
-//!    transaction performs a **directory reliable commit** first
-//!    (`durability::commit_resource_projection` → `durability.commit` with
-//!    `ChangeOrigin::Remote`), so the directory journal is durable before SQL
-//!    exposes the rows.
-//! 2. `stage` → **media IO**: the blob is streamed into the staging path and
-//!    the full length plus BLAKE3 are verified. Only afterwards does
-//!    `journal.save` take a **SQLite writer transaction** (with the same
-//!    directory-first commit) to record the validated stage. The writer is not
-//!    held while bytes are copied.
-//! 3. `resume` / `publish_item` → **media IO** per item: the staging file is
-//!    verified, renamed onto its immutable local path, then hashed again.
-//!    `journal.save` records `Published` in a **SQLite writer transaction**
-//!    with the directory-first commit. Once every item is published, all
-//!    target and previous-version hashes are re-verified.
-//! 4. `journal.finish` → **SQLite writer transaction**: writes completed
-//!    locations, marks resources available and releases claims, again preceded
-//!    by the **directory reliable commit**. `cleanup_completed_staging` then
-//!    hashes and removes redundant staging copies.
-//!
-//! The directory commit currently runs *inside* the caller's IMMEDIATE SQLite
-//! transaction in `SqliteWriteActor::run` (see
-//! `crates/echo-core/src/infrastructure/sqlite/sync/durability/commit.rs`),
-//! i.e. while the single SQLite writer is held. Any second writer request waits
-//! for the whole directory commit, not just for the SQL statements.
-//! `PUBLICATION_LOCK` additionally serializes these transitions across callers.
+//! Prepare each object outside the SQLite writer, then recheck the claims
+//! when projecting its directory journal. A batch shares the final SQL
+//! transaction while retaining per-object recovery evidence.
 
 use std::sync::Arc;
 
@@ -46,6 +15,36 @@ use echo_sync::resource_transfer::{FileResourceStore, ResourceTransferPort, Tran
 use super::remote_apply::PrivateResourceReader;
 use crate::sync_runtime::SyncRuntimeError;
 
+enum AdmissionError {
+    Object,
+    Cycle(SyncRuntimeError),
+}
+
+impl From<SyncRuntimeError> for AdmissionError {
+    fn from(error: SyncRuntimeError) -> Self {
+        Self::Cycle(error)
+    }
+}
+
+impl From<AdmissionError> for SyncRuntimeError {
+    fn from(error: AdmissionError) -> Self {
+        match error {
+            AdmissionError::Object => Self::LibraryUnavailable,
+            AdmissionError::Cycle(error) => error,
+        }
+    }
+}
+
+const fn publication_error(error: &echo_core::error::Error) -> AdmissionError {
+    use echo_core::error::Error;
+    match error {
+        Error::Conflict { .. } | Error::Validation { .. } | Error::CorruptMedia { .. } => {
+            AdmissionError::Object
+        }
+        _ => AdmissionError::Cycle(SyncRuntimeError::LibraryUnavailable),
+    }
+}
+
 pub(super) fn publish_remote_resource_set(
     deps: RemoteResourcePublishDeps,
     database: &SqliteDatabase,
@@ -55,7 +54,7 @@ pub(super) fn publish_remote_resource_set(
     object: ObjectKey,
     targets: &[RemoteResourceTarget],
 ) -> Result<(), SyncRuntimeError> {
-    let operation = prepare_remote_resource_set(&deps, root, object, targets)?;
+    let operation = prepare_remote_resource_set(&deps, database, binding, root, object, targets)?;
     stage_remote_resource_set(&deps, database, store, binding, root, operation, targets)?;
     let publisher = PublishRemoteResources::new(deps);
     ensure_media_ready(
@@ -84,14 +83,26 @@ pub(super) fn publish_remote_resource_batch(
     let mut admitted = Vec::with_capacity(objects.len());
     let mut report = PublicationBatch::default();
     for (object, targets) in objects {
-        let operation = prepare_remote_resource_set(&deps, root, *object, targets)?;
-        match stage_remote_resource_set(&deps, database, store, binding, root, operation, targets) {
-            Ok(()) => {
+        let admission = prepare_remote_resource_set(
+            &deps, database, binding, root, *object, targets,
+        )
+        .and_then(|operation| {
+            stage_remote_resource_set(&deps, database, store, binding, root, operation, targets)?;
+            Ok(operation)
+        });
+        match admission {
+            Ok(operation) => {
                 operations.push(operation);
                 admitted.push(*object);
             }
-            Err(SyncRuntimeError::ResourcePublicationPending) => report.pending.push(*object),
-            Err(error) => return Err(error),
+            Err(AdmissionError::Cycle(SyncRuntimeError::ResourcePublicationPending)) => {
+                report.pending.push(*object);
+            }
+            Err(AdmissionError::Object) => {
+                report.pending.push(*object);
+                report.failure = Some(SyncRuntimeError::LibraryUnavailable);
+            }
+            Err(AdmissionError::Cycle(error)) => return Err(error),
         }
     }
     let publisher = PublishRemoteResources::new(deps);
@@ -103,6 +114,7 @@ pub(super) fn publish_remote_resource_batch(
             Ok(outcome) if outcome.media_ready => report.completed += 1,
             Ok(_) => report.pending.push(object),
             Err(_) => {
+                report.pending.push(object);
                 report.failure = Some(SyncRuntimeError::LibraryUnavailable);
             }
         }
@@ -127,10 +139,12 @@ const fn ensure_media_ready(media_ready: bool) -> Result<(), SyncRuntimeError> {
 
 fn prepare_remote_resource_set(
     deps: &RemoteResourcePublishDeps,
+    database: &SqliteDatabase,
+    binding: SyncBinding,
     root: LibraryRootId,
     object: ObjectKey,
     targets: &[RemoteResourceTarget],
-) -> Result<OperationId, SyncRuntimeError> {
+) -> Result<OperationId, AdmissionError> {
     for operation in deps
         .journal
         .incomplete(root)
@@ -151,10 +165,12 @@ fn prepare_remote_resource_set(
             return Ok(operation);
         }
     }
-    let operation = OperationId::new();
+    let operation = database
+        .planned_resource_operation(root, binding, object, targets)
+        .map_err(|error| publication_error(&error))?;
     PublishRemoteResources::new(deps.clone())
         .prepare(root, operation, object, targets.to_vec())
-        .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+        .map_err(|error| publication_error(&error))?;
     Ok(operation)
 }
 
@@ -166,7 +182,7 @@ fn stage_remote_resource_set(
     root: LibraryRootId,
     operation: OperationId,
     targets: &[RemoteResourceTarget],
-) -> Result<(), SyncRuntimeError> {
+) -> Result<(), AdmissionError> {
     let publisher = PublishRemoteResources::new(deps.clone());
     let library = database
         .by_id(root)
@@ -193,11 +209,14 @@ fn stage_remote_resource_set(
                 .ok_or(SyncRuntimeError::ResourcePublicationPending)?;
                 Box::new(file)
             }
-            Err(_) => return Err(SyncRuntimeError::LibraryUnavailable),
+            Err(TransferError::Invalid | TransferError::Conflict) => {
+                return Err(AdmissionError::Object)
+            }
+            Err(_) => return Err(SyncRuntimeError::LibraryUnavailable.into()),
         };
         publisher
             .stage(root, operation, index, reader.as_mut())
-            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
+            .map_err(|error| publication_error(&error))?;
     }
     Ok(())
 }

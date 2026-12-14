@@ -107,7 +107,7 @@ impl LanClient {
         if progress.complete {
             return Ok(progress);
         }
-        let file = tokio::task::spawn_blocking(move || File::open(path))
+        let file = super::spawn_cycle_io(move || File::open(path))
             .await
             .map_err(|_| ClientError::InvalidResponseBody)?
             .map_err(|_| ClientError::InvalidResponseBody)?;
@@ -141,7 +141,7 @@ impl LanClient {
             from = last + 1;
             let total_length = progress.resource.length;
             let (next_file, UploadGroup { chunks, encoded }) =
-                tokio::task::spawn_blocking(move || read_group(source, indices, total_length))
+                super::spawn_cycle_io(move || read_group(source, indices, total_length))
                     .await
                     .map_err(|_| ClientError::InvalidResponseBody)??;
             source = next_file;
@@ -237,7 +237,7 @@ impl LanClient {
     ) -> Result<TransferProgress, ClientError> {
         let local_request = request.clone();
         let local_store = Arc::clone(&store);
-        let progress = local_io(tokio::task::spawn_blocking(move || {
+        let progress = local_io(super::spawn_cycle_io(move || {
             local_store.prepare(owner, &local_request)
         }))
         .await?;
@@ -259,7 +259,7 @@ impl LanClient {
             persist_group(&store, request.binding, owner, &progress.upload_id, group).await?;
         }
         let binding = request.binding;
-        local_io(tokio::task::spawn_blocking(move || {
+        local_io(super::spawn_cycle_io(move || {
             store.complete(binding, owner, &progress.upload_id)
         }))
         .await
@@ -304,7 +304,7 @@ async fn persist_group(
 ) -> Result<Vec<OwnedChunk>, ClientError> {
     let store = Arc::clone(store);
     let upload = upload.to_owned();
-    local_io(tokio::task::spawn_blocking(move || {
+    local_io(super::spawn_cycle_io(move || {
         let slices: Vec<_> = group.iter().map(OwnedChunk::verified_slice).collect();
         if slices.len() > 1 {
             match store.write_chunks(binding, owner, &upload, &slices) {

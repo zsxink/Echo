@@ -222,7 +222,7 @@ impl NativeSyncProvisioner {
         let maintenance = Arc::clone(&self.publication_maintenance);
         #[cfg(test)]
         let notifications = Arc::clone(&self.publication_notifications.batches);
-        tokio::task::spawn_blocking(move || {
+        echo_sync::client::spawn_cycle_io(move || {
             let report = publish_remote_resource_batch(
                 deps,
                 database.as_ref(),
@@ -353,8 +353,16 @@ impl NativeSyncProvisioner {
             let database = Arc::clone(&self.database);
             let token = page.snapshot_token.clone();
             let page_index = page.page_index;
-            let applied = tokio::task::spawn_blocking(move || {
-                LanClient::apply_snapshot_page(&page, host, database.as_ref())
+            let catalog = Arc::clone(&self.pending_catalog_changed);
+            let applied = echo_sync::client::spawn_cycle_io(move || {
+                let result = LanClient::apply_snapshot_page(&page, host, database.as_ref());
+                if result
+                    .as_ref()
+                    .is_ok_and(|applied| applied.next_page_index.is_none())
+                {
+                    catalog.store(true, Ordering::Release);
+                }
+                result
             })
             .await
             .map_err(|_| SyncRuntimeError::WorkerFailed)?
@@ -375,7 +383,6 @@ impl NativeSyncProvisioner {
                 }
             })?;
             let Some(index) = applied.next_page_index else {
-                self.pending_catalog_changed.store(true, Ordering::Release);
                 break;
             };
             page = client
@@ -483,7 +490,7 @@ impl NativeSyncProvisioner {
         let database = Arc::clone(&self.database);
         let library = library.clone();
         let manifest = resource.clone();
-        let source = tokio::task::spawn_blocking(move || {
+        let source = echo_sync::client::spawn_cycle_io(move || {
             let sources = local_resource_candidates(database.as_ref(), &library, &manifest)?;
             verified_local_resource(sources, &expected_hash, manifest.length)
         })
@@ -625,7 +632,7 @@ impl PeerResourceSource<'_> {
         let library = self.library.clone();
         let manifest = target.manifest.clone();
         let store = Arc::clone(self.resources);
-        let reused = tokio::task::spawn_blocking(move || {
+        let reused = echo_sync::client::spawn_cycle_io(move || {
             let request = PrepareResource {
                 binding,
                 resource: ResourceRefDto::from(&manifest),

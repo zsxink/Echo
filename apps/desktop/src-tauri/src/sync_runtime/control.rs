@@ -1,7 +1,15 @@
 //! Pause/resume/stop, error reporting, immediate sync, device revocation, pairing invitations.
 
+use super::pairing::RestoreAttempt;
 #[allow(clippy::wildcard_imports)]
 use super::*;
+
+/// The generation and session are locked together only for producer admission.
+/// Provisioning, SQLite, readiness waits and worker teardown run outside it.
+pub(super) struct SessionAdmission<'a> {
+    pub(super) inner: std::sync::MutexGuard<'a, Inner>,
+    _generation: Option<std::sync::MutexGuard<'a, RestoreRetryState>>,
+}
 
 impl SyncRuntime {
     pub fn local_sync_device_id(&self) -> echo_core::domain::sync::DeviceId {
@@ -49,6 +57,13 @@ impl SyncRuntime {
     }
 
     pub(super) fn start_peer_locked(&self) -> Result<SyncStatus, SyncRuntimeError> {
+        self.start_peer_for_attempt(None)
+    }
+
+    pub(super) fn start_peer_for_attempt(
+        &self,
+        attempt: Option<RestoreAttempt>,
+    ) -> Result<SyncStatus, SyncRuntimeError> {
         self.ensure_running()?;
         if self.status().enabled {
             return Err(SyncRuntimeError::Busy);
@@ -58,19 +73,20 @@ impl SyncRuntime {
             .as_ref()
             .ok_or(SyncRuntimeError::Unconfigured)?;
         let root = self.active_root()?;
-        self.persist_enabled_intent_before_provisioning()?;
+        self.prepare_session_start(root, attempt)?;
         let peer = provisioner.peer(root)?;
-        if self.active_root()? != root {
-            return Err(SyncRuntimeError::LibraryUnavailable);
-        }
-        // Provisioning creates the binding on a library's first start, so the
-        // intent persisted before it only covered an existing binding.
-        self.persist_session_intent(SyncSessionIntent::Enabled)?;
-        self.set_started(root, peer.binding, SyncRole::Peer, peer.address);
+        self.validate_provisioned_session(root, attempt)?;
+        let mut admission =
+            self.admit_session(root, peer.binding, SyncRole::Peer, peer.address, attempt)?;
         // A successful pairing must begin synchronization immediately. The
         // previous auto_sync gate defaulted to false for a fresh runtime, so a
         // newly paired peer could remain "connected" without ever syncing.
-        self.start_sync_loop(SyncRole::Peer)?;
+        let result = self.start_sync_loop_locked(SyncRole::Peer, &mut admission.inner);
+        if result.is_err() {
+            admission.inner.reset_stopped_session();
+        }
+        drop(admission);
+        result?;
         Ok(self.status())
     }
 
@@ -101,7 +117,7 @@ impl SyncRuntime {
             self.persist_session_intent(SyncSessionIntent::Stopped)?;
         }
         if self.status().enabled {
-            self.stop_inner(StopWait::Wait)?;
+            self.stop_inner()?;
         }
         tracing::info!(target: "echo_desktop::sync", operation = "sync_stop",
             "network sync stopped; local durable library writes remain enabled");
@@ -122,10 +138,10 @@ impl SyncRuntime {
             (inner.root, inner.host_address, status.role, inner.auto_sync)
         };
         if Some(self.active_root()?) != root {
-            self.stop_inner(StopWait::Wait)?;
+            self.stop_inner()?;
             return Err(SyncRuntimeError::LibraryUnavailable);
         }
-        self.stop_inner(StopWait::Wait)?;
+        self.stop_inner()?;
         let result = if role == SyncRole::Host {
             let address = address.ok_or(SyncRuntimeError::InvalidAddress)?;
             self.persist_session_intent(SyncSessionIntent::Enabled)?;
@@ -198,17 +214,74 @@ impl SyncRuntime {
             .ok_or(SyncRuntimeError::LibraryUnavailable)
     }
 
-    pub(super) fn set_started(
+    pub(super) fn prepare_session_start(
+        &self,
+        root: LibraryRootId,
+        attempt: Option<RestoreAttempt>,
+    ) -> Result<(), SyncRuntimeError> {
+        if let Some(attempt) = attempt {
+            if attempt.root != root || !self.restore_retry_is_current(attempt.generation, root) {
+                return Err(SyncRuntimeError::Busy);
+            }
+            return Ok(());
+        }
+        self.persist_enabled_intent_before_provisioning()
+    }
+
+    pub(super) fn validate_provisioned_session(
+        &self,
+        root: LibraryRootId,
+        attempt: Option<RestoreAttempt>,
+    ) -> Result<(), SyncRuntimeError> {
+        self.ensure_running()?;
+        if self.active_root()? != root {
+            return Err(SyncRuntimeError::LibraryUnavailable);
+        }
+        // A saved restore observes intent and must never re-enable an intent
+        // changed during provisioning. An explicit start can create a binding.
+        if attempt.is_some() {
+            return self.prepare_session_start(root, attempt);
+        }
+        self.persist_session_intent(SyncSessionIntent::Enabled)
+    }
+
+    pub(super) fn restore_admission(
+        &self,
+        attempt: Option<RestoreAttempt>,
+    ) -> Result<Option<std::sync::MutexGuard<'_, RestoreRetryState>>, SyncRuntimeError> {
+        let guard = if let Some(attempt) = attempt {
+            let retry = self
+                .restore_retry
+                .lock()
+                .map_err(|_| SyncRuntimeError::WorkerFailed)?;
+            if retry.generation.load(Ordering::Acquire) != attempt.generation {
+                return Err(SyncRuntimeError::Busy);
+            }
+            Some(retry)
+        } else {
+            None
+        };
+        self.ensure_running()?;
+        Ok(guard)
+    }
+
+    pub(super) fn admit_session(
         &self,
         root: LibraryRootId,
         binding: SyncBinding,
         role: SyncRole,
         address: String,
-    ) {
+        attempt: Option<RestoreAttempt>,
+    ) -> Result<SessionAdmission<'_>, SyncRuntimeError> {
         let mut inner = self
             .inner
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .map_err(|_| SyncRuntimeError::WorkerFailed)?;
+        // Exit checks these same producer slots under this lock. A late
+        // provisioner can never publish a session after that final sweep.
+        let generation = self.restore_admission(attempt)?;
+        inner.status.restore_attempts = None;
+        inner.status.restore_exhausted = false;
         inner.status.session_id += 1;
         inner.status.event_sequence += 1;
         inner.status.enabled = true;
@@ -226,6 +299,10 @@ impl SyncRuntime {
         SyncProgress::default().apply(&mut inner.status);
         inner.root = Some(root);
         inner.session_fenced = false;
+        Ok(SessionAdmission {
+            inner,
+            _generation: generation,
+        })
     }
 
     pub(super) fn change_state(&self, state: SyncState, error: Option<String>) {

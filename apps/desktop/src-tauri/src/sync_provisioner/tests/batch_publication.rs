@@ -31,12 +31,16 @@ struct JournalCounts {
 }
 
 struct CountingJournal {
+    blocked: Option<ObjectKey>,
     inner: Arc<SqliteDatabase>,
     counts: Arc<JournalCounts>,
 }
 
 impl RemoteResourceJournalPort for CountingJournal {
     fn prepare(&self, publication: &RemoteResourcePublication) -> Result<(), Error> {
+        if self.blocked == Some(publication.object) {
+            return Err(Error::conflict("target already claimed"));
+        }
         self.inner.prepare(publication)
     }
 
@@ -80,8 +84,17 @@ impl RemoteResourceJournalPort for CountingJournal {
 /// journal bodies, but persist every completed association in one SQLite
 /// transaction, in the input object order.
 #[test]
-#[allow(clippy::too_many_lines)]
 fn one_batch_persists_every_completed_association_in_one_transaction() {
+    check_publication_batch(None);
+}
+
+#[test]
+fn preparation_conflict_does_not_block_earlier_or_later_objects() {
+    check_publication_batch(Some(2));
+}
+
+#[allow(clippy::too_many_lines)]
+fn check_publication_batch(blocked_index: Option<usize>) {
     let directory = tempfile::tempdir().unwrap();
     let runtime = echo_desktop::runtime::app::assemble(
         &directory.path().join("replica.sqlite"),
@@ -158,11 +171,13 @@ fn one_batch_persists_every_completed_association_in_one_transaction() {
         expected_bytes.push(bytes);
     }
 
+    let blocked = blocked_index.map(|index| objects[index].0);
     let counts = Arc::new(JournalCounts::default());
     let deps = RemoteResourcePublishDeps {
         fs: Arc::new(RootConstrainedFileSystem::new(runtime.registry.clone())),
         hasher: Arc::new(Blake3ContentHasher::new(runtime.registry)),
         journal: Arc::new(CountingJournal {
+            blocked,
             inner: database.clone(),
             counts: Arc::clone(&counts),
         }),
@@ -170,9 +185,9 @@ fn one_batch_persists_every_completed_association_in_one_transaction() {
     let report =
         publish_remote_resource_batch(deps, database.as_ref(), &store, binding, root, &objects)
             .expect("every staged resource publishes");
-    assert_eq!(report.completed, count);
-    assert!(report.pending.is_empty());
-    assert!(report.failure.is_none());
+    assert_eq!(report.completed, count - usize::from(blocked.is_some()));
+    assert_eq!(report.pending, blocked.into_iter().collect::<Vec<_>>());
+    assert_eq!(report.failure.is_some(), blocked.is_some());
 
     assert_eq!(
         counts.finish.load(Ordering::SeqCst),
@@ -189,6 +204,7 @@ fn one_batch_persists_every_completed_association_in_one_transaction() {
         vec![objects
             .iter()
             .map(|(object, _)| *object)
+            .filter(|object| Some(*object) != blocked)
             .collect::<Vec<_>>()],
         "the batch keeps the input object order"
     );
@@ -199,6 +215,10 @@ fn one_batch_persists_every_completed_association_in_one_transaction() {
         "every journal body completed in the shared transaction"
     );
     for ((object, targets), bytes) in objects.iter().zip(&expected_bytes) {
+        if Some(*object) == blocked {
+            assert!(!database.remote_resource_media_ready(root, *object).unwrap());
+            continue;
+        }
         assert!(database.remote_resource_media_ready(root, *object).unwrap());
         let published = database
             .local_remote_resource_path(root, *object, &targets[0].manifest)

@@ -141,6 +141,17 @@ pub struct AppliedRemoteCursor {
 
 /// Apply a host-confirmed batch without generating local outbox mutations.
 pub trait RemoteApplyPort: Send + Sync {
+    /// Retire replayed successes only where the same host's completed snapshot
+    /// already covers them. Adapters without snapshot evidence retain the queue.
+    fn confirm_snapshot_receipts(
+        &self,
+        _host: DeviceId,
+        _anchor: CommitCheckpoint,
+        _receipts: Vec<SnapshotMutationReceipt>,
+    ) -> Result<usize, Error> {
+        Ok(0)
+    }
+
     fn apply_remote_batch(
         &self,
         binding: SyncBinding,
@@ -292,6 +303,14 @@ pub trait HostAppliedCheckpointPort: Send + Sync {
 pub struct QueuedMutation {
     pub candidate: MutationCandidate,
     pub changed_at_ms: Option<u64>,
+}
+
+/// The authenticated host response paired with the exact submitted event.
+/// A positive response alone never releases pending work.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SnapshotMutationReceipt {
+    pub submitted: QueuedMutation,
+    pub confirmation: StagedConfirmation,
 }
 
 /// Durable local replica work and its host checkpoint. Rejected mutations are

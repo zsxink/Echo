@@ -9,14 +9,23 @@ use super::control::{jittered_retry_delay, wait_for_sync_wakeup};
 impl SyncRuntime {
     pub(super) fn start_sync_loop(&self, role: SyncRole) -> Result<(), SyncRuntimeError> {
         self.ensure_running()?;
-        let cycle_port = self
-            .cycle_port
-            .clone()
-            .ok_or(SyncRuntimeError::Unconfigured)?;
         let mut inner = self
             .inner
             .lock()
             .map_err(|_| SyncRuntimeError::WorkerFailed)?;
+        self.start_sync_loop_locked(role, &mut inner)
+    }
+
+    pub(super) fn start_sync_loop_locked(
+        &self,
+        role: SyncRole,
+        inner: &mut Inner,
+    ) -> Result<(), SyncRuntimeError> {
+        self.ensure_running()?;
+        let cycle_port = self
+            .cycle_port
+            .clone()
+            .ok_or(SyncRuntimeError::Unconfigured)?;
         if inner.session_fenced {
             return Err(SyncRuntimeError::LibraryUnavailable);
         }
@@ -323,7 +332,6 @@ impl SyncRuntime {
             wake,
             thread: Some(thread),
         });
-        drop(inner);
         Ok(())
     }
 }

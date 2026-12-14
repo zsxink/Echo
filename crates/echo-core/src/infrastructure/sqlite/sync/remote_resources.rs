@@ -266,6 +266,64 @@ fn apply_finish_rows(
     Ok(())
 }
 
+/// Check before publishing directory evidence and again in the projecting
+/// writer transaction. A racing claimant can win between these boundaries.
+fn check_target_claims(
+    connection: &Connection,
+    publication: &RemoteResourcePublication,
+) -> Result<(), Error> {
+    let mut claimed = connection.prepare_cached(
+        "SELECT 1 FROM operation_items i JOIN operation_journal j ON j.operation_uuid=i.operation_uuid
+         WHERE j.library_root_uuid=?1 AND i.normalized_target_path=?2 AND i.claim_active=1
+         UNION ALL SELECT 1 FROM sync_remote_publication_claims
+         WHERE local_root_uuid=?1 AND normalized_relative_path=?2 AND released=0",
+    ).map_err(storage)?;
+    for item in &publication.items {
+        let path = RelativeMediaPath::new(&item.local_path)?;
+        if claimed
+            .exists(params![publication.root.to_string(), path.identity_key()])
+            .map_err(storage)?
+        {
+            return Err(Error::conflict("resource target is already claimed"));
+        }
+    }
+    Ok(())
+}
+
+impl SqliteDatabase {
+    /// Derive a retry identity before SQL has a journal row. Include the
+    /// previous associations so a later A → B → A update has a distinct ID.
+    pub fn planned_resource_operation(
+        &self,
+        root: LibraryRootId,
+        binding: crate::domain::sync::SyncBinding,
+        object: ObjectKey,
+        targets: &[RemoteResourceTarget],
+    ) -> Result<OperationId, Error> {
+        let (kind, id) = sync_manifests::identity(object);
+        self.with_reader(|connection| {
+            let mut query = connection.prepare_cached(
+                "SELECT library_relative_path,operation_uuid FROM sync_remote_resource_locations
+                 WHERE local_root_uuid=?1 AND object_type=?2 AND object_uuid=?3
+                 ORDER BY library_relative_path",
+            ).map_err(storage)?;
+            let previous = query
+                .query_map(params![root.to_string(), kind, id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(storage)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(storage)?;
+            let declaration = serde_json::to_string(&(root, binding, object, targets, previous))
+                .map_err(storage)?;
+            Ok(OperationId::from_uuid(super::durability::identity(
+                "resource-plan",
+                &declaration,
+            )))
+        })
+    }
+}
+
 impl RemoteResourceJournalPort for SqliteDatabase {
     fn prepare(&self, publication: &RemoteResourcePublication) -> Result<(), Error> {
         let control = self.library_control();
@@ -298,6 +356,7 @@ impl RemoteResourceJournalPort for SqliteDatabase {
                     return Ok(None);
                 }
                 validate_current(connection, &publication)?;
+                check_target_claims(connection, &publication)?;
                 resolve_previous_locations(connection, &mut publication)?;
                 let operation = transition_operation(&publication, "prepare")?;
                 super::durability::commit_resource_transition(
@@ -341,12 +400,11 @@ impl RemoteResourceJournalPort for SqliteDatabase {
             } else {
                 verify_previous_locations(&tx, &publication)?;
             }
+            check_target_claims(&tx, &publication)?;
             let (kind,id) = sync_manifests::identity(publication.object);
             tx.execute("INSERT INTO sync_remote_publications(operation_uuid,local_root_uuid,object_type,object_uuid,declaration_json,publication_json) VALUES(?1,?2,?3,?4,?5,?6)",params![publication.operation.to_string(),publication.root.to_string(),kind,id,declaration,serde_json::to_string(&publication).map_err(storage)?]).map_err(storage)?;
             for item in &publication.items {
                 let path = RelativeMediaPath::new(&item.local_path)?;
-                let existing_claim: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM operation_items i JOIN operation_journal j ON j.operation_uuid=i.operation_uuid WHERE j.library_root_uuid=?1 AND i.normalized_target_path=?2 AND i.claim_active=1)",params![publication.root.to_string(),path.identity_key()],|row| row.get(0)).map_err(storage)?;
-                if existing_claim { return Err(Error::conflict("resource target is claimed by a local file operation")); }
                 tx.execute("INSERT INTO sync_remote_publication_claims(operation_uuid,local_root_uuid,normalized_relative_path) VALUES(?1,?2,?3)",params![publication.operation.to_string(),publication.root.to_string(),path.identity_key()]).map_err(storage)?;
             }
             let operation = transition_operation(&publication, "prepare")?;
@@ -781,12 +839,16 @@ impl SqliteDatabase {
             // Select only objects with at least one unsatisfied declaration.
             // For these objects return every declaration: the publication
             // journal validates and finishes the entire resource set.
+            // Host log reclamation can precede local file publication. Look
+            // up the exact version's author in the online suffix or the
+            // binding's folded record, using its serialized ObjectKey index.
             let mut statement = connection.prepare_cached(
                 "WITH pending AS (
                     SELECT DISTINCT m.object_type,m.object_uuid
                     FROM sync_resource_manifests m
                     JOIN sync_object_versions v
                       ON v.object_type=m.object_type AND v.object_uuid=m.object_uuid
+                    JOIN sync_binding b ON b.singleton=1 AND b.local_root_uuid=?1
                     WHERE v.is_tombstone=0
                       AND NOT (m.object_type='song' AND EXISTS (
                         SELECT 1 FROM sync_song_aliases a WHERE a.alias_song_uuid=m.object_uuid))
@@ -797,12 +859,24 @@ impl SqliteDatabase {
                           AND l.object_uuid=m.object_uuid AND l.library_relative_path=m.library_relative_path
                           AND l.content_hash=m.content_hash AND p.completed=1)
                       AND (NOT ?2 OR (
-                        EXISTS (SELECT 1 FROM sync_commits c WHERE c.commit_seq=v.commit_seq AND (
-                          c.origin_device_id <> (SELECT value FROM device_state WHERE key='device_id')
+                        v.object_version=v.commit_seq AND EXISTS (
+                          SELECT 1 FROM (
+                            SELECT c.origin_device_id FROM sync_commits c
+                            WHERE c.commit_seq=v.commit_seq AND c.library_id=b.library_id
+                              AND c.authority_id=b.authority_id AND c.epoch=b.epoch
+                            UNION ALL
+                            SELECT json_extract(r.record_json,'$.Object.candidate.origin_device_id')
+                            FROM sync_snapshot_baseline_records r
+                            WHERE r.library_id=b.library_id AND r.authority_id=b.authority_id AND r.epoch=b.epoch
+                              AND r.object_key=json_object('kind',replace(v.object_type,'-','_'),'id',v.object_uuid)
+                              AND json_extract(r.record_json,'$.Object.version')=v.object_version
+                              AND json_extract(r.record_json,'$.Object.candidate.object')=r.object_key
+                          ) author
+                          WHERE author.origin_device_id <> (SELECT value FROM device_state WHERE key='device_id')
                           OR EXISTS (SELECT 1 FROM sync_remote_resource_locations l
                             JOIN sync_remote_publications p ON p.operation_uuid=l.operation_uuid
                             WHERE l.local_root_uuid=?1 AND l.object_type=m.object_type
-                              AND l.object_uuid=m.object_uuid AND p.completed=1)))
+                              AND l.object_uuid=m.object_uuid AND p.completed=1))
                         AND NOT EXISTS (SELECT 1 FROM sync_mutations local
                           WHERE local.object_type=m.object_type AND local.object_uuid=m.object_uuid
                             AND local.status='pending')))

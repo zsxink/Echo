@@ -259,9 +259,8 @@ fn exiting_runtime_does_not_wait_twice_for_pairing_cleanup() {
         binding,
         ..
     } = host_with_pending_pairing();
-    runtime.shutting_down.store(true, Ordering::Release);
     runtime
-        .stop_inner(StopWait::Bounded(Duration::from_millis(40)))
+        .shutdown_with_budget(Duration::from_millis(40))
         .unwrap();
     assert_eq!(
         cancellations.recv_timeout(Duration::from_secs(1)).unwrap(),
@@ -275,4 +274,43 @@ fn exiting_runtime_does_not_wait_twice_for_pairing_cleanup() {
         elapsed < Duration::from_millis(300),
         "drop took {elapsed:?}"
     );
+}
+
+#[test]
+fn shutdown_deactivates_the_host_and_signals_the_listener_before_waiting_for_a_cycle() {
+    let fixture = host_with_pending_pairing();
+    let runtime = &fixture.runtime;
+    let (stop, stopped) = oneshot::channel();
+    let (observed, notified) = mpsc::channel();
+    let listener = thread::spawn(move || {
+        let _ = observed.send(stopped.blocking_recv());
+    });
+    let cancelled = Arc::new(AtomicBool::new(false));
+    {
+        let mut inner = runtime.inner.lock().unwrap();
+        inner.host = Some(HostWorker {
+            stop: Some(stop),
+            thread: Some(listener),
+        });
+        inner.manual_cycle_cancel = Some(Arc::clone(&cancelled));
+    }
+    let cycle = runtime.cycle.lock().unwrap();
+    let exiting = Arc::clone(runtime);
+    let budget = Duration::from_millis(100);
+    let closer = thread::spawn(move || exiting.shutdown_with_budget(budget));
+    notified
+        .recv_timeout(Duration::from_secs(1))
+        .unwrap()
+        .unwrap();
+    assert!(cancelled.load(Ordering::Acquire));
+    assert_eq!(
+        fixture
+            .api
+            .create_pairing_invitation(DeviceId::new(), vec![1], Duration::from_secs(60))
+            .err(),
+        Some(PairingError::Unavailable)
+    );
+    closer.join().unwrap().unwrap();
+    assert!(runtime.inner.lock().unwrap().host.is_none());
+    drop(cycle);
 }

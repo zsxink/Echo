@@ -231,7 +231,6 @@ fn pause_timeout_retains_host_listener_until_a_retry_can_join_it() {
         .database
         .set_sync_session_intent(SyncSessionIntent::Enabled)
         .unwrap();
-    let advertisement = LanDiscovery::browse().unwrap();
     let (stop, stopped) = oneshot::channel();
     let (release, blocking) = mpsc::channel();
     let host_thread = thread::spawn(move || {
@@ -245,7 +244,6 @@ fn pause_timeout_retains_host_listener_until_a_retry_can_join_it() {
         inner.host = Some(HostWorker {
             stop: Some(stop),
             thread: Some(host_thread),
-            _advertisement: advertisement,
         });
     }
     // Ensure the blocking thread is released before runtime destruction on panic.

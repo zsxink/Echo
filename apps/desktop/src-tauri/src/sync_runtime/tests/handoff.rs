@@ -516,7 +516,7 @@ fn shutdown_serializes_with_admitted_provisioning_and_its_enabled_intent() {
     entering.recv_timeout(Duration::from_secs(2)).unwrap();
     let premature = completed.recv_timeout(Duration::from_millis(100)).ok();
     release.send(()).unwrap();
-    startup.join().unwrap().unwrap();
+    assert_eq!(startup.join().unwrap().unwrap_err(), SyncRuntimeError::Busy);
     shutdown.join().unwrap();
     assert!(
         premature.is_none(),

@@ -83,15 +83,17 @@ impl NativeSyncProvisioner {
         let resources = self.local_resource_store(peer.binding)?;
         let endpoint = Url::parse(&peer.address).map_err(|_| SyncRuntimeError::InvalidAddress)?;
         let client = Arc::clone(&transport.client);
-        let result = transport.runtime.block_on(async {
-            tokio::select! {
-                biased;
-                () = wait_for_sync_cancel(Arc::clone(cancelled)) => Err(SyncRuntimeError::Busy),
-                result = async {
-                    self.merge_peer_library(&client, &peer, &endpoint, &resources, root).await
-                } => result,
-            }
-        });
+        let result = transport
+            .runtime
+            .block_on(echo_sync::client::drain_cycle_io(async {
+                tokio::select! {
+                    biased;
+                    () = wait_for_sync_cancel(Arc::clone(cancelled)) => Err(SyncRuntimeError::Busy),
+                    result = async {
+                        self.merge_peer_library(&client, &peer, &endpoint, &resources, root).await
+                    } => result,
+                }
+            }));
         let result = finish_peer_transfer(result, resources.as_ref(), peer.binding);
         self.uploaded_resources
             .lock()
@@ -228,6 +230,13 @@ impl NativeSyncProvisioner {
             )
             .await
             .map_err(map_replica_sync_error)?;
+            self.confirm_snapshot_receipts(
+                root,
+                peer.host_device_id,
+                checkpoint,
+                report.snapshot_receipts,
+            )
+            .await?;
             previous_attempt = Some((
                 first.candidate.mutation_id,
                 checkpoint,
@@ -249,6 +258,34 @@ impl NativeSyncProvisioner {
             .await;
         self.reconcile_remote_delete_isolations(root);
         publication
+    }
+
+    async fn confirm_snapshot_receipts(
+        &self,
+        root: LibraryRootId,
+        host: DeviceId,
+        checkpoint: CommitCheckpoint,
+        receipts: Vec<echo_core::application::ports::SnapshotMutationReceipt>,
+    ) -> Result<(), SyncRuntimeError> {
+        if !receipts.is_empty() {
+            let database = Arc::clone(&self.database);
+            let catalog = Arc::clone(&self.pending_catalog_changed);
+            let scan_deps = Arc::clone(&self.scan_deps);
+            echo_sync::client::spawn_cycle_io(move || {
+                PreparedRemoteApply {
+                    database: &database,
+                    scan_deps: &scan_deps,
+                    root,
+                    host,
+                    catalog_changed: &catalog,
+                }
+                .confirm_snapshot_receipts(host, checkpoint, receipts)
+            })
+            .await
+            .map_err(|_| SyncRuntimeError::WorkerFailed)?
+            .map_err(|error| map_replica_sync_error(ReplicaSyncError::Core(error)))?;
+        }
+        Ok(())
     }
 
     /// Apply every published host page. Catalog pages are staged immediately:
@@ -338,7 +375,7 @@ impl NativeSyncProvisioner {
             // Directory recovery, validation and fsync can outlive an idle
             // HTTP connection. Keep the executor polling its transport tasks
             // while the writer completes the page before requesting the next.
-            let applied = tokio::task::spawn_blocking(move || {
+            let applied = echo_sync::client::spawn_cycle_io(move || {
                 let prepared = PreparedRemoteApply {
                     database: database.as_ref(),
                     scan_deps: &scan_deps,

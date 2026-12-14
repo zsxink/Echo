@@ -291,6 +291,28 @@ fn a_failed_startup_restore_is_diagnosable_and_keeps_the_saved_binding() {
 /// still provisioning must not publish its result afterwards.
 #[test]
 fn stopping_sync_fences_an_in_flight_startup_restore() {
+    assert_cancelled_start(
+        |runtime| runtime.stop().map(drop),
+        SyncSessionIntent::Stopped,
+    );
+}
+
+#[test]
+fn leave_and_root_handoff_fence_the_restore_before_admission() {
+    assert_cancelled_start(
+        |runtime| runtime.leave_sync().map(drop),
+        SyncSessionIntent::Stopped,
+    );
+    assert_cancelled_start(
+        |runtime| runtime.begin_root_handoff().map(drop),
+        SyncSessionIntent::Enabled,
+    );
+}
+
+fn assert_cancelled_start(
+    cancel: fn(&SyncRuntime) -> Result<(), SyncRuntimeError>,
+    expected_intent: SyncSessionIntent,
+) {
     let (_directory, database, provisioner) = fixture();
     database
         .set_sync_session_intent(SyncSessionIntent::Enabled)
@@ -313,7 +335,7 @@ fn stopping_sync_fences_an_in_flight_startup_restore() {
         .load(Ordering::Acquire);
     let stopper = {
         let runtime = Arc::clone(&runtime);
-        thread::spawn(move || runtime.stop())
+        thread::spawn(move || cancel(&runtime))
     };
     // The stop fences the attempt before it waits for the transition lock the
     // attempt is holding.
@@ -334,14 +356,14 @@ fn stopping_sync_fences_an_in_flight_startup_restore() {
         !states.contains(&SyncState::Connected) && !states.contains(&SyncState::Hosting),
         "a fenced attempt must not publish a session: {states:?}"
     );
-    assert!(!runtime.status().enabled);
+    assert_no_admission(&runtime);
     assert_eq!(
         database
             .current_sync_configuration()
             .unwrap()
             .unwrap()
             .session_intent,
-        SyncSessionIntent::Stopped
+        expected_intent
     );
     runtime.shutdown().unwrap();
 }
@@ -404,6 +426,23 @@ fn shutdown_joins_the_background_restore_worker() {
     );
 }
 
+fn assert_no_admission(runtime: &SyncRuntime) {
+    let inner = runtime.inner.lock().unwrap();
+    assert!(!inner.status.enabled);
+    assert_eq!(inner.status.state, SyncState::Disabled);
+    assert_eq!(
+        inner.status.session_id, 0,
+        "even a briefly started session increments the ID"
+    );
+    assert_eq!(inner.status.restore_attempts, None);
+    assert!(!inner.status.restore_exhausted);
+    assert!(!inner.auto_sync);
+    assert!(inner.sync_loop.is_none());
+    assert!(inner.host.is_none());
+    assert!(inner.pairing_api.is_none());
+    drop(inner);
+}
+
 #[test]
 fn controls_return_busy_while_startup_restoration_owns_transition() {
     struct ResumeOnDrop(mpsc::Sender<()>);
@@ -447,6 +486,116 @@ fn controls_return_busy_while_startup_restoration_owns_transition() {
         SyncSessionIntent::Enabled
     );
     release.0.send(()).unwrap();
+    wait_until(
+        "the cancelled worker to exit without a cleanup command",
+        || {
+            runtime
+                .restore_retry
+                .lock()
+                .unwrap()
+                .worker
+                .as_ref()
+                .unwrap()
+                .thread
+                .is_finished()
+        },
+    );
+    assert_no_admission(&runtime);
+    assert_eq!(
+        published.states(),
+        vec![SyncState::Restoring, SyncState::Disabled]
+    );
+    let started = runtime.peer_start().unwrap();
+    assert!(started.enabled);
+    assert_eq!(started.session_id, 1);
+    assert!(runtime.inner.lock().unwrap().sync_loop.is_some());
     runtime.shutdown().unwrap();
-    assert!(!published.states().contains(&SyncState::Connected));
+}
+
+#[test]
+fn shutdown_times_out_while_provisioning_and_rejects_the_late_session() {
+    let (_directory, database, provisioner) = fixture();
+    database
+        .set_sync_session_intent(SyncSessionIntent::Enabled)
+        .unwrap();
+    let (reached, resume) = provisioner.park_next_start();
+    let runtime = runtime(Arc::clone(&database), provisioner);
+    let published = Published::default();
+    published.attach(&runtime);
+    runtime.start_saved_session_restore().unwrap();
+    reached.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    let exiting = Arc::clone(&runtime);
+    let (done, completed) = mpsc::channel();
+    let budget = Duration::from_millis(60);
+    let closer = thread::spawn(move || {
+        let start = Instant::now();
+        let result = exiting.shutdown_with_budget(budget);
+        let _ = done.send((result, start.elapsed()));
+    });
+    // Dropping resume on panic also releases the parked provisioner.
+    let (result, elapsed) = completed.recv_timeout(Duration::from_secs(1)).unwrap();
+    result.unwrap();
+    assert!(
+        elapsed <= budget + Duration::from_millis(50),
+        "exit took {elapsed:?}"
+    );
+    assert_eq!(runtime.peer_start().unwrap_err(), SyncRuntimeError::Busy);
+    assert!(runtime.restore_retry.lock().unwrap().worker.is_none());
+    resume.send(()).unwrap();
+    closer.join().unwrap();
+    wait_until("the fenced restore to return", || {
+        runtime.transition.try_lock().is_ok()
+    });
+    assert!(!runtime.status().enabled);
+    assert!(runtime.inner.lock().unwrap().sync_loop.is_none());
+    assert_eq!(published.states(), vec![SyncState::Restoring]);
+    assert_eq!(
+        database
+            .current_sync_configuration()
+            .unwrap()
+            .unwrap()
+            .session_intent,
+        SyncSessionIntent::Enabled
+    );
+}
+
+#[test]
+fn busy_pause_during_failed_provisioning_finishes_restoring_without_retry() {
+    let (_directory, database, provisioner) = fixture();
+    database
+        .set_sync_session_intent(SyncSessionIntent::Enabled)
+        .unwrap();
+    provisioner.fail.store(true, Ordering::Release);
+    let (reached, resume) = provisioner.park_next_start();
+    let runtime = runtime(Arc::clone(&database), provisioner.clone());
+    let published = Published::default();
+    published.attach(&runtime);
+    runtime.start_saved_session_restore().unwrap();
+    reached.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(
+        runtime
+            .pause_with_control_budget(Duration::ZERO)
+            .unwrap_err(),
+        SyncRuntimeError::Busy
+    );
+    resume.send(()).unwrap();
+    wait_until("the failed provisioner to observe cancellation", || {
+        runtime
+            .restore_retry
+            .lock()
+            .unwrap()
+            .worker
+            .as_ref()
+            .unwrap()
+            .thread
+            .is_finished()
+    });
+    assert_no_admission(&runtime);
+    assert_eq!(provisioner.started(), 1);
+    assert_eq!(
+        published.states(),
+        vec![SyncState::Restoring, SyncState::Disabled]
+    );
+    runtime.shutdown().unwrap();
 }

@@ -4,7 +4,9 @@
 
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 
-use crate::application::ports::{AppliedRemoteCursor, RemoteApplyPort, RemoteCommit};
+use crate::application::ports::{
+    AppliedRemoteCursor, RemoteApplyPort, RemoteCommit, SnapshotMutationReceipt,
+};
 use crate::domain::sync::{CommitCheckpoint, CommitSeq, DeviceId, ObjectKey, SyncBinding};
 use crate::error::Error;
 use crate::logging::SyncPhaseTimer;
@@ -13,6 +15,19 @@ use super::super::support::{now_ms, storage};
 use super::super::SqliteDatabase;
 
 impl RemoteApplyPort for SqliteDatabase {
+    fn confirm_snapshot_receipts(
+        &self,
+        host: DeviceId,
+        anchor: CommitCheckpoint,
+        receipts: Vec<SnapshotMutationReceipt>,
+    ) -> Result<usize, Error> {
+        let root = self
+            .current_sync_configuration()?
+            .ok_or_else(|| Error::conflict("snapshot receipt requires an active binding"))?
+            .local_root;
+        self.confirm_snapshot_receipts_for_root(root, host, anchor, receipts)
+    }
+
     fn apply_remote_batch(
         &self,
         binding: SyncBinding,

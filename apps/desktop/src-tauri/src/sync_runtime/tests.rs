@@ -1,5 +1,20 @@
 use super::*;
 
+impl SyncRuntime {
+    fn set_started(
+        &self,
+        root: LibraryRootId,
+        binding: SyncBinding,
+        role: SyncRole,
+        address: String,
+    ) {
+        drop(
+            self.admit_session(root, binding, role, address, None)
+                .unwrap(),
+        );
+    }
+}
+
 /// Restore the saved session synchronously.
 ///
 /// Production restores in the background (see
