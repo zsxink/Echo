@@ -86,6 +86,7 @@ impl SqliteDatabase {
     }
 
     /// Append current shared facts once, after any already queued local edits.
+    /// On an existing host, also reconcile rejected historical play counts.
     /// The durable marker and every snapshot commit atomically. Local missing
     /// files and undoable deletes remain live shared objects until finalization.
     ///
@@ -121,7 +122,9 @@ impl SqliteDatabase {
                 if completed_root != root_uuid {
                     return Err(Error::conflict("baseline belongs to another local root"));
                 }
-                return Ok(0);
+                let repaired = super::host_play_history::enqueue_missing(&tx, &root_uuid)?;
+                tx.commit().map_err(storage)?;
+                return Ok(repaired);
             }
             let count = enqueue_current(&tx, &root_uuid)?
                 + super::recovery::enqueue_recovered_tombstones(&tx, &root_uuid)?;

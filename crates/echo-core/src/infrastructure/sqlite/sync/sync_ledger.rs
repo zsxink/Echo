@@ -11,7 +11,7 @@ use crate::application::ports::{
 };
 use crate::domain::ids::LibraryRootId;
 use crate::domain::sync::{
-    check_candidate_against_tombstone, confirm_candidate_at, payload_changed_at_ms,
+    check_candidate_against_tombstone, confirm_with_host_history_at, payload_changed_at_ms,
     CommitCheckpoint, CommitSeq, Confirmation, ConfirmationError, ConfirmedObject, DeviceId,
     FinalTombstone, MutationCandidate, MutationId, ObjectKey, ObjectVersion, OriginAnchor,
     OriginCursor, SyncBinding, TombstoneDecisionError,

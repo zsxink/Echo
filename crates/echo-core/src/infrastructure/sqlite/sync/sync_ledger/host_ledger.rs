@@ -458,6 +458,10 @@ fn stage_candidate_at(
     if let Some(staged) = prior_confirmation(tx, &origin, candidate, payload_digest.as_str())? {
         return Ok(staged);
     }
+    // Validate the frozen event before mapping duplicate audio to the
+    // canonical song. Its original ID is part of the local queue evidence.
+    let history =
+        super::super::host_play_history::local_evidence(tx, configured.4.as_deref(), candidate)?;
     let candidate = normalize_member_alias_object(tx, candidate.clone())?;
     let submitted_resources = candidate.resource_refs.clone();
     let (candidate, song_alias) = super::super::song_aliases::normalize(tx, candidate)?;
@@ -484,13 +488,14 @@ fn stage_candidate_at(
     // release, so it is a fallback, never the primary source.
     let candidate_changed_at_ms =
         changed_at_ms.unwrap_or_else(|| payload_changed_at_ms(&candidate.payload).unwrap_or(0));
-    let decision = confirm_candidate_at(
+    let decision = confirm_with_host_history_at(
         current.as_ref(),
         cursor,
         &canonical_candidate,
         sequence,
         candidate_changed_at_ms,
         current_changed_at_ms,
+        history.as_ref(),
     );
 
     if let Err(rejection) = decision {
