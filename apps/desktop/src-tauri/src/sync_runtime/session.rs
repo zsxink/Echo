@@ -23,11 +23,16 @@ impl SyncRuntime {
             .as_ref()
             .ok_or(SyncRuntimeError::Unconfigured)?;
         let root = self.active_root()?;
-        self.persist_session_intent(SyncSessionIntent::Enabled)?;
+        self.persist_enabled_intent_before_provisioning()?;
         let host = provisioner.host(root)?;
         if self.active_root()? != root {
             return Err(SyncRuntimeError::LibraryUnavailable);
         }
+        // A first-time host start has no binding to update before provisioning;
+        // provisioning creates it with the default `stopped` intent. A role
+        // switch likewise replaces the binding. Persist the intent now so the
+        // session survives a restart.
+        self.persist_session_intent(SyncSessionIntent::Enabled)?;
         let listener = TcpListener::bind(SocketAddr::new(address, SYNC_PORT))
             .map_err(|_| SyncRuntimeError::BindFailed)?;
         listener

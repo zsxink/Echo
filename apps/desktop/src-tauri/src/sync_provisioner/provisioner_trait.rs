@@ -413,15 +413,6 @@ impl SyncCyclePort for NativeSyncProvisioner {
             return Err(SyncRuntimeError::LibraryUnavailable);
         }
         if cancelled.load(Ordering::Acquire) {
-            if let Ok(resources) = self.local_resource_store(configuration.binding) {
-                if let Err(error) = resources.clear_binding(configuration.binding) {
-                    tracing::warn!(
-                        target: "echo_desktop::sync",
-                        %error,
-                        "cancelled host sync transfer cache cleanup failed"
-                    );
-                }
-            }
             return Err(SyncRuntimeError::Busy);
         }
         let resources = self.local_resource_store(configuration.binding)?;

@@ -184,6 +184,32 @@ pub trait HostCommitLedgerPort: Send + Sync {
     ) -> Result<Vec<PublishedCommit>, Error>;
 }
 
+/// One local mutation and the edit time frozen on the sender's queue. A batch
+/// keeps these adjacent so the ledger can apply the same arbitration rule as a
+/// single confirmation without re-reading mutable queue rows.
+#[derive(Clone, Debug)]
+pub struct BatchConfirmationEntry {
+    pub candidate: MutationCandidate,
+    pub changed_at_ms: Option<u64>,
+}
+
+/// Durable host ledger operations used by the local baseline drain. Incoming
+/// HTTP confirmations keep the single-entry [`HostCommitLedgerPort`] path.
+pub trait HostBatchConfirmationPort: Send + Sync {
+    /// Stage every entry in one SQLite transaction and persist one complete
+    /// directory after-image for the whole batch. Returns the outcomes in input
+    /// order; an `OutOfOrderPredecessor` stops the batch at that entry.
+    fn stage_confirmation_batch(
+        &self,
+        binding: SyncBinding,
+        entries: &[BatchConfirmationEntry],
+    ) -> Result<Vec<StagedConfirmation>, Error>;
+
+    /// Publish the given contiguous pending checkpoints in one SQLite
+    /// transaction and one focused directory commit.
+    fn mark_published_batch(&self, checkpoints: &[CommitCheckpoint]) -> Result<(), Error>;
+}
+
 /// Re-check a peer's current host authorization for every protected request.
 /// Credential possession alone is insufficient because revocation must take
 /// effect for already-running server instances and existing TLS sessions.

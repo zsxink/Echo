@@ -21,6 +21,7 @@ use uuid::Uuid;
 #[derive(Default)]
 struct PreparedCapture<'a> {
     publication: Option<CommitCheckpoint>,
+    publication_batch: Option<Vec<(CommitCheckpoint, Option<Uuid>)>>,
     resource_publication: Option<RemoteResourcePublication>,
     remote_page: Option<RemotePage<'a>>,
 }
@@ -36,9 +37,23 @@ impl PreparedCapture<'_> {
     ) -> Result<LibraryBatch, Error> {
         let Self {
             publication,
+            publication_batch,
             resource_publication,
             remote_page,
         } = self;
+        let focused_batch = publication_batch
+            .as_deref()
+            .map(|checkpoints| {
+                publication::capture_batch(
+                    durability,
+                    connection,
+                    root,
+                    batch.library_id,
+                    checkpoints,
+                )
+            })
+            .transpose()?
+            .flatten();
         let focused = publication
             .map(|checkpoint| {
                 publication::capture(durability, connection, root, batch.library_id, checkpoint)
@@ -61,7 +76,9 @@ impl PreparedCapture<'_> {
             )?,
             _ => None,
         };
-        if let Some(ledger) = focused {
+        if let Some(states) = focused_batch {
+            batch.state.extend(states);
+        } else if let Some(ledger) = focused {
             batch.state.push(ledger);
         } else if let Some(publication) = focused_resource {
             batch
@@ -159,6 +176,26 @@ pub(crate) fn commit_publication_projection(
     )
 }
 
+pub(crate) fn commit_publication_batch_projection(
+    control: Option<Arc<dyn ControlPlanePort>>,
+    tx: Transaction<'_>,
+    root: LibraryRootId,
+    operation: Uuid,
+    checkpoints: Vec<(CommitCheckpoint, Option<Uuid>)>,
+) -> Result<(), Error> {
+    commit_prepared_projection(
+        control,
+        tx,
+        root,
+        ChangeOrigin::HostConfirmation,
+        operation,
+        PreparedCapture {
+            publication_batch: Some(checkpoints),
+            ..PreparedCapture::default()
+        },
+    )
+}
+
 /// SQL has only planned the result; directory persistence precedes its commit.
 fn commit_prepared_projection(
     control: Option<Arc<dyn ControlPlanePort>>,
@@ -214,6 +251,13 @@ fn commit_prepared_projection(
             if !publication::matches_saved(&tx, manifest.library_id, checkpoint, &saved)? {
                 return Err(Error::conflict(
                     "saved publication operation belongs to another ledger",
+                ));
+            }
+        }
+        if let Some(checkpoints) = capture.publication_batch.as_deref() {
+            if !publication::matches_saved_batch(&tx, manifest.library_id, checkpoints, &saved)? {
+                return Err(Error::conflict(
+                    "saved publication batch belongs to another ledger",
                 ));
             }
         }

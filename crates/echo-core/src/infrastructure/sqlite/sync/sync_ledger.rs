@@ -6,7 +6,8 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
 
 use crate::application::ports::{
-    HostCommitLedgerPort, HostPeerAuthorizationPort, PublishedCommit, StagedConfirmation,
+    BatchConfirmationEntry, HostBatchConfirmationPort, HostCommitLedgerPort,
+    HostPeerAuthorizationPort, PublishedCommit, StagedConfirmation,
 };
 use crate::domain::ids::LibraryRootId;
 use crate::domain::sync::{

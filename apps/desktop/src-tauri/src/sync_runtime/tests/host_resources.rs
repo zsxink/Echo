@@ -43,7 +43,9 @@ mod cases {
         VAULT.call_once(|| {
             let root =
                 std::env::temp_dir().join(format!("echo-sync-test-vault-{}", std::process::id()));
-            configure_local_vault(root).unwrap();
+            // The vault is process-wide; another test module may have configured
+            // the same path first.
+            let _ = configure_local_vault(root);
         });
     }
 

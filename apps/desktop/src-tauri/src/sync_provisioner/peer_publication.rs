@@ -129,52 +129,62 @@ impl NativeSyncProvisioner {
             .by_id(root)
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
             .ok_or(SyncRuntimeError::LibraryUnavailable)?;
-        // Stage the whole page before publishing any of it, two resources at a
-        // time: the design's "two resource streams per session". Downloading
-        // one resource per object and publishing between them made a page of
-        // small songs cost one round trip plus one journal append each, which
-        // is what pushed media-bearing changes well past the one-second
-        // discovery promise. Publication stays in page order because the
-        // journal appends one operation per object. A staging failure leaves
-        // the page unpublished for the next cycle, which is idempotent: the
-        // blobs that did arrive come back as `prepare`-complete.
-        let mut window = sets.iter().flat_map(|(_object, targets)| targets.iter());
-        while let Some(first) = window.next() {
-            if let Some(second) = window.next() {
-                let (first, second) = tokio::join!(
-                    self.stage_remote_resource(client, peer, endpoint, &library, first, resources),
-                    self.stage_remote_resource(client, peer, endpoint, &library, second, resources),
-                );
-                first?;
-                second?;
-            } else {
-                self.stage_remote_resource(client, peer, endpoint, &library, first, resources)
-                    .await?;
+        // Publish in bounded object batches. Within a batch every resource is
+        // staged before any object is published, two resources at a time: the
+        // design's "two resource streams per session". Downloading one resource
+        // per object and publishing between them made a page of small songs
+        // cost one round trip plus one journal append each, which is what
+        // pushed media-bearing changes well past the one-second discovery
+        // promise. Publication stays in page order because the journal appends
+        // one operation per object. A staging failure leaves only the current
+        // batch unpublished for the next cycle, which is idempotent: the blobs
+        // that did arrive come back as `prepare`-complete, and every earlier
+        // batch stays published.
+        for batch in sets.chunks(RESOURCE_PUBLICATION_BATCH_OBJECTS) {
+            let mut window = batch.iter().flat_map(|(_object, targets)| targets.iter());
+            while let Some(first) = window.next() {
+                if let Some(second) = window.next() {
+                    let (first, second) = tokio::join!(
+                        self.stage_remote_resource(
+                            client, peer, endpoint, &library, first, resources
+                        ),
+                        self.stage_remote_resource(
+                            client, peer, endpoint, &library, second, resources
+                        ),
+                    );
+                    first?;
+                    second?;
+                } else {
+                    self.stage_remote_resource(client, peer, endpoint, &library, first, resources)
+                        .await?;
+                }
             }
-        }
-        for (object, targets) in sets {
-            let deps = self.publication.clone();
-            let database = Arc::clone(&self.database);
-            let store = Arc::clone(resources);
-            let binding = peer.binding;
-            let catalog_changed = Arc::clone(&self.pending_catalog_changed);
-            tokio::task::spawn_blocking(move || {
-                publish_remote_resource_set(
-                    deps,
-                    database.as_ref(),
-                    &store,
-                    binding,
-                    root,
-                    object,
-                    &targets,
-                )?;
-                // Blocking publication may complete after the cancellable
-                // transport future has been dropped. Retain that work too.
-                catalog_changed.store(true, Ordering::Release);
-                Ok::<(), SyncRuntimeError>(())
-            })
-            .await
-            .map_err(|_| SyncRuntimeError::WorkerFailed)??;
+            for (object, targets) in batch {
+                let deps = self.publication.clone();
+                let database = Arc::clone(&self.database);
+                let store = Arc::clone(resources);
+                let binding = peer.binding;
+                let catalog_changed = Arc::clone(&self.pending_catalog_changed);
+                let object = *object;
+                let targets = targets.clone();
+                tokio::task::spawn_blocking(move || {
+                    publish_remote_resource_set(
+                        deps,
+                        database.as_ref(),
+                        &store,
+                        binding,
+                        root,
+                        object,
+                        &targets,
+                    )?;
+                    // Blocking publication may complete after the cancellable
+                    // transport future has been dropped. Retain that work too.
+                    catalog_changed.store(true, Ordering::Release);
+                    Ok::<(), SyncRuntimeError>(())
+                })
+                .await
+                .map_err(|_| SyncRuntimeError::WorkerFailed)??;
+            }
         }
         Ok(())
     }

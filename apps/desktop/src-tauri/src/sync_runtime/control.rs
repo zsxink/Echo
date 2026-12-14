@@ -58,11 +58,14 @@ impl SyncRuntime {
             .as_ref()
             .ok_or(SyncRuntimeError::Unconfigured)?;
         let root = self.active_root()?;
-        self.persist_session_intent(SyncSessionIntent::Enabled)?;
+        self.persist_enabled_intent_before_provisioning()?;
         let peer = provisioner.peer(root)?;
         if self.active_root()? != root {
             return Err(SyncRuntimeError::LibraryUnavailable);
         }
+        // Provisioning creates the binding on a library's first start, so the
+        // intent persisted before it only covered an existing binding.
+        self.persist_session_intent(SyncSessionIntent::Enabled)?;
         self.set_started(root, peer.binding, SyncRole::Peer, peer.address);
         // A successful pairing must begin synchronization immediately. The
         // previous auto_sync gate defaulted to false for a fresh runtime, so a

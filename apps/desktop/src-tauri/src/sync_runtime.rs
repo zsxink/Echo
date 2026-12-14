@@ -755,6 +755,24 @@ impl SyncRuntime {
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)
     }
 
+    /// Persist the enabled intent before provisioning when a binding already
+    /// exists. A library that has never joined or hosted has no `sync_binding`
+    /// row yet — provisioning creates it — so there is nothing to update here;
+    /// the caller persists the intent again once provisioning succeeded.
+    pub(super) fn persist_enabled_intent_before_provisioning(
+        &self,
+    ) -> Result<(), SyncRuntimeError> {
+        let bound = self
+            .database
+            .current_sync_configuration()
+            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
+            .is_some();
+        if bound {
+            self.persist_session_intent(SyncSessionIntent::Enabled)?;
+        }
+        Ok(())
+    }
+
     fn stop_sync_loop(&self) -> Result<(), SyncRuntimeError> {
         let worker = self
             .inner

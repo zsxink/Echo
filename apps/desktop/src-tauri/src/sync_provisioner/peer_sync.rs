@@ -5,6 +5,28 @@
 #[allow(clippy::wildcard_imports)] // 拆分自单文件：继承父模块导入域
 use super::*;
 
+/// Drop the binding's transfer partition only after a fully successful merge
+/// cycle. A failed or cancelled cycle keeps the checkpoint, `.part` and
+/// verified `.blob` files so the next cycle resumes instead of re-downloading
+/// every confirmed chunk. Explicit detach and rebind keep their own cleanup
+/// paths.
+pub(super) fn finish_peer_transfer(
+    result: Result<(), SyncRuntimeError>,
+    resources: &FileResourceStore,
+    binding: SyncBinding,
+) -> Result<(), SyncRuntimeError> {
+    if result.is_ok() {
+        if let Err(error) = resources.clear_binding(binding) {
+            tracing::warn!(
+                target: "echo_desktop::sync",
+                %error,
+                "peer sync transfer cache cleanup failed"
+            );
+        }
+    }
+    result
+}
+
 impl NativeSyncProvisioner {
     pub(super) fn synchronize_peer(
         &self,
@@ -61,13 +83,7 @@ impl NativeSyncProvisioner {
                 } => result,
             }
         });
-        if let Err(error) = resources.clear_binding(peer.binding) {
-            tracing::warn!(
-                target: "echo_desktop::sync",
-                %error,
-                "peer sync transfer cache cleanup failed"
-            );
-        }
+        let result = finish_peer_transfer(result, resources.as_ref(), peer.binding);
         self.uploaded_resources
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
