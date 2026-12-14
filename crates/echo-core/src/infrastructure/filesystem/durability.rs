@@ -2,6 +2,8 @@
 //! creates locks or mutates files. Historical operation evidence is ID-addressed.
 mod assets;
 mod checkpoint;
+mod receipt_codec;
+pub(super) mod receipt_maintenance;
 mod snapshot;
 mod validation_cache;
 mod verified_files;
@@ -91,6 +93,16 @@ fn decode<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T, Error> {
 fn relative(id: uuid::Uuid, file: &str) -> String {
     format!("echo/transactions/{id}/{file}")
 }
+fn read_receipt(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+    id: uuid::Uuid,
+) -> Result<Option<String>, Error> {
+    portable::read(registry, root, &receipt(id), LIMIT)?
+        .map(|raw| receipt_codec::unpack(raw).map(|(original, _)| original))
+        .transpose()
+}
+
 fn receipt(id: uuid::Uuid) -> String {
     let id = id.to_string();
     format!("echo/state/operations/{}/{id}.json", &id[..2])
@@ -127,7 +139,7 @@ pub(in crate::infrastructure::filesystem) fn enable_journal(
     if !current.is_compatible() {
         return Err(invalid("unsupported library manifest format"));
     }
-    if current.format_version == crate::domain::library::CURRENT_FORMAT_VERSION {
+    if current.format_version >= crate::domain::library::CURRENT_FORMAT_VERSION {
         // After an interrupted manifest directory sync, a retry can see v3
         // without an additional barrier here. A new commit's prepared-file
         // publication syncs echo and root before its marker becomes durable.
@@ -169,7 +181,7 @@ pub(super) fn read_operation_covered_by(
     anchor: Option<&LibraryCheckpoint>,
 ) -> Result<Option<LibraryCommit>, Error> {
     let raw_marker = portable::read(registry, root, &relative(id, "committed.json"), 4096)?;
-    let raw = if let Some(raw) = portable::read(registry, root, &receipt(id), LIMIT)? {
+    let raw = if let Some(raw) = read_receipt(registry, root, id)? {
         Some(raw)
     } else if raw_marker.is_some() {
         portable::read(registry, root, &relative(id, "prepared.json"), LIMIT)?
@@ -252,9 +264,11 @@ pub(super) fn chain(
         }
         // GC removes marker last. Once an anchor covers it, a receipt supplies
         // the frozen original if the prepared file was already removed.
-        let raw = portable::read(registry, root, &relative(id, "prepared.json"), LIMIT)?
-            .or(portable::read(registry, root, &receipt(id), LIMIT)?)
-            .ok_or_else(|| invalid("committed transaction has no redo payload"))?;
+        let raw = match portable::read(registry, root, &relative(id, "prepared.json"), LIMIT)? {
+            Some(prepared) => prepared,
+            None => read_receipt(registry, root, id)?
+                .ok_or_else(|| invalid("committed transaction has no redo payload"))?,
+        };
         let commit: LibraryCommit = decode(&raw)?;
         cache.validate(DocumentKind::Commit, root, &raw, || commit.validate())?;
         if commit.batch.operation_id != id

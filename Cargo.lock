@@ -1082,8 +1082,10 @@ dependencies = [
 name = "echo-core"
 version = "0.3.2"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "dunce",
+ "flate2",
  "fs2",
  "image",
  "lofty",

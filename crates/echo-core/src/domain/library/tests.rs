@@ -701,11 +701,11 @@ fn manifest_v3_explicitly_reads_legacy_but_refuses_invalid_and_future_versions()
     let mut manifest = LibraryManifest::new(LibraryId::from_uuid(uuid::Uuid::from_u128(1)), "test");
     assert_eq!(manifest.format_version, 3);
     assert!(manifest.is_compatible());
-    for supported in [1, 2] {
+    for supported in [1, 2, 4] {
         manifest.format_version = supported;
         assert!(manifest.is_compatible());
     }
-    for unsupported in [0, 4, u64::MAX] {
+    for unsupported in [0, 5, u64::MAX] {
         manifest.format_version = unsupported;
         assert!(!manifest.is_compatible());
     }

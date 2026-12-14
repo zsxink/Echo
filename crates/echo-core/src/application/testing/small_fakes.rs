@@ -37,8 +37,7 @@ use std::time::Duration;
 use crate::application::ports::*;
 use crate::domain::ids::*;
 use crate::domain::library::{
-    LibraryManifest, PortableRecord, PortableSerialize, RecordKind, CURRENT_FORMAT_VERSION,
-    MEDIA_ROOT,
+    LibraryManifest, PortableRecord, PortableSerialize, RecordKind, MEDIA_ROOT,
 };
 use crate::error::Error;
 
@@ -707,11 +706,9 @@ impl ControlPlanePort for MemoryControlPlane {
     fn manifest_state(&self, root: LibraryRootId) -> Result<ManifestState, Error> {
         Ok(match self.manifest_of(root) {
             None => ManifestState::Absent,
-            Some(manifest) if manifest.format_version > CURRENT_FORMAT_VERSION => {
-                ManifestState::Incompatible {
-                    format_version: manifest.format_version,
-                }
-            }
+            Some(manifest) if !manifest.is_compatible() => ManifestState::Incompatible {
+                format_version: manifest.format_version,
+            },
             Some(manifest) => ManifestState::Compatible(manifest),
         })
     }

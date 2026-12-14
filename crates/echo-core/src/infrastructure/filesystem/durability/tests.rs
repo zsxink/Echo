@@ -525,6 +525,7 @@ mod scoped_state;
 
 mod gc_performance;
 mod materialization_batch;
+mod receipts;
 mod replay_cache;
 mod resources;
 mod retention;

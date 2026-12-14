@@ -167,7 +167,8 @@ fn validate_commit_manifest(
 ) -> Result<(), Error> {
     batch.validate()?;
     let current_manifest = manifest(registry, root)?;
-    if current_manifest.format_version != crate::domain::library::CURRENT_FORMAT_VERSION
+    if !current_manifest.is_compatible()
+        || current_manifest.format_version < crate::domain::library::CURRENT_FORMAT_VERSION
         || current_manifest.library_id != batch.library_id
     {
         return Err(invalid("unsupported format or incorrect library identity"));

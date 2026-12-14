@@ -136,7 +136,39 @@ impl std::fmt::Debug for CommitTestHook {
     }
 }
 
+pub use super::durability::receipt_maintenance::{ReceiptMode, ReceiptReport};
+
 impl RootControlPlane {
+    /// Inspect or convert operation evidence on an offline library. This does
+    /// not perform ordinary recovery, change the journal or contact peers.
+    ///
+    /// # Errors
+    /// Rejects incompatible roots, busy writers and unverifiable evidence.
+    pub fn maintain_receipts(
+        &self,
+        root: LibraryRootId,
+        mode: ReceiptMode,
+    ) -> Result<ReceiptReport, Error> {
+        self.prepare_read(root, false)?;
+        if self.manifest_unlocked(root)?.is_none() {
+            return Err(Error::conflict(
+                "receipt maintenance requires an existing library",
+            ));
+        }
+        let _guard = if mode == ReceiptMode::Preview {
+            None
+        } else {
+            Some(self.prepare_write(root, false)?)
+        };
+        super::durability::receipt_maintenance::maintain(
+            &self.registry,
+            &self.validation_cache,
+            root,
+            mode,
+            &mut |_, _| Ok(()),
+        )
+    }
+
     /// Install an instance-local filesystem boundary hook for lifecycle tests.
     #[cfg(any(test, feature = "testkit"))]
     #[must_use]
@@ -516,7 +548,7 @@ impl ControlPlanePort for RootControlPlane {
         }
         if self
             .manifest_unlocked(root)?
-            .is_some_and(|manifest| matches!(manifest.format_version, 2 | 3))
+            .is_some_and(|manifest| manifest.format_version >= 2 && manifest.is_compatible())
         {
             let relative = migration::record_relative(record)?;
             let sync = self
@@ -600,7 +632,8 @@ impl ControlPlanePort for RootControlPlane {
     ) -> Result<(), Error> {
         let _guard = self.prepare(root, false)?;
         let manifest = self.manifest_unlocked(root)?;
-        let Some(_) = manifest.filter(|value| matches!(value.format_version, 2 | 3)) else {
+        let Some(_) = manifest.filter(|value| value.format_version >= 2 && value.is_compatible())
+        else {
             return Err(Error::conflict(
                 "portable v2 writes require a completed format upgrade",
             ));

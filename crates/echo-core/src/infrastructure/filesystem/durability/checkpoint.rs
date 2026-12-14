@@ -278,6 +278,44 @@ fn materialize_file(
     Ok(())
 }
 
+fn publish_receipts(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+    replay: &LibraryReplay,
+    format: &crate::domain::library::LibraryManifest,
+    hook: &mut Hook<'_>,
+) -> Result<(), Error> {
+    let compress = format.format_version == crate::domain::library::COMPRESSED_RECEIPTS_VERSION;
+    if compress {
+        // A previous upgrade may have stopped just after the manifest rename.
+        io::flush_existing(
+            registry,
+            root,
+            crate::domain::library::MANIFEST_PATH,
+            "receipt_fence",
+            hook,
+        )?;
+    }
+    for commit in &replay.commits {
+        let path = receipt(commit.batch.operation_id);
+        let bytes = portable::encode(commit, LIMIT)?;
+        if let Some(raw) = super::read_receipt(registry, root, commit.batch.operation_id)? {
+            if raw.as_bytes() != bytes {
+                return Err(invalid("immutable operation receipt collision"));
+            }
+            io::flush_existing(registry, root, &path, "receipt_retry", hook)?;
+        } else {
+            let stored = if compress {
+                super::receipt_codec::pack(&bytes)?.unwrap_or(bytes)
+            } else {
+                bytes
+            };
+            io::publish(registry, root, &path, &stored, true, "receipt", hook)?;
+        }
+    }
+    Ok(())
+}
+
 /// Publish a coverage image for the whole active suffix.
 ///
 /// The returned image is the baseline a full journal re-read produces once the
@@ -296,8 +334,9 @@ pub(super) fn compact(
         return Ok(None);
     };
     let contents = Contents::merge(replay, None)?;
+    let format = manifest(registry, root)?;
     let merged = LibraryCheckpoint {
-        library_id: manifest(registry, root)?.library_id,
+        library_id: format.library_id,
         library_commit_seq: seq,
         head_digest: head.to_owned(),
         records: contents.records.values().cloned().collect(),
@@ -343,18 +382,7 @@ pub(super) fn compact(
         state: Vec::new(),
         resources: Vec::new(),
     };
-    for commit in &replay.commits {
-        let path = receipt(commit.batch.operation_id);
-        let bytes = portable::encode(commit, LIMIT)?;
-        if let Some(raw) = portable::read(registry, root, &path, LIMIT)? {
-            if raw.as_bytes() != bytes {
-                return Err(invalid("immutable operation receipt collision"));
-            }
-            io::flush_existing(registry, root, &path, "receipt_retry", hook)?;
-        } else {
-            io::publish(registry, root, &path, &bytes, true, "receipt", hook)?;
-        }
-    }
+    publish_receipts(registry, root, replay, &format, hook)?;
     let coverage = Coverage {
         version: 2,
         digest,

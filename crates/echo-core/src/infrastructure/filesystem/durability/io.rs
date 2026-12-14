@@ -17,7 +17,7 @@ pub(super) fn publish(
     hook: &mut Hook<'_>,
 ) -> Result<(), Error> {
     publish_inner(
-        registry, root, relative, bytes, exclusive, label, hook, None,
+        registry, root, relative, bytes, exclusive, label, hook, None, None,
     )
 }
 
@@ -44,6 +44,31 @@ pub(super) fn publish_batched(
         label,
         hook,
         Some(directories),
+        None,
+    )
+}
+
+/// Offline format conversion replaces the only copy. Re-read the staged
+/// bytes and check the source still matches the validated input before rename.
+pub(super) fn replace_verified(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+    relative: &str,
+    bytes: &[u8],
+    expected: blake3::Hash,
+    label: &str,
+    hook: &mut Hook<'_>,
+) -> Result<(), Error> {
+    publish_inner(
+        registry,
+        root,
+        relative,
+        bytes,
+        false,
+        label,
+        hook,
+        None,
+        Some(expected),
     )
 }
 
@@ -57,6 +82,7 @@ fn publish_inner(
     label: &str,
     hook: &mut Hook<'_>,
     directories: Option<&mut DirectorySyncSet>,
+    expected: Option<blake3::Hash>,
 ) -> Result<(), Error> {
     let path = portable::path(registry, root, relative)?;
     let parent = path
@@ -65,11 +91,17 @@ fn publish_inner(
     std::fs::create_dir_all(parent)
         .map_err(|e| Error::io("create durable directory", e, parent))?;
     let path = portable::path(registry, root, relative)?;
-    let temporary = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
+    let suffix = format!("tmp-{}", uuid::Uuid::new_v4());
+    let temporary = path.with_extension(&suffix);
     let result = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if expected.is_some() {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let mut file = options
             .open(&temporary)
             .map_err(|e| Error::io("create durable temporary", e, &temporary))?;
         file.write_all(bytes)
@@ -78,6 +110,21 @@ fn publish_inner(
             .map_err(|e| Error::io("sync durable temporary", e, &temporary))?;
         hook(&format!("{label}:file_sync"), 0)?;
         portable::path(registry, root, relative)?;
+        if let Some(expected) = expected {
+            // Check the directory entry that rename will actually use, not
+            // a handle to a temporary that could already have been moved.
+            let stem = relative
+                .strip_suffix(".json")
+                .ok_or_else(|| invalid("invalid receipt replacement path"))?;
+            let staged = format!("{stem}.{suffix}");
+            if portable::read(registry, root, relative, super::LIMIT)?
+                .is_none_or(|raw| blake3::hash(raw.as_bytes()) != expected)
+                || portable::read(registry, root, &staged, bytes.len())?
+                    .is_none_or(|raw| raw.as_bytes() != bytes)
+            {
+                return Err(invalid("operation receipt source or staged bytes changed"));
+            }
+        }
         if exclusive {
             // Atomic exclusive publication never exposes a truncated prepared file.
             std::fs::hard_link(&temporary, &path)
