@@ -37,6 +37,7 @@ pub mod library_commit;
 pub mod library_projection_worker;
 pub mod library_recovery;
 pub mod local_activity;
+pub mod object_store;
 pub mod playback_context;
 pub mod playback_recording;
 pub mod playlist;

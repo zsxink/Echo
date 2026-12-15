@@ -1288,6 +1288,14 @@ body.player-mode-open.lyrics-focus-open .lyric-line { font-size: clamp(var(--tex
               </section>
               <section class="settings-module" id="prototype-settings-panel-sync" role="tabpanel" tabindex="0" aria-labelledby="prototype-settings-tab-sync" aria-hidden="true" hidden>
                 <header class="settings-module-head"><h2>同步</h2><p>管理设备配对、同步状态和冲突处理。</p></header>
+            <section class="settings-section" data-od-id="object-store-sync-settings">
+              <header class="settings-section-head"><h2>对象存储同步</h2><p class="setting-help">使用自建 RustFS / S3 兼容服务，在自己的设备间同步音乐库。默认关闭。</p></header>
+              <div class="setting-row"><div class="storage-value"><strong>同步目标</strong><span class="setting-help">配置服务端点、桶、专用前缀和安全凭据。</span></div><button class="btn" type="button" onclick="this.nextElementSibling.open = true">配置…</button><details><summary>配置示例</summary><p><label>服务端点 <input type="url" placeholder="https://storage.example.com"></label></p><p><label>桶 <input placeholder="音乐库桶"></label></p><p><label>专用前缀 <input placeholder="music-library"></label></p><p><label>访问密钥 <input type="password" autocomplete="off"></label></p><p><label>秘密密钥 <input type="password" autocomplete="off"></label></p><button class="btn" type="button">验证连接</button></details></div>
+              <div class="setting-row"><div class="storage-value"><strong>同步状态</strong><span class="setting-help">本地已保存 · 等待同步。传输完成并核对关系后显示已完整同步。</span></div><button class="btn" type="button">立即同步</button></div>
+              <div class="setting-row"><div class="storage-value"><strong>合并预览</strong><span class="setting-help">确认复用、上传、下载、空间需求和冲突后开始合并。</span></div><button class="btn" type="button" onclick="this.nextElementSibling.open = true">查看…</button><details><summary>预览示例</summary><p>复用 3,500 首 · 上传 500 首 · 下载 1,500 首</p><p>取消会保留本地资料。</p><button class="btn" type="button">确认合并</button></details></div>
+              <div class="setting-row"><div class="storage-value"><strong>空间盘点与修复</strong><span class="setting-help">查看有效、受保护、可回收和未知占用。清理需要单独确认。</span></div><button class="btn" type="button">查看空间…</button></div>
+              <div class="setting-row"><div class="storage-value"><strong>解除同步</strong><span class="setting-help">停止联网并保留本地文件和未决修改。</span></div><button class="btn" type="button">解除同步…</button></div>
+            </section>
                 <section class="settings-section" data-od-id="lan-sync-settings">
             <header class="settings-section-head"><h2>局域网音乐库同步</h2><p class="setting-help lan-sync-intro">音乐库目录：<span class="lan-sync-library-path" id="prototype-sync-library-path" title="原型示例路径；实际应用显示当前选择目录的系统路径">/Users/your-name/Music/仙逆</span></p></header>
             <div class="prototype-sync-preview" role="group" aria-label="同步状态预览">

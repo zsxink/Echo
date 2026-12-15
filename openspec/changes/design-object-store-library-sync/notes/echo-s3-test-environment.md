@@ -35,3 +35,40 @@
   - 管理员 DELETE 204。
   - 普通用户访问 `readest-files` 403。
 - 临时探测桶均已清理，`echo-sync-test` 当前为空。
+
+## 2.3 显式契约验收
+
+运行入口为 [probe.sh](../../../../scripts/verify/rustfs/probe.sh)。普通工作区测试跳过真实请求。验收读入明确导出的测试配置，只允许 `echo-sync-test` 桶，拒绝相同的写入与清理账户。每次生成独立的 `contract-<UUID>/` 前缀，只操作该前缀下本次新建的探测键、随机资源空间中的预约和本次申请的分段。代理须透传 Host、查询串与全部签名请求头。
+
+### 使用已部署实例
+
+在仓库根目录执行。配置文件保存在仓库外，权限设为 600。不要启用命令跟踪或把配置贴进日志。
+
+```sh
+(
+  set -a
+  . "$HOME/.config/echo/rustfs-test.env"
+  set +a
+  scripts/verify/rustfs/probe.sh --configured
+)
+```
+
+必填项为 `ECHO_SYNC_ENDPOINT`（HTTPS 服务源）、`ECHO_SYNC_REGION`、`ECHO_SYNC_BUCKET`、`ECHO_SYNC_TEST_ACCESS_KEY`、`ECHO_SYNC_TEST_SECRET_KEY`、`ECHO_SYNC_ADMIN_ACCESS_KEY`、`ECHO_SYNC_ADMIN_SECRET_KEY`。使用私有证书时另设 `ECHO_SYNC_CA_PEM` 为可信 CA 文件路径。普通账户使用[最小写入策略](../../../../scripts/verify/rustfs/writer.json)，清理账户仅另外允许在本测试桶删除对象。缺少必填项时显式命令失败。
+
+### 另起一次性本地环境
+
+需要 Docker Compose v2、OpenSSL、curl 和 Rust 工具链。运行 `scripts/verify/rustfs/probe.sh --local`。脚本使用独立项目名、临时存储和随机生成的专用密钥，启动 [RustFS 1.0.7、rc v0.1.38 和 nginx 1.28.0-alpine](../../../../scripts/verify/rustfs/compose.yaml)。初始化容器创建桶和两个独立权限用户。仅向本机回环地址映射随机 HTTPS 端口，证书仅在本次进程中受信任，退出后清理独立项目及临时证书。该模式不读取 tp 的部署凭据。
+
+### 2026-12-15 实测
+
+在 tp 测试桶经 nginx/TLS 执行 `cargo test -p echo-object-store --test rustfs_contract -- --ignored`，并用 `--configured` 脚本复跑，均通过。结果如下。
+
+| 项目 | 观察 |
+| --- | --- |
+| 并发写、过期条件 | 相同旧 ETag 的两个替换仅一个成功，立即读回胜者，重复创建和过期替换均被拒绝 |
+| 分段 | 创建分段，传入一个末段，按 `If-None-Match: *` 完成；再次提交不同分段到相同键被拒，终止多余上传 |
+| 范围 | 对胜者使用 `Range: bytes=5-` 与 `If-Match` 返回 206，范围、总长、ETag 和字节一致，过期条件被拒 |
+| 预约竞争 | 两个独立写入者按缺失条件申请同一摘要，仅一个成功；条件更新后旧 ETag 不能改写或删除新版本 |
+| 权限 | 普通账户条件删除返回 403，原预约和 ETag 仍可读，无重试。清理账户按当前 ETag 删除返回 204，随后 HEAD 返回 404 |
+
+未提供 `ECHO_SYNC_BUCKET` 的显式命令按预期失败。当前 Mac 未安装 Docker，本次本地复现配置完成了 shell、YAML 和策略 JSON 语法检查，未在该 Mac 启动 Compose。上述实测均来自已部署的 tp 实例。

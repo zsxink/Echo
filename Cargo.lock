@@ -1128,6 +1128,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "echo-object-store"
+version = "0.3.2"
+dependencies = [
+ "base64 0.22.1",
+ "echo-core",
+ "hex",
+ "hmac",
+ "quick-xml",
+ "rcgen",
+ "reqwest 0.12.28",
+ "rustls",
+ "serde",
+ "sha2 0.11.1",
+ "time",
+ "toml 0.9.12+spec-1.1.0",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "echo-sync"
 version = "0.3.2"
 dependencies = [
@@ -1150,6 +1170,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
+ "toml 0.9.12+spec-1.1.0",
  "tracing",
 ]
 
@@ -1429,6 +1450,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4"
 dependencies = [
  "futures-core",
+ "futures-sink",
 ]
 
 [[package]]
@@ -2005,6 +2027,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower-service",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -3465,6 +3488,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
+ "serde",
 ]
 
 [[package]]
@@ -3703,7 +3727,9 @@ checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
 dependencies = [
  "base64 0.22.1",
  "bytes",
+ "futures-channel",
  "futures-core",
+ "futures-util",
  "http",
  "http-body",
  "http-body-util",
@@ -3730,6 +3756,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -5857,6 +5884,15 @@ dependencies = [
  "pkg-config",
  "soup3-sys",
  "system-deps",
+]
+
+[[package]]
+name = "webpki-roots"
+version = "1.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
+dependencies = [
+ "rustls-pki-types",
 ]
 
 [[package]]

@@ -65,7 +65,7 @@
 | 临时文件与原子写入           | `tempfile`                                  |
 | 错误分层                     | `thiserror`（库边界）、`anyhow`（应用边界） |
 
-Core 不引入 Tauri、mpv、Flutter、HTTP 或发现协议依赖。一期不装配同步网络客户端；二期桌面端由 `echo-sync` 提供 LAN HTTPS、发现与客户端/服务端适配，并经 Core 端口访问同步用例。S3/WebDAV 不属于二期范围。
+Core 不引入 Tauri、mpv、Flutter、HTTP 或发现协议依赖。一期不装配同步网络客户端；二期桌面端由 `echo-sync` 提供 LAN HTTPS、发现与客户端/服务端适配，并经 Core 端口访问同步用例。S3/WebDAV 不属于二期局域网范围。对象存储采用独立协议和适配器，复用 Core 的资料库提交边界。
 
 ### 2.3 仓库结构
 
@@ -76,6 +76,7 @@ apps/
 crates/
   echo-core/      # 模型、用例端口、SQLite 资料库与同步持久化适配器
   echo-sync/      # LAN 协议、发现/配对、客户端/服务端与资源传输
+  echo-object-store/ # S3 对象存储适配器，通过 Core 端口接入
   echo-desktop/   # Tauri 命令、事件与 mpv 适配
 
 apps/desktop/
@@ -99,6 +100,8 @@ echo-app (apps/desktop/src-tauri，平台组合根)
   │      └─► echo-core
   ├─► echo-sync (配对、发现、传输，可按 feature 装配)
   │      └─► echo-core (同步应用端口)
+  ├─► echo-object-store (S3 签名、传输与条件请求)
+  │      └─► echo-core (对象存储应用端口)
   └─► echo-core (组合根装配)
 
 echo-core：application → domain；infrastructure 实现 application ports
@@ -112,10 +115,21 @@ echo-core：application → domain；infrastructure 实现 application ports
 | 曲库计数及前端查询刷新 | React library 模块读取后端投影，`libraryCounts.ts` 持有计数快照 | 曲库变更事件触发读模型更新 |
 | 持久化协议与历史兼容 | `echo-core` 的 library commit / recovery 与 SQLite projection | 以 `library-durability-protocol.md` 及对应 OpenSpec 为准，逐写入路径核对 |
 | IPC 类型 | `echo-desktop/src/ipc` 的 Rust DTO 与生成器 | `apps/desktop/src/ipc/ipc-types.generated.ts` 是生成产物 |
+| 自建对象存储 | `echo-object-store` 实现 Core 的 `VersionStore`，独立处理 HTTPS 证书验证、S3 SigV4 请求签名和条件读写 | 仅通过 Core 端口交换已核验的版本与资源，禁止依赖局域网和桌面层 |
 | 局域网信任与同步 | `echo-sync` 定义协议、配对和传输，Tauri 壳层持有同步运行时和重试并装配平台凭据，Core 持有业务同步持久化 | 版本化协议、配对及 Core 应用端口 |
 | 界面样式与术语 | 设计规格使用本目录的术语和原型，运行时样式由 `apps/desktop/src/styles/` 提供 | CSS 自定义属性与原型漂移门禁 |
 | 配置、日志和错误 | Cargo / pnpm / Tauri 的各自组合边界，Core 的分层错误，`LOGGING.md` 的诊断与隐私规则 | 平台与语言边界各自转换错误 |
 | 构建与约束 | Cargo、前端工具配置和 `scripts/verify` 登记表 | `.github/workflows` 按平台与检查段运行 |
+
+### 2.3.1 对象存储同步边界
+
+对象存储采用独立于局域网的版本化协议。Core 持有身份映射、合并、批次回执、增量计划及恢复规则。
+
+`echo-object-store` 通过 Core 端口提供 S3 条件请求、分页和资源传输。桌面组合根管理安全凭据、事件触发的单轮任务及取消。
+
+S3 适配器仅连接已配置的 HTTPS 源站、桶及专用前缀，支持路径寻址和虚拟主机寻址。私有服务可显式添加受信 CA，始终校验主机名。阻塞请求只在同步工作线程执行，禁用重定向与隐式重试。普通同步和定向修复凭据不允许删除原件或目录页，清理另行授权。
+
+共享根以条件写发布目录页和批次终态，资源按完整 BLAKE3 与长度复用。首次建库独占发布，完成后多端通过短期预约协调缺失资源。完整离线版本须在资源落盘、目录提交与投影追平后确认。普通同步不轮询、不逐曲探测；维护与定向修复由用户显式发起。凭据仅存系统安全存储。详细协议与恢复规则见对象存储同步变更。
 
 ### 2.4 封面资产协议
 

@@ -1,0 +1,231 @@
+//! Conditioned publication. No network operation runs inside a persistence
+//! callback. Unknown outcomes are resolved before retry, cancellation or rebase.
+use super::{Catalog, Change, Prepared};
+use crate::application::ports::object_store::{Condition, StoreError, StoreResult, VersionStore};
+use crate::domain::object_store::merge::{merge_record, Conflict};
+use crate::domain::object_store::writer::{Cancellation, Intent, WriterState};
+use crate::domain::object_store::{Mode, Outcome, ProtocolError, Receipt};
+use crate::error::Error;
+use std::collections::BTreeSet;
+use std::time::Duration;
+use uuid::Uuid;
+
+#[derive(Debug, thiserror::Error)]
+pub enum PublishError {
+    #[error(transparent)]
+    Protocol(#[from] ProtocolError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error("writer checkpoint was not confirmed")]
+    Persist(#[source] Error),
+    #[error("concurrent changes require a decision")]
+    Conflict(Box<Conflict>),
+}
+
+pub type PublishResult<T> = Result<T, PublishError>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Goal {
+    Apply,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    Confirmed(Receipt),
+    Maintenance,
+    Contended,
+}
+
+pub struct Publisher<'a> {
+    pub store: &'a dyn VersionStore,
+    /// Supplied by the installation binding, not inferred from copied state.
+    pub writer_id: Uuid,
+}
+
+type Persist<'a> = dyn FnMut(&WriterState) -> Result<(), Error> + 'a;
+
+fn commit(
+    writer: &mut WriterState,
+    next: WriterState,
+    save: &mut Persist<'_>,
+) -> PublishResult<()> {
+    save(&next).map_err(PublishError::Persist)?;
+    *writer = next;
+    Ok(())
+}
+
+impl Publisher<'_> {
+    fn owner(&self, writer: &WriterState) -> PublishResult<()> {
+        if writer.writer_id() != self.writer_id {
+            return Err(ProtocolError::Identity.into());
+        }
+        Ok(())
+    }
+
+    /// Stage every page first. Save the exact conditional request only if the
+    /// observed root is still current. The callback must compare local evidence
+    /// and commit durably or fail. A failed callback never authorizes a PUT.
+    ///
+    /// # Errors
+    /// Rejects a second batch, changed or duplicate operation IDs, conflicts,
+    /// invalid dependencies, binding mismatch or checkpoint failure.
+    pub fn freeze(
+        &self,
+        catalog: &Catalog,
+        writer: &mut WriterState,
+        ids: &[Uuid],
+        mut save: impl FnMut(&WriterState) -> Result<(), Error>,
+    ) -> PublishResult<Prepared> {
+        self.owner(writer)?;
+        let selected: BTreeSet<_> = ids.iter().copied().collect();
+        if writer.frozen().is_some() || selected.is_empty() || selected.len() != ids.len() {
+            return Err(ProtocolError::Transition.into());
+        }
+        let mut operations: Vec<_> = writer
+            .pending()
+            .iter()
+            .filter(|op| selected.contains(&op.operation_id))
+            .cloned()
+            .collect();
+        if operations.len() != ids.len() {
+            return Err(ProtocolError::Identity.into());
+        }
+        operations.sort_unstable_by_key(|op| op.operation_id);
+        let (prepared, next) = self.stage(catalog, writer, operations)?;
+        if self.store.head(Some(&prepared.base().token))?.is_some() {
+            return Err(StoreError::Changed.into());
+        }
+        commit(writer, next, &mut save)?;
+        Ok(prepared)
+    }
+
+    fn stage(
+        &self,
+        catalog: &Catalog,
+        writer: &WriterState,
+        operations: Vec<Intent>,
+    ) -> PublishResult<(Prepared, WriterState)> {
+        let next = writer.successor(&catalog.snapshot().head, &operations, Outcome::Applied)?;
+        let mut merged = Vec::with_capacity(operations.len());
+        for op in &operations {
+            let result = merge_record(op.base.as_ref(), Some(&op.local), catalog.get(op.key()))?;
+            if let Some(conflict) = result.conflict {
+                return Err(PublishError::Conflict(conflict));
+            }
+            merged.push(result.value.ok_or(ProtocolError::Record)?);
+        }
+        let prepared =
+            catalog.prepare(self.store, next, merged.iter().cloned().map(Change::from))?;
+        let snapshot = prepared.base();
+        let frozen = writer.frozen_copy(
+            snapshot.token.clone(),
+            snapshot.head.clone(),
+            prepared.candidate().clone(),
+            operations,
+            merged,
+        )?;
+        Ok((prepared, frozen))
+    }
+
+    /// Reconcile immediately after a crash, ambiguous PUT or successful initial
+    /// publication. A persisted cancellation never reverts to an apply retry.
+    /// The injected wait should stop on cancellation and is used only while
+    /// handling contention. There is no background retry timer.
+    ///
+    /// # Errors
+    /// Returns the original failure if checkpointing, reading or transfer
+    /// cannot continue safely. A frozen checkpoint remains recoverable.
+    pub fn resume(
+        &self,
+        catalog: &mut Catalog,
+        writer: &mut WriterState,
+        goal: Goal,
+        mut save: impl FnMut(&WriterState) -> Result<(), Error>,
+        mut wait: impl FnMut(Duration) -> StoreResult<()>,
+    ) -> PublishResult<Progress> {
+        const MAX_RETRIES: u32 = 3;
+        self.owner(writer)?;
+        for attempt in 0..=MAX_RETRIES + 1 {
+            catalog.refresh(self.store)?;
+            let current = &catalog.snapshot().head;
+            if let Some(terminal) = writer.inspect(current)? {
+                let next = writer.confirmed(current)?;
+                commit(writer, next, &mut save)?;
+                return Ok(Progress::Confirmed(terminal));
+            }
+            if current.mode == Mode::Maintenance {
+                return Ok(Progress::Maintenance);
+            }
+            if attempt > MAX_RETRIES {
+                return Ok(Progress::Contended);
+            }
+            if attempt > 0 {
+                let jitter = u64::from(Uuid::new_v4().as_bytes()[0]) % 25;
+                wait(Duration::from_millis((25 << attempt) + jitter))?;
+            }
+            self.replan(catalog, writer, goal, &mut save)?;
+            let batch = writer.frozen().ok_or(ProtocolError::Transition)?;
+            let (token, candidate) = batch
+                .cancellation
+                .as_ref()
+                .map_or((&batch.condition, &batch.candidate), |c| {
+                    (&c.condition, &c.candidate)
+                });
+            match self.store.publish(Condition::Match(token), candidate) {
+                Ok(_) | Err(StoreError::Changed | StoreError::Unknown) => (),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(Progress::Contended)
+    }
+
+    fn replan(
+        &self,
+        catalog: &Catalog,
+        writer: &mut WriterState,
+        goal: Goal,
+        save: &mut Persist<'_>,
+    ) -> PublishResult<()> {
+        let batch = writer.frozen().ok_or(ProtocolError::Transition)?;
+        let snapshot = catalog.snapshot();
+        let head = &snapshot.head;
+        if let Some(cancel) = &batch.cancellation {
+            if cancel.condition == snapshot.token && cancel.base == *head {
+                return Ok(());
+            }
+            if head.version <= cancel.base.version {
+                return Err(ProtocolError::Transition.into());
+            }
+        } else if goal == Goal::Apply {
+            if batch.condition == snapshot.token && batch.base == *head {
+                return Ok(());
+            }
+            if head.version <= batch.base.version {
+                return Err(ProtocolError::Transition.into());
+            }
+            if head.resource_space_id == batch.base.resource_space_id
+                && head.initial_publish.scope_version == batch.base.initial_publish.scope_version
+            {
+                match self.stage(catalog, writer, batch.operations.clone()) {
+                    Ok((_, next)) => return commit(writer, next, save),
+                    Err(
+                        PublishError::Conflict(_)
+                        | PublishError::Store(StoreError::Protocol(ProtocolError::Reference)),
+                    ) => (),
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        // The old ETag is now fenced or the user requested cancellation.
+        // A not-applied receipt terminates this sequence without changing the
+        // original operations. Only a later batch may change their membership.
+        let candidate = writer.successor(head, &batch.operations, Outcome::NotApplied)?;
+        let next = writer.cancelling(Cancellation {
+            candidate,
+            base: head.clone(),
+            condition: snapshot.token.clone(),
+        })?;
+        commit(writer, next, save)
+    }
+}

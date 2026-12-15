@@ -1,26 +1,26 @@
 # Tasks
 
-本清单供草案获批后实施。OS 编号对应[验收规格](specs/object-store-library-sync/spec.md)。下文新增 crate、测试目标与采集工具均须在相应任务中创建。当前仅进行规格校验。T01 至 T20 覆盖关键故障、并发、恢复和长期成本场景，编号标在负责验证的任务中。
+OS 编号对应[验收规格](specs/object-store-library-sync/spec.md)。下文新增 crate、测试目标与采集工具均须在相应任务中创建。T01 至 T20 覆盖关键故障、并发、恢复和长期成本场景，编号标在负责验证的任务中。
 
 **测试边界。** 按[代码规范 §8](../../CODE_STANDARDS.md)执行。常规测试使用临时目录、固定样本和本地替身，默认 `cargo test --workspace` 不连接真实 RustFS，不需要远端账户或真实音乐库。真实实例只用于显式集成验收。对应 Rust 用例标记 `#[ignore]`，按下列 `--ignored` 命令单独运行。任务 6.2、6.3、6.6 的 RustFS 性能采集也单独启动。验收使用隔离桶和专用测试凭据，显式启动后环境缺失须报错，不能计为通过。
 
 ## 1. 定义共享数据和版本边界
 
-- [ ] 1.1 [OS-01、07] 立项后更新产品、设计、路线图与界面基准，核对独立接入、完整离线播放、零轮询及旧功能不变。运行 `openspec validate design-object-store-library-sync --strict`。
-- [ ] 1.2 [OS-02、03、07、08、10] 按设计 §2 的最小字段表定义 `head.json` 样本，验证代次、根版本、发布 ID 与资源空间 ID 的变化规则。定义 v1 固定一级分片及同级溢出页、首发范围版本、艺术家封面键与显式清除状态、资源、预约和完成记录、写入者、含明确终态和结果版本的回执和墓碑的类型及大小上限，提供固定样本，目标页大小待任务 6.6 实测后定稿，以 5 万首和偏斜样本确定每槽页数、单记录及索引上限，覆盖超限拒绝、未知版本、重复键、坏摘要和路径隐私。运行 `cargo test -p echo-core --test object_store_protocol`。
-- [ ] 1.3 [OS-03、07] 拆分版本发布、内容流、目录接收端口及内存替身。[现有 Core 网络依赖检查](../../../crates/echo-sync/tests/arch.rs)中的 `sync_adapter_depends_on_core_without_leaking_transport_into_core` 仅枚举 `axum`、`reqwest`、`rustls`、`tokio`、`mdns-sd`。扩展这份清单，覆盖 `echo-object-store` 及实际选用的 S3 SDK、HTTP 和签名依赖，增加禁止依赖的反例。保留 Core 的播放器依赖检查。运行 `cargo test -p echo-sync --test arch` 和 `cargo test -p echo-core --test arch`。
+- [x] 1.1 [OS-01、07] 立项后更新产品、设计、路线图与界面基准，核对独立接入、完整离线播放、零轮询及旧功能不变。运行 `openspec validate design-object-store-library-sync --strict`。
+- [x] 1.2 [OS-02、03、07、08、10] 按设计 §2 的最小字段表定义 `head.json` 样本，验证代次、根版本、发布 ID 与资源空间 ID 的变化规则。定义 v1 固定一级分片及同级溢出页、首发范围版本、艺术家封面键与显式清除状态、资源、预约和完成记录、写入者、含明确终态和结果版本的回执和墓碑的类型及大小上限，提供固定样本，目标页大小待任务 6.6 实测后定稿，以 5 万首和偏斜样本确定每槽页数、单记录及索引上限，覆盖超限拒绝、未知版本、重复键、坏摘要和路径隐私。运行 `cargo test -p echo-core --test object_store_protocol`。
+- [x] 1.3 [OS-03、07] 拆分版本发布、内容流、目录接收端口及内存替身。[现有 Core 网络依赖检查](../../../crates/echo-sync/tests/arch.rs)中的 `sync_adapter_depends_on_core_without_leaking_transport_into_core` 仅枚举 `axum`、`reqwest`、`rustls`、`tokio`、`mdns-sd`。扩展这份清单，覆盖 `echo-object-store` 及实际选用的 S3 SDK、HTTP 和签名依赖，增加禁止依赖的反例。保留 Core 的播放器依赖检查。运行 `cargo test -p echo-sync --test arch` 和 `cargo test -p echo-core --test arch`。
 
 ## 2. 验证自建存储能力
 
-- [ ] 2.1 [OS-01、07] 在工作区新增 `echo-object-store`，同步更新 [docs/DESIGN.md](../../../docs/DESIGN.md) 的 crate 列表和依赖方向。新增可执行的 `crates/echo-object-store/tests/arch.rs`，断言适配器依赖 Core 端口、不依赖局域网或桌面层，Core 不反向依赖适配器。运行 `cargo test --workspace --test arch` 覆盖新 crate 与全工作区检查，运行 `cargo test -p echo-object-store --test endpoint` 验证签名、TLS、端点边界、脱敏和最小授权。
-- [ ] 2.2 [OS-01、03] 建立隔离前缀的契约测试，覆盖并发初始化、过期条件、忽略请求头、立即读回和代理异常。运行 `cargo test -p echo-object-store --test conditions`，错误端点必须拒绝发布。
-- [ ] 2.3 [OS-01、05、10] 显式集成验收。提供本地可复现的隔离 RustFS 实例及配置说明，固定测试镜像版本，使用专用测试凭据。运行 `cargo test -p echo-object-store --test rustfs_contract -- --ignored`，记录 Range、分段条件完成、预约竞争及对过期 ETag 的拒绝结果，分别验证端点条件删除能力和普通凭据的预约删除权限，覆盖 403 后保留记录等待维护，缺环境须明确失败。已有 2026-12-15 tp 环境初测记录见[测试环境记录](notes/echo-s3-test-environment.md)。实现时仍须把可复现的 compose、探测脚本和配置提交到仓库。
+- [x] 2.1 [OS-01、07] 在工作区新增 `echo-object-store`，同步更新 [docs/DESIGN.md](../../../docs/DESIGN.md) 的 crate 列表和依赖方向。新增可执行的 `crates/echo-object-store/tests/arch.rs`，断言适配器依赖 Core 端口、不依赖局域网或桌面层，Core 不反向依赖适配器。运行 `cargo test --workspace --test arch` 覆盖新 crate 与全工作区检查，运行 `cargo test -p echo-object-store --test endpoint` 验证签名、TLS、端点边界、脱敏和最小授权。
+- [x] 2.2 [OS-01、03] 建立隔离前缀的契约测试，覆盖并发初始化、过期条件、忽略请求头、立即读回和代理异常。运行 `cargo test -p echo-object-store --test conditions`，错误端点必须拒绝发布。
+- [x] 2.3 [OS-01、05、10] 显式集成验收。提供本地可复现的隔离 RustFS 实例及配置说明，固定测试镜像版本，使用专用测试凭据。运行 `cargo test -p echo-object-store --test rustfs_contract -- --ignored`，记录 Range、分段条件完成、预约竞争及对过期 ETag 的拒绝结果，分别验证端点条件删除能力和普通凭据的预约删除权限，覆盖 403 后保留记录等待维护，缺环境须明确失败。已有 2026-12-15 tp 环境初测记录见[测试环境记录](notes/echo-s3-test-environment.md)。实现时仍须把可复现的 compose、探测脚本和配置提交到仓库。
 
 ## 3. 身份映射、目录发布和多端合并
 
-- [ ] 3.1 [OS-02、03、06、09] 实现按页读取、引用校验、差异计划与根条件发布。运行 `cargo test -p echo-core --test object_store_catalog`，断言半发布不可见、同批同页只生成一次、溢出只影响邻接范围、等价页不重写、零差异一次请求。
-- [ ] 3.2 [OS-03、04、08] 实现共同基线比较、喜欢、歌单成员稳定排序和去重、逐作者计数、删除及冲突处理。运行 `cargo test -p echo-core --test object_store_merge`，覆盖初次加入时喜欢和显式取消的区别、来源不明的统计、异值覆盖层、三端乱序和重复回放。
-- [ ] 3.3 [OS-03、04] [T02、T03] 实现每个写入者的单批冻结及终态确认、未知结果核对、冲突终结和有限重试。运行 `cargo test -p echo-core --test object_store_retry`，让同一根条件下的 `applied` 与 `not_applied` 分别获胜并丢失响应，核对进度、待办和后续编辑，验证写入者克隆和序号冲突均停写，冻结批冲突不永久阻塞独立修改。
+- [x] 3.1 [OS-02、03、06、09] 实现按页读取、引用校验、差异计划与根条件发布。运行 `cargo test -p echo-core --test object_store_catalog`，断言半发布不可见、同批同页只生成一次、溢出只影响邻接范围、等价页不重写、零差异一次请求。
+- [x] 3.2 [OS-03、04、08] 实现共同基线比较、喜欢、歌单成员稳定排序和去重、逐作者计数、删除及冲突处理。运行 `cargo test -p echo-core --test object_store_merge`，覆盖初次加入时喜欢和显式取消的区别、来源不明的统计、异值覆盖层、三端乱序和重复回放。
+- [x] 3.3 [OS-03、04] [T02、T03] 实现每个写入者的单批冻结及终态确认、未知结果核对、冲突终结和有限重试。运行 `cargo test -p echo-core --test object_store_retry`，让同一根条件下的 `applied` 与 `not_applied` 分别获胜并丢失响应，核对进度、待办和后续编辑，验证写入者克隆和序号冲突均停写，冻结批冲突不永久阻塞独立修改。
 - [ ] 3.4 [OS-02、03、07] [T04] 将候选、按需保留的基线、已应用范围和完成版本纳入本地目录可靠提交，新增可重建索引及旧端写入保护。运行 `cargo test -p echo-core --test object_store_recovery`，验证连续离线编辑、确认中再次修改、释放工作副本、回执完整性、投影失败、清空 SQLite 和 watcher 不回传。两种终态均经他端发布和维护继承，清空 SQLite 后恢复。缺失或矛盾回执不换号重发。
 - [ ] 3.5 [OS-02、08] [T01] 实现按本地根和共享库隔离的双向唯一映射、预览确认与引用转换。运行 `cargo test -p echo-core --test object_store_identity`，验证同内容异 UUID、歧义候选、成员往返、切库隔离、删除后不复活和清空 SQLite 后恢复。模拟 G1、G2 分批引用 H，确认完成标记前不绑定 W，完成后重算歧义、墓碑及已变化的预览。
 - [ ] 3.6 [OS-03、06、09] 按变化页更新摘要和已应用范围，复用未编辑对象的已确认状态，按变化路径合并入站与出站，运行 `cargo test -p echo-core --test object_store_incremental`，覆盖 V100 跳到 V105、旧页已回收、根未变有待办、只改歌词、改名与外部标签变化、应用中断。
@@ -65,4 +65,4 @@
 
 ## Workflow follow-up
 
-- 仅在实现完成且验收证据齐备后同步正式规格、核对场景追溯并归档。此草案不创建 Issue、PR 或发布记录。
+- 仅在实现完成且验收证据齐备后同步正式规格、核对场景追溯并归档。本变更不创建 Issue、PR 或发布记录。
