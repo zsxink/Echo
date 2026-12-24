@@ -156,3 +156,23 @@ impl DirectoryReceiver for MemoryStore {
             .map(|(_, result)| result.clone()))
     }
 }
+
+/// Simulated host storage. The key is deliberately independent of the local SQL database.
+pub fn installation(
+    root: LibraryRootId,
+    local: echo_core::domain::library::LibraryId,
+) -> writer::Installation {
+    writer::Installation::load(
+        root,
+        local,
+        Uuid::from_u128(0x98765432_1111_4000_8000_000000000001),
+    )
+    .unwrap()
+}
+
+pub fn standalone() -> writer::Installation {
+    installation(
+        LibraryRootId::from_uuid(Uuid::from_u128(1000)),
+        echo_core::domain::library::LibraryId::from_uuid(Uuid::from_u128(1001)),
+    )
+}

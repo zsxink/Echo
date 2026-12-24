@@ -1,10 +1,13 @@
 //! Private, recoverable outbox and the proof for a single in-flight batch.
 //! Network decisions depend on explicit receipts, never on field equality.
+mod artist;
+mod installation;
 use super::merge::merge_record;
 use super::{
     check, ids, Digest, Document, Head, Mode, ObjectKey, Outcome, ProtocolError, Receipt, Record,
     Result,
 };
+pub use installation::Installation;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
@@ -41,6 +44,10 @@ impl Intent {
 #[serde(deny_unknown_fields)]
 pub struct FrozenBatch {
     pub operations: Vec<Intent>,
+    /// Only a generated cascade marker may be dropped after `NotApplied`. The
+    /// original candidate remains identified by this directory operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletion_source: Option<Uuid>,
     pub batch_id: u64,
     pub intent_hash: Digest,
     pub condition: String,
@@ -65,6 +72,8 @@ pub struct Cancellation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WriterCursor {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) verifier: Option<Digest>,
     pub writer_id: Uuid,
     pub library_id: Uuid,
     pub generation: u64,
@@ -76,6 +85,8 @@ pub struct WriterCursor {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WriterState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    verifier: Option<Digest>,
     writer_id: Uuid,
     library_id: Uuid,
     generation: u64,
@@ -105,10 +116,11 @@ impl WriterState {
     ///
     /// # Errors
     /// Refuses unproven or already active identities.
-    pub fn new(writer_id: Uuid, head: &Head) -> Result<Self> {
+    fn new(installation: Installation, writer_id: Uuid, head: &Head) -> Result<Self> {
         ids(&[writer_id])?;
         check(receipt(head, writer_id).is_none(), ProtocolError::Identity)?;
         Ok(Self {
+            verifier: Some(installation.verifier(writer_id, head.library_id, head.generation)),
             writer_id,
             library_id: head.library_id,
             generation: head.generation,
@@ -123,6 +135,7 @@ impl WriterState {
     #[must_use]
     pub const fn cursor(&self) -> WriterCursor {
         WriterCursor {
+            verifier: self.verifier,
             writer_id: self.writer_id,
             library_id: self.library_id,
             generation: self.generation,
@@ -140,6 +153,7 @@ impl WriterState {
         frozen: Option<FrozenBatch>,
     ) -> Result<Self> {
         let state = Self {
+            verifier: cursor.verifier,
             writer_id: cursor.writer_id,
             library_id: cursor.library_id,
             generation: cursor.generation,
@@ -194,6 +208,16 @@ impl WriterState {
             return check(known == &intent, ProtocolError::Identity);
         }
         if let Some(slot) = self.pending.iter_mut().find(|op| op.key() == intent.key()) {
+            if matches!(intent.local, Record::Statistics { .. }) {
+                // An older directory notification must never replace a newer
+                // cumulative value, including while the first PUT is in flight.
+                let merged =
+                    merge_record(slot.base.as_ref(), Some(&slot.local), Some(&intent.local))?;
+                intent.local = merged.value.ok_or(ProtocolError::Record)?;
+                if intent.local == slot.local {
+                    return Ok(());
+                }
+            }
             intent.base.clone_from(&slot.base);
             *slot = intent;
         } else {
@@ -232,6 +256,16 @@ impl WriterState {
             )?;
         }
         if let Some(batch) = &self.frozen {
+            if let Some(source) = batch.deletion_source {
+                let [op] = batch.operations.as_slice() else {
+                    return Err(ProtocolError::Identity);
+                };
+                ids(&[source])?;
+                check(
+                    op.base.is_none() && matches!(op.local, Record::Tombstone { .. }),
+                    ProtocolError::Identity,
+                )?;
+            }
             let expected = self.next_receipt(&batch.base, &batch.operations, Outcome::Applied)?;
             check(
                 !batch.condition.is_empty()
@@ -390,11 +424,13 @@ impl WriterState {
         candidate: Head,
         operations: Vec<Intent>,
         merged: Vec<Record>,
+        deletion_source: Option<Uuid>,
     ) -> Result<Self> {
         let result = receipt(&candidate, self.writer_id).ok_or(ProtocolError::Transition)?;
         let mut next = self.clone();
         next.observe(&base)?;
         next.frozen = Some(FrozenBatch {
+            deletion_source,
             operations,
             condition,
             base,
@@ -433,6 +469,15 @@ impl WriterState {
         let terminal = self.inspect(head)?.ok_or(ProtocolError::Transition)?;
         let mut next = self.clone();
         let batch = next.frozen.take().ok_or(ProtocolError::Transition)?;
+        // Generated deletion operations belong only to this conditional
+        // request. Their original directory candidates survive NotApplied.
+        if terminal.result == Outcome::NotApplied && batch.deletion_source.is_some() {
+            let [marker] = batch.operations.as_slice() else {
+                return Err(ProtocolError::Identity);
+            };
+            next.pending
+                .retain(|op| op.operation_id != marker.operation_id);
+        }
         if terminal.result == Outcome::Applied {
             let mut by_key: BTreeMap<_, _> = batch
                 .operations

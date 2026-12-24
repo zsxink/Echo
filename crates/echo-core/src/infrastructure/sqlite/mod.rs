@@ -53,6 +53,7 @@ pub(crate) mod device_state;
 pub(crate) mod durability_backfill;
 pub(crate) mod durability_projection;
 mod local_library_edit;
+mod object_store;
 pub(crate) mod query;
 pub(crate) mod statements;
 pub(crate) mod support;

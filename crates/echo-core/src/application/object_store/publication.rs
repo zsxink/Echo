@@ -3,8 +3,8 @@
 use super::{Catalog, Change, Prepared};
 use crate::application::ports::object_store::{Condition, StoreError, StoreResult, VersionStore};
 use crate::domain::object_store::merge::{merge_record, Conflict};
-use crate::domain::object_store::writer::{Cancellation, Intent, WriterState};
-use crate::domain::object_store::{Mode, Outcome, ProtocolError, Receipt};
+use crate::domain::object_store::writer::{Cancellation, Installation, Intent, WriterState};
+use crate::domain::object_store::{Counter, Mode, Outcome, ProtocolError, Receipt, Record};
 use crate::error::Error;
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -41,6 +41,7 @@ pub struct Publisher<'a> {
     pub store: &'a dyn VersionStore,
     /// Supplied by the installation binding, not inferred from copied state.
     pub writer_id: Uuid,
+    pub installation: Installation,
 }
 
 type Persist<'a> = dyn FnMut(&WriterState) -> Result<(), Error> + 'a;
@@ -56,8 +57,8 @@ fn commit(
 }
 
 impl Publisher<'_> {
-    fn owner(&self, writer: &WriterState) -> PublishResult<()> {
-        if writer.writer_id() != self.writer_id {
+    pub(super) fn owner(&self, writer: &WriterState) -> PublishResult<()> {
+        if writer.writer_id() != self.writer_id || !self.installation.owns(writer) {
             return Err(ProtocolError::Identity.into());
         }
         Ok(())
@@ -75,6 +76,17 @@ impl Publisher<'_> {
         catalog: &Catalog,
         writer: &mut WriterState,
         ids: &[Uuid],
+        save: impl FnMut(&WriterState) -> Result<(), Error>,
+    ) -> PublishResult<Prepared> {
+        self.freeze_checked(catalog, writer, ids, || Ok(()), save)
+    }
+
+    pub(super) fn freeze_checked(
+        &self,
+        catalog: &Catalog,
+        writer: &mut WriterState,
+        ids: &[Uuid],
+        recheck: impl FnOnce() -> StoreResult<()>,
         mut save: impl FnMut(&WriterState) -> Result<(), Error>,
     ) -> PublishResult<Prepared> {
         self.owner(writer)?;
@@ -93,11 +105,47 @@ impl Publisher<'_> {
         }
         operations.sort_unstable_by_key(|op| op.operation_id);
         let (prepared, next) = self.stage(catalog, writer, operations)?;
+        recheck()?;
         if self.store.head(Some(&prepared.base().token))?.is_some() {
             return Err(StoreError::Changed.into());
         }
         commit(writer, next, &mut save)?;
         Ok(prepared)
+    }
+
+    /// Freeze a single user decision. Its stable ID commits to the entire
+    /// reviewed graph. Derived removals are never individually selectable.
+    pub(super) fn freeze_deletion(
+        &self,
+        catalog: &Catalog,
+        writer: &mut WriterState,
+        operation: Intent,
+        source: Uuid,
+        changes: Vec<Change>,
+        mut save: impl FnMut(&WriterState) -> Result<(), Error>,
+    ) -> PublishResult<Prepared> {
+        self.owner(writer)?;
+        let mut queued = writer.clone();
+        queued.queue(operation.clone())?;
+        let head = queued.successor(
+            &catalog.snapshot().head,
+            std::slice::from_ref(&operation),
+            Outcome::Applied,
+        )?;
+        let plan = catalog.prepare(self.store, head, changes)?;
+        let next = queued.frozen_copy(
+            plan.base().token.clone(),
+            plan.base().head.clone(),
+            plan.candidate().clone(),
+            vec![operation.clone()],
+            vec![operation.local],
+            Some(source),
+        )?;
+        if self.store.head(Some(&plan.base().token))?.is_some() {
+            return Err(StoreError::Changed.into());
+        }
+        commit(writer, next, &mut save)?;
+        Ok(plan)
     }
 
     fn stage(
@@ -113,7 +161,13 @@ impl Publisher<'_> {
             if let Some(conflict) = result.conflict {
                 return Err(PublishError::Conflict(conflict));
             }
-            merged.push(result.value.ok_or(ProtocolError::Record)?);
+            let value = result.value.ok_or(ProtocolError::Record)?;
+            if let Record::Statistics { counters, .. } = &value {
+                if !same_peer_counts(self.writer_id, catalog.get(op.key()), counters) {
+                    return Err(ProtocolError::Identity.into());
+                }
+            }
+            merged.push(value);
         }
         let prepared =
             catalog.prepare(self.store, next, merged.iter().cloned().map(Change::from))?;
@@ -124,6 +178,7 @@ impl Publisher<'_> {
             prepared.candidate().clone(),
             operations,
             merged,
+            None,
         )?;
         Ok((prepared, frozen))
     }
@@ -204,7 +259,10 @@ impl Publisher<'_> {
             if head.version <= batch.base.version {
                 return Err(ProtocolError::Transition.into());
             }
-            if head.resource_space_id == batch.base.resource_space_id
+            // A deletion is one decision over the displayed dependency set.
+            // Fence the original request before considering a different root.
+            if batch.deletion_source.is_none()
+                && head.resource_space_id == batch.base.resource_space_id
                 && head.initial_publish.scope_version == batch.base.initial_publish.scope_version
             {
                 match self.stage(catalog, writer, batch.operations.clone()) {
@@ -228,4 +286,17 @@ impl Publisher<'_> {
         })?;
         commit(writer, next, save)
     }
+}
+
+/// A writer can acknowledge only its own counter. The other buckets must
+/// match the remote tree on publication, and the applied tree on recovery.
+pub(super) fn same_peer_counts(writer: Uuid, prior: Option<&Record>, counters: &[Counter]) -> bool {
+    let peers = match prior {
+        Some(Record::Statistics { counters, .. }) => counters.as_slice(),
+        _ => &[],
+    };
+    counters
+        .iter()
+        .filter(|c| c.writer_id != writer)
+        .eq(peers.iter().filter(|c| c.writer_id != writer))
 }

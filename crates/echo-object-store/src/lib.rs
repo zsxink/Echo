@@ -1,9 +1,12 @@
 //! Blocking scoped S3 adapter. Construct and use it on a dedicated worker.
 //! Only sanitized Core errors cross the transport boundary.
 mod conditions;
+mod content;
 mod contract;
 mod transfer;
+mod upload;
 pub use contract::TransferCapabilities;
+pub use upload::{UploadCheckpoint, UploadControl, UploadOutcome, UploadPolicy};
 mod endpoint;
 mod signing;
 mod version;
@@ -24,6 +27,7 @@ use time::OffsetDateTime;
 #[derive(Clone)]
 pub struct S3Client {
     verified: bool,
+    multipart_verified: bool,
     client: Client,
     endpoint: Endpoint,
     credentials: Arc<Credentials>,
@@ -75,6 +79,7 @@ impl S3Client {
         let client = builder.build().map_err(|_| StoreError::Unavailable)?;
         Ok(Self {
             verified: false,
+            multipart_verified: false,
             client,
             endpoint,
             credentials: Arc::new(credentials),
@@ -207,9 +212,12 @@ fn valid_token(value: &str) -> bool {
 }
 
 pub(crate) fn etag(response: &Response) -> StoreResult<String> {
-    response
-        .headers()
-        .get(reqwest::header::ETAG)
+    let mut tokens = response.headers().get_all(reqwest::header::ETAG).iter();
+    let first = tokens.next();
+    if tokens.next().is_some() {
+        return Err(StoreError::Invalid);
+    }
+    first
         .and_then(|v| v.to_str().ok())
         .filter(|v| valid_token(v))
         .map(str::to_owned)

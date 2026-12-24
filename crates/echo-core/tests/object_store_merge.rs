@@ -1,4 +1,6 @@
-//! Shared catalog merge invariants. No storage or clock is needed.
+//! Shared catalog merge invariants and durable deletion scenarios.
+#[path = "support/object_store_deletion.rs"]
+mod deletion;
 use echo_core::domain::object_store::merge::{
     merge_play_counts, merge_record, ordered_members, CountMerge, Field, PlayCounts,
 };

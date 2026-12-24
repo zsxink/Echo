@@ -29,7 +29,8 @@ fn packages(manifest: &str) -> BTreeSet<String> {
 
 #[test]
 fn transport_implements_core_ports_and_has_no_lan_or_platform_edges() {
-    fn implements_port<T: echo_core::application::ports::object_store::VersionStore>() {}
+    use echo_core::application::ports::object_store::{ContentStore, VersionStore};
+    fn implements_port<T: VersionStore + ContentStore>() {}
     implements_port::<echo_object_store::S3Client>();
     let adapter = packages(include_str!("../Cargo.toml"));
     assert!(adapter.contains("echo-core"));

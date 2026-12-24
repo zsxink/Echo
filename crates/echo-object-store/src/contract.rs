@@ -31,7 +31,24 @@ impl S3Client {
     ) -> StoreResult<TransferCapabilities> {
         let result = self.run_contract(maintenance);
         self.verified = result.is_ok();
+        self.multipart_verified = result.is_ok();
         result
+    }
+
+    /// Check conditional completion using only the ordinary writer credential.
+    /// Run after verifying ordinary conditions. Keep any residual for maintenance.
+    ///
+    /// # Errors
+    /// Fails closed on denied, ambiguous or unsafe multipart operations.
+    pub fn verify_multipart_conditions(&mut self) -> StoreResult<crate::Probe> {
+        self.require_verified()?;
+        self.multipart_verified = false;
+        let key = format!("probe/{}/multipart", Uuid::new_v4());
+        self.probe_multipart(&key)?;
+        self.multipart_verified = true;
+        Ok(crate::Probe {
+            residual: Some(key),
+        })
     }
 
     fn run_contract(&mut self, maintenance: &Self) -> StoreResult<TransferCapabilities> {

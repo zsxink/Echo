@@ -28,7 +28,7 @@ impl From<Record> for Change {
 pub struct Prepared {
     base: Snapshot,
     candidate: Head,
-    delta: Delta,
+    pub(super) delta: Delta,
     retired: Vec<PageRef>,
 }
 

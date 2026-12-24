@@ -79,6 +79,24 @@ impl SymphoniaMediaProbe {
         Self { registry }
     }
 
+    /// Validate a pinned staging file without following a path a second time.
+    #[must_use]
+    pub(crate) fn probe_open(mut file: std::fs::File) -> Option<AudioFormat> {
+        let mut signature = [0; 3];
+        file.rewind().ok()?;
+        file.read_exact(&mut signature).ok()?;
+        file.rewind().ok()?;
+        let kind = if signature == *b"MAC" {
+            Self::probe_ape_reader(BufReader::new(file)).ok()?
+        } else {
+            Self::probe_source(file, None).ok()?
+        };
+        match kind {
+            ContainerKind::Audio(track) => Some(track.format),
+            ContainerKind::NoAudioTrack => None,
+        }
+    }
+
     /// One probe attempt over any seekable source. `Ok` classifies the
     /// container, `Err` is the raw Symphonia failure (the caller decides
     /// corrupt-vs-unsupported).

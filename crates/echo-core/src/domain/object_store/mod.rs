@@ -7,6 +7,8 @@ mod graph;
 pub use graph::ObjectKey;
 pub(crate) use graph::{Changes, Graph};
 mod head;
+pub mod identity;
+pub mod journal;
 pub mod merge;
 mod records;
 mod resource;

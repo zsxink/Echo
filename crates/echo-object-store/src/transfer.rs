@@ -6,27 +6,35 @@ use serde::Deserialize;
 use std::fmt::Write;
 
 #[derive(Deserialize)]
-struct Initiated {
-    #[serde(rename = "UploadId")]
-    upload_id: String,
+enum Initiated {
+    InitiateMultipartUploadResult {
+        #[serde(rename = "UploadId")]
+        upload_id: String,
+    },
 }
 
 #[derive(Deserialize)]
-struct Completed {
-    #[serde(rename = "ETag")]
-    etag: String,
+enum Completed {
+    CompleteMultipartUploadResult {
+        #[serde(rename = "ETag")]
+        etag: String,
+    },
 }
 
 impl S3Client {
     pub(crate) fn begin_upload(&self, key: &str) -> StoreResult<String> {
         self.require_verified()?;
         let res = self.request(Method::POST, key, &[("uploads", "")], &[], vec![])?;
-        let result: Initiated = quick_xml::de::from_reader(bounded(res, 16 * 1024)?.as_slice())
-            .map_err(|_| StoreError::Invalid)?;
-        if !(1..=2048).contains(&result.upload_id.len()) {
+        if res.status() != StatusCode::OK {
+            return Err(StoreError::Unknown);
+        }
+        let Initiated::InitiateMultipartUploadResult { upload_id } =
+            quick_xml::de::from_reader(bounded(res, 16 * 1024)?.as_slice())
+                .map_err(|_| StoreError::Invalid)?;
+        if !(1..=2048).contains(&upload_id.len()) {
             return Err(StoreError::Invalid);
         }
-        Ok(result.upload_id)
+        Ok(upload_id)
     }
 
     pub(crate) fn put_part(
@@ -47,6 +55,9 @@ impl S3Client {
             &[],
             bytes,
         )?;
+        if res.status() != StatusCode::OK {
+            return Err(StoreError::Unknown);
+        }
         etag(&res)
     }
 
@@ -83,13 +94,16 @@ impl S3Client {
         )?;
         // A 200 alone is not proof. Multipart completion can embed an XML
         // error after sending the status line, including on a broken proxy.
-        let bytes = bounded(response, 64 * 1024).map_err(|_| StoreError::Unknown)?;
-        let result: Completed =
-            quick_xml::de::from_reader(bytes.as_slice()).map_err(|_| StoreError::Unknown)?;
-        if !valid_token(&result.etag) {
+        if response.status() != StatusCode::OK {
             return Err(StoreError::Unknown);
         }
-        Ok(result.etag)
+        let bytes = bounded(response, 64 * 1024).map_err(|_| StoreError::Unknown)?;
+        let Completed::CompleteMultipartUploadResult { etag } =
+            quick_xml::de::from_reader(bytes.as_slice()).map_err(|_| StoreError::Unknown)?;
+        if !valid_token(&etag) {
+            return Err(StoreError::Unknown);
+        }
+        Ok(etag)
     }
 
     pub(crate) fn abort_upload(&self, key: &str, id: &str) -> StoreResult<()> {
@@ -122,8 +136,11 @@ impl S3Client {
             vec![],
         )?;
         let expected = format!("bytes {offset}-{}/{total}", total - 1);
+        if res.status() == StatusCode::OK || etag(&res)? != token {
+            return Err(StoreError::Changed);
+        }
         if res.status() != StatusCode::PARTIAL_CONTENT
-            || etag(&res)? != token
+            || res.headers().get_all(CONTENT_RANGE).iter().count() != 1
             || res.content_length() != Some(total - offset)
             || res
                 .headers()

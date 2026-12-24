@@ -1,8 +1,13 @@
 //! Verified catalog of a single binding. Holds a rebuildable object index, not
 //! raw page bodies. A new root becomes visible only after all changed references
 //! validate. The caller persists local application progress separately.
+pub mod batching;
+pub mod identity;
+pub mod incremental;
 mod plan;
 pub mod publication;
+pub mod receive;
+pub mod recovery;
 pub use crate::domain::object_store::ObjectKey;
 pub use plan::{Change, Prepared};
 
@@ -88,27 +93,38 @@ impl Catalog {
         let Some(latest) = store.head(Some(&self.snapshot.token))? else {
             return Ok(Vec::new());
         };
-        verify_progress(&self.snapshot.head, &latest.head)?;
-        let mut delta = Delta::default();
-        for old in &self.snapshot.head.indexes {
-            if !latest.head.indexes.iter().any(|r| r.kind == old.kind) {
-                let index = self.index(old.kind).ok_or(ProtocolError::Reference)?;
-                for range in &index.ranges {
-                    self.mark_removed(old.kind, range, &mut delta.changes);
-                }
-                delta.indexes.insert(old.kind, None);
-            }
-        }
-        for reference in &latest.head.indexes {
-            if !self.snapshot.head.indexes.contains(reference) {
-                self.read_index(store, &latest, reference, &mut delta)?;
-            }
-        }
-        self.graph.validate(&latest.head, &delta.changes)?;
+        let delta = self.difference(store, &latest, &[])?;
         let changed = delta.changes.keys().copied().collect();
         self.install(delta);
         self.snapshot = latest;
         Ok(changed)
+    }
+
+    fn difference(
+        &self,
+        store: &dyn VersionStore,
+        latest: &Snapshot,
+        incomplete: &[Kind],
+    ) -> StoreResult<Delta> {
+        verify_progress(&self.snapshot.head, &latest.head)?;
+        let mut delta = Delta::default();
+        for (&kind, index) in &self.indexes {
+            if !latest.head.indexes.iter().any(|r| r.kind == kind) {
+                for range in &index.ranges {
+                    self.mark_removed(kind, range, &mut delta.changes);
+                }
+                delta.indexes.insert(kind, None);
+            }
+        }
+        for reference in &latest.head.indexes {
+            if incomplete.contains(&reference.kind)
+                || !self.snapshot.head.indexes.contains(reference)
+            {
+                self.read_index(store, latest, reference, &mut delta)?;
+            }
+        }
+        self.graph.validate(&latest.head, &delta.changes)?;
+        Ok(delta)
     }
 
     fn install(&mut self, delta: Delta) {

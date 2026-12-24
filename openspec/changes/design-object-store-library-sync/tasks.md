@@ -21,20 +21,20 @@ OS 编号对应[验收规格](specs/object-store-library-sync/spec.md)。下文�
 - [x] 3.1 [OS-02、03、06、09] 实现按页读取、引用校验、差异计划与根条件发布。运行 `cargo test -p echo-core --test object_store_catalog`，断言半发布不可见、同批同页只生成一次、溢出只影响邻接范围、等价页不重写、零差异一次请求。
 - [x] 3.2 [OS-03、04、08] 实现共同基线比较、喜欢、歌单成员稳定排序和去重、逐作者计数、删除及冲突处理。运行 `cargo test -p echo-core --test object_store_merge`，覆盖初次加入时喜欢和显式取消的区别、来源不明的统计、异值覆盖层、三端乱序和重复回放。
 - [x] 3.3 [OS-03、04] [T02、T03] 实现每个写入者的单批冻结及终态确认、未知结果核对、冲突终结和有限重试。运行 `cargo test -p echo-core --test object_store_retry`，让同一根条件下的 `applied` 与 `not_applied` 分别获胜并丢失响应，核对进度、待办和后续编辑，验证写入者克隆和序号冲突均停写，冻结批冲突不永久阻塞独立修改。
-- [ ] 3.4 [OS-02、03、07] [T04] 将候选、按需保留的基线、已应用范围和完成版本纳入本地目录可靠提交，新增可重建索引及旧端写入保护。运行 `cargo test -p echo-core --test object_store_recovery`，验证连续离线编辑、确认中再次修改、释放工作副本、回执完整性、投影失败、清空 SQLite 和 watcher 不回传。两种终态均经他端发布和维护继承，清空 SQLite 后恢复。缺失或矛盾回执不换号重发。
-- [ ] 3.5 [OS-02、08] [T01] 实现按本地根和共享库隔离的双向唯一映射、预览确认与引用转换。运行 `cargo test -p echo-core --test object_store_identity`，验证同内容异 UUID、歧义候选、成员往返、切库隔离、删除后不复活和清空 SQLite 后恢复。模拟 G1、G2 分批引用 H，确认完成标记前不绑定 W，完成后重算歧义、墓碑及已变化的预览。
-- [ ] 3.6 [OS-03、06、09] 按变化页更新摘要和已应用范围，复用未编辑对象的已确认状态，按变化路径合并入站与出站，运行 `cargo test -p echo-core --test object_store_incremental`，覆盖 V100 跳到 V105、旧页已回收、根未变有待办、只改歌词、改名与外部标签变化、应用中断。
-- [ ] 3.7 [OS-04、06、09] 对连续喜欢和歌单操作合并网络提交，统计独立于歌曲资料，按歌曲分片，按作者取最大累计值并批量发送。运行 `cargo test -p echo-core --test object_store_batching`，覆盖双端每组各 1,000 次同曲、同页异曲及跨分片播放、丢回执和提交中新播放，校对最终计数与逐批写入量。
+- [x] 3.4 [OS-02、03、07] [T04] 将候选、按需保留的基线、已应用范围和完成版本纳入本地目录可靠提交，新增可重建索引及旧端写入保护。运行 `cargo test -p echo-core --test object_store_recovery`，验证连续离线编辑、确认中再次修改、释放工作副本、回执完整性、投影失败、清空 SQLite 和 watcher 不回传。两种终态均经他端发布和维护继承，清空 SQLite 后恢复。缺失或矛盾回执不换号重发。
+- [x] 3.5 [OS-02、08] [T01] 实现按本地根和共享库隔离的双向唯一映射、预览确认与引用转换。运行 `cargo test -p echo-core --test object_store_identity`，验证同内容异 UUID、歧义候选、成员往返、切库隔离、删除后不复活和清空 SQLite 后恢复。模拟 G1、G2 分批引用 H，确认完成标记前不绑定 W，完成后重算歧义、墓碑及已变化的预览。
+- [x] 3.6 [OS-03、06、09] 按变化页更新摘要和已应用范围，复用未编辑对象的已确认状态，按变化路径合并入站与出站，运行 `cargo test -p echo-core --test object_store_incremental`，覆盖 V100 跳到 V105、旧页已回收、根未变有待办、只改歌词、改名与外部标签变化、应用中断。
+- [x] 3.7 [OS-04、06、09] 对连续喜欢和歌单操作合并网络提交，统计独立于歌曲资料，按歌曲分片，按作者取最大累计值并批量发送。运行 `cargo test -p echo-core --test object_store_batching`，覆盖双端每组各 1,000 次同曲、同页异曲及跨分片播放、丢回执和提交中新播放，校对最终计数与逐批写入量。
 
-- [ ] 3.8 [OS-02、03、09、10] [T09] 按依赖筛选就绪操作，原件、身份和页就绪后才在首次根请求前可靠冻结。运行 `cargo test -p echo-core --test object_store_retry`，模拟外置卷离线、等待预约和冻结后立即崩溃，断言独立编辑先行、依赖成员保留、序号连续且冻结后先核对结果。
-- [ ] 3.9 [OS-03、04] [T13] 记录删除基线和已观察依赖，在最新根核对并整组提交级联变化。运行 `cargo test -p echo-core --test object_store_merge`，交换删除与新增成员、歌词替换的发布顺序，验证歌单删除、撤销期间入站、重新确认、无悬空关系及无静默丢失。
-- [ ] 3.10 [OS-02、04、09] [T16、T17] 按本机规则校验同名歌单，保留冲突资料和重复成员证据，按共享顺序事务性分配本机位置。运行 `cargo test -p echo-core --test object_store_recovery`，覆盖大小写与 Unicode 重名、同位置追加、同曲重复、移除、重放和清空 SQLite 后的计数及顺序。
-- [ ] 3.11 [OS-01、03、04] [T18] 将本机安装身份与目录内批次证据分开核对。运行 `cargo test -p echo-core --test object_store_retry` 和 `cargo test -p echo-core --test object_store_recovery`，验证原机重建、重装失证和复制库。用第 101 批覆盖第 100 批回执，断言旧待办不自动重发、新身份能独立编辑、克隆冲突仍停写。
-- [ ] 3.12 [OS-02、04] [T19] 实现艺术家封面的共享键和本地身份转换，区分从未设置、明确清除和原图缺失。运行 `cargo test -p echo-core --test object_store_identity`，覆盖不同本地库 ID、跨共享库隔离、设置与清除冲突、图片复用及清空 SQLite 和缓存后恢复。
+- [x] 3.8 [OS-02、03、09、10] [T09] 按依赖筛选就绪操作，原件、身份和页就绪后才在首次根请求前可靠冻结。运行 `cargo test -p echo-core --test object_store_retry`，模拟外置卷离线、等待预约和冻结后立即崩溃，断言独立编辑先行、依赖成员保留、序号连续且冻结后先核对结果。
+- [x] 3.9 [OS-03、04] [T13] 记录删除基线和已观察依赖，在最新根核对并整组提交级联变化。运行 `cargo test -p echo-core --test object_store_merge`，交换删除与新增成员、歌词替换的发布顺序，验证歌单删除、撤销期间入站、重新确认、无悬空关系及无静默丢失。
+- [x] 3.10 [OS-02、04、09] [T16、T17] 按本机规则校验同名歌单，保留冲突资料和重复成员证据，按共享顺序事务性分配本机位置。运行 `cargo test -p echo-core --test object_store_recovery`，覆盖大小写与 Unicode 重名、同位置追加、同曲重复、移除、重放和清空 SQLite 后的计数及顺序。
+- [x] 3.11 [OS-01、03、04] [T18] 将本机安装身份与目录内批次证据分开核对。运行 `cargo test -p echo-core --test object_store_retry` 和 `cargo test -p echo-core --test object_store_recovery`，验证原机重建、重装失证和复制库。用第 101 批覆盖第 100 批回执，断言旧待办不自动重发、新身份能独立编辑、克隆冲突仍停写。
+- [x] 3.12 [OS-02、04] [T19] 实现艺术家封面的共享键和本地身份转换，区分从未设置、明确清除和原图缺失。运行 `cargo test -p echo-core --test object_store_identity`，覆盖不同本地库 ID、跨共享库隔离、设置与清除冲突、图片复用及清空 SQLite 和缓存后恢复。
 
 ## 4. 原件传输与空间管理
 
-- [ ] 4.1 [OS-02、05、06、10] 实现已存在内容复用、源文件变化检测及分段续传、终止和错误处理。运行 `cargo test -p echo-object-store --test upload`，验证同摘要竞争、源变化、失权和废弃分段。
+- [x] 4.1 [OS-02、05、06、10] 实现已存在内容复用、源文件变化检测及分段续传、终止和错误处理。运行 `cargo test -p echo-object-store --test upload`，验证同摘要竞争、源变化、失权和废弃分段。
 - [ ] 4.2 [OS-02、05] [T05、T06] 完成有界下载、断点校验、路径防护、同卷不可覆盖改名、`batch.expected` 和文件前提复核与崩溃恢复。运行 `cargo test -p echo-core --test object_store_receive` 和 `cargo test -p echo-object-store --test download`，注入错误范围、盘满、下载中本地改写、切库、链接替换、落点抢占、提交前后断电。
 - [ ] 4.3 [OS-02、04、08] 支持首端独占分批发布、空端全量恢复、已有库合并预览、全量核对与缺失修复。运行 `cargo test -p echo-core --test object_store_join`，验证 5,000 与 4,000 首重合 3,500 首的收发数量、原端续传、其他设备不能接管首发、源文件替换及终结删除后的范围更新、预览失效、同名异物、旧备份无可信基线和本地原件保护。
 - [ ] 4.4 [OS-04、06] [T10、T12] 实现有效、受保护、可回收和未知占用预览、孤儿识别、用户确认后的独占维护与安全清理、代次变化后的重新核对。运行 `cargo test -p echo-object-store --test maintenance`，注入最后一页损坏、404、漏页和权限错误，确保预检失败零删除。覆盖执行中失权、竞争写、显式恢复、旧上传与删除迟到、新引用可读取及旧端复联。

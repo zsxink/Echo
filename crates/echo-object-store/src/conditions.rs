@@ -43,6 +43,7 @@ impl S3Client {
     /// making this worker available for publishing, never on idle checks.
     pub fn verify_conditions(&mut self) -> StoreResult<Probe> {
         self.verified = false;
+        self.multipart_verified = false;
         let key = format!("probe/{}/condition", Uuid::new_v4());
         let original = self.probe_put(&key, None, b"original")?;
         self.probe_read(&key, &original, b"original")?;

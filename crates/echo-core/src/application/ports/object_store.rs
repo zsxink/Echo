@@ -1,5 +1,6 @@
 //! Blocking capabilities for a single event-driven sync round. A worker must
 //! release directory locks before calling either remote port.
+pub mod download;
 use crate::domain::library::durability::{CommitOutcome, LibraryBatch};
 use crate::domain::object_store::{Head, PageRef, ProtocolError, Resource};
 use crate::{error::Error, LibraryRootId};

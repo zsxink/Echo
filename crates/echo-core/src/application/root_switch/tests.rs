@@ -232,7 +232,7 @@ fn prepare_degrades_to_read_only_on_a_newer_manifest() {
     fixture.control.set_manifest(
         root_id,
         crate::domain::library::LibraryManifest {
-            format_version: crate::domain::library::CURRENT_FORMAT_VERSION + 3,
+            format_version: crate::domain::library::OBJECT_STORE_COMPRESSED_VERSION + 1,
             library_id: crate::domain::library::LibraryId::from_uuid(uuid::Uuid::new_v4()),
             written_by_app_version: "9.9.9".to_owned(),
         },
@@ -269,7 +269,7 @@ fn prepare_degrades_to_read_only_on_a_newer_manifest() {
     let stored = fixture.control.manifest_of(root_id).expect("kept");
     assert_eq!(
         stored.format_version,
-        crate::domain::library::CURRENT_FORMAT_VERSION + 3
+        crate::domain::library::OBJECT_STORE_COMPRESSED_VERSION + 1
     );
 }
 

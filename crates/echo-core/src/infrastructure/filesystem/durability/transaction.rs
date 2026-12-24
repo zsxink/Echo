@@ -6,9 +6,14 @@ use super::{
     LIMIT, MAX_ACTIVE, WINDOW,
 };
 use crate::domain::ids::LibraryRootId;
+use crate::domain::library::durability::StateKind;
 use crate::domain::library::durability::{
     CommitOutcome, CommitStatus, LibraryBatch, LibraryCommit, LibraryReplay,
 };
+use crate::domain::library::{
+    LibraryManifest, MANIFEST_PATH, OBJECT_STORE_COMPRESSED_VERSION, OBJECT_STORE_VERSION,
+};
+use crate::domain::object_store::journal;
 use crate::error::Error;
 use crate::infrastructure::filesystem::RootRegistry;
 
@@ -41,15 +46,39 @@ pub(in crate::infrastructure::filesystem) fn commit_edit(
     // A failed publication may leave visible evidence requiring cold recovery;
     // callers must acquire a new session before attempting another operation.
     recovered.consumed = true;
-    validate_commit_manifest(registry, root, batch)?;
+    let current = validate_commit_manifest(registry, root, batch)?;
     let replay = &recovered.replay;
     if let Some(existing) = read_operation(registry, cache, root, batch.operation_id)? {
-        if existing.batch != *batch {
+        if !journal::equivalent_request(&existing.batch, batch) {
             return Err(invalid(
                 "operation identity reused with a different payload",
             ));
         }
         return Ok(outcome(&existing, CommitStatus::SavedPendingProjection));
+    }
+    let version = current.format_version;
+    let augmented = if version >= OBJECT_STORE_VERSION {
+        journal::capture(replay, batch)?
+    } else {
+        None
+    };
+    let batch = augmented.as_ref().unwrap_or(batch);
+    if batch.state.iter().any(|s| s.kind == StateKind::ObjectStore) {
+        batch.validate()?;
+        journal::validate_binding(root, replay, &batch.state)?;
+        if version < OBJECT_STORE_VERSION {
+            let raw = portable::read(registry, root, MANIFEST_PATH, portable::MAX_RECORD_BYTES)?
+                .ok_or_else(|| invalid("missing library manifest"))?;
+            if decode::<LibraryManifest>(&raw)? != current {
+                return Err(invalid("manifest changed during object-store activation"));
+            }
+            let upgraded = if current.compressed_receipts() {
+                OBJECT_STORE_COMPRESSED_VERSION
+            } else {
+                OBJECT_STORE_VERSION
+            };
+            super::receipt_maintenance::publish_version(registry, root, &raw, upgraded, hook)?;
+        }
     }
     replay.validate_state_extension(&batch.state)?;
     if replay.commits.len() >= MAX_ACTIVE {
@@ -164,7 +193,7 @@ fn validate_commit_manifest(
     registry: &RootRegistry,
     root: LibraryRootId,
     batch: &LibraryBatch,
-) -> Result<(), Error> {
+) -> Result<LibraryManifest, Error> {
     batch.validate()?;
     let current_manifest = manifest(registry, root)?;
     if !current_manifest.is_compatible()
@@ -173,7 +202,7 @@ fn validate_commit_manifest(
     {
         return Err(invalid("unsupported format or incorrect library identity"));
     }
-    Ok(())
+    Ok(current_manifest)
 }
 
 fn saved_error(id: uuid::Uuid, error: Error) -> Error {

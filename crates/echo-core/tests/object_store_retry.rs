@@ -27,7 +27,7 @@ fn setup(normal: bool) -> (MemoryStore, Catalog, WriterState) {
         root.mode = Mode::Normal;
         root.initial_publish.complete = true;
     }
-    let state = WriterState::new(A, &root).unwrap();
+    let state = crate::memory::standalone().start(A, &root).unwrap();
     store.publish(Condition::Create, &root).unwrap();
     let catalog = Catalog::load(&store).unwrap();
     (store, catalog, state)
@@ -124,6 +124,7 @@ fn restart(writer: &WriterState) -> WriterState {
 fn race(winner: Outcome) {
     let (store, mut catalog, mut writer) = setup(false);
     let service = Publisher {
+        installation: crate::memory::standalone(),
         store: &store,
         writer_id: A,
     };
@@ -231,6 +232,7 @@ fn t03_not_applied_wins_and_response_is_lost() {
 fn freeze_and_acknowledgement_require_successful_directory_commits() {
     let (store, mut catalog, mut state) = setup(true);
     let service = Publisher {
+        installation: crate::memory::standalone(),
         store: &store,
         writer_id: A,
     };
@@ -281,6 +283,7 @@ fn freeze_and_acknowledgement_require_successful_directory_commits() {
 fn cloned_writer_different_hash_and_sequence_gaps_stop_all_writes() {
     let (store, mut catalog, mut state) = setup(true);
     let a = Publisher {
+        installation: crate::memory::standalone(),
         store: &store,
         writer_id: A,
     };
@@ -311,6 +314,7 @@ fn cloned_writer_different_hash_and_sequence_gaps_stop_all_writes() {
         )
         .is_err());
     assert!(Publisher {
+        installation: crate::memory::standalone(),
         store: &store,
         writer_id: B
     }
@@ -330,14 +334,18 @@ fn cloned_writer_different_hash_and_sequence_gaps_stop_all_writes() {
 fn conflicting_batch_is_terminated_before_releasing_an_independent_edit() {
     let (store, mut catalog, mut state) = setup(true);
     let a = Publisher {
+        installation: crate::memory::standalone(),
         store: &store,
         writer_id: A,
     };
     let b = Publisher {
+        installation: crate::memory::standalone(),
         store: &store,
         writer_id: B,
     };
-    let mut other = WriterState::new(B, &catalog.snapshot().head).unwrap();
+    let mut other = crate::memory::standalone()
+        .start(B, &catalog.snapshot().head)
+        .unwrap();
     state.queue(intent(10, list(LIST, "first"))).unwrap();
     state.queue(intent(11, list(SONG, "independent"))).unwrap();
     let ids = [Uuid::from_u128(10), Uuid::from_u128(11)];
@@ -385,14 +393,18 @@ fn conflicting_batch_is_terminated_before_releasing_an_independent_edit() {
 fn independent_concurrent_changes_rebase_the_same_batch() {
     let (store, mut catalog, mut state) = setup(true);
     let a = Publisher {
+        installation: crate::memory::standalone(),
         store: &store,
         writer_id: A,
     };
     let b = Publisher {
+        installation: crate::memory::standalone(),
         store: &store,
         writer_id: B,
     };
-    let mut other = WriterState::new(B, &catalog.snapshot().head).unwrap();
+    let mut other = crate::memory::standalone()
+        .start(B, &catalog.snapshot().head)
+        .unwrap();
     state.queue(intent(10, list(LIST, "local"))).unwrap();
     a.freeze(&catalog, &mut state, &[Uuid::from_u128(10)], |_| Ok(()))
         .unwrap();
@@ -445,6 +457,7 @@ fn bounded_jittered_retries_leave_one_frozen_batch() {
     let (store, mut catalog, mut state) = setup(true);
     let blocked = Contended(&store, AtomicUsize::new(0));
     let service = Publisher {
+        installation: crate::memory::standalone(),
         store: &blocked,
         writer_id: A,
     };
@@ -475,4 +488,50 @@ fn bounded_jittered_retries_leave_one_frozen_batch() {
         assert!((min..min + 25).contains(&actual));
     }
     assert_eq!(state, before);
+}
+
+#[path = "support/object_store_ready.rs"]
+mod ready;
+
+#[test]
+fn copied_scope_and_frozen_proof_cannot_authorize_a_put_or_cancellation() {
+    let (store, mut catalog, mut state) = setup(true);
+    let original = Publisher {
+        store: &store,
+        writer_id: A,
+        installation: memory::standalone(),
+    };
+    state.queue(intent(10, list(LIST, "private"))).unwrap();
+    original
+        .freeze(&catalog, &mut state, &[Uuid::from_u128(10)], |_| Ok(()))
+        .unwrap();
+    let mut copy = restart(&state);
+    let foreign = Publisher {
+        store: &store,
+        writer_id: copy.writer_id(),
+        installation: echo_core::domain::object_store::writer::Installation::load(
+            echo_core::LibraryRootId::from_uuid(Uuid::from_u128(1000)),
+            echo_core::domain::library::LibraryId::from_uuid(Uuid::from_u128(1001)),
+            Uuid::new_v4(),
+        )
+        .unwrap(),
+    };
+    let before = store.0.lock().unwrap().head_reads;
+    for goal in [Goal::Apply, Goal::Cancel] {
+        assert!(matches!(
+            foreign.resume(
+                &mut catalog,
+                &mut copy,
+                goal,
+                |_| panic!("foreign checkpoint"),
+                |_| panic!("foreign retry")
+            ),
+            Err(PublishError::Protocol(
+                echo_core::domain::object_store::ProtocolError::Identity
+            ))
+        ));
+    }
+    assert_eq!(copy, state);
+    assert_eq!(store.0.lock().unwrap().head_reads, before);
+    assert_eq!(store.0.lock().unwrap().publications, 1);
 }

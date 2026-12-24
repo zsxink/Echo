@@ -9,6 +9,7 @@ description = "Echo scoped S3 transport and conditional object-store publishing.
 repository.workspace = true
 
 [dependencies]
+blake3.workspace = true
 uuid.workspace = true
 serde.workspace = true
 quick-xml = { version = "0.41", features = ["serialize"] }
@@ -22,7 +23,13 @@ hex = "0.4"
 time = "0.3"
 zeroize = "1"
 
+[target.'cfg(windows)'.dependencies]
+# Stable volume and file identity for source evidence on Windows.
+winapi-util = "0.1.11"
+
 [dev-dependencies]
+tempfile = "3"
+serde_json.workspace = true
 rcgen = { version = "=0.13.2", default-features = false, features = ["ring", "zeroize"] }
 base64 = "0.22.1"
 toml = "0.9"

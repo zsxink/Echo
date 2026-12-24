@@ -4,7 +4,9 @@ use super::{check, Cover, Digest, Head, Kind, ProtocolError, Record, ResourceKin
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct ObjectKey {
     pub kind: Kind,
     pub digest: Digest,
@@ -45,6 +47,40 @@ pub struct Graph {
 }
 
 impl Graph {
+    /// Prune only edits which would leave a dangling reference. Starting
+    /// from the complete set preserves cycles such as song ↔ audio index.
+    /// Each removal can invalidate another edit or expose an unchanged
+    /// parent, so repeat until the remaining graph is closed.
+    pub(crate) fn retain_ready(&self, edits: &mut BTreeMap<ObjectKey, Record>) {
+        loop {
+            let mut blocked = BTreeSet::new();
+            for (&key, record) in edits.iter() {
+                for (target, link) in links(record) {
+                    if !link.accepts(edits.get(&target).or_else(|| self.records.get(&target))) {
+                        blocked.insert(key);
+                    }
+                }
+                for parent in self.incoming.get(&key).into_iter().flatten() {
+                    if !edits.contains_key(parent)
+                        && self.records.get(parent).is_some_and(|old| {
+                            links(old)
+                                .into_iter()
+                                .any(|(target, link)| target == key && !link.accepts(Some(record)))
+                        })
+                    {
+                        blocked.insert(key);
+                    }
+                }
+            }
+            if blocked.is_empty() {
+                break;
+            }
+            for key in blocked {
+                edits.remove(&key);
+            }
+        }
+    }
+
     pub(crate) fn validate(&self, head: &Head, changes: &Changes) -> Result<()> {
         let get = |key: ObjectKey| {
             changes
@@ -59,6 +95,9 @@ impl Graph {
                     ProtocolError::Transition,
                 )?;
                 if value.is_none() {
+                    // An explicit clear must survive as evidence. Absence means
+                    // this artist has never had a shared preference.
+                    check(key.kind != Kind::ArtistCover, ProtocolError::Transition)?;
                     if let Some(id) = durable_identity(old) {
                         let proof = Record::Tombstone {
                             target: key.kind,
@@ -215,4 +254,18 @@ fn links(record: &Record) -> Vec<(ObjectKey, Link)> {
         out.push((ObjectKey::resource(hash), Link::Asset(ResourceKind::Lyrics)));
     }
     out
+}
+
+impl Record {
+    pub(crate) fn references(&self) -> impl Iterator<Item = ObjectKey> {
+        links(self).into_iter().map(|(key, _)| key)
+    }
+}
+
+impl Graph {
+    pub(crate) fn referenced_outside(&self, key: ObjectKey, removed: &BTreeSet<ObjectKey>) -> bool {
+        self.incoming
+            .get(&key)
+            .is_some_and(|parents| parents.iter().any(|p| !removed.contains(p)))
+    }
 }

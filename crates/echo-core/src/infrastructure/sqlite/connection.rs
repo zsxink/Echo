@@ -36,6 +36,8 @@ mod migrations {
     pub const HOST_APPLIED_CHECKPOINTS: &str =
         include_str!("migrations/0033_host_applied_checkpoints.sql");
     pub const HOST_LOG_TRUNCATION: &str = include_str!("migrations/0034_host_log_truncation.sql");
+    pub const OBJECT_IDENTITIES: &str = include_str!("migrations/0036_object_identities.sql");
+    pub const OBJECT_STORE: &str = include_str!("migrations/0035_object_store.sql");
     pub const INITIAL: &str = include_str!("migrations/0001_initial.sql");
     pub const LIBRARY_ASSETS: &str = include_str!("migrations/0002_library_assets.sql");
     pub const ROOT_WRITE_SAFETY: &str = include_str!("migrations/0003_root_write_safety.sql");
@@ -137,6 +139,8 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (32, migrations::HOST_SNAPSHOT_BASELINES),
     (33, migrations::HOST_APPLIED_CHECKPOINTS),
     (34, migrations::HOST_LOG_TRUNCATION),
+    (35, migrations::OBJECT_STORE),
+    (36, migrations::OBJECT_IDENTITIES),
 ];
 
 #[cfg(test)]
