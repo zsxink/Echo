@@ -120,6 +120,8 @@ impl Import<'_> {
         }
         let plan = TransferPlan::new(self.journal.scope.shared, space, resources)?;
         let resources: Vec<_> = plan.iter().map(|task| task.resource.clone()).collect();
+        // A published original keeps its historical resource-space key after
+        // maintenance rotates the head space; only the content identity matters.
         let mut trusted = |resource: &Resource| {
             catalog
                 .get(ObjectKey::resource(resource.digest))
@@ -128,7 +130,6 @@ impl Import<'_> {
                         if current.digest == resource.digest
                             && current.kind == resource.kind
                             && current.byte_len == resource.byte_len
-                            && current.resource_space_id == resource.resource_space_id
                             && current.mime == resource.mime)
                 })
         };

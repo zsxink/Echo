@@ -11,7 +11,9 @@ mod memory;
 
 use claims_support::FakeClaims;
 use claims_support::ManualClock;
-use echo_core::application::object_store::claims::{TransferState, UploadClaims};
+use echo_core::application::object_store::claims::{
+    ClaimOutcome, ReuseSource, TransferState, UploadClaims,
+};
 use echo_core::application::object_store::incremental::Incremental;
 use echo_core::application::object_store::incremental::{
     Import, ImportError, ImportItem, ImportStatus,
@@ -232,6 +234,108 @@ fn transfer_trusted_resource_does_not_upload() {
         report.outcomes[0].1,
         Ok(echo_core::application::object_store::claims::ClaimOutcome::Reused { token: None, .. })
     ));
+}
+
+#[test]
+fn transfer_reuses_existing_original_after_maintenance_rotates_resource_space() {
+    let mut f = Fixture::new();
+    let _ = f.initial();
+    let old_space = f.remote.snapshot().head.resource_space_id;
+    f.rotate_resource_space();
+    let new_space = f.remote.snapshot().head.resource_space_id;
+    assert_ne!(old_space, new_space);
+    let claims = FakeClaims::new();
+    let clock = ManualClock::new();
+    let upload = UploadClaims::new(&f.store, &claims, &clock, f.scope.shared, f.scope.writer);
+    let publisher = Publisher {
+        store: &f.store,
+        writer_id: f.scope.writer,
+        installation: f.journal().installation,
+    };
+    let importer = import(&f, &claims, &clock, &upload, &publisher);
+    let mut state = TransferState::default();
+    let report = importer
+        .transfer(
+            &mut state,
+            &evidence(&[(SONG, b"audio")]),
+            &[item(SONG)],
+            &mut PanicTransfer,
+        )
+        .unwrap();
+    assert_eq!(report.resources.len(), 1);
+    assert_eq!(report.resources[0].resource_space_id, new_space);
+    assert!(matches!(
+        report.outcomes[0].1,
+        Ok(ClaimOutcome::Reused {
+            token: None,
+            source: ReuseSource::TrustedIndex
+        })
+    ));
+    assert!(claims.get(old_space, Digest::of(b"audio")).is_none());
+    assert!(claims.get(new_space, Digest::of(b"audio")).is_none());
+}
+
+#[test]
+fn import_run_completes_without_upload_after_resource_space_rotation() {
+    let mut f = Fixture::new();
+    let _ = f.initial();
+    f.rotate_resource_space();
+    let claims = FakeClaims::new();
+    let clock = ManualClock::new();
+    let upload = UploadClaims::new(&f.store, &claims, &clock, f.scope.shared, f.scope.writer);
+    let publisher = Publisher {
+        store: &f.store,
+        writer_id: f.scope.writer,
+        installation: f.journal().installation,
+    };
+    let importer = import(&f, &claims, &clock, &upload, &publisher);
+    let evidence = evidence(&[(LOCAL, b"audio")]);
+    let mut state = TransferState::default();
+    let outcome = importer
+        .run(
+            &mut state,
+            &evidence,
+            &[item(LOCAL)],
+            &mut PanicTransfer,
+            f.db.current_device_id(),
+        )
+        .unwrap();
+    assert_eq!(outcome.status, ImportStatus::Published);
+    assert!(outcome.waiting.is_empty());
+    let new_space = f.remote.snapshot().head.resource_space_id;
+    assert!(claims.get(new_space, Digest::of(b"audio")).is_none());
+}
+
+#[test]
+fn transfer_new_original_uses_rotated_resource_space() {
+    let mut f = Fixture::new();
+    let _ = f.initial();
+    let old_space = f.remote.snapshot().head.resource_space_id;
+    f.rotate_resource_space();
+    let new_space = f.remote.snapshot().head.resource_space_id;
+    assert_ne!(old_space, new_space);
+    add_local_song(&f, SONG_NEW, AUDIO_NEW);
+    let claims = FakeClaims::new();
+    let clock = ManualClock::new();
+    let upload = UploadClaims::new(&f.store, &claims, &clock, f.scope.shared, f.scope.writer);
+    let publisher = Publisher {
+        store: &f.store,
+        writer_id: f.scope.writer,
+        installation: f.journal().installation,
+    };
+    let importer = import(&f, &claims, &clock, &upload, &publisher);
+    let mut state = TransferState::default();
+    let report = importer
+        .transfer(
+            &mut state,
+            &evidence(&[(SONG_NEW, AUDIO_NEW)]),
+            &[item(SONG_NEW)],
+            &mut Verified,
+        )
+        .unwrap();
+    assert!(!report.failed());
+    assert!(claims.get(new_space, Digest::of(AUDIO_NEW)).is_some());
+    assert!(claims.get(old_space, Digest::of(AUDIO_NEW)).is_none());
 }
 
 #[test]

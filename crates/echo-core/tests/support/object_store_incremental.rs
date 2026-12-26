@@ -18,7 +18,9 @@ use echo_core::domain::library::{
 };
 use echo_core::domain::object_store::identity::{Audio, IdentityMap};
 use echo_core::domain::object_store::journal::{Recovery, Scope};
-use echo_core::domain::object_store::{Head, Mode, Outcome, Receipt, Resource, ResourceKind};
+use echo_core::domain::object_store::{
+    Head, MaintenancePurpose, Mode, Outcome, Receipt, Resource, ResourceKind,
+};
 use echo_core::infrastructure::filesystem::{RootControlPlane, RootRegistry};
 use echo_core::infrastructure::sqlite::SqliteDatabase;
 use echo_core::{error::Error, LibraryRootId, RelativeMediaPath};
@@ -180,6 +182,25 @@ impl Fixture {
             root: self.root,
             scope: self.scope,
         }
+    }
+    /// Simulate a completed maintenance exit rotating the resource space while
+    /// published catalog records keep their original space.
+    #[allow(dead_code)]
+    pub fn rotate_resource_space(&mut self) {
+        let snapshot = self.store.head(None).unwrap().unwrap();
+        let entered = snapshot
+            .head
+            .enter_maintenance(Uuid::new_v4(), MaintenancePurpose::Cleanup)
+            .unwrap();
+        let token = self
+            .store
+            .publish(Condition::Match(&snapshot.token), &entered)
+            .unwrap();
+        let exited = entered.exit_maintenance().unwrap();
+        self.store
+            .publish(Condition::Match(&token), &exited)
+            .unwrap();
+        self.remote = Catalog::load(&self.store).unwrap();
     }
     pub fn publish(&mut self, changes: Vec<Change>) {
         let mut next = self.remote.snapshot().head.next().unwrap();
