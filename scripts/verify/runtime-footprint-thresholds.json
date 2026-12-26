@@ -1,0 +1,27 @@
+{
+  "$comment": "Per-platform thresholds for scripts/verify/runtime-footprint.mjs. Calibrate each platform on that platform: judge a change against a same-machine baseline, never against a number carried over from another platform (the same rule applies to verify:perf's 50ms p95, which was calibrated on an ubuntu runner and is exceeded on macOS at 10k songs).",
+  "darwin": {
+    "$comment": "macOS arm64, Echo 0.3.2 packaged build, real library (484 songs / 14GB media). Measured baseline before the change: idle total footprint 374 MB (main 111 / GPU 29 / main-window WebContent 171 / notch WebContent 63 / Networking 6), playing cpu 48% of one core, idle cpu 2.05%.",
+    "idleTotalMbTarget": 200,
+    "idleTotalMbFallback": 300,
+    "controllableFootprintMb": 200,
+    "playingCpuPercent": 38.4,
+    "cpuReductionPercent": 20
+  },
+  "linux": {
+    "$comment": "NOT YET CALIBRATED. The CI runner has no macOS WebKit helper processes, so the totals are not comparable to the darwin numbers. Fill these in from a baseline run on the ubuntu runner before relying on them.",
+    "idleTotalMbTarget": null,
+    "idleTotalMbFallback": null,
+    "controllableFootprintMb": null,
+    "playingCpuPercent": null,
+    "cpuReductionPercent": 20
+  },
+  "win32": {
+    "$comment": "NOT YET CALIBRATED. Fill these in from a baseline run on the windows runner before relying on them.",
+    "idleTotalMbTarget": null,
+    "idleTotalMbFallback": null,
+    "controllableFootprintMb": null,
+    "playingCpuPercent": null,
+    "cpuReductionPercent": 20
+  }
+}

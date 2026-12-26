@@ -1,9 +1,9 @@
 ## 1. 测量基线与测量入口
 
-- [ ] 1.1 固定测量口径：以 `footprint -p <pid>` 的 `phys_footprint` 为唯一判定依据，`vmmap -summary` 的 "Physical footprint" 与 `ps` 的 RSS 只作对照输出。记录基线（macOS arm64，打包版 0.3.2 @ `baf06fcc`，484 首曲库）：空闲态主进程 111MB / GPU 29MB / 主窗口 WebContent 171MB / 刘海窗 WebContent 63MB / Networking 6MB，合计 374MB；播放期四进程 CPU 合计 48% 单核，空闲态 2.05% 单核
-- [ ] 1.2 新增 `scripts/verify/runtime-footprint.mjs`：按进程树定位 Echo 自有的 5 个进程，逐个读 `phys_footprint`，用 `ps -o time=` 的差值算 CPU 增量，输出逐进程明细与合计；支持 `--mode idle` 与 `--mode playing`；支持 `--json` 输出供 CI 消费
-- [ ] 1.3 阈值判定：空闲态合计 ≤ 目标值（首选 200MB，不可达则 300MB）；播放期 CPU 合计相对基线 48% 下降 ≥ 20%。阈值按平台分文件存放，**不得跨平台套用绝对值**（同 `verify:perf` 的 50ms p95 在 ubuntu runner 标定）
-- [ ] 1.4 用 `node scripts/verify/runtime-footprint.mjs --mode idle` 对当前构建跑通，确认能正确识别进程并输出明细；把该命令登记为本 change 的验收入口
+- [x] 1.1 固定测量口径：以 `footprint -p <pid>` 的 `phys_footprint` 为唯一判定依据，`vmmap -summary` 的 "Physical footprint" 与 `ps` 的 RSS 只作对照输出。记录基线（macOS arm64，打包版 0.3.2 @ `baf06fcc`，484 首曲库）：空闲态主进程 111MB / GPU 29MB / 主窗口 WebContent 171MB / 刘海窗 WebContent 63MB / Networking 6MB，合计 374MB；播放期四进程 CPU 合计 48% 单核，空闲态 2.05% 单核
+- [x] 1.2 新增 `scripts/verify/runtime-footprint.mjs`：按进程树定位 Echo 自有的 5 个进程，逐个读 `phys_footprint`，用 `ps -o time=` 的差值算 CPU 增量，输出逐进程明细与合计；支持 `--mode idle` 与 `--mode playing`；支持 `--json` 输出供 CI 消费
+- [x] 1.3 阈值判定：空闲态合计 ≤ 目标值（首选 200MB，不可达则 300MB）；播放期 CPU 合计相对基线 48% 下降 ≥ 20%。阈值按平台分文件存放，**不得跨平台套用绝对值**（同 `verify:perf` 的 50ms p95 在 ubuntu runner 标定）
+- [x] 1.4 用 `node scripts/verify/runtime-footprint.mjs --mode idle` 对当前构建跑通，确认能正确识别进程并输出明细；把该命令登记为本 change 的验收入口
 
 ## 2. 渲染层：共享推进循环（RF-01）
 
