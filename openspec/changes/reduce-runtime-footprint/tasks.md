@@ -1,6 +1,6 @@
 ## 1. 测量基线与测量入口
 
-- [x] 1.1 固定测量口径：以 `footprint -p <pid>` 的 `phys_footprint` 为唯一判定依据，`vmmap -summary` 的 "Physical footprint" 与 `ps` 的 RSS 只作对照输出。记录基线（macOS arm64，打包版 0.3.2 @ `baf06fcc`，484 首曲库）：空闲态主进程 111MB / GPU 29MB / 主窗口 WebContent 171MB / 刘海窗 WebContent 63MB / Networking 6MB，合计 374MB；播放期四进程 CPU 合计 48% 单核，空闲态 2.05% 单核
+- [x] 1.1 固定测量口径：以 `footprint -p <pid>` 的 `phys_footprint` 为唯一判定依据，`vmmap -summary` 的 "Physical footprint" 与 `ps` 的 RSS 只作对照输出。**测量协议（基线与候选必须完全一致）**：每个构建重新启动并预热约 12 分钟后才测量；屏幕点亮且 Echo 为前台应用（屏幕熄灭时 WebKit 会节流 rAF，同一个构建熄屏下读到 38.2% 单核、点亮后 ~47.8% 单核，熄屏读数不算播放读数）；主窗口停在「音乐库/全部歌曲」且设置对话框关闭；刘海播放条收起未悬停；**对象存储同步必须处于空闲态**（同步轮次会重读整条 journal 链并抬高约 12 个百分点，轮次中的读数不可比）；同一首曲目（归期）、随机播放开启；播放读数要求传输在跑，空闲读数要求传输已暂停。**main 基线**（macOS arm64，打包版 0.3.2 @ `baf06fcc`，484 首曲库 / 14GB 媒体，同一协议）：刚启动空闲态合计 266.4MB（可控部分 247.0MB），CPU 0.75% 单核；播放态合计 297.4–299.4MB，CPU 47.25–47.88% 单核（中位数 47.75%）。长时间运行的实例空闲态会进一步降到 245.3MB，但比较基准取刚启动的读数
 - [x] 1.2 新增 `scripts/verify/runtime-footprint.mjs`：按进程树定位 Echo 自有的 5 个进程，逐个读 `phys_footprint`，用 `ps -o time=` 的差值算 CPU 增量，输出逐进程明细与合计；支持 `--mode idle` 与 `--mode playing`；支持 `--json` 输出供 CI 消费
 - [x] 1.3 阈值判定：空闲态合计 ≤ 目标值（首选 200MB，不可达则 300MB）；播放期 CPU 合计相对基线 48% 下降 ≥ 20%。阈值按平台分文件存放，**不得跨平台套用绝对值**（同 `verify:perf` 的 50ms p95 在 ubuntu runner 标定）
 - [x] 1.4 用 `node scripts/verify/runtime-footprint.mjs --mode idle` 对当前构建跑通，确认能正确识别进程并输出明细；把该命令登记为本 change 的验收入口
@@ -41,26 +41,26 @@
 
 ## 7. Core：整库 replay 共享化（RF-06）
 
-- [ ] 7.1 `crates/echo-core/src/infrastructure/filesystem/control_plane.rs`：`ReplayCacheEntry.replay` 改为 `Arc<LibraryReplay>`、`files` 改为 `Arc<BTreeMap<String, String>>`；`cached_replay` 返回 `Arc` 克隆，`remember_replay` 接受 `Arc`
-- [ ] 7.2 `crates/echo-core/src/infrastructure/filesystem/durability.rs`：`WriteSessionState.replay` 改为 `Arc<LibraryReplay>`，两处重新赋值点相应调整
-- [ ] 7.3 `crates/echo-core/src/infrastructure/sqlite/durability_backfill.rs`：`project_library_commits` 入参改为 `&Arc<LibraryReplay>`，把 `Arc` 移入写入闭包，删除闭包内外的两处显式克隆
-- [ ] 7.4 补 Core 断言：缓存命中不复制整库重放、投影写入不再排队多份重放、写入会话与缓存共享同一份内容；运行 `cargo test -p echo-core` 确认通过
+- [x] 7.1 `crates/echo-core/src/infrastructure/filesystem/control_plane.rs`：`ReplayCacheEntry.replay` 改为 `Arc<LibraryReplay>`、`files` 改为 `Arc<BTreeMap<String, String>>`；`cached_replay` 返回 `Arc` 克隆，`remember_replay` 接受 `Arc`
+- [x] 7.2 `crates/echo-core/src/infrastructure/filesystem/durability.rs`：`WriteSessionState.replay` 改为 `Arc<LibraryReplay>`，两处重新赋值点相应调整
+- [x] 7.3 `crates/echo-core/src/infrastructure/sqlite/durability_backfill.rs`：`project_library_commits` 入参改为 `&Arc<LibraryReplay>`，把 `Arc` 移入写入闭包，删除闭包内外的两处显式克隆
+- [x] 7.4 补 Core 断言：缓存命中不复制整库重放、投影写入不再排队多份重放、写入会话与缓存共享同一份内容；运行 `cargo test -p echo-core` 确认通过
 
 ## 8. Core：有界写入队列（RF-07）
 
-- [ ] 8.1 `crates/echo-core/src/infrastructure/sqlite/actor.rs`：把无界 `mpsc::channel()` 换成有界队列，容量取「能吸收正常突发、且不因排队请求各带一份重放而线性膨胀」的值，并在注释中写明容量依据
-- [ ] 8.2 补 Core 断言：队列达到上限时写入仍然成功（提交方等待而非失败）、连续提交超过容量的请求全部持久化无丢失；运行 `cargo test -p echo-core` 确认通过
+- [x] 8.1 `crates/echo-core/src/infrastructure/sqlite/actor.rs`：把无界 `mpsc::channel()` 换成有界队列，容量取「能吸收正常突发、且不因排队请求各带一份重放而线性膨胀」的值，并在注释中写明容量依据
+- [x] 8.2 补 Core 断言：队列达到上限时写入仍然成功（提交方等待而非失败）、连续提交超过容量的请求全部持久化无丢失；运行 `cargo test -p echo-core` 确认通过
 
 ## 9. Core：压缩与校验不产生整库副本（RF-08）
 
-- [ ] 9.1 `crates/echo-core/src/infrastructure/filesystem/durability/checkpoint.rs`：`compact()` 改为以移出语义构造检查点（`Contents` 的所有权转移给 `LibraryCheckpoint`），不再 `.values().cloned().collect()`
-- [ ] 9.2 同一文件的校验路径改为就地校验，不再为校验构造整库 `LibraryBatch` 副本
-- [ ] 9.3 补 Core 断言：压缩期间不同时存在多份完整记录与状态副本、校验不构造整库副本；运行 `cargo test -p echo-core` 确认通过
+- [x] 9.1 `crates/echo-core/src/infrastructure/filesystem/durability/checkpoint.rs`：`compact()` 改为以移出语义构造检查点（`Contents` 的所有权转移给 `LibraryCheckpoint`），不再 `.values().cloned().collect()`
+- [x] 9.2 同一文件的校验路径改为就地校验，不再为校验构造整库 `LibraryBatch` 副本
+- [x] 9.3 补 Core 断言：压缩期间不同时存在多份完整记录与状态副本、校验不构造整库副本；运行 `cargo test -p echo-core` 确认通过
 
 ## 10. Core：冷启动单飞（RF-09）
 
-- [ ] 10.1 `crates/echo-core/src/infrastructure/filesystem/control_plane.rs`：为 `cached_replay` 的冷读路径按 root 加单飞门，并发冷读共用一次构建
-- [ ] 10.2 补 Core 断言：并发冷读只发生一次完整构建；运行 `cargo test -p echo-core` 确认通过
+- [x] 10.1 `crates/echo-core/src/infrastructure/filesystem/control_plane.rs`：为 `cached_replay` 的冷读路径按 root 加单飞门，并发冷读共用一次构建
+- [x] 10.2 补 Core 断言：并发冷读只发生一次完整构建；运行 `cargo test -p echo-core` 确认通过
 
 ## 11. 验收与回归
 

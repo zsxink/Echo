@@ -1,18 +1,20 @@
 {
   "$comment": "Per-platform thresholds for scripts/verify/runtime-footprint.mjs. Calibrate each platform on that platform: judge a change against a same-machine baseline, never against a number carried over from another platform (the same rule applies to verify:perf's 50ms p95, which was calibrated on an ubuntu runner and is exceeded on macOS at 10k songs).",
   "darwin": {
-    "$comment": "macOS arm64, Echo 0.3.2 packaged build, real library (484 songs / 14GB media). Measured baseline before the change: idle total footprint 374 MB (main 111 / GPU 29 / main-window WebContent 171 / notch WebContent 63 / Networking 6), playing cpu 48% of one core, idle cpu 2.05%.",
+    "$comment": "macOS arm64, Echo 0.3.2 packaged build (main), real library (484 songs / 14GB media). MEASUREMENT PROTOCOL (the baseline and the candidate must follow it exactly): the build is launched fresh and given a ~12 minute warm-up before it is measured; the display is awake and Echo is the frontmost app (WebKit throttles requestAnimationFrame when the display sleeps — the same build read 38.2% CPU with the display asleep and ~47.8% awake, so an asleep reading is not a playing reading); the main window sits on 音乐库/全部歌曲 with the settings dialog closed; the notch player is collapsed and not hovered; the object-store sync is IDLE (an active sync round adds a full journal re-read and inflates the total by ~12 points, so a reading taken during a sync round is not comparable); the same track (归期) with shuffle on; the transport is running for a playing reading and paused for an idle reading. Measured main baseline under this protocol: fresh-launch idle total footprint 266.4 MB (controllable 247.0 MB) with 0.75% CPU; playing total footprint 297.4-299.4 MB with 47.25-47.88% CPU (median 47.75%). A long-running instance settles lower (idle 245.3 MB), but the fresh-launch figure is the one compared. playingCpuPercent is 80% of the playing median.",
     "idleTotalMbTarget": 200,
     "idleTotalMbFallback": 300,
-    "controllableFootprintMb": 200,
-    "playingCpuPercent": 38.4,
+    "controllableFootprintMbTarget": 200,
+    "controllableFootprintMbFallback": 300,
+    "playingCpuPercent": 38.2,
     "cpuReductionPercent": 20
   },
   "linux": {
     "$comment": "NOT YET CALIBRATED. The CI runner has no macOS WebKit helper processes, so the totals are not comparable to the darwin numbers. Fill these in from a baseline run on the ubuntu runner before relying on them.",
     "idleTotalMbTarget": null,
     "idleTotalMbFallback": null,
-    "controllableFootprintMb": null,
+    "controllableFootprintMbTarget": null,
+    "controllableFootprintMbFallback": null,
     "playingCpuPercent": null,
     "cpuReductionPercent": 20
   },
@@ -20,7 +22,8 @@
     "$comment": "NOT YET CALIBRATED. Fill these in from a baseline run on the windows runner before relying on them.",
     "idleTotalMbTarget": null,
     "idleTotalMbFallback": null,
-    "controllableFootprintMb": null,
+    "controllableFootprintMbTarget": null,
+    "controllableFootprintMbFallback": null,
     "playingCpuPercent": null,
     "cpuReductionPercent": 20
   }

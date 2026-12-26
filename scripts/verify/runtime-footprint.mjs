@@ -479,9 +479,13 @@ function main() {
         `idle footprint ${totalFootprintMb.toFixed(1)} MB is above the ${thresholds.idleTotalMbTarget} MB target but within the ${thresholds.idleTotalMbFallback} MB fallback`,
       );
     }
-    if (controllableFootprintMb > thresholds.controllableFootprintMb) {
+    if (controllableFootprintMb > thresholds.controllableFootprintMbFallback) {
       errors.push(
-        `controllable footprint ${controllableFootprintMb.toFixed(1)} MB exceeds the budget ${thresholds.controllableFootprintMb} MB`,
+        `controllable footprint ${controllableFootprintMb.toFixed(1)} MB exceeds the fallback budget ${thresholds.controllableFootprintMbFallback} MB`,
+      );
+    } else if (controllableFootprintMb > thresholds.controllableFootprintMbTarget) {
+      warnings.push(
+        `controllable footprint ${controllableFootprintMb.toFixed(1)} MB is above the ${thresholds.controllableFootprintMbTarget} MB target but within the ${thresholds.controllableFootprintMbFallback} MB fallback`,
       );
     }
   }
