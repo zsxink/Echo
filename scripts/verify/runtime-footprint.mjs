@@ -487,6 +487,17 @@ function main() {
   }
 
   if (args.mode === "playing") {
+    // The CPU budget must never be satisfied vacuously: a paused or stopped
+    // app uses almost nothing, which is under any budget. A playing-mode run
+    // that did not observe an active transport is a failed measurement, not a
+    // good one.
+    if (!transportActive) {
+      errors.push(
+        `a playing-mode run needs an active transport, but the group used only ${totalCpuPercent.toFixed(2)}% of a core` +
+          `${audioFileOpen ? " (an audio file is open, so the transport is paused or stopped)" : " (no audio file is open)"}` +
+          "; re-run with the transport actually running",
+      );
+    }
     if (totalCpuPercent > thresholds.playingCpuPercent) {
       errors.push(
         `playing cpu ${totalCpuPercent.toFixed(2)}% exceeds the budget ${thresholds.playingCpuPercent}%`,
