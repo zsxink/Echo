@@ -25,6 +25,7 @@ import { subscribeLibraryInvalidations } from "./libraryInvalidation";
 import { patchSongList, subscribeSongUpdates } from "./songUpdates";
 import { SongList } from "./SongList";
 import { SongMenu } from "./SongMenu";
+import type { MenuAnchor } from "./SongMenu";
 import { BatchSongMenu, SelectionModeButton } from "./BatchSongActions";
 import { useSongMenuAnchor } from "./menuAnchor";
 import { useBatchSongActions } from "./useBatchSongActions";
@@ -327,6 +328,29 @@ export function CollectionDirectory({
       : `${selected.artist} · ${selected.songCount} 首歌曲`
     : null;
 
+  // The row callbacks are stable: the rows are memoized, so a fresh closure
+  // per render would give every visible row a new identity and re-render it
+  // (design §2.5).
+  // `toggle` is bound to the selection scope, not to the selection object:
+  // the object is rebuilt whenever the selection changes, the function is not.
+  const { toggle: toggleSelection } = selection;
+  const onToggleSelection = useCallback(
+    (song: SongView) => toggleSelection(song.id),
+    [toggleSelection],
+  );
+  const onContextMenu = useCallback(
+    (song: SongView, anchor: MenuAnchor) => {
+      if (selectionMode) openBatchMenu(song, anchor);
+      else setMenuFor({ song, anchor }, { songId: song.id, control: false });
+    },
+    [openBatchMenu, selectionMode, setMenuFor],
+  );
+  const onOpenMenu = useCallback(
+    (song: SongView, anchor: MenuAnchor) =>
+      setMenuFor({ song, anchor }, { songId: song.id, control: true }),
+    [setMenuFor],
+  );
+
   return (
     <>
       <Topbar title={detailTitle}>
@@ -394,12 +418,9 @@ export function CollectionDirectory({
               selectionMode={selectionMode}
               selectedIds={selection.selectedIds}
               allLoadedSelected={allSongsSelected}
-              onToggleSelection={(song) => selection.toggle(song.id)}
+              onToggleSelection={onToggleSelection}
               onToggleSelectAll={() => selection.toggleAllLoaded(songs.map((song) => song.id))}
-              onContextMenu={(song, anchor) => {
-                if (selectionMode) openBatchMenu(song, anchor);
-                else setMenuFor({ song, anchor }, { songId: song.id, control: false });
-              }}
+              onContextMenu={onContextMenu}
               error={error}
               onRetry={refreshSongs}
               onLoadMore={() => {}}
@@ -407,9 +428,7 @@ export function CollectionDirectory({
               onPlay={play}
               onFavorite={onFavorite}
               onPlayNext={onPlayNext}
-              onOpenMenu={(song, anchor) =>
-                setMenuFor({ song, anchor }, { songId: song.id, control: true })
-              }
+              onOpenMenu={onOpenMenu}
             />
           ) : (
             <section className="collection-directory" aria-busy={loading}>
@@ -433,7 +452,12 @@ export function CollectionDirectory({
                         aria-hidden="true"
                       >
                         {entry.coverKey ? (
-                          <img src={bridge.assetUrl(entry.coverKey, "list")} alt="" />
+                          <img
+                            loading="lazy"
+                            decoding="async"
+                            src={bridge.assetUrl(entry.coverKey, "list")}
+                            alt=""
+                          />
                         ) : null}
                       </span>
                       <span className="collection-copy">

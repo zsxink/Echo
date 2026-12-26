@@ -183,12 +183,12 @@ describe("ImmersivePlayer (tasks 11.3–11.6)", () => {
       if (!found) throw new Error("artwork not rendered yet");
       return found;
     });
-    expect(img.getAttribute("src")).toBe("cover://cv1-abc?s=original");
+    expect(img.getAttribute("src")).toBe("cover://cv1-abc?s=detail");
     // The palette probe consumes the same URL the <img> renders — the
     // origin-clean pixel read must stay on the original, never a thumbnail.
     expect(vi.mocked(useArtworkTint)).toHaveBeenCalledWith(
       "cv1-abc",
-      "cover://cv1-abc?s=original",
+      "cover://cv1-abc?s=detail",
       true,
     );
     // A resolved artwork means the drawn label placeholder is not in play.
@@ -906,7 +906,7 @@ describe("ImmersivePlayer transitions (issue #85)", () => {
     const surface = await screen.findByTestId("immersive");
     await waitFor(() => expect(surface).toHaveAttribute("data-phase", "open"));
     await waitFor(() =>
-      expect(surface.querySelector('.ring-art[src="cover://cv1?s=original"]')).not.toBeNull(),
+      expect(surface.querySelector('.ring-art[src="cover://cv1?s=detail"]')).not.toBeNull(),
     );
     call.mockClear();
 
@@ -924,7 +924,7 @@ describe("ImmersivePlayer transitions (issue #85)", () => {
     await waitFor(() => expect(surface.querySelectorAll(".ring-art")).toHaveLength(2));
     expect(surface.querySelector(".ring-art.is-crossfading-in")).not.toBeNull();
     await waitFor(() => expect(surface.querySelectorAll(".ring-art")).toHaveLength(1));
-    expect(surface.querySelector('.ring-art[src="cover://cv2?s=original"]')).not.toBeNull();
+    expect(surface.querySelector('.ring-art[src="cover://cv2?s=detail"]')).not.toBeNull();
 
     // A track change is data only: never a transport command.
     expect(call).not.toHaveBeenCalledWith("player_control", expect.anything());

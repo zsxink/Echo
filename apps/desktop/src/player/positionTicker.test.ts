@@ -1,0 +1,142 @@
+/**
+ * The shared playback-position ticker (design §2.1).
+ *
+ * The ticker is the window's only `requestAnimationFrame` chain. These cases
+ * pin the contract the renderer depends on:
+ *  - one chain for every subscriber, not one per surface;
+ *  - the chain parks as soon as the transport stops;
+ *  - the chain never starts without a subscriber;
+ *  - the fill is driven by a custom property written straight onto the element;
+ *  - a new authoritative position re-anchors the estimate.
+ */
+
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+
+import { positionTicker } from "./positionTicker";
+
+/** Controllable frames: the chain must be observable without a real clock. */
+let frames: Map<number, FrameRequestCallback>;
+let nextFrame: number;
+let clock: number;
+
+beforeEach(() => {
+  frames = new Map();
+  nextFrame = 0;
+  clock = 1000;
+  vi.spyOn(performance, "now").mockImplementation(() => clock);
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    nextFrame += 1;
+    frames.set(nextFrame, callback);
+    return nextFrame;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    frames.delete(id);
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+/** Run every pending frame, as the browser would. */
+function flushFrame(): void {
+  const pending = [...frames.entries()];
+  frames.clear();
+  for (const [, callback] of pending) callback(clock);
+}
+
+function anchor(position: number | null, playing = true) {
+  return { playing, position, duration: 100, at: clock };
+}
+
+describe("the shared position ticker", () => {
+  it("runs one chain for every subscriber in the window", () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const stopFirst = positionTicker.subscribePosition(first);
+    const stopSecond = positionTicker.subscribePosition(second);
+
+    positionTicker.setAnchor(anchor(10));
+    // One chain, one frame — two subscribers did not start two chains.
+    expect(frames.size).toBe(1);
+
+    clock = 1100;
+    flushFrame();
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+    // The position advanced by the wall clock since the anchor.
+    expect(first).toHaveBeenCalledWith(10.1);
+    // And the chain continues as one.
+    expect(frames.size).toBe(1);
+
+    stopFirst();
+    stopSecond();
+    // With nobody listening the chain parks.
+    expect(frames.size).toBe(0);
+  });
+
+  it("parks the chain as soon as the transport stops", () => {
+    const listener = vi.fn();
+    const stop = positionTicker.subscribePosition(listener);
+
+    positionTicker.setAnchor(anchor(10));
+    expect(frames.size).toBe(1);
+
+    positionTicker.setAnchor(anchor(10, false));
+    expect(frames.size).toBe(0);
+    // The resting position is published once, so a paused seek still moves
+    // the fill and the lyric line.
+    expect(listener).toHaveBeenCalledWith(10);
+
+    stop();
+  });
+
+  it("never starts a chain without a subscriber", () => {
+    positionTicker.setAnchor(anchor(10));
+    expect(frames.size).toBe(0);
+  });
+
+  it("drives the target element through a custom property", () => {
+    const element = document.createElement("span");
+    positionTicker.setAnchor(anchor(30));
+    const stop = positionTicker.subscribeElement(element, () => 120);
+
+    expect(element.style.getPropertyValue("--play-progress")).toBe("0.25");
+
+    clock = 1500;
+    flushFrame();
+    expect(Number(element.style.getPropertyValue("--play-progress"))).toBeCloseTo(30.5 / 120, 6);
+
+    stop();
+  });
+
+  it("re-anchors the estimate on every authoritative position", () => {
+    const listener = vi.fn();
+    const stop = positionTicker.subscribePosition(listener);
+
+    positionTicker.setAnchor(anchor(10));
+    clock = 1200;
+    flushFrame();
+    expect(listener).toHaveBeenLastCalledWith(10.2);
+
+    // A seek lands as a new anchor: the estimate restarts from it instead of
+    // drifting on from the old one.
+    positionTicker.setAnchor(anchor(40));
+    clock = 1300;
+    flushFrame();
+    expect(listener).toHaveBeenLastCalledWith(40.1);
+
+    stop();
+  });
+
+  it("publishes no position when the transport has none", () => {
+    const listener = vi.fn();
+    const stop = positionTicker.subscribePosition(listener);
+
+    positionTicker.setAnchor(anchor(null));
+    expect(listener).not.toHaveBeenCalled();
+
+    stop();
+  });
+});

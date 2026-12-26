@@ -51,6 +51,8 @@ function QueueCover({
   }
   return (
     <img
+      loading="lazy"
+      decoding="async"
       className="queue-cover"
       src={assetUrl(coverKey, "list")}
       alt=""

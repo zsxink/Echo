@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 
-import { bridge } from "../../bridge";
-import type { LyricsLine, SongLyrics } from "./useLyrics";
+import type { SongLyrics } from "./useLyrics";
 import { isWideLayout } from "./useLyricsStartOffset";
 import { IMMERSIVE_OPEN_MS, prefersReducedMotion } from "./useImmersiveTransition";
+import { LyricLine } from "./LyricLine";
 
 /**
  * The lyrics area of the immersive surface — the prototype's `.lyrics` block:
@@ -34,7 +34,14 @@ export function LyricsColumn(props: {
   lyrics: SongLyrics | null;
   focusOpen: boolean;
   autoScroll: boolean;
-  currentPosition: number;
+  /**
+   * The index of the line the playback position points at, or -1.
+   *
+   * The column never receives the per-frame position: the index comes from a
+   * layer that only produces a new value when the index changes, so advancing
+   * the position inside the same line re-renders nothing (design §2.2).
+   */
+  currentLineIdx: number;
   /**
    * False while the immersive surface is opening or closing. `getBoundingClientRect()`
    * then reports the entry/exit `transform`, not final layout — the cover is
@@ -51,7 +58,7 @@ export function LyricsColumn(props: {
     lyrics,
     focusOpen,
     autoScroll,
-    currentPosition,
+    currentLineIdx,
     geometrySettled,
     onResume,
     onToggleFocus,
@@ -83,8 +90,6 @@ export function LyricsColumn(props: {
       window.clearTimeout(timer);
     };
   }, [focusOpen]);
-
-  const currentLineIdx = lyrics?.timed ? findCurrentLine(lyrics.lines, currentPosition) : -1;
 
   // Align the active line with the record's centre, including at either end
   // of the song. Focus and stacked layouts use the lyrics viewport centre.
@@ -227,18 +232,12 @@ export function LyricsColumn(props: {
           aria-label="歌词"
         >
           {lyrics.lines.map((line, idx) => (
-            <button
+            <LyricLine
               key={`${line.seconds}-${idx}`}
-              type="button"
-              className={["lyric-line", idx === currentLineIdx ? "is-current" : ""]
-                .filter(Boolean)
-                .join(" ")}
-              data-line-idx={idx}
-              aria-current={idx === currentLineIdx ? "true" : undefined}
-              onClick={() => bridge.fireAndForget("seek", { position: line.seconds })}
-            >
-              {line.text}
-            </button>
+              line={line}
+              index={idx}
+              current={idx === currentLineIdx}
+            />
           ))}
         </div>
       ) : (
@@ -260,16 +259,3 @@ export function LyricsColumn(props: {
  * whose `seconds <= position`, or -1 if position precedes every line. The LRC
  * parser (task 4.5) pre-sorts timestamps, so the UI only needs a linear search.
  */
-function findCurrentLine(lines: readonly LyricsLine[], position: number): number {
-  let lo = 0;
-  let hi = lines.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (lines[mid].seconds <= position) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
-    }
-  }
-  return lo > 0 ? lo - 1 : -1;
-}

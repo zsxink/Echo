@@ -290,7 +290,9 @@ export function SongMenu({
             className={`cover ${coverClass(song.id)}${coverKey ? " has-image" : ""}`}
             aria-hidden="true"
           >
-            {coverKey ? <img src={assetUrl(coverKey, "list")} alt="" /> : null}
+            {coverKey ? (
+              <img loading="lazy" decoding="async" src={assetUrl(coverKey, "list")} alt="" />
+            ) : null}
           </div>
           <div>
             <b id="menu-title">{title}</b>

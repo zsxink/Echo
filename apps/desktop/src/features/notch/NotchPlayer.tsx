@@ -26,7 +26,8 @@ import { assetUrl, bridge, subscribeScoped } from "../../bridge";
 import { NOTCH_HOVER_EVENT } from "../../ipc/ipc-types.generated";
 import { useCoverKeys } from "../../app/coverArt";
 import { Icon } from "../../app/Icon";
-import { usePlayerSnapshot, useSmoothPosition } from "../../player/playerStore";
+import { usePlayerPosition, usePlayerSnapshot } from "../../player/playerStore";
+import { positionTicker } from "../../player/positionTicker";
 import { formatDuration, setSongFavorite } from "../library";
 import { modeFor, useSongDetail } from "../player";
 
@@ -47,7 +48,12 @@ const COLLAPSE_ANIMATION_MS = 420;
 
 export function NotchPlayer() {
   const snapshot = usePlayerSnapshot();
-  const position = useSmoothPosition() ?? 0;
+  // The anchor arrives at the publish rate (10 Hz). The fill itself is driven
+  // at frame rate by the shared ticker, which writes the custom property
+  // straight onto the element — no per-frame React render.
+  const anchor = usePlayerPosition() ?? 0;
+  const [dragPosition, setDragPosition] = useState<number | null>(null);
+  const position = dragPosition ?? anchor;
   const songId = snapshot.currentSongId;
   const detail = useSongDetail(songId);
   const coverKeys = useCoverKeys(songId ? [songId] : []);
@@ -91,6 +97,24 @@ export function NotchPlayer() {
   const [expanded, setExpanded] = useState(false);
   const expandedRef = useRef(false);
   const draggingRef = useRef(false);
+  // The progress fill is driven at frame rate by the shared ticker, which
+  // writes the custom property straight onto the element.
+  const fillRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const fill = fillRef.current;
+    if (!fill) return;
+    return positionTicker.subscribeElement(fill, () => duration);
+  }, [duration]);
+  // A drag owns the thumb until the authoritative position confirms the seek.
+  useEffect(() => {
+    if (dragPosition === null) return;
+    if (Math.abs(anchor - dragPosition) <= 0.5) {
+      setDragPosition(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setDragPosition(null), 1200);
+    return () => window.clearTimeout(timer);
+  }, [anchor, dragPosition]);
   const collapseTimer = useRef<number | null>(null);
   const shrinkTimer = useRef<number | null>(null);
 
@@ -168,7 +192,6 @@ export function NotchPlayer() {
     void bridge.fireAndForget("player_control", { action });
   }
 
-  const progress = duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0;
   const favorite = detail?.favorite ?? false;
   const favoriteDisabled = !songId || detail === null;
 
@@ -201,7 +224,13 @@ export function NotchPlayer() {
           <div className="ear ear-left" data-testid="notch-ear-left">
             <span className={`thumb${artwork ? " has-image" : ""}`}>
               {artwork ? (
-                <img src={artwork} alt="" onError={() => setFailedCover(coverKey)} />
+                <img
+                  loading="lazy"
+                  decoding="async"
+                  src={artwork}
+                  alt=""
+                  onError={() => setFailedCover(coverKey)}
+                />
               ) : null}
             </span>
           </div>
@@ -218,7 +247,13 @@ export function NotchPlayer() {
           <div className="panel-head">
             <span className={`panel-cover${artwork ? " has-image" : ""}`}>
               {artwork ? (
-                <img src={artwork} alt="" onError={() => setFailedCover(coverKey)} />
+                <img
+                  loading="lazy"
+                  decoding="async"
+                  src={artwork}
+                  alt=""
+                  onError={() => setFailedCover(coverKey)}
+                />
               ) : null}
             </span>
             <div className="panel-meta">
@@ -247,11 +282,7 @@ export function NotchPlayer() {
 
           <div className="panel-progress">
             <div className="progress-line">
-              <span
-                className="progress-fill"
-                aria-hidden="true"
-                style={{ transform: `scaleX(${progress})` }}
-              />
+              <span className="progress-fill" aria-hidden="true" ref={fillRef} />
               <input
                 className="progress"
                 type="range"
@@ -266,9 +297,14 @@ export function NotchPlayer() {
                 onPointerDown={() => {
                   draggingRef.current = true;
                 }}
-                onChange={(event) =>
-                  void bridge.fireAndForget("seek", { position: Number(event.target.value) })
-                }
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  // The drag owns the thumb until the authoritative position
+                  // confirms the seek; the anchor arrives up to 100 ms later
+                  // and would otherwise snap the thumb back.
+                  setDragPosition(next);
+                  void bridge.fireAndForget("seek", { position: next });
+                }}
               />
             </div>
             <div className="progress-times">

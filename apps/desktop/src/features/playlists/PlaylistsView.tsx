@@ -43,6 +43,7 @@ import {
 import { PlaylistNameDialog } from "./PlaylistNameDialog";
 import { AddToPlaylistDialog } from "./AddToPlaylistDialog";
 import { Icon } from "../../app/Icon";
+import type { MenuAnchor } from "../library";
 import { Topbar } from "../../app/shell";
 import { notify } from "../../app/toast";
 import { subscribeSearchFocus } from "../../app/searchFocus";
@@ -278,6 +279,13 @@ export function PlaylistsView({
       .catch(() => notify({ message: "加入播放队列失败，请重试", error: true }));
   }, []);
 
+  // The rows are memoized, so every callback they receive must keep its
+  // identity across renders: a fresh closure here would re-render every
+  // visible row on every snapshot publish (design §2.5).
+  const onPlayNext = useCallback((song: SongView) => {
+    bridge.fireAndForget("queue_command", { command: "playNext", songId: song.id });
+  }, []);
+
   async function removeMember(song: SongView) {
     try {
       await bridge.call("remove_playlist_song", { playlist: playlistId, song: song.id });
@@ -289,7 +297,14 @@ export function PlaylistsView({
     }
   }
 
-  const unavailableCount = members.filter((s) => s.availability !== "available").length;
+  // The two linear derivations over the *unpaginated* member list are
+  // memoized: the playlist view re-renders whenever the player publishes a
+  // snapshot, and recomputing them per render walked the whole list for
+  // nothing (design §2.5).
+  const unavailableCount = useMemo(
+    () => members.filter((song) => song.availability !== "available").length,
+    [members],
+  );
   const sortedMembers = useMemo(() => sortPlaylistMembers(members, sort), [members, sort]);
   // 搜索态展示后端筛选结果，空词回退到全量成员；批量/全选按当前显示集作用。
   const displayedSongs = searched ? searched.items : sortedMembers;
@@ -297,8 +312,12 @@ export function PlaylistsView({
     () => displayedSongs.filter((song) => selection.selectedIds.has(song.id)),
     [displayedSongs, selection.selectedIds],
   );
-  const allLoadedSelected =
-    displayedSongs.length > 0 && displayedSongs.every((song) => selection.selectedIds.has(song.id));
+  const allLoadedSelected = useMemo(
+    () =>
+      displayedSongs.length > 0 &&
+      displayedSongs.every((song) => selection.selectedIds.has(song.id)),
+    [displayedSongs, selection.selectedIds],
+  );
 
   // 从歌单移除 is this view's own batch action: the shared hook owns the
   // orchestration (busy state, refresh, feedback, leaving multi-select) and
@@ -343,6 +362,29 @@ export function PlaylistsView({
     exitSelectionMode();
     setSearchText("");
   }, [exitSelectionMode, playlistId]);
+
+  // The row callbacks are stable: the rows are memoized, so a fresh closure
+  // per render would give every visible row a new identity and re-render it
+  // (design §2.5).
+  // `toggle` is bound to the selection scope, not to the selection object:
+  // the object is rebuilt whenever the selection changes, the function is not.
+  const { toggle: toggleSelection } = selection;
+  const onToggleSelection = useCallback(
+    (song: SongView) => toggleSelection(song.id),
+    [toggleSelection],
+  );
+  const onContextMenu = useCallback(
+    (song: SongView, anchor: MenuAnchor) => {
+      if (selectionMode) openBatchMenu(song, anchor);
+      else setMenuFor({ song, anchor }, { songId: song.id, control: false });
+    },
+    [openBatchMenu, selectionMode, setMenuFor],
+  );
+  const onOpenMenu = useCallback(
+    (song: SongView, anchor: MenuAnchor) =>
+      setMenuFor({ song, anchor }, { songId: song.id, control: true }),
+    [setMenuFor],
+  );
 
   return (
     <>
@@ -422,24 +464,17 @@ export function PlaylistsView({
             selectionMode={selectionMode}
             selectedIds={selection.selectedIds}
             allLoadedSelected={allLoadedSelected}
-            onToggleSelection={(song) => selection.toggle(song.id)}
+            onToggleSelection={onToggleSelection}
             onToggleSelectAll={() =>
               selection.toggleAllLoaded(displayedSongs.map((song) => song.id))
             }
-            onContextMenu={(song, anchor) => {
-              if (selectionMode) openBatchMenu(song, anchor);
-              else setMenuFor({ song, anchor }, { songId: song.id, control: false });
-            }}
+            onContextMenu={onContextMenu}
             onLoadMore={loadMoreSearchResults}
             onClearSearch={() => setSearchText("")}
             onPlay={onPlay}
             onFavorite={onFavorite}
-            onPlayNext={(song) =>
-              bridge.fireAndForget("queue_command", { command: "playNext", songId: song.id })
-            }
-            onOpenMenu={(song, anchor) =>
-              setMenuFor({ song, anchor }, { songId: song.id, control: true })
-            }
+            onPlayNext={onPlayNext}
+            onOpenMenu={onOpenMenu}
           />
         </div>
       </main>

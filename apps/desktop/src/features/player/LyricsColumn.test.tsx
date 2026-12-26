@@ -92,7 +92,13 @@ function Surface({ children }: { children: ReactNode }) {
 
 interface ColumnProps {
   readonly lyrics: SongLyrics | null;
-  readonly currentPosition: number;
+  /**
+   * The index of the current line.
+   *
+   * The column never receives a position: the index comes from a layer that
+   * only produces a new value when the index changes (design §2.2).
+   */
+  readonly currentLineIdx: number;
   readonly focusOpen?: boolean;
   readonly autoScroll?: boolean;
 }
@@ -104,7 +110,7 @@ function column(props: ColumnProps, geometrySettled: boolean) {
         lyrics={props.lyrics}
         focusOpen={props.focusOpen ?? false}
         autoScroll={props.autoScroll ?? true}
-        currentPosition={props.currentPosition}
+        currentLineIdx={props.currentLineIdx}
         geometrySettled={geometrySettled}
         onResume={() => {}}
         onToggleFocus={() => {}}
@@ -197,7 +203,7 @@ afterEach(() => {
 
 describe("LyricsColumn — settled geometry (issue #168)", () => {
   it("does not write scroll while opening and aligns the current line with the record centre after settle", () => {
-    render(<TransitionedColumn open lyrics={makeLyrics()} currentPosition={65} />);
+    render(<TransitionedColumn open lyrics={makeLyrics()} currentLineIdx={6} />);
     const viewport = mountViewport();
 
     // The entry transform is running: no observer and no write. (The single
@@ -229,7 +235,7 @@ describe("LyricsColumn — settled geometry (issue #168)", () => {
   });
 
   it("aligns when expanded while playback is paused and needs no later line change", () => {
-    render(<TransitionedColumn open lyrics={makeLyrics()} currentPosition={65} />);
+    render(<TransitionedColumn open lyrics={makeLyrics()} currentLineIdx={6} />);
     const viewport = mountViewport();
 
     flushFrame();
@@ -245,7 +251,7 @@ describe("LyricsColumn — settled geometry (issue #168)", () => {
   });
 
   it("realigns when the start-offset margin lands after the entry settles", async () => {
-    render(column({ lyrics: makeLyrics(), currentPosition: 65 }, true));
+    render(column({ lyrics: makeLyrics(), currentLineIdx: 6 }, true));
     const viewport = mountViewport();
     flushFrame();
     expect(viewport.scrollTop).toBe(462);
@@ -268,7 +274,7 @@ describe("LyricsColumn — settled geometry (issue #168)", () => {
   });
 
   it("realigns when a throttled entry transform finishes after the settle timer", () => {
-    render(column({ lyrics: makeLyrics(), currentPosition: 65 }, true));
+    render(column({ lyrics: makeLyrics(), currentLineIdx: 6 }, true));
     const viewport = mountViewport();
     flushFrame();
     expect(viewport.scrollTop).toBe(462);
@@ -292,13 +298,13 @@ describe("LyricsColumn — settled geometry (issue #168)", () => {
   });
 
   it("ignores lyrics that arrive during the entry and aligns them once geometry settles", () => {
-    const { rerender } = render(<TransitionedColumn open lyrics={null} currentPosition={65} />);
+    const { rerender } = render(<TransitionedColumn open lyrics={null} currentLineIdx={6} />);
     const viewport = mountViewport();
     flushFrame();
     flushFrame();
 
     // Lyrics arrive while the entry transition is still running.
-    rerender(<TransitionedColumn open lyrics={makeLyrics()} currentPosition={65} />);
+    rerender(<TransitionedColumn open lyrics={makeLyrics()} currentLineIdx={6} />);
     expect(frames.size).toBe(0);
     expect(viewport.scrollTop).toBe(0);
 
@@ -311,7 +317,7 @@ describe("LyricsColumn — settled geometry (issue #168)", () => {
 
   it("uses the lyrics viewport centre in the narrow layout", () => {
     wide = false;
-    render(column({ lyrics: makeLyrics(), currentPosition: 65 }, true));
+    render(column({ lyrics: makeLyrics(), currentLineIdx: 6 }, true));
     const viewport = mountViewport();
     flushFrame();
 
@@ -323,7 +329,7 @@ describe("LyricsColumn — settled geometry (issue #168)", () => {
   });
 
   it("uses the lyrics viewport centre in 歌词专注阅读", () => {
-    render(column({ lyrics: makeLyrics(), currentPosition: 65, focusOpen: true }, true));
+    render(column({ lyrics: makeLyrics(), currentLineIdx: 6, focusOpen: true }, true));
     const viewport = mountViewport();
     flushFrame();
 
@@ -331,12 +337,12 @@ describe("LyricsColumn — settled geometry (issue #168)", () => {
   });
 
   it("realigns after a track change without keeping the old scroll", () => {
-    const { rerender } = render(column({ lyrics: makeLyrics(), currentPosition: 65 }, true));
+    const { rerender } = render(column({ lyrics: makeLyrics(), currentLineIdx: 6 }, true));
     const viewport = mountViewport();
     flushFrame();
     expect(viewport.scrollTop).toBe(462);
 
-    rerender(column({ lyrics: makeLyrics(), currentPosition: 155 }, true));
+    rerender(column({ lyrics: makeLyrics(), currentLineIdx: 15 }, true));
     flushFrame();
 
     // Line 15 centre (1612) − record centre (250) = 1362.
@@ -348,21 +354,21 @@ describe("LyricsColumn — settled geometry (issue #168)", () => {
   });
 
   it("realigns when returning from 歌词专注阅读", () => {
-    const { rerender } = render(column({ lyrics: makeLyrics(), currentPosition: 65 }, true));
+    const { rerender } = render(column({ lyrics: makeLyrics(), currentLineIdx: 6 }, true));
     const viewport = mountViewport();
     flushFrame();
     expect(viewport.scrollTop).toBe(462);
     expect(edge("--lyrics-edge-top")).toBe("138px");
     expect(edge("--lyrics-edge-bottom")).toBe("338px");
 
-    rerender(column({ lyrics: makeLyrics(), currentPosition: 65, focusOpen: true }, true));
+    rerender(column({ lyrics: makeLyrics(), currentLineIdx: 6, focusOpen: true }, true));
     flushFrame();
     expect(viewport.scrollTop).toBe(362);
     // Focus targets the viewport centre, so the edge padding is rewritten.
     expect(edge("--lyrics-edge-top")).toBe("238px");
     expect(edge("--lyrics-edge-bottom")).toBe("238px");
 
-    rerender(column({ lyrics: makeLyrics(), currentPosition: 65 }, true));
+    rerender(column({ lyrics: makeLyrics(), currentLineIdx: 6 }, true));
     flushFrame();
     expect(viewport.scrollTop).toBe(462);
     expect(edge("--lyrics-edge-top")).toBe("138px");
@@ -371,7 +377,7 @@ describe("LyricsColumn — settled geometry (issue #168)", () => {
 
   it("writes nothing while closing and realigns after an interrupted exit settles", () => {
     const { rerender } = render(
-      <TransitionedColumn open lyrics={makeLyrics()} currentPosition={65} />,
+      <TransitionedColumn open lyrics={makeLyrics()} currentLineIdx={6} />,
     );
     const viewport = mountViewport();
     flushFrame();
@@ -382,7 +388,7 @@ describe("LyricsColumn — settled geometry (issue #168)", () => {
 
     // The surface stays mounted for the exit, but its geometry is no longer
     // stable; a line change during the exit must not move the column.
-    rerender(<TransitionedColumn open={false} lyrics={makeLyrics()} currentPosition={155} />);
+    rerender(<TransitionedColumn open={false} lyrics={makeLyrics()} currentLineIdx={15} />);
     expect(frames.size).toBe(0);
     act(() => vi.advanceTimersByTime(90));
     expect(viewport.scrollTop).toBe(462);
@@ -390,7 +396,7 @@ describe("LyricsColumn — settled geometry (issue #168)", () => {
 
     // Reopen mid-exit: `open` resumes immediately, yet the surface is still
     // transitioning back from the exit transform, so the wait starts again.
-    rerender(<TransitionedColumn open lyrics={makeLyrics()} currentPosition={155} />);
+    rerender(<TransitionedColumn open lyrics={makeLyrics()} currentLineIdx={15} />);
     expect(frames.size).toBe(0);
     act(() => vi.advanceTimersByTime(IMMERSIVE_OPEN_MS - 1));
     expect(viewport.scrollTop).toBe(462);
@@ -401,7 +407,7 @@ describe("LyricsColumn — settled geometry (issue #168)", () => {
 
   it("aligns on the first frame under prefers-reduced-motion", () => {
     reduced = true;
-    render(<TransitionedColumn open lyrics={makeLyrics()} currentPosition={65} />);
+    render(<TransitionedColumn open lyrics={makeLyrics()} currentLineIdx={6} />);
     const viewport = mountViewport();
 
     // The hook settles synchronously, so the column already scheduled its one

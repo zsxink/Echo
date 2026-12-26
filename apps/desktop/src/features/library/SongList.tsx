@@ -252,14 +252,15 @@ export function SongList(props: SongListProps) {
               selectionMode={selectionMode}
               bulkSelected={selectionMode && selectedIds.has(song.id)}
               coverKey={coverKeys.get(song.id) ?? null}
-              onPlay={() => props.onPlay(song)}
-              onFavorite={(favorite) => props.onFavorite(song, favorite)}
-              onPlayNext={() => props.onPlayNext(song)}
-              onToggleSelection={() => props.onToggleSelection?.(song)}
-              onContextMenu={
-                props.onContextMenu ? (anchor) => props.onContextMenu?.(song, anchor) : undefined
-              }
-              onOpenMenu={(anchor) => props.onOpenMenu(song, anchor)}
+              /* The view's own functions, passed straight through: a closure
+                 created per render would give every row a new identity and
+                 defeat the row's memo (design §2.5). */
+              onPlay={props.onPlay}
+              onFavorite={props.onFavorite}
+              onPlayNext={props.onPlayNext}
+              onToggleSelection={props.onToggleSelection}
+              onContextMenu={props.onContextMenu}
+              onOpenMenu={props.onOpenMenu}
             />
           ))}
           {first + visibleCount < songs.length ? (

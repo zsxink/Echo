@@ -300,6 +300,8 @@ export function PlaylistNameDialog({
               >
                 {coverPreview ? (
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src={
                       coverPreview.startsWith("data:")
                         ? coverPreview

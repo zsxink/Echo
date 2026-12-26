@@ -21,16 +21,16 @@ import {
   PLAYER_QUEUE_EVENT,
   PLAYER_SNAPSHOT_EVENT,
 } from "../ipc/ipc-types.generated";
-import { useEffect, useState } from "react";
-
 import { fireAndForget, subscribe } from "../bridge";
 import type { UnlistenFn } from "../bridge";
 import type {
   UiPlayerSnapshot,
   UiQueueProjection,
   EffectsSnapshotDto,
+  SongLyricsDto,
 } from "../ipc/ipc-types.generated";
 import { ExternalStore, useExternalStore } from "../app/externalStore";
+import { positionTicker } from "./positionTicker";
 
 // The event payload is an IPC DTO, so it belongs to the generated contract.
 // Re-export from this store for existing presentation consumers while keeping
@@ -58,6 +58,80 @@ export const EMPTY_SNAPSHOT: UiPlayerSnapshot = {
   currentCanImport: false,
   queueRevision: 0,
 };
+
+/** The snapshot **without** the position.
+ *
+ * The position is the only field the desktop changes on every 10 Hz frame, and
+ * it has its own channel: the shared position ticker interpolates it at frame
+ * rate (`player/positionTicker`). Keeping it out of the identity-bearing
+ * snapshot is what lets the snapshot's object identity survive a
+ * position-only publish — otherwise every subscriber re-rendered ten times a
+ * second, dragging the library grid and the playlist view along with it
+ * (design §2.5).
+ */
+export type PlayerSnapshot = Omit<UiPlayerSnapshot, "position">;
+
+/** The store's starting content: the empty snapshot without its position. */
+const EMPTY_CONTENT: PlayerSnapshot = {
+  state: EMPTY_SNAPSHOT.state,
+  duration: EMPTY_SNAPSHOT.duration,
+  volume: EMPTY_SNAPSHOT.volume,
+  muted: EMPTY_SNAPSHOT.muted,
+  currentQueueEntryId: EMPTY_SNAPSHOT.currentQueueEntryId,
+  currentSongId: EMPTY_SNAPSHOT.currentSongId,
+  queueLen: EMPTY_SNAPSHOT.queueLen,
+  mode: EMPTY_SNAPSHOT.mode,
+  currentTitle: EMPTY_SNAPSHOT.currentTitle,
+  currentArtist: EMPTY_SNAPSHOT.currentArtist,
+  currentAlbum: EMPTY_SNAPSHOT.currentAlbum,
+  currentCoverKey: EMPTY_SNAPSHOT.currentCoverKey,
+  currentLyrics: EMPTY_SNAPSHOT.currentLyrics,
+  currentCanImport: EMPTY_SNAPSHOT.currentCanImport,
+  queueRevision: EMPTY_SNAPSHOT.queueRevision,
+};
+
+/** True when two snapshots carry the same content.
+ *
+ * Every field is compared by value, and the lyrics payload by content, so a
+ * re-serialized but identical payload does not churn the snapshot's identity.
+ * The position is deliberately absent: it is the frame-rate channel, not part
+ * of the content. */
+function sameSnapshotContent(left: PlayerSnapshot, right: PlayerSnapshot): boolean {
+  return (
+    left.state === right.state &&
+    left.duration === right.duration &&
+    left.volume === right.volume &&
+    left.muted === right.muted &&
+    left.currentQueueEntryId === right.currentQueueEntryId &&
+    left.currentSongId === right.currentSongId &&
+    left.queueLen === right.queueLen &&
+    left.mode === right.mode &&
+    left.currentTitle === right.currentTitle &&
+    (left.currentArtist ?? null) === (right.currentArtist ?? null) &&
+    (left.currentAlbum ?? null) === (right.currentAlbum ?? null) &&
+    (left.currentCoverKey ?? null) === (right.currentCoverKey ?? null) &&
+    left.currentCanImport === right.currentCanImport &&
+    left.queueRevision === right.queueRevision &&
+    sameLyrics(left.currentLyrics, right.currentLyrics)
+  );
+}
+
+/** The lyrics payload compared by content, not by object identity. */
+function sameLyrics(
+  left: SongLyricsDto | null | undefined,
+  right: SongLyricsDto | null | undefined,
+): boolean {
+  const a = left ?? null;
+  const b = right ?? null;
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.source !== b.source || a.timed !== b.timed || a.plainText !== b.plainText) return false;
+  if (a.lines.length !== b.lines.length) return false;
+  return a.lines.every((line, index) => {
+    const other = b.lines[index];
+    return line.seconds === other.seconds && line.text === other.text;
+  });
+}
 
 /** The queue projection before the desktop has published one.
  *
@@ -89,7 +163,11 @@ interface PlayerUiState {
 }
 
 interface PlayerStoreState {
-  readonly snapshot: UiPlayerSnapshot;
+  /** The identity-bearing snapshot: its object identity changes only when the
+   *  snapshot's *content* changes, never on a position-only publish. */
+  readonly snapshot: PlayerSnapshot;
+  /** The latest position, updated on every publish (10 Hz). */
+  readonly position: number | null;
   readonly queue: UiQueueProjection;
   readonly effects: EffectsSnapshotDto | null;
   readonly ui: PlayerUiState;
@@ -98,7 +176,8 @@ interface PlayerStoreState {
 
 class PlayerStore {
   private readonly state = new ExternalStore<PlayerStoreState>({
-    snapshot: EMPTY_SNAPSHOT,
+    snapshot: EMPTY_CONTENT,
+    position: null,
     queue: EMPTY_QUEUE,
     effects: null,
     ui: {
@@ -112,8 +191,12 @@ class PlayerStore {
     publishedAt: 0,
   });
 
+  /** The snapshot as the IPC contract publishes it: the content plus the
+   *  latest position. Imperative readers (the global hotkeys) need the
+   *  position; renderers use `usePlayerSnapshot`, which leaves it out. */
   getSnapshot(): UiPlayerSnapshot {
-    return this.state.getSnapshot().snapshot;
+    const { snapshot, position } = this.state.getSnapshot();
+    return { ...snapshot, position };
   }
 
   getUi(): PlayerUiState {
@@ -124,13 +207,32 @@ class PlayerStore {
    *
    * The position stream carries the transport state only: the queue and the
    * effects travel on their own events, so a position frame never rebuilds
-   * them (issue #112). */
+   * them (issue #112).
+   *
+   * The snapshot's object identity only changes when its **content** changes.
+   * A frame that merely advances the position keeps the identity, so the
+   * views that do not care about the position (the player bar, the library
+   * grid, the playlist view) do not re-render ten times a second
+   * (design §2.5). */
   publish(snapshot: UiPlayerSnapshot): void {
+    const { position, ...content } = snapshot;
+    const at = performance.now();
     this.state.update((current) => ({
       ...current,
-      snapshot,
-      publishedAt: performance.now(),
+      snapshot: sameSnapshotContent(current.snapshot, content)
+        ? current.snapshot
+        : (content as PlayerSnapshot),
+      position,
+      publishedAt: at,
     }));
+    // The ticker owns the frame-rate interpolation; the store only hands it
+    // the anchor every authoritative snapshot carries.
+    positionTicker.setAnchor({
+      playing: snapshot.state === "playing",
+      position,
+      duration: snapshot.duration,
+      at,
+    });
   }
 
   getQueue(): UiQueueProjection {
@@ -256,11 +358,26 @@ class PlayerStore {
 /** The single shared player store instance. */
 export const playerStore = new PlayerStore();
 
-/** A hook that renders from the player snapshot (external store). */
-export function usePlayerSnapshot(): UiPlayerSnapshot {
+/** A hook that renders from the player snapshot (external store).
+ *
+ * The snapshot has no position: the position travels on the shared ticker at
+ * frame rate, so a 10 Hz publish that only advances the position leaves this
+ * hook's value — and therefore every subscriber's render — untouched. */
+export function usePlayerSnapshot(): PlayerSnapshot {
   // Subscribe to the combined snapshot+ui so any change re-renders; the hook
   // returns only the authoritative snapshot.
   return useExternalStore(playerStore.stateForRender(), (state) => state.snapshot);
+}
+
+/** The authoritative playback position, updated at the publish rate (10 Hz).
+ *
+ * This is the *anchor*, not a frame-rate estimate: the shared ticker
+ * interpolates it between publishes for the surfaces that need frame rate
+ * (the progress fill, the lyric line). The interactive progress control uses
+ * this one, so its value and its accessibility text follow the publish rate
+ * instead of every frame (design §2.1). */
+export function usePlayerPosition(): number | null {
+  return useExternalStore(playerStore.stateForRender(), (state) => state.position);
 }
 
 /** A hook for the UI-only player state (queue panel open, pending action). */
@@ -278,42 +395,6 @@ export function useAudioEffects(): EffectsSnapshotDto | null {
  * identity stays stable while the position stream runs. */
 export function usePlayerQueue(): UiQueueProjection {
   return useExternalStore(playerStore.stateForRender(), (state) => state.queue);
-}
-
-/**
- * A per-frame estimate of the playback position.
- *
- * The desktop publishes snapshots at 10 Hz (foreground throttle), so rendering
- * `snapshot.position` directly makes the progress bar, the transport readout
- * and the lyric highlight step in visible ~100 ms jumps. While the state is
- * `playing`, this hook advances the last authoritative position by wall-clock
- * time via `requestAnimationFrame`; each arriving snapshot re-anchors the
- * estimate, so seek/pause corrections are adopted immediately and drift never
- * accumulates. Paused/stopped states render the snapshot value verbatim —
- * this hook never fabricates a value the snapshot has not confirmed.
- */
-export function useSmoothPosition(): number | null {
-  const snapshot = usePlayerSnapshot();
-  const { position, duration, state } = snapshot;
-  const [smooth, setSmooth] = useState<number | null>(position);
-
-  useEffect(() => {
-    if (state !== "playing" || position === null) {
-      setSmooth(position);
-      return;
-    }
-    const anchoredAt = playerStore.publishedAt();
-    let raf = 0;
-    const tick = () => {
-      const estimate = position + (performance.now() - anchoredAt) / 1000;
-      setSmooth(duration !== null ? Math.min(estimate, duration) : estimate);
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [state, position, duration]);
-
-  return smooth;
 }
 
 /**

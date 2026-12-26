@@ -14,10 +14,17 @@ import {
   PLAYER_QUEUE_EVENT,
   PLAYER_SNAPSHOT_EVENT,
 } from "../ipc/ipc-types.generated";
+import { act, render } from "@testing-library/react";
+import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EffectsSnapshotDto, UiQueueProjection } from "../ipc/ipc-types.generated";
 
-import { playerStore, startPlayerEvents, type UiPlayerSnapshot } from "./playerStore";
+import {
+  playerStore,
+  startPlayerEvents,
+  usePlayerSnapshot,
+  type UiPlayerSnapshot,
+} from "./playerStore";
 
 // Override the test setup's inert `listen` with one that captures the handler
 // per event, so the test can drive the subscription like the real desktop.
@@ -335,5 +342,65 @@ describe("effects snapshot ordering", () => {
     playerStore.publishEffects(terminal);
     playerStore.publishEffects(pending);
     expect(playerStore.getEffects()).toEqual(terminal);
+  });
+});
+
+/**
+ * The snapshot's identity (design §2.5).
+ *
+ * The desktop publishes a position frame ten times a second. The position is
+ * the only field that changes on such a frame, and it travels on its own
+ * channel — the shared ticker. The snapshot object therefore keeps its
+ * identity while the position advances, so the views that do not care about
+ * the position are not re-rendered ten times a second.
+ */
+describe("snapshot identity (design §2.5)", () => {
+  it("keeps the snapshot identity while only the position advances", () => {
+    const store = playerStore.stateForRender();
+    playerStore.publish(makeSnapshot({ state: "playing", position: 10, duration: 120 }));
+    const identity = store.getSnapshot().snapshot;
+
+    playerStore.publish(makeSnapshot({ state: "playing", position: 20, duration: 120 }));
+    expect(store.getSnapshot().snapshot).toBe(identity);
+
+    // The position itself is still published — it is the ticker's anchor.
+    expect(store.getSnapshot().position).toBe(20);
+    expect(playerStore.getSnapshot().position).toBe(20);
+  });
+
+  it("replaces the snapshot identity when the content changes", () => {
+    const store = playerStore.stateForRender();
+    playerStore.publish(makeSnapshot({ state: "playing", position: 10, duration: 120 }));
+    const identity = store.getSnapshot().snapshot;
+
+    playerStore.publish(makeSnapshot({ state: "playing", position: 20, duration: 121 }));
+    expect(store.getSnapshot().snapshot).not.toBe(identity);
+
+    const next = store.getSnapshot().snapshot;
+    playerStore.publish(makeSnapshot({ state: "paused", position: 20, duration: 121 }));
+    expect(store.getSnapshot().snapshot).not.toBe(next);
+  });
+
+  it("does not re-render a view that does not care about the position", () => {
+    let renders = 0;
+    function Probe() {
+      renders += 1;
+      usePlayerSnapshot();
+      return null;
+    }
+    render(createElement(Probe));
+    const before = renders;
+
+    act(() => {
+      playerStore.publish(makeSnapshot({ state: "playing", position: 10, duration: 120 }));
+    });
+    // The content changed once, so the view re-rendered once.
+    expect(renders).toBe(before + 1);
+
+    act(() => {
+      playerStore.publish(makeSnapshot({ state: "playing", position: 20, duration: 120 }));
+    });
+    // A position-only publish leaves the view alone.
+    expect(renders).toBe(before + 1);
   });
 });

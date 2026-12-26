@@ -34,14 +34,33 @@ interface CoverSnapshot {
 }
 
 const coverStore = new ExternalStore<CoverSnapshot>({ generation: 0, covers: new Map() });
-/** Ids already asked about — with or without artwork — so we never re-ask. */
-const asked = new Set<string>();
+/**
+ * How many songs the registry remembers.
+ *
+ * Both registries are keyed by song id and would otherwise grow with every
+ * song the session ever saw — a long listening session walks thousands of
+ * ids. The bound keeps the registry small while still covering a large
+ * library's worth of artwork keys (design §2.4).
+ */
+export const COVER_REGISTRY_LIMIT = 2048;
+
+/** Ids already asked about — with or without artwork — so we never re-ask.
+ *  A `Map` rather than a `Set`: the insertion order is the recency order the
+ *  eviction walks. */
+const asked = new Map<string, true>();
 /** Request generation per id; stale requests cannot suppress or overwrite a refresh. */
 const inFlight = new Map<string, number>();
 /** Ask the desktop for any of `songIds` whose artwork is not resolved yet. */
 export function requestCovers(songIds: readonly string[]): void {
   const generation = coverStore.getSnapshot().generation;
   const wanted = songIds.filter((id) => !asked.has(id) && inFlight.get(id) !== generation);
+  // A song already asked about still counts as used: touching it keeps the
+  // recency order honest, so the eviction drops the songs nobody looked at.
+  for (const id of songIds) {
+    if (!asked.has(id)) continue;
+    asked.delete(id);
+    asked.set(id, true);
+  }
   if (wanted.length === 0) return;
   for (const id of wanted) inFlight.set(id, generation);
 
@@ -58,10 +77,12 @@ export function requestCovers(songIds: readonly string[]): void {
       const next = new Map(snapshot.covers);
       let changed = false;
       for (const id of wanted) {
-        asked.add(id);
+        rememberAsked(id);
         const key = answer[id];
         if (typeof key === "string" && key.length > 0) {
           if (next.get(id) !== key) {
+            // Re-insert so the map's order is the recency order.
+            next.delete(id);
             next.set(id, key);
             changed = true;
           }
@@ -70,6 +91,16 @@ export function requestCovers(songIds: readonly string[]): void {
           // was removed. Keep it visible until this authoritative answer lands.
           changed = true;
         }
+      }
+      // Keep the artwork registry bounded: the oldest entries go first, and
+      // their ids leave the "asked" set too, so a song that lost its key can
+      // be asked again instead of keeping a placeholder forever.
+      while (next.size > COVER_REGISTRY_LIMIT) {
+        const oldest = next.keys().next();
+        if (oldest.done) break;
+        next.delete(oldest.value);
+        asked.delete(oldest.value);
+        changed = true;
       }
       // No artwork in this window is the common case: republishing an identical
       // map would wake every subscriber for no visible change.
@@ -81,13 +112,34 @@ export function requestCovers(songIds: readonly string[]): void {
       // ids as asked so the placeholder stands. A rescan (or a root switch)
       // clears them again.
       if (coverStore.getSnapshot().generation !== generation) return;
-      for (const id of wanted) asked.add(id);
+      for (const id of wanted) rememberAsked(id);
     })
     .finally(() => {
       for (const id of wanted) {
         if (inFlight.get(id) === generation) inFlight.delete(id);
       }
     });
+}
+
+/**
+ * Remember an id as asked and keep the registry's bound.
+ *
+ * The oldest id is dropped first: the map's insertion order is the recency
+ * order, and the caller refreshes an id's position whenever it is asked again.
+ */
+function rememberAsked(id: string): void {
+  asked.delete(id);
+  asked.set(id, true);
+  while (asked.size > COVER_REGISTRY_LIMIT) {
+    const oldest = asked.keys().next();
+    if (oldest.done) break;
+    asked.delete(oldest.value);
+  }
+}
+
+/** How many entries the registry currently holds. */
+export function coverRegistrySize(): { asked: number; covers: number } {
+  return { asked: asked.size, covers: coverStore.getSnapshot().covers.size };
 }
 
 /**

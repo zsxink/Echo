@@ -7,36 +7,36 @@
 
 ## 2. 渲染层：共享推进循环（RF-01）
 
-- [ ] 2.1 在 `apps/desktop/src/player/` 新增模块级共享推进循环：持有唯一 `requestAnimationFrame` 链与订阅者集合，每帧计算平滑位置并**直接写目标元素的 CSS 自定义属性**；仅在播放状态为「正在播放」时运行，暂停/停止时停机
-- [ ] 2.2 改造 `apps/desktop/src/player/playerStore.ts` 的 `useSmoothPosition`：移除逐帧 `useState` 写入，改为订阅共享循环；移除因 `position` 每 10Hz 变化导致的 rAF 链拆建（依赖只保留播放状态与锚点）
-- [ ] 2.3 改造 `apps/desktop/src/features/player/PlayerProgress.tsx`：平滑填充走 CSS 自定义属性驱动；受控 `<input type="range">` 的 `value` 与 `aria-valuetext` 改为锚点频率更新
-- [ ] 2.4 改造 `apps/desktop/src/features/player/ImmersivePlayer.tsx` 的 `SmoothLyricsColumn` 与 `apps/desktop/src/features/notch/NotchPlayer.tsx`：订阅同一条共享循环，不再各自建立 rAF 链
-- [ ] 2.5 补前端断言：播放期间不产生逐帧 React 渲染、窗口内只有一条推进循环、暂停后循环停机、范围输入按锚点频率更新；运行 `pnpm --filter desktop test -- --run` 确认通过
+- [x] 2.1 在 `apps/desktop/src/player/` 新增模块级共享推进循环：持有唯一 `requestAnimationFrame` 链与订阅者集合，每帧计算平滑位置并**直接写目标元素的 CSS 自定义属性**；仅在播放状态为「正在播放」时运行，暂停/停止时停机
+- [x] 2.2 改造 `apps/desktop/src/player/playerStore.ts` 的 `useSmoothPosition`：移除逐帧 `useState` 写入，改为订阅共享循环；移除因 `position` 每 10Hz 变化导致的 rAF 链拆建（依赖只保留播放状态与锚点）
+- [x] 2.3 改造 `apps/desktop/src/features/player/PlayerProgress.tsx`：平滑填充走 CSS 自定义属性驱动；受控 `<input type="range">` 的 `value` 与 `aria-valuetext` 改为锚点频率更新
+- [x] 2.4 改造 `apps/desktop/src/features/player/ImmersivePlayer.tsx` 的 `SmoothLyricsColumn` 与 `apps/desktop/src/features/notch/NotchPlayer.tsx`：订阅同一条共享循环，不再各自建立 rAF 链
+- [x] 2.5 补前端断言：播放期间不产生逐帧 React 渲染、窗口内只有一条推进循环、暂停后循环停机、范围输入按锚点频率更新；运行 `pnpm --filter desktop test -- --run` 确认通过
 
 ## 3. 渲染层：歌词行记忆化（RF-02）
 
-- [ ] 3.1 改造 `apps/desktop/src/features/player/LyricsColumn.tsx`：容器不再接收逐帧 `currentPosition`；当前行索引改由只在索引变化时产生新引用的中间层提供
-- [ ] 3.2 歌词行组件用 `React.memo` 包裹，比较函数只看行内容与是否为当前行
-- [ ] 3.3 补前端断言：位置推进不重建歌词行、当前行切换只影响相关两行、歌词容器属性不含逐帧位置；运行 `pnpm --filter desktop test -- --run` 确认通过
+- [x] 3.1 改造 `apps/desktop/src/features/player/LyricsColumn.tsx`：容器不再接收逐帧 `currentPosition`；当前行索引改由只在索引变化时产生新引用的中间层提供
+- [x] 3.2 歌词行组件用 `React.memo` 包裹，比较函数只看行内容与是否为当前行
+- [x] 3.3 补前端断言：位置推进不重建歌词行、当前行切换只影响相关两行、歌词容器属性不含逐帧位置；运行 `pnpm --filter desktop test -- --run` 确认通过
 
 ## 4. 渲染层：快照身份解耦（RF-03）
 
-- [ ] 4.1 改造 `apps/desktop/src/player/playerStore.ts` 的 `publish()`：发布时刻与快照内容分离存放，只有快照内容真正变化时才更换快照对象标识
-- [ ] 4.2 `apps/desktop/src/features/library/SongList.tsx` 的 `SongRow` 用 `React.memo` 包裹；`apps/desktop/src/features/playlists/PlaylistsView.tsx` 对未分页成员列表的两处线性派生改用 `useMemo`
-- [ ] 4.3 补前端断言：位置变化不触发无关视图重渲染、快照发布时可见曲目行不重渲染、快照内容变化仍然生效；运行 `pnpm --filter desktop test -- --run` 确认通过
+- [x] 4.1 改造 `apps/desktop/src/player/playerStore.ts` 的 `publish()`：发布时刻与快照内容分离存放，只有快照内容真正变化时才更换快照对象标识
+- [x] 4.2 `apps/desktop/src/features/library/SongList.tsx` 的 `SongRow` 用 `React.memo` 包裹；`apps/desktop/src/features/playlists/PlaylistsView.tsx` 对未分页成员列表的两处线性派生改用 `useMemo`
+- [x] 4.3 补前端断言：位置变化不触发无关视图重渲染、快照发布时可见曲目行不重渲染、快照内容变化仍然生效；运行 `pnpm --filter desktop test -- --run` 确认通过
 
 ## 5. 渲染层：封面按需解码与有界缓存（RF-04）
 
-- [ ] 5.1 为全部封面 `<img>` 增加 `loading="lazy"` 与 `decoding="async"`（`features/library/CollectionDirectory.tsx`、`features/playlists/PlaylistsView.tsx`、`features/player/`、`app/`），确认视口外封面不被请求与解码
-- [ ] 5.2 `apps/desktop/src/features/player/ImmersivePlayer.tsx` 的唱片环与 `apps/desktop/src/features/player/useArtworkTint.ts` 的取色探针改用 `detail` 档位，不再请求 `original` 档位
-- [ ] 5.3 `apps/desktop/src/app/coverArt.ts` 的 `covers` / `asked` 登记表改为有界（按最近使用淘汰），新增上限常量与淘汰逻辑
-- [ ] 5.4 `apps/desktop/src-tauri/src/cover_protocol.rs` 保留内容寻址语义正确的 `immutable`，并在注释中写明「UI 不再请求 original 档位」这一约束来源
-- [ ] 5.5 补前端断言：视口外封面未解码、唱片环请求受限档位、登记表条目数不超过上限；运行 `pnpm --filter desktop test -- --run` 确认通过
+- [x] 5.1 为全部封面 `<img>` 增加 `loading="lazy"` 与 `decoding="async"`（`features/library/CollectionDirectory.tsx`、`features/playlists/PlaylistsView.tsx`、`features/player/`、`app/`），确认视口外封面不被请求与解码
+- [x] 5.2 `apps/desktop/src/features/player/ImmersivePlayer.tsx` 的唱片环与 `apps/desktop/src/features/player/useArtworkTint.ts` 的取色探针改用 `detail` 档位，不再请求 `original` 档位
+- [x] 5.3 `apps/desktop/src/app/coverArt.ts` 的 `covers` / `asked` 登记表改为有界（按最近使用淘汰），新增上限常量与淘汰逻辑
+- [x] 5.4 `apps/desktop/src-tauri/src/cover_protocol.rs` 保留内容寻址语义正确的 `immutable`，并在注释中写明「UI 不再请求 original 档位」这一约束来源
+- [x] 5.5 补前端断言：视口外封面未解码、唱片环请求受限档位、登记表条目数不超过上限；运行 `pnpm --filter desktop test -- --run` 确认通过
 
 ## 6. 渲染层：合成器快路径（RF-05）
 
-- [ ] 6.1 改造 `apps/desktop/src/styles/player.css`：移除 `.playing-cover::after` 的 `mix-blend-mode: screen`，改为静态渐变叠加层表达同样视觉效果；确认唱片环不再有混合模式祖先
-- [ ] 6.2 核对 `apps/desktop/src/styles/library.css` 与 `apps/desktop/src/styles/notch.css` 的 `playing-bars` 无限动画未被混合模式或滤镜祖先包裹；若有则按同样方式改造
+- [x] 6.1 改造 `apps/desktop/src/styles/player.css`：移除 `.playing-cover::after` 的 `mix-blend-mode: screen`，改为静态渐变叠加层表达同样视觉效果；确认唱片环不再有混合模式祖先
+- [x] 6.2 核对 `apps/desktop/src/styles/library.css` 与 `apps/desktop/src/styles/notch.css` 的 `playing-bars` 无限动画未被混合模式或滤镜祖先包裹；若有则按同样方式改造
 - [ ] 6.3 用 `sample` 对比改造前后 WebContent 进程的栈顶分布，确认 `RenderLayerCompositor::computeCompositingRequirements` 与 `RenderGeometryMap::pushMappingsToAncestor` 不再持续出现；运行 `pnpm --filter desktop test -- --run` 确认通过
 
 ## 7. Core：整库 replay 共享化（RF-06）
@@ -68,7 +68,7 @@
 - [ ] 11.2 `pnpm verify:governance` 保持绿（本 change 新增 area 未注册前缀，不参与 `reconcile-scenarios.mjs` 的三方对账；确认 673 条基线未被改动）
 - [ ] 11.3 打包桌面端并实测：空闲态 `phys_footprint` 合计 ≤ 200MB（不可达则 ≤ 300MB），逐进程明细写入 PR
 - [ ] 11.4 同机对比 `main` 与本分支的播放期 CPU 合计，确认相对下降 ≥ 20%
-- [ ] 11.5 同机对比 `main` 与本分支的 `pnpm verify:perf`（1k 与 10k 两个规模），确认 p50 与 p95 相对下降 ≥ 20%，并注明该门禁阈值在 macOS 上整体越线属预期、判定以同机对比为准
+- [ ] 11.5 同机对比 `main` 与本分支的 `pnpm verify:perf`（1k 与 10k 两个规模），确认 p50 与 p95 相对下降 ≥ 20%，并注明该门禁阈值在 macOS 上整体越线属预期、判定以同机对比为准。基线已在 `baf06fcc`（打包版 0.3.2）采集：1k 歌 favorite p50 28.8/p95 40.7ms、create_playlist 30.8/38.8ms、add_to_playlist 31.8/37.6ms、remove_from_playlist 31.2/36.4ms；10k 歌 favorite 36.7/47.2ms、create_playlist 51.0/58.2ms、add_to_playlist 50.9/60.8ms、remove_from_playlist 50.7/58.6ms。已核对该基线所测路径（`crates/echo-desktop/src/runtime/services`、`crates/echo-desktop/tests/local_edit_performance.rs`、`crates/echo-core/src/application/library`、`crates/echo-core/src/infrastructure/sqlite` 的投影与 backfill）在 `main` 与 `baf06fcc` 之间**逐字节相同**（差异全部是 object-store 新增模块），故该基线可直接作为 `main` 基线使用
 - [ ] 11.6 确认播放语义、库数据格式、同步协议与对象存储契约均未改变；刘海播放条功能保留且常驻
 
 ## 12. 规格同步与归档
