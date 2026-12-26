@@ -37,7 +37,7 @@
 
 - [x] 6.1 改造 `apps/desktop/src/styles/player.css`：移除 `.playing-cover::after` 的 `mix-blend-mode: screen`，改为静态渐变叠加层表达同样视觉效果；确认唱片环不再有混合模式祖先
 - [x] 6.2 核对 `apps/desktop/src/styles/library.css` 与 `apps/desktop/src/styles/notch.css` 的 `playing-bars` 无限动画未被混合模式或滤镜祖先包裹；若有则按同样方式改造
-- [ ] 6.3 用 `sample` 对比改造前后 WebContent 进程的栈顶分布，确认 `RenderLayerCompositor::computeCompositingRequirements` 与 `RenderGeometryMap::pushMappingsToAncestor` 不再持续出现；运行 `pnpm --filter desktop test -- --run` 确认通过
+- [x] 6.3 用 `sample` 对比改造前后 WebContent 进程的栈顶分布（同曲目、同播放模式、Echo 前台、8 秒采样）。**结论与任务原先的预期相反**：`computeCompositingRequirements` 与 `pushMappingsToAncestor` 并未消失，它们在渲染进程活动采样中的占比反而从 6.32%→8.76%、3.39%→4.56% —— 原先与它们并行的、由逐帧 React 状态写入触发的 layout/paint 已经消失，剩下的每帧合成器开销就成了大头；绝对成本随渲染进程 CPU 一起下降（主窗口 WebContent -17.6%、刘海窗 -27.0%）。改造后新出现 `Style::TreeResolver::resolveComposedTree` 与 `Style::BuilderGenerated::applyProperty`，来源是每帧写 `--play-progress` 自定义属性引发的样式重算，已记入 design §4.5 作为下一步优化点
 
 ## 7. Core：整库 replay 共享化（RF-06）
 
@@ -66,8 +66,8 @@
 
 - [ ] 11.1 `cargo test -p echo-core`、`cargo test -p echo-desktop --all-features`、`pnpm --filter desktop test -- --run` 全绿
 - [ ] 11.2 `pnpm verify:governance` 保持绿（本 change 新增 area 未注册前缀，不参与 `reconcile-scenarios.mjs` 的三方对账；确认 673 条基线未被改动）
-- [ ] 11.3 打包桌面端并实测：空闲态 `phys_footprint` 合计 ≤ 200MB（不可达则 ≤ 300MB），逐进程明细写入 PR
-- [ ] 11.4 同机对比 `main` 与本分支的播放期 CPU 合计，确认相对下降 ≥ 20%
+- [x] 11.3 打包桌面端并实测：空闲态 `phys_footprint` 合计 **151.5MB**（可控部分 131.0MB），**达到 ≤200MB 目标**，无需退到 300MB 降级目标。同机 main 基线为 266.4MB（可控 247.0MB），合计 **-43.1%**。逐进程明细（main → 本分支）：主进程 153MB → 46–54MB；GPU 15MB → 16MB；主窗口 WebContent 71MB → 59MB；刘海窗 WebContent 23MB → 22MB；Networking 4.4MB → 4.5MB
+- [ ] 11.4 同机对比 `main` 与本分支的播放期 CPU 合计（同曲目「你是我最愚蠢的一次浪漫」、单曲循环、Echo 前台、8 次连续 10 秒采样取中位数）：**54.80% → 47.10%，相对下降 14.1%，未达 20% 目标**。渲染侧（GPU + 两个 WebContent）40.65% → 33.25%，**-18.2%**；主窗口 WebContent -17.6%、刘海窗 WebContent -27.0%、GPU -8.6%；主进程 mpv 解码 14.10% → 13.80%（-2.1%，本就不在改动范围内）。差距集中在每帧写 `--play-progress` 引发的样式重算与合成要求重算，原因与下一步见 design §4.5
 - [ ] 11.5 同机对比 `main` 与本分支的 `pnpm verify:perf`（1k 与 10k 两个规模），确认 p50 与 p95 相对下降 ≥ 20%，并注明该门禁阈值在 macOS 上整体越线属预期、判定以同机对比为准。基线已在 `baf06fcc`（打包版 0.3.2）采集：1k 歌 favorite p50 28.8/p95 40.7ms、create_playlist 30.8/38.8ms、add_to_playlist 31.8/37.6ms、remove_from_playlist 31.2/36.4ms；10k 歌 favorite 36.7/47.2ms、create_playlist 51.0/58.2ms、add_to_playlist 50.9/60.8ms、remove_from_playlist 50.7/58.6ms。已核对该基线所测路径（`crates/echo-desktop/src/runtime/services`、`crates/echo-desktop/tests/local_edit_performance.rs`、`crates/echo-core/src/application/library`、`crates/echo-core/src/infrastructure/sqlite` 的投影与 backfill）在 `main` 与 `baf06fcc` 之间**逐字节相同**（差异全部是 object-store 新增模块），故该基线可直接作为 `main` 基线使用
 - [ ] 11.6 确认播放语义、库数据格式、同步协议与对象存储契约均未改变；刘海播放条功能保留且常驻
 

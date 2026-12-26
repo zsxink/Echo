@@ -274,6 +274,60 @@ macOS 用 `footprint(1)`；Windows/Linux 由 CI 用等价的 `GetProcessMemoryIn
 - 桌面层：`cargo test -p echo-desktop --all-features` 全绿；
 - 治理门禁：`pnpm verify:governance` 保持绿（本 change 新增的 area 未注册前缀，不参与场景对账）。
 
+### 4.4 实测结果（同机、同一协议、逐进程）
+
+**协议**：每个构建重新启动并预热约 12 分钟；屏幕点亮且 Echo 为前台应用；主窗口停在「音乐库/全部歌曲」、设置对话框关闭；刘海播放条收起未悬停；对象存储同步空闲；同一首曲目（你是我最愚蠢的一次浪漫）、单曲循环；播放读数要求传输在跑。播放读数取 8 次连续 10 秒采样的中位数，一次连续跑完不打断（中途被别的应用抢焦点会让渲染进程被节流，读数会掉到约 20% 单核的假值）。
+
+**内存（空闲态，刚启动预热后）**
+
+| 构建 | 主进程 | GPU | 主窗口 WebContent | 刘海窗 WebContent | Networking | 合计 | 可控部分 |
+|---|---|---|---|---|---|---|---|
+| main 0.3.2 | 153 MB | 15 MB | 71 MB | 23 MB | 4.4 MB | **266.4 MB** | 247.0 MB |
+| 本 change | 46–54 MB | 16 MB | 59 MB | 22 MB | 4.5 MB | **151.5 MB** | 131.0 MB |
+
+合计 **-43.1%**，**直接达到 ≤200MB 目标**（无需退到 300MB 降级目标）。主进程少了约 100–107MB，是整库重放共享化与冷读单飞的结果；主窗口 WebContent 少了 12MB，是封面按需解码与有界登记表的结果。
+
+**CPU（播放态，同曲目同模式）**
+
+| 进程 | main | 本 change | 变化 |
+|---|---|---|---|
+| Echo 主进程（mpv 解码） | 14.10% | 13.80% | -2.1% |
+| WebKit.GPU | 7.60% | 6.95% | -8.6% |
+| 主窗口 WebContent | 23.25% | 19.15% | **-17.6%** |
+| 刘海窗 WebContent | 9.80% | 7.15% | **-27.0%** |
+| 渲染侧合计（GPU + 两个 WebContent） | 40.65% | 33.25% | **-18.2%** |
+| **四进程合计** | **54.80%** | **47.10%** | **-14.1%** |
+
+**没有达到 ≥20% 的播放期 CPU 目标**：渲染侧 -18.2%，四进程合计 -14.1%。差距集中在主窗口 WebContent 剩余的每帧合成器开销上，见 §4.5。
+
+**渲染进程栈分布（8 秒采样，同曲目同状态）**
+
+| 栈顶 | main | 本 change |
+|---|---|---|
+| `RenderLayerCompositor::computeCompositingRequirements` | 6.32% | 8.76% |
+| `RenderLayerCompositor::requiresCompositingLayer` | 4.06% | 4.67% |
+| `RenderGeometryMap::pushMappingsToAncestor` | 3.39% | 4.56% |
+| `RenderBlock::paintObject` | 1.13% | 2.10% |
+| `RenderObject::containingBlock` | 1.69% | 0.58% |
+| `JSC::IncrementalSweeper::doSweep`（JS GC） | 1.92% | 1.40% |
+
+这两个合成器栈顶**没有消失**，它们在渲染进程活动采样中的占比反而上升：原先与它们并行的、由逐帧 React 状态写入触发的 layout/paint 已经没了，剩下的每帧合成器开销就成了大头。绝对成本随渲染进程 CPU 一起下降（主窗口 WebContent -17.6%、刘海窗 -27.0%）。`Style::TreeResolver::resolveComposedTree` 与 `Style::BuilderGenerated::applyProperty` 在改造后出现，来源是每帧写 `--play-progress` 自定义属性引发的样式重算——这是 §4.5 的直接优化点。
+
+### 4.5 剩余差距与下一步
+
+播放期 CPU 未达 20% 的目标，剩下的成本是**每帧写一次 `--play-progress` 自定义属性**：
+
+1. 自定义属性的写入会让元素样式失效，`var()` 替换需要重新解析（`applyProperty` / `resolveComposedTree` 出现在栈里）；
+2. 每帧的 transform 变化让合成器每帧重算合成要求（`computeCompositingRequirements` / `pushMappingsToAncestor`）；
+3. 刘海窗是独立 WebView，有自己的一条推进循环，同样的每帧开销再付一遍（但它反而降得最多：-27.0%，因为旧实现的逐帧 React 重渲染代价更高）。
+
+下一步的两个方向（本 change 未做，需要另开 change 或在本 change 内追加任务）：
+
+- **把填充交给合成器**：锚点频率（10Hz）更新一次目标值，由 CSS `transition` 或 Web Animations 在合成线程插值，JS 不再逐帧写样式。这会把每帧的样式重算与合成要求重算降到每帧一次以下。代价：需要修改 design §2.1 与 spec 中「直接写入的样式属性」的表述，并核对 seek 的过渡延迟。
+- **降低推进频率**：进度条不需要 60fps，30fps 或 20fps 在视觉上无差别，歌词行归属仍可保持帧级准确。代价：同样要修改 spec 中「以帧率推进」的表述。
+
+这两条都会改动本 change 已经写下的规格，所以没有在本次实现里顺手做掉。
+
 ## 5. 风险
 
 | 风险 | 缓解 |
