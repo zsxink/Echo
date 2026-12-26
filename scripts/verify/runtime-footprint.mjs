@@ -38,6 +38,23 @@
 // ubuntu runner and is exceeded on macOS at 10k songs; the same rule applies
 // here: judge a change against a same-machine baseline, never against an
 // absolute number carried over from another platform.
+//
+// PLAYING vs PAUSED
+//
+// macOS gives no shell-level way to ask the app whether its transport is
+// running: libmpv is linked into the main process (there is no mpv child
+// process) and it keeps the audio file open while paused. An `lsof` probe
+// therefore answers "the transport holds a file", which is true for a paused
+// player too — treating it as "is playing" would let a paused app satisfy the
+// playing CPU budget and pass silently.
+//
+// The transport signal used instead is liveness: the whole group must burn at
+// least TRANSPORT_CPU_FLOOR_PERCENT of one core over the sampling window. A
+// paused or stopped app sits near 0.2%, a playing one near 48%. The floor is a
+// liveness check, not a proof of playback — a paused app that is busy syncing
+// would also read as active — so `--expect playing` additionally requires that
+// an audio file is open, and the acceptance runs record the transport state
+// confirmed in the UI alongside the numbers.
 
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -185,12 +202,25 @@ function readCpuSeconds(pid) {
   return parts.reduce((total, part) => total * 60 + part, 0);
 }
 
-/** True when the app currently holds an audio file open (i.e. it is playing). */
-function isPlaying(mainPid) {
+/**
+ * True when the transport holds an audio file open.
+ *
+ * Necessary but NOT sufficient for "is playing": libmpv is linked into the
+ * main process and keeps the file open across a pause.
+ */
+function holdsAudioFile(mainPid) {
   const result = spawnSync("lsof", ["-p", String(mainPid)], { encoding: "utf8" });
   if (result.status !== 0) return false;
   return /\.(flac|mp3|m4a|wav|aac|ogg|opus|alac|aiff?)\b/i.test(result.stdout);
 }
+
+/**
+ * The fraction of one core the whole group must burn over the sampling window
+ * before the transport counts as active.
+ *
+ * A paused or stopped app sits near 0.2% of a core; a playing one near 48%.
+ */
+const TRANSPORT_CPU_FLOOR_PERCENT = 3;
 
 function collect(processes, main, ownPids, windowSeconds) {
   const { attributed, rejected } = attributeWebKit(processes, main, ownPids, windowSeconds);
@@ -332,7 +362,7 @@ function main() {
     for (const row of group) row.footprintMb = settle.footprints.get(row.pid) ?? row.footprintMb;
   }
 
-  const playing = isPlaying(mainProcess.pid);
+  const audioFileOpen = holdsAudioFile(mainProcess.pid);
   // Not named `usage`: that would shadow the module-level `usage()` helper for
   // the whole body of `main()`, and the `--help` path would hit its temporal
   // dead zone.
@@ -346,6 +376,11 @@ function main() {
     rows.reduce((total, row) => total + (row.footprintMb ?? 0), 0).toFixed(1),
   );
   const totalCpuPercent = Number(rows.reduce((total, row) => total + row.cpuPercent, 0).toFixed(2));
+  // The transport counts as active when the group is visibly alive. An
+  // `lsof` probe alone cannot answer this: libmpv keeps the audio file open
+  // while the player is paused.
+  const transportActive = totalCpuPercent >= TRANSPORT_CPU_FLOOR_PERCENT;
+  const playing = transportActive && audioFileOpen;
   const controllableFootprintMb = Number(
     rows
       .filter((row) => row.name === "Echo" || row.name === "com.apple.WebKit.WebContent")
@@ -357,6 +392,8 @@ function main() {
     platform: process.platform,
     mode: args.mode,
     playing,
+    transportActive,
+    audioFileOpen,
     mainPid: mainProcess.pid,
     sampleSeconds: args.sampleSeconds,
     settled: settle.settled,
@@ -394,7 +431,10 @@ function main() {
   if (args.json) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   } else {
-    process.stdout.write(`\nEcho runtime footprint — mode=${report.mode} playing=${report.playing} pid=${report.mainPid}\n\n`);
+    process.stdout.write(
+      `\nEcho runtime footprint — mode=${report.mode} playing=${report.playing} ` +
+        `transportActive=${report.transportActive} audioFileOpen=${report.audioFileOpen} pid=${report.mainPid}\n\n`,
+    );
     process.stdout.write("  pid      process                          footprint      cpu\n");
     for (const row of rows) {
       const footprint = row.footprintMb === null ? "n/a" : `${row.footprintMb.toFixed(1)} MB`;
@@ -418,10 +458,15 @@ function main() {
   const warnings = [];
 
   if (args.expect === "playing" && !playing) {
-    errors.push(`expected the app to be playing, but no audio file is open`);
+    errors.push(
+      `expected the app to be playing, but the group used only ${totalCpuPercent.toFixed(2)}% of a core` +
+        `${audioFileOpen ? " (an audio file is open, so the transport is paused or stopped)" : " (no audio file is open)"}`,
+    );
   }
-  if (args.expect === "paused" && playing) {
-    errors.push(`expected the app to be paused, but an audio file is open`);
+  if (args.expect === "paused" && transportActive) {
+    errors.push(
+      `expected the app to be paused, but the group used ${totalCpuPercent.toFixed(2)}% of a core`,
+    );
   }
 
   if (args.mode === "idle") {
