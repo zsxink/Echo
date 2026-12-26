@@ -316,3 +316,28 @@ fn file_loaded_still_drives_progress_from_mpv_reports() {
     assert_eq!(loaded.duration, Some(318.0));
     actor.shutdown();
 }
+
+#[test]
+fn duration_publishes_immediately_after_a_throttled_time_pos() {
+    // A real file load replays `time-pos` before `duration`. The first event
+    // consumes the throttle window; `duration` is per-file metadata, not a
+    // continuous clock, so a paused load (which gets no later time-pos tick)
+    // must still publish its decoded duration immediately.
+    let (mut actor, snapshot, _props) = spawn_test(vec![
+        BackendEvent::FileLoaded,
+        BackendEvent::PropertyChanged {
+            name: "time-pos".into(),
+            value: 0.0,
+        },
+        BackendEvent::PropertyChanged {
+            name: "duration".into(),
+            value: 318.0,
+        },
+    ]);
+    actor.send(load_temporary("/music/a.flac")).unwrap();
+    let loaded = wait_for(&snapshot, |s| {
+        s.state == PlaybackState::Playing && s.duration == Some(318.0)
+    });
+    assert_eq!(loaded.duration, Some(318.0));
+    actor.shutdown();
+}

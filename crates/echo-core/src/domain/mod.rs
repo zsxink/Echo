@@ -9,6 +9,7 @@ pub mod ids;
 pub mod import;
 pub mod library;
 pub mod media;
+pub mod object_store;
 pub mod paths;
 pub mod playback_restore;
 pub mod state;

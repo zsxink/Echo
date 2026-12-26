@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use crate::application::object_store::evidence::TrustedFileEvidence;
+use crate::application::read_accounting::ReadAccounting;
 use crate::domain::ids::{LibraryRootId, RelativeMediaPath};
 use crate::error::Error;
 
@@ -15,15 +17,41 @@ use crate::error::Error;
 /// stores the path as given — canonicalization is a per-operation check so a
 /// root whose directory is swapped behind Echo fails the containment check
 /// instead of silently following the swap.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct RootRegistry {
     roots: Arc<Mutex<HashMap<LibraryRootId, PathBuf>>>,
+    accounting: Arc<ReadAccounting>,
+    trusted_files: Arc<TrustedFileEvidence>,
+}
+
+impl Default for RootRegistry {
+    fn default() -> Self {
+        Self {
+            roots: Arc::new(Mutex::new(HashMap::new())),
+            accounting: Arc::new(ReadAccounting::new()),
+            trusted_files: Arc::new(TrustedFileEvidence::new()),
+        }
+    }
 }
 
 impl RootRegistry {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Shared per-stage read counters for this root binding.
+    #[must_use]
+    pub fn accounting(&self) -> Arc<ReadAccounting> {
+        Arc::clone(&self.accounting)
+    }
+
+    /// Process-local trusted file evidence shared by all adapters bound to
+    /// this registry. A new registry starts empty; evidence is never read
+    /// from SQLite or the shared object-store protocol.
+    #[must_use]
+    pub fn trusted_files(&self) -> Arc<TrustedFileEvidence> {
+        Arc::clone(&self.trusted_files)
     }
 
     /// Register (or re-point) a root. Called by the runtime / tests.
@@ -33,6 +61,7 @@ impl RootRegistry {
     /// Only if the registry mutex is poisoned (a prior panic while holding
     /// it), which indicates a bug in this adapter.
     pub fn register(&self, root: LibraryRootId, path: impl Into<PathBuf>) {
+        self.trusted_files.invalidate_root(root);
         self.roots.lock().unwrap().insert(root, path.into());
     }
 
@@ -42,6 +71,7 @@ impl RootRegistry {
     ///
     /// Only if the registry mutex is poisoned (see [`Self::register`]).
     pub fn unregister(&self, root: LibraryRootId) {
+        self.trusted_files.invalidate_root(root);
         self.roots.lock().unwrap().remove(&root);
     }
 

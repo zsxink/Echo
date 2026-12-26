@@ -292,16 +292,24 @@ impl<'a> StartScan<'a> {
                 "published song is no longer available in this root",
             ));
         }
-        // A historical missing row can retain its old size/mtime stamp. Only
-        // a fresh full digest can authorize restoring the completed association.
-        let parsed = match parse_single_file_with_content_check(
+        // A historical missing row can retain its old size/mtime stamp. Trusted
+        // evidence for the exact file can still authorize the completed
+        // publication; otherwise a fresh full digest is required.
+        let parsed = match parse_single_file_evidence(
             self.deps,
             root,
             song.path(),
             song.availability() == SongAvailability::Missing,
         ) {
             FileOutcome::Parsed(parsed) => parsed,
-            FileOutcome::FastSkip { .. } => return Ok(()),
+            FileOutcome::FastSkip { restore, .. } => {
+                if let Some(id) = restore {
+                    self.deps
+                        .songs
+                        .set_availability(id, SongAvailability::Available)?;
+                }
+                return Ok(());
+            }
             FileOutcome::Diagnostic(diagnostic) => {
                 return Err(Error::unavailable(
                     "published song metadata",
@@ -637,6 +645,8 @@ impl<'a> StartScan<'a> {
             }]
         });
         let entity = song.clone();
+        let evidence_root = song.root();
+        let evidence_path = song.path().clone();
         let project = || {
             self.deps
                 .uow
@@ -663,7 +673,7 @@ impl<'a> StartScan<'a> {
         };
         // Published remote metadata is already authoritative; refreshing its
         // derived index must not create a local mutation or rewrite its path.
-        if durable_resources.is_empty() {
+        let result = if durable_resources.is_empty() {
             project()
         } else {
             durable::commit_song(
@@ -674,7 +684,43 @@ impl<'a> StartScan<'a> {
                 durable_resources,
                 project,
             )
+        };
+        if result.is_ok() {
+            if let Some(stamp) = parsed.stamp.filter(|stamp| stamp.is_strong()) {
+                if let Ok(digest) = parsed
+                    .file
+                    .hash
+                    .parse::<crate::domain::object_store::Digest>()
+                {
+                    let version = self
+                        .deps
+                        .control
+                        .durability()
+                        .and_then(|durable| {
+                            crate::application::ports::LibraryDurabilityPort::persisted_head_sequence(
+                                durable,
+                                evidence_root,
+                            )
+                            .ok()
+                            .flatten()
+                        })
+                        .unwrap_or(0);
+                    if let Some(store) = self.deps.fs.trusted_files() {
+                        store.record_if_missing(
+                            crate::domain::object_store::evidence::FileEvidence::new(
+                                evidence_root,
+                                self.deps.ids.new_operation_id(),
+                                evidence_path,
+                                version,
+                                stamp,
+                                digest,
+                            ),
+                        );
+                    }
+                }
+            }
         }
+        result
     }
 
     /// A new song's event fact is read from the injected backend clock at the
@@ -729,11 +775,12 @@ impl<'a> StartScan<'a> {
 #[path = "parse.rs"]
 mod parse;
 
-pub use parse::{is_supported_extension, CancelScan, RelinkLibrary};
 pub(crate) use parse::{
-    parse_bounded, parse_file_event, parse_single_file, parse_single_file_with_content_check,
-    rewrap, transition, FileOutcome, ParsedOutcome, ProgressEmitter,
+    evidence_state, parse_bounded, parse_file_event_with_known, parse_single_file,
+    parse_single_file_evidence, parse_single_file_with_content_check, rewrap, transition,
+    FileOutcome, ParsedOutcome, ProgressEmitter,
 };
+pub use parse::{is_supported_extension, CancelScan, RelinkLibrary};
 
 #[cfg(test)]
 mod tests;

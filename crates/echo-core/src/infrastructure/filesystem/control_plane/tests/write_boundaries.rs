@@ -142,7 +142,10 @@ fn library_durability_journal_manifest_every_publication_failure_is_retryable() 
 #[test]
 fn library_durability_journal_manifest_preserves_unsupported_original() {
     use crate::infrastructure::filesystem::durability;
-    for version in [0, crate::domain::library::COMPRESSED_RECEIPTS_VERSION + 1] {
+    for version in [
+        0,
+        crate::domain::library::OBJECT_STORE_COMPRESSED_VERSION + 1,
+    ] {
         let (dir, registry, root, _plane) = setup();
         let mut manifest =
             LibraryManifest::new(LibraryId::from_uuid(uuid::Uuid::new_v4()), "future");

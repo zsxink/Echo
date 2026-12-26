@@ -52,8 +52,12 @@ pub const STAGING_ROOT: &str = "echo/tmp";
 /// Default journal format. Upgrading existing libraries to compressed receipts is explicit.
 pub const CURRENT_FORMAT_VERSION: u64 = 3;
 
-/// Highest supported manifest version, permitting lossless operation receipt frames.
+/// Lossless operation receipt frames on journals without object-store facts.
 pub const COMPRESSED_RECEIPTS_VERSION: u64 = 4;
+/// Explicit opt-in to the private object-store journal. The next version
+/// preserves that fence while enabling compressed operation receipts.
+pub const OBJECT_STORE_VERSION: u64 = 5;
+pub const OBJECT_STORE_COMPRESSED_VERSION: u64 = 6;
 
 /// Maximum depth for object record paths inside `echo/records/<kind>/` to
 /// prevent pathological directory nesting.  The real layout is at most
@@ -287,11 +291,19 @@ impl LibraryManifest {
         }
     }
 
+    #[must_use]
+    pub const fn compressed_receipts(&self) -> bool {
+        matches!(
+            self.format_version,
+            COMPRESSED_RECEIPTS_VERSION | OBJECT_STORE_COMPRESSED_VERSION
+        )
+    }
+
     /// Whether this manifest's format version is compatible with the current
     /// application.
     #[must_use]
     pub const fn is_compatible(&self) -> bool {
-        self.format_version >= 1 && self.format_version <= COMPRESSED_RECEIPTS_VERSION
+        self.format_version >= 1 && self.format_version <= OBJECT_STORE_COMPRESSED_VERSION
     }
 }
 

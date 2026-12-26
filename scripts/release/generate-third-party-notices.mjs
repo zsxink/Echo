@@ -75,6 +75,7 @@ const SECTION_ALIASES = {
   "BSD-2-Clause": "BSD-2-Clause",
   "BSD-3-Clause": "BSD-3-Clause",
   "MPL-2.0": "MPL-2.0",
+  "CDLA-Permissive-2.0": "CDLA-Permissive-2.0",
   "Unicode-3.0": "Unicode-3.0",
   "CC0-1.0": "CC0-1.0",
   Unlicense: "Unlicense",
@@ -232,7 +233,7 @@ study/research use only, no commercial use, no resale, no redistribution. It
 borrows BUSL-1.1's Change Date / Change License structure but is **not**
 Business Source License 1.1 and must not be labeled with that SPDX id; custom
 licenses are expressed in SPDX via the \`LicenseRef-\` mechanism. Workspace
-members (\`echo-app\`, \`echo-core\`, \`echo-desktop\`) report
+members (${workspace.map((p) => "`" + p.name + "`").join(", ")}) report
 \`LicenseRef-Echo-Personal-Study-1.0\` in their manifests via the workspace
 \`license\` field.
 

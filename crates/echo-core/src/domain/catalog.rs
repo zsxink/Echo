@@ -212,9 +212,16 @@ pub struct CollectionKeys {
 /// Derive the navigable grouping keys of one song.
 #[must_use]
 pub fn collection_keys(song: &Song) -> CollectionKeys {
+    collection_keys_for(song.artist(), song.album())
+}
+
+/// Derive the navigable grouping keys from effective (possibly overridden)
+/// metadata without mutating a [`Song`].
+#[must_use]
+pub fn collection_keys_for(artist: Option<&str>, album: Option<&str>) -> CollectionKeys {
     CollectionKeys {
-        artist_key: navigable_key(song.artist()),
-        album_key: navigable_key(song.album()),
+        artist_key: navigable_key(artist),
+        album_key: navigable_key(album),
     }
 }
 

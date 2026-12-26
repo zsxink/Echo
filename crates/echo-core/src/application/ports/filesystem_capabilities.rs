@@ -1,11 +1,46 @@
 //! Focused filesystem capabilities consumed by application use cases.
 
 use std::io::Read;
+use std::sync::Arc;
 
+use crate::application::object_store::evidence::TrustedFileEvidence;
+use crate::application::read_accounting::ReadAccounting;
 use crate::domain::ids::{LibraryRootId, OperationId, RelativeMediaPath};
+use crate::domain::object_store::evidence::FileStamp;
 use crate::error::Error;
 
 use super::filesystem::{FileMeta, LegacyLibraryFileSystem, StagedCopy, StagedResource};
+
+/// Reads platform file identity and change evidence and exposes the shared
+/// process-local evidence/accounting stores used by scan and watcher paths.
+pub trait LibraryFileEvidence: Send + Sync {
+    fn file_stamp(&self, root: LibraryRootId, path: &RelativeMediaPath)
+        -> Result<FileStamp, Error>;
+    fn trusted_files(&self) -> Option<Arc<TrustedFileEvidence>> {
+        None
+    }
+    fn read_accounting(&self) -> Option<Arc<ReadAccounting>> {
+        None
+    }
+}
+
+impl<T: LegacyLibraryFileSystem> LibraryFileEvidence for T {
+    fn file_stamp(
+        &self,
+        root: LibraryRootId,
+        path: &RelativeMediaPath,
+    ) -> Result<FileStamp, Error> {
+        LegacyLibraryFileSystem::file_stamp(self, root, path)
+    }
+
+    fn trusted_files(&self) -> Option<Arc<TrustedFileEvidence>> {
+        LegacyLibraryFileSystem::trusted_files(self)
+    }
+
+    fn read_accounting(&self) -> Option<Arc<ReadAccounting>> {
+        LegacyLibraryFileSystem::read_accounting(self)
+    }
+}
 
 /// Enumerates and reads root-constrained library files.
 pub trait LibraryFileReader: Send + Sync {
@@ -272,6 +307,7 @@ pub trait LibraryFileSystem:
     + LibraryFileRecovery
     + LibraryTrashFileSystem
     + LibraryWriteCapability
+    + LibraryFileEvidence
 {
 }
 

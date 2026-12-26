@@ -8,6 +8,7 @@ use crate::domain::ids::LibraryRootId;
 use crate::domain::library::durability::LibraryCommit;
 use crate::domain::library::{
     LibraryManifest, COMPRESSED_RECEIPTS_VERSION, CURRENT_FORMAT_VERSION, MANIFEST_PATH,
+    OBJECT_STORE_COMPRESSED_VERSION, OBJECT_STORE_VERSION,
 };
 use crate::error::Error;
 use crate::infrastructure::filesystem::RootRegistry;
@@ -143,7 +144,7 @@ fn inventory(
             let length = raw.len();
             let digest = blake3::hash(raw.as_bytes());
             let (original, packed) = receipt_codec::unpack(raw)?;
-            if packed && manifest.format_version != COMPRESSED_RECEIPTS_VERSION {
+            if packed && !manifest.compressed_receipts() {
                 return Err(invalid("compressed receipt without format fence"));
             }
             let size = original.len();
@@ -199,7 +200,7 @@ fn finish<T>(job: thread::ScopedJoinHandle<'_, Result<T, Error>>) -> Result<T, E
         .map_err(|_| invalid("receipt maintenance worker failed"))?
 }
 
-fn publish_version(
+pub(super) fn publish_version(
     registry: &RootRegistry,
     root: LibraryRootId,
     raw: &str,
@@ -293,17 +294,25 @@ pub(in crate::infrastructure::filesystem) fn maintain(
     let manifest: LibraryManifest = decode(&raw)?;
     if !matches!(
         manifest.format_version,
-        CURRENT_FORMAT_VERSION | COMPRESSED_RECEIPTS_VERSION
+        CURRENT_FORMAT_VERSION
+            | COMPRESSED_RECEIPTS_VERSION
+            | OBJECT_STORE_VERSION
+            | OBJECT_STORE_COMPRESSED_VERSION
     ) {
-        return Err(invalid("receipt maintenance requires a v3 or v4 journal"));
+        return Err(invalid("receipt maintenance requires a compatible journal"));
     }
     let covered = chain(registry, cache, root)?
         .checkpoint
         .map_or(0, |anchor| anchor.library_commit_seq);
     let entries = inventory(registry, root, &manifest, covered)?;
-    let fenced = manifest.format_version == COMPRESSED_RECEIPTS_VERSION;
+    let fenced = manifest.compressed_receipts();
+    let (plain, compressed) = if manifest.format_version >= OBJECT_STORE_VERSION {
+        (OBJECT_STORE_VERSION, OBJECT_STORE_COMPRESSED_VERSION)
+    } else {
+        (CURRENT_FORMAT_VERSION, COMPRESSED_RECEIPTS_VERSION)
+    };
     if mode == ReceiptMode::Compress && !fenced {
-        publish_version(registry, root, &raw, COMPRESSED_RECEIPTS_VERSION, hook)?;
+        publish_version(registry, root, &raw, compressed, hook)?;
     } else if mode != ReceiptMode::Preview {
         io::flush_existing(registry, root, MANIFEST_PATH, "receipt_fence", hook)?;
     }
@@ -367,7 +376,7 @@ pub(in crate::infrastructure::filesystem) fn maintain(
         directories.sync(registry, root, "receipt_convert", hook)?;
     }
     if mode == ReceiptMode::Restore && fenced {
-        publish_version(registry, root, &raw, CURRENT_FORMAT_VERSION, hook)?;
+        publish_version(registry, root, &raw, plain, hook)?;
     }
     Ok(report)
 }

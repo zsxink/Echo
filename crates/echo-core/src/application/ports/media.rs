@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use crate::application::read_accounting::ReadStage;
 use crate::domain::entities::LyricsCandidate;
 use crate::domain::ids::{LibraryRootId, RelativeMediaPath};
 use crate::domain::media::{AudioFormat, ParsedMetadata};
@@ -62,6 +63,16 @@ pub trait MetadataReader: Send + Sync {
 pub trait ContentHasher: Send + Sync {
     fn hash(&self, root: LibraryRootId, path: &RelativeMediaPath) -> Result<String, Error>;
     fn hash_of_bytes(&self, bytes: &[u8]) -> String;
+    /// Hash the file while charging the bytes to a specific read stage.
+    /// Adapters without accounting keep the default behavior.
+    fn hash_stage(
+        &self,
+        root: LibraryRootId,
+        path: &RelativeMediaPath,
+        _stage: ReadStage,
+    ) -> Result<String, Error> {
+        self.hash(root, path)
+    }
 }
 
 /// Cover asset store — keyed by content hash, returns an opaque asset key

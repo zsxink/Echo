@@ -1,6 +1,8 @@
 //! Portable control-plane filesystem adapter with bounded, root-constrained
 //! record IO. Read access never creates or acquires a write lock.
 
+mod download;
+
 #[cfg(test)]
 use crate::application::ports::ControlPlaneInventoryPort as _;
 use std::sync::{Arc, Mutex, MutexGuard};

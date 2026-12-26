@@ -1,6 +1,10 @@
 use std::io::Read;
+use std::sync::Arc;
 
+use crate::application::object_store::evidence::TrustedFileEvidence;
+use crate::application::read_accounting::ReadAccounting;
 use crate::domain::ids::{LibraryRootId, OperationId, RelativeMediaPath};
+use crate::domain::object_store::evidence::FileStamp;
 use crate::error::Error;
 
 #[derive(Debug, Eq, PartialEq)]
@@ -194,6 +198,25 @@ pub(crate) trait LegacyLibraryFileSystem: Send + Sync {
     fn enumerate(&self, root: LibraryRootId) -> Result<Vec<RelativeMediaPath>, Error>;
     /// Metadata of one file (size + mtime) for scan fast-skip.
     fn file_meta(&self, root: LibraryRootId, path: &RelativeMediaPath) -> Result<FileMeta, Error>;
+    /// File identity and change evidence. Adapters without platform identity
+    /// return a weak stamp that cannot establish trusted evidence.
+    fn file_stamp(
+        &self,
+        root: LibraryRootId,
+        path: &RelativeMediaPath,
+    ) -> Result<FileStamp, Error> {
+        let meta = self.file_meta(root, path)?;
+        Ok(FileStamp::weak(meta.size, meta.modified_ns))
+    }
+    /// Process-local trusted evidence store shared by adapters on one root
+    /// binding. Fakes may return `None` to keep evidence disabled.
+    fn trusted_files(&self) -> Option<Arc<TrustedFileEvidence>> {
+        None
+    }
+    /// Per-stage read counters for adapters that can account bytes.
+    fn read_accounting(&self) -> Option<Arc<ReadAccounting>> {
+        None
+    }
     /// Read up to `limit` bytes (metadata/tag reads).
     fn read_head(
         &self,

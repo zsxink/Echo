@@ -170,6 +170,10 @@ impl UnitOfWork for SqliteDatabase {
         Some(self)
     }
 
+    fn song_override_edits(&self) -> Option<&dyn crate::application::ports::SongOverrideEditPort> {
+        Some(self)
+    }
+
     fn with_tx(&self, f: TxWork) -> Result<(), Error> {
         self.writer.run(move |connection| {
             let transaction = connection.transaction().map_err(storage)?;

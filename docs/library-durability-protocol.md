@@ -9,7 +9,7 @@ adapter 执行，Application 协调提交与投影。资料库备份同时保留
 
 | 层次 | 当前读写契约 | 边界 |
 | --- | --- | --- |
-| 本地 manifest | 默认新建 v3，支持 v1 至 v4。只有显式启用回执压缩才会升级到 v4 | manifest 版本决定目录写入能力；已发布的 v3 拒绝旧客户端（只认识 v1/v2）的写入。读取旧 manifest 不自动改写版本或迁移目录 |
+| 本地 manifest | 默认新建 v3，支持 v1 至 v6。启用压缩使用 v4，启用对象存储同步使用 v5，同时启用两者使用 v6 | manifest 版本决定目录写入能力；已发布的 v3 拒绝旧客户端（只认识 v1/v2）的写入。读取旧 manifest 不自动改写版本或迁移目录 |
 | 对象文件 | 历史 v1 为带 `type` 的扁平记录；v2 为 `format_version: 2`、`record`、可选 `sync` | 读取支持的 v1/v2；v2 envelope 对未知版本拒绝，不回退为 v1。manifest 与 envelope 是独立版本轴 |
 | 目录提交 | `LibraryCommit` 的字段和规范摘要；marker、材料化 checkpoint、coverage wrapper 的 `version` 均为 1 | prepared 正文本身没有独立 `version` 字段；不能从 marker 的 1 推断 manifest 是 v1 |
 | 私有 state | 外层 `kind/id/payload` 及可选 `key`；正文用 `schema` 等标识版本 | 尚未覆盖所有历史正文的语义校验；未识别的历史证据不得自行授权恢复网络 |
@@ -23,6 +23,7 @@ adapter 执行，Application 协调提交与投影。资料库备份同时保留
 | manifest v1/v2 | 当前客户端识别并按旧布局读取 | 读取不会自动升级版本；新建目录使用 v3 | `manifest_v3_explicitly_reads_legacy_but_refuses_invalid_and_future_versions` |
 | manifest v3 | 当前客户端识别 | 旧客户端只接受 v1/v2，因而不能以旧写入器修改 v3 目录；不要求升级或回填既有库 | `library_durability_new_manifest_fences_legacy_writers_without_changing_record_envelopes` |
 | manifest v4 | 支持读取原文和压缩回执 | 只支持 v3 的程序拒绝写入。先完整还原回执方可降至 v3，LAN 协议不变 | `receipt_conversion_is_opt_in_idempotent_and_reversible` |
+| manifest v5/v6 | 识别对象存储私有事实，v6 另支持压缩回执 | 首次提交对象存储证据前先持久化版本。只支持 v4 及以下的程序拒绝写入。关闭压缩只允许从 v6 回到 v5，解绑保留原有证据和版本保护 | `compressed_receipt_maintenance_never_removes_the_object_store_fence` |
 | record flat v1 / envelope v2 | 按各自 decoder 读取；v2 保持自己的 envelope 版本 | 目录读取和兼容投影不重写旧对象；v2 未知版本拒绝且不降级解释为 v1 | `portable_v` 与 `library_durability` 序列化/未知版本测试 |
 | LAN session v3 | 新配对与已授权 HTTP 请求使用会话版本 3；v3 主机在访问资料库前拒绝缺失或旧版本，即使 bearer token 有效 | 已有绑定的新 v3 从端可连接 v2 主机；保留既有批量端点拒绝后的半批/单条回退。新配对需两端 v3。升级两端保留资料库、绑定、凭据与 epoch | `session_protocol`、pairing 与 batch fallback tests |
 | LAN commit evidence v2 | `MutationDto` / `CommitDto` 正文与 Core `lan_commit_digest` 摘要域维持 v2 | 不随会话升级重写正文、重算摘要或改恢复凭据；v3 会话承载的提交仍是 v2 证据 | `commit-v2.json` 固定摘要及 ledger protocol tests |
@@ -33,6 +34,12 @@ adapter 执行，Application 协调提交与投影。资料库备份同时保留
 这些版本轴不能互相代替：本地目录资源的 owner/version/location 是恢复证据，不能塞入 LAN payload 后假定旧端会保留；LAN resource-ref 仅交换既有媒体声明及相对路径。当前协议没有引入新 wire resource 字段，因此没有额外的跨版本字段可被静默丢弃。未来新增必需语义应使用显式能力/版本协商，而不是依赖 serde 未知字段处理。
 
 媒体批分片的类型为 `application/vnd.echo.resource-chunk-batch.v1+octet-stream`：一字节片数，随后每片 40 字节描述符（大端 `u32` 索引、大端 `u32` 长度、32 字节 BLAKE3），最后按序拼接媒体字节。索引严格递增，可跳过已确认片；单片仍最多 4 MiB，含描述符总长最多 16 MiB + 161 字节。整批校验先于任何暂存字节改写，新增片的数据同步后发布一次检查点；重复确认前重新建立检查点目录的耐久性。下载保持原范围请求，合并本地组写。桌面 `ECHO_LAN_RESOURCE_BATCH_CHUNKS=1..4` 控制批大小，默认 2，无效值使用默认；设为 1 关闭批处理，重启后生效。
+
+### 对象存储写入身份与目录恢复
+
+平台在资料库和 SQLite 之外保管随机生成的安装身份。目录内的写入者游标只保存与本地根、资料库、共享库代次和写入者绑定的校验摘要。原机重建 SQLite 时，核对库外证据后才能继续原批次。仅持有目录副本或重装后丢失证据时，须重新授权加入，使用独立的写入者、批号和播放计数。
+
+副本保留旧意图、依赖及冻结证据供只读核对。若远端第 101 批已覆盖第 100 批回执，副本不能据此判断第 100 批的结果。未解决的旧待办会阻止全库完成，独立的新编辑仍可发布。用户接受当前结果前须复核远端根和本地目录，决定随目录提交保存。遇到同号异摘要或根回退时停止写入。
 
 ## 提交及检查点字段
 
@@ -63,24 +70,24 @@ adapter 执行，Application 协调提交与投影。资料库备份同时保留
 | --- | --- |
 | `echo/state/materialized-checkpoint.json` | `version/seq/head/files`；files 是材料化相对路径到实际内容 BLAKE3 的映射，只记录目录材料化进度 |
 | `echo/state/coverage-checkpoint.json` | `version/image/digest`；image 含 `library_id/library_commit_seq/head_digest/records/state/resources`，digest 校验整个 image |
-| `echo/state/operations/<uuid前两字符>/<operation-id>.json` | 保留不可变的 `LibraryCommit` 原始字节，v4 可用无损压缩封装 |
+| `echo/state/operations/<uuid前两字符>/<operation-id>.json` | 保留不可变的 `LibraryCommit` 原始字节，v4 和 v6 可用无损压缩封装 |
 
 ### 操作回执的离线压缩与空间回收
 
 `echo/state/operations` 保存按操作 ID 重试时需要核对的原文。请勿按日期、大小或从端进度删除回执。压缩只替换同一路径的存储形式，保留 UUID、提交序号、前驱、原始批次和资源引用。独立的各台设备分别管理自己的目录，局域网不传输回执封装。
 
-先等待同步完成，退出使用这个目录的全部 Echo 实例，离线备份整个资料库。确保之后打开该目录的客户端支持 manifest v4。以下命令在仓库根目录运行，参数指向同时包含 `echo/` 和 `media/` 的资料库根目录。第一次执行仅预览，不创建锁或修改文件。
+先等待同步完成，退出使用这个目录的全部 Echo 实例，离线备份整个资料库。确保之后打开该目录的客户端支持 manifest v4。含对象存储同步证据的目录需要支持 v6。以下命令在仓库根目录运行，参数指向同时包含 `echo/` 和 `media/` 的资料库根目录。第一次执行仅预览，不创建锁或修改文件。
 
 ```sh
 cargo run --release -p echo-core --example operation_receipts -- "/path/to/library" --preview
 ```
 
-确认预览结果后，将 `--preview` 替换为 `--apply` 启用压缩。输出为逻辑字节数，备份、文件系统快照和分配单元会影响可用空间。即使没有合适的大文件，显式启用仍会将目录升级到 v4，后续生成回执时会自动评估收益。日常读取和同步不会扫描或转换历史回执。
+确认预览结果后，将 `--preview` 替换为 `--apply` 启用压缩。输出为逻辑字节数，备份、文件系统快照和分配单元会影响可用空间。即使没有合适的大文件，显式启用仍会将 v3 目录升级到 v4，或将 v5 升级到 v6，后续生成回执时会自动评估收益。日常读取和同步不会扫描或转换历史回执。
 
 - 工具在写锁内核对检查点、活跃日志、每个回执的文件名、分片、资料库 ID、提交序号和摘要。遇到不兼容或损坏的证据会报错，原件保留。中断的日志压缩尚未发布覆盖检查点时，应先由兼容版本完成正常恢复。
 - 新回执使用快速压缩，离线维护使用更高的压缩等级。只有原文至少 16 KiB 且封装后相对当前文件至少节省 20% 才替换。旧版 v4 回执也适用这个门槛。JSON 首字段为 `echo_receipt`，版本 1 使用 `zlib-base64`，并保存原长度与 BLAKE3。输入、展开结果均限 128 MiB。解包验证完整单流、长度、摘要及原始提交，不接受截断或尾随数据。
-- 离线预检和转换分别最多使用 3 个工作线程，超过 16 MiB 的原文单独处理。全部预检通过后，程序先持久写入 v4，再由单个写入者按顺序发布。每份回执均校验往返字节，在同目录写临时文件、刷盘、复核源文件及临时文件内容并原子替换。最后从子目录到根目录统一刷盘，重试时也覆盖上次中断前已替换的文件所在目录。原文件所占空间随替换释放。中断后可重复执行，v4 允许原文与压缩回执并存。Windows 沿用现有平台刷盘语义，尚未完成实机断电验证。
-- 回退至旧客户端前，用支持 v4 的工具将选项换成 `--restore`，预留至少原文总量与当前大小之差及临时文件空间。所有回执还原并完成持久化后才恢复 v3。空间不足时释放其他空间并重试。禁止直接编辑 manifest 版本号。
+- 离线预检和转换分别最多使用 3 个工作线程，超过 16 MiB 的原文单独处理。全部预检通过后，程序先持久写入 v4 或 v6，再由单个写入者按顺序发布。每份回执均校验往返字节，在同目录写临时文件、刷盘、复核源文件及临时文件内容并原子替换。最后从子目录到根目录统一刷盘，重试时也覆盖上次中断前已替换的文件所在目录。原文件所占空间随替换释放。中断后可重复执行，v4 和 v6 允许原文与压缩回执并存。Windows 沿用现有平台刷盘语义，尚未完成实机断电验证。
+- 还原时，用支持该目录版本的工具将选项换成 `--restore`，预留至少原文总量与当前大小之差及临时文件空间。所有回执还原并完成持久化后才从 v4 恢复到 v3，或从 v6 恢复到 v5。含对象存储证据的库仍需支持 v5 的客户端。空间不足时释放其他空间并重试。禁止直接编辑 manifest 版本号。
 
 ### 事务日志回收
 

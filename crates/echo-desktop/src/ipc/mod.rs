@@ -16,6 +16,7 @@ pub mod generate;
 pub mod library_durability;
 pub mod library_recovery;
 pub mod normalization;
+pub mod object_store_sync;
 pub mod playback_retry;
 pub mod sync;
 

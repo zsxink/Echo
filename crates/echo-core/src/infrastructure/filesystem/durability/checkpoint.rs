@@ -285,7 +285,7 @@ fn publish_receipts(
     format: &crate::domain::library::LibraryManifest,
     hook: &mut Hook<'_>,
 ) -> Result<(), Error> {
-    let compress = format.format_version == crate::domain::library::COMPRESSED_RECEIPTS_VERSION;
+    let compress = format.compressed_receipts();
     if compress {
         // A previous upgrade may have stopped just after the manifest rename.
         io::flush_existing(

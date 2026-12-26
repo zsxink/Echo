@@ -22,15 +22,19 @@
 use std::sync::{Arc, Mutex};
 
 use crate::application::local_activity::ActivityKind;
+use crate::application::object_store::evidence::EvidenceState;
 use crate::application::ports::{CoverAssetRef, FileEvent, FileEventKind, OperationItem, TxAccess};
+use crate::application::read_accounting::ReadStage;
 use crate::application::relink::{song_from_parsed, RelinkPlanner, Resolution};
 use crate::application::scan::{
-    parse_file_event, parse_single_file, rewrap, FileOutcome, ParsedOutcome, ScanDeps,
-    ScanSupervisor,
+    evidence_state, parse_file_event_with_known, parse_single_file, rewrap, FileOutcome,
+    ParsedOutcome, ScanDeps, ScanSupervisor,
 };
 use crate::domain::entities::{LyricsSource, SongAvailability as Availability};
 use crate::domain::entities::{MediaDiagnostic, Song, SongAvailability};
 use crate::domain::ids::{LibraryRootId, OperationId, RelativeMediaPath, Revision, SongId};
+use crate::domain::object_store::evidence::{FileEvidence, FileStamp};
+use crate::domain::object_store::Digest;
 use crate::domain::state::OperationState;
 use crate::error::Error;
 
@@ -218,25 +222,121 @@ impl WatchCoordinator {
         // The file vanished between the event and reconciliation (a Remove
         // will follow): nothing to do.
         if self.deps.fs.file_meta(root, path).is_err() {
+            if let Some(store) = self.deps.fs.trusted_files() {
+                store.invalidate(root, path);
+            }
             return Ok(EventOutcome::Ignored);
         }
-        // Only a persisted completed publication with exactly these bytes may
-        // suppress an echo. External edits at the same path still reconcile.
-        let digest = self.deps.hasher.hash(root, path)?;
-        if self
+        let existing = self.deps.songs.by_path(root, path)?;
+        let (evidence, stamp_before) = evidence_state(&self.deps, root, path);
+        let (digest, known_stamp, stage) = match evidence {
+            EvidenceState::Trusted(evidence) => {
+                let digest = evidence.digest().to_string();
+                if self
+                    .deps
+                    .sync
+                    .remote_publication_matches(root, path, &digest)?
+                {
+                    return Ok(EventOutcome::Ignored);
+                }
+                if let Some(outcome) = self.claim_outcome(root, path)? {
+                    return Ok(outcome);
+                }
+                if let Some(song) = existing
+                    .as_ref()
+                    .filter(|song| song.blake3_hash() == Some(digest.as_str()))
+                {
+                    return self.apply_existing_match(song);
+                }
+                (digest, Some(evidence.stamp()), ReadStage::WatchProjection)
+            }
+            EvidenceState::Stale | EvidenceState::Missing => {
+                let read_stage = if matches!(evidence, EvidenceState::Stale) {
+                    ReadStage::EvidenceInvalidation
+                } else {
+                    ReadStage::WatchProjection
+                };
+                let digest = self.deps.hasher.hash_stage(root, path, read_stage)?;
+                let stamp_after = self.deps.fs.file_stamp(root, path).ok();
+                let known_stamp = stamp_after.filter(|after| {
+                    stamp_before
+                        .is_some_and(|before| before.is_strong() && before.same_file(*after))
+                });
+                if self
+                    .deps
+                    .sync
+                    .remote_publication_matches(root, path, &digest)?
+                {
+                    return Ok(EventOutcome::Ignored);
+                }
+                if let Some(outcome) = self.claim_outcome(root, path)? {
+                    return Ok(outcome);
+                }
+                if let Some(song) = existing
+                    .as_ref()
+                    .filter(|song| song.blake3_hash() == Some(digest.as_str()))
+                {
+                    self.record_verified(root, path, known_stamp, &digest);
+                    return self.apply_existing_match(song);
+                }
+                (digest, known_stamp, read_stage)
+            }
+        };
+        self.upsert_parsed(root, path, existing, &digest, known_stamp, stage)
+    }
+
+    /// Re-establish trusted evidence after the watcher itself verified the
+    /// bytes for a path whose previous evidence was stale or missing.
+    fn record_verified(
+        &self,
+        root: LibraryRootId,
+        path: &RelativeMediaPath,
+        stamp: Option<FileStamp>,
+        digest: &str,
+    ) {
+        let Some(stamp) = stamp.filter(|stamp| stamp.is_strong()) else {
+            return;
+        };
+        let Ok(digest) = digest.parse::<Digest>() else {
+            return;
+        };
+        let Some(store) = self.deps.fs.trusted_files() else {
+            return;
+        };
+        let version = self
             .deps
-            .sync
-            .remote_publication_matches(root, path, &digest)?
-        {
-            return Ok(EventOutcome::Ignored);
-        }
+            .control
+            .durability()
+            .and_then(|durable| {
+                crate::application::ports::LibraryDurabilityPort::persisted_head_sequence(
+                    durable, root,
+                )
+                .ok()
+                .flatten()
+            })
+            .unwrap_or(0);
+        store.record(FileEvidence::new(
+            root,
+            self.deps.ids.new_operation_id(),
+            path.clone(),
+            version,
+            stamp,
+            digest,
+        ));
+    }
+
+    fn claim_outcome(
+        &self,
+        root: LibraryRootId,
+        path: &RelativeMediaPath,
+    ) -> Result<Option<EventOutcome>, Error> {
         // Durable claims arbitrate before the optional runtime snapshot. The
         // runtime callback can lag a worker that has already journaled its
         // reserved SongId, so it cannot be the identity authority here.
         for (operation, _, item) in self.deps.journal.incomplete_items(root)? {
             if item.claim_key == path.identity_key() {
                 if let Some(outcome) = self.apply_claim(root, operation, &item, path)? {
-                    return Ok(outcome);
+                    return Ok(Some(outcome));
                 }
             }
         }
@@ -246,36 +346,55 @@ impl WatchCoordinator {
         for operation in (self.callbacks.active_operations)() {
             if let Some(item) = self.claim_for(operation, path)? {
                 if let Some(outcome) = self.apply_claim(root, operation, &item, path)? {
-                    return Ok(outcome);
+                    return Ok(Some(outcome));
                 }
             }
         }
-        // No claim: reconcile exactly like the scan pipeline does.
-        let existing = self.deps.songs.by_path(root, path)?;
-        match parse_file_event(&self.deps, root, path) {
+        Ok(None)
+    }
+
+    fn apply_existing_match(&self, song: &Song) -> Result<EventOutcome, Error> {
+        if song.availability() == SongAvailability::Missing {
+            self.deps
+                .songs
+                .set_availability(song.id(), SongAvailability::Available)?;
+            return Ok(EventOutcome::Applied {
+                song: song.id(),
+                created: false,
+            });
+        }
+        // The event may only reflect a timestamp or filesystem notification
+        // change. Do not enqueue a duplicate mutation when the bytes match.
+        Ok(EventOutcome::Ignored)
+    }
+
+    fn upsert_parsed(
+        &self,
+        root: LibraryRootId,
+        path: &RelativeMediaPath,
+        existing: Option<Song>,
+        digest: &str,
+        known_stamp: Option<crate::domain::object_store::evidence::FileStamp>,
+        stage: ReadStage,
+    ) -> Result<EventOutcome, Error> {
+        match parse_file_event_with_known(&self.deps, root, path, digest, known_stamp, stage) {
             FileOutcome::Parsed(parsed) => {
                 if let Some(song) =
                     existing.filter(|song| song.blake3_hash() == Some(parsed.file.hash.as_str()))
                 {
-                    if song.availability() == SongAvailability::Missing {
-                        self.deps
-                            .songs
-                            .set_availability(song.id(), SongAvailability::Available)?;
-                        return Ok(EventOutcome::Applied {
-                            song: song.id(),
-                            created: false,
-                        });
-                    }
-                    // The event may only reflect a timestamp or filesystem
-                    // notification change. Do not enqueue a duplicate mutation
-                    // when the file bytes are identical.
-                    return Ok(EventOutcome::Ignored);
+                    return self.apply_existing_match(&song);
                 }
                 let mut planner = RelinkPlanner::new(self.deps.songs.all_in_root(root)?);
                 match planner.resolve(&parsed.file) {
                     Resolution::Keep { song } | Resolution::Relink { song } => {
+                        let revived = planner.revived(song);
                         let entity = planner.song(song);
                         self.apply_outcome(root, entity, &parsed)?;
+                        if revived {
+                            self.deps
+                                .songs
+                                .set_availability(song, Availability::Available)?;
+                        }
                         Ok(EventOutcome::Applied {
                             song,
                             created: false,
@@ -341,6 +460,9 @@ impl WatchCoordinator {
         root: LibraryRootId,
         path: &RelativeMediaPath,
     ) -> Result<EventOutcome, Error> {
+        if let Some(store) = self.deps.fs.trusted_files() {
+            store.invalidate(root, path);
+        }
         let Some(song) = self.deps.songs.by_path(root, path)? else {
             return Ok(EventOutcome::Ignored);
         };
@@ -357,6 +479,7 @@ impl WatchCoordinator {
 
     /// Renamed: keep the identity when the moved file matches the record's
     /// hash; otherwise treat as removal + normal addition.
+    #[allow(clippy::too_many_lines)]
     fn rename_path(
         &self,
         root: LibraryRootId,
@@ -367,20 +490,98 @@ impl WatchCoordinator {
             // No record at the old path: the destination is a plain addition.
             return self.upsert_path(root, to);
         };
-        if self.deps.fs.file_meta(root, to).is_err() {
+        let Some(meta) = self.deps.fs.file_meta(root, to).ok() else {
             // The destination is not there (yet): the source removal wins.
+            if let Some(store) = self.deps.fs.trusted_files() {
+                store.invalidate(root, from);
+            }
             return self.remove_path(root, from);
+        };
+        let store = self.deps.fs.trusted_files();
+        let old_evidence = store.as_ref().and_then(|store| store.lookup(root, from));
+        let stamp = self.deps.fs.file_stamp(root, to).ok();
+        let trusted = old_evidence.as_ref().and_then(|evidence| {
+            let stamp = stamp?;
+            let digest = evidence.digest().to_string();
+            (evidence.matches_rename(root, to, stamp)
+                && song.blake3_hash() == Some(digest.as_str()))
+            .then_some((evidence.digest(), stamp))
+        });
+        if let Some((digest, stamp)) = trusted {
+            // Same unchanged file at a new path: move the verified evidence
+            // and keep the UUID without re-reading the bytes.
+            let restore_availability = song.availability() != Availability::Available;
+            let mut moved = song;
+            moved.relink(to.clone());
+            moved.restore_available();
+            let operation = self.deps.ids.new_operation_id();
+            let projected = moved.clone();
+            crate::application::scan::durable::commit_song(
+                &self.deps,
+                &moved,
+                operation,
+                crate::domain::library::durability::ChangeOrigin::Scan,
+                Vec::new(),
+                || {
+                    self.deps
+                        .uow
+                        .with_tx(Box::new(move |tx| tx.upsert_song(&projected)))
+                },
+            )?;
+            if restore_availability {
+                self.deps
+                    .songs
+                    .set_availability(moved.id(), Availability::Available)?;
+            }
+            let version = self
+                .deps
+                .control
+                .durability()
+                .and_then(|durable| {
+                    crate::application::ports::LibraryDurabilityPort::persisted_head_sequence(
+                        durable, root,
+                    )
+                    .ok()
+                    .flatten()
+                })
+                .unwrap_or(0);
+            if let Some(store) = store {
+                if store.rename(root, from, to, stamp, version).is_none() {
+                    store.record(crate::domain::object_store::evidence::FileEvidence::new(
+                        root,
+                        operation,
+                        to.clone(),
+                        version,
+                        stamp,
+                        digest,
+                    ));
+                }
+            }
+            return Ok(EventOutcome::Applied {
+                song: moved.id(),
+                created: false,
+            });
         }
-        let hash = self.deps.hasher.hash(root, to)?;
+        if let Some(store) = &store {
+            store.invalidate(root, from);
+            store.invalidate(root, to);
+        }
+        let stage = if old_evidence.is_some() {
+            ReadStage::EvidenceInvalidation
+        } else {
+            ReadStage::WatchProjection
+        };
+        let hash = self.deps.hasher.hash_stage(root, to, stage)?;
         if song.blake3_hash() == Some(hash.as_str()) {
             // Move/rename keeps the UUID and all associations.
+            let restore_availability = song.availability() != Availability::Available;
             let mut moved = song;
             moved.relink(to.clone());
             moved.restore_available();
             let resources = vec![crate::domain::library::durability::DurableResource {
                 relative_path: to.display().to_owned(),
                 content_hash: hash,
-                byte_length: self.deps.fs.file_meta(root, to)?.size,
+                byte_length: meta.size,
             }];
             let projected = moved.clone();
             crate::application::scan::durable::commit_song(
@@ -395,6 +596,11 @@ impl WatchCoordinator {
                         .with_tx(Box::new(move |tx| tx.upsert_song(&projected)))
                 },
             )?;
+            if restore_availability {
+                self.deps
+                    .songs
+                    .set_availability(moved.id(), Availability::Available)?;
+            }
             return Ok(EventOutcome::Applied {
                 song: moved.id(),
                 created: false,
@@ -476,7 +682,15 @@ impl WatchCoordinator {
                 ));
                 self.apply_outcome(root, entity, &parsed)
             }
-            FileOutcome::FastSkip { .. } | FileOutcome::Diagnostic(_) => Ok(()),
+            FileOutcome::FastSkip { restore, .. } => {
+                if let Some(id) = restore {
+                    self.deps
+                        .songs
+                        .set_availability(id, Availability::Available)?;
+                }
+                Ok(())
+            }
+            FileOutcome::Diagnostic(_) => Ok(()),
         }
     }
 
@@ -545,449 +759,5 @@ impl WatchCoordinator {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::application::ports::{OperationResourceKind, SongRepository};
-    use crate::application::scan::{ScanCancelToken, StartScan};
-    use crate::application::testing::ScanFixture;
-    use crate::domain::entities::SongAvailability;
-    use crate::domain::ids::{LibraryRootId, OperationId, RelativeMediaPath};
-    use crate::domain::state::OperationState;
-
-    fn event(fixture: &ScanFixture, kind: FileEventKind, path: &str) -> FileEvent {
-        let path = if path.starts_with("media/") {
-            path.to_owned()
-        } else {
-            format!("media/{path}")
-        };
-        FileEvent {
-            root: fixture.root,
-            path: RelativeMediaPath::new(&path).expect("valid path"),
-            kind,
-        }
-    }
-
-    fn created(fixture: &ScanFixture, path: &str) -> FileEvent {
-        event(fixture, FileEventKind::Created, path)
-    }
-
-    fn removed(fixture: &ScanFixture, path: &str) -> FileEvent {
-        event(fixture, FileEventKind::Removed, path)
-    }
-
-    /// A coordinator with recorded outcomes for assertions.
-    struct Recorded {
-        coordinator: WatchCoordinator,
-        rescans: Arc<Mutex<Vec<RescanReason>>>,
-    }
-
-    fn coordinator(fixture: &ScanFixture) -> Recorded {
-        let rescans = Arc::new(Mutex::new(Vec::new()));
-        let rescans_sink = Arc::clone(&rescans);
-        let coordinator = WatchCoordinator::new(
-            Arc::clone(&fixture.deps),
-            Arc::new(fixture.supervisor.clone()),
-            WatchCallbacks {
-                active_operations: Box::new(Vec::new),
-                request_rescan: Box::new(move |reason| {
-                    rescans_sink.lock().unwrap().push(reason);
-                }),
-            },
-        );
-        Recorded {
-            coordinator,
-            rescans,
-        }
-    }
-
-    #[test]
-    fn watch_events_converge_under_out_of_order_and_duplicate_delivery() {
-        let fixture = ScanFixture::new();
-        fixture.write_file("a.mp3", b"audio-a");
-        fixture.write_file("b.mp3", b"audio-b");
-        fixture.set_audio("a.mp3", "A", 1_000);
-        fixture.set_audio("b.mp3", "B", 1_000);
-        let recorded = coordinator(&fixture);
-
-        // Out-of-order + duplicated creates for two files (the adapter may
-        // deliver any order; duplicates are idempotent by path identity).
-        let _ = recorded
-            .coordinator
-            .handle_event(created(&fixture, "b.mp3"))
-            .unwrap();
-        let _ = recorded
-            .coordinator
-            .handle_event(created(&fixture, "a.mp3"))
-            .unwrap();
-        let _ = recorded
-            .coordinator
-            .handle_event(created(&fixture, "b.mp3"))
-            .unwrap();
-
-        let songs = fixture.all_songs();
-        assert_eq!(songs.len(), 2, "no duplicate records for duplicate events");
-        assert!(songs
-            .iter()
-            .all(|song| song.availability() == SongAvailability::Available));
-
-        // A lost Created (only Modified arrives) still reconciles.
-        fixture.write_file("c.mp3", b"audio-c");
-        fixture.set_audio("c.mp3", "C", 1_000);
-        let _ = recorded
-            .coordinator
-            .handle_event(event(&fixture, FileEventKind::Modified, "c.mp3"))
-            .unwrap();
-        assert_eq!(fixture.all_songs().len(), 3);
-
-        // Remove converges to Missing, keeping the UUID; a later re-create
-        // restores the SAME record.
-        let c_path = fixture.path("c.mp3");
-        let c_id = song_by_path(&fixture, &c_path).unwrap().unwrap().id();
-        let _ = recorded
-            .coordinator
-            .handle_event(removed(&fixture, "c.mp3"))
-            .unwrap();
-        assert_eq!(
-            song_by_path(&fixture, &c_path)
-                .unwrap()
-                .unwrap()
-                .availability(),
-            SongAvailability::Missing
-        );
-        let _ = recorded
-            .coordinator
-            .handle_event(created(&fixture, "c.mp3"))
-            .unwrap();
-        let restored = song_by_path(&fixture, &c_path).unwrap().unwrap();
-        assert_eq!(restored.id(), c_id, "re-created file reuses the record");
-        assert_eq!(restored.availability(), SongAvailability::Available);
-    }
-
-    #[test]
-    fn rename_keeps_the_uuid() {
-        let fixture = ScanFixture::new();
-        fixture.write_file("old.mp3", b"audio");
-        fixture.set_audio("old.mp3", "Song", 1_000);
-        let recorded = coordinator(&fixture);
-        let _ = recorded
-            .coordinator
-            .handle_event(created(&fixture, "old.mp3"))
-            .unwrap();
-        let song = song_by_path(&fixture, &fixture.path("old.mp3"))
-            .unwrap()
-            .unwrap();
-
-        // Rename on disk + event.
-        fixture.write_file("new.mp3", b"audio");
-        fixture.remove_file("old.mp3");
-        let _ = recorded
-            .coordinator
-            .handle_event(event(
-                &fixture,
-                FileEventKind::Renamed {
-                    from: RelativeMediaPath::new("media/old.mp3").unwrap(),
-                },
-                "new.mp3",
-            ))
-            .unwrap();
-
-        let moved = song_by_path(&fixture, &fixture.path("new.mp3"))
-            .unwrap()
-            .expect("record at the new path");
-        assert_eq!(moved.id(), song.id(), "rename keeps the UUID");
-        assert!(
-            song_by_path(&fixture, &fixture.path("old.mp3"))
-                .unwrap()
-                .is_none(),
-            "no record lingers at the old path"
-        );
-    }
-
-    #[test]
-    fn claimed_paths_defer_until_the_operation_publishes() {
-        let fixture = ScanFixture::new();
-        fixture.write_file("importing.mp3", b"importing-bytes");
-        let recorded = coordinator(&fixture);
-
-        // An import operation holds the target claim, still copying.
-        let operation = OperationId::new();
-        let reserved = crate::domain::ids::SongId::new();
-        crate::application::ports::OperationJournalRepository::ensure_operation(
-            &fixture.database,
-            operation,
-            fixture.root,
-            "import",
-            Some(reserved),
-        )
-        .unwrap();
-        let mut item = crate::application::ports::OperationItem {
-            kind: OperationResourceKind::Audio,
-            state: OperationState::CopyPending,
-            song: Some(reserved),
-            source: None,
-            staging_path: None,
-            target_path: RelativeMediaPath::new("media/importing.mp3").unwrap(),
-            expected_hash: "a".repeat(64),
-            item_key: "audio".to_owned(),
-            claim_key: RelativeMediaPath::new("media/importing.mp3")
-                .unwrap()
-                .identity_key()
-                .to_owned(),
-        };
-        crate::application::ports::OperationJournalRepository::upsert_item(
-            &fixture.database,
-            operation,
-            item.clone(),
-        )
-        .unwrap();
-
-        let outcome = recorded
-            .coordinator
-            .handle_event(created(&fixture, "importing.mp3"))
-            .unwrap();
-        assert_eq!(
-            outcome,
-            EventOutcome::Deferred { operation },
-            "the in-flight import owns the path; the event is deferred"
-        );
-        assert!(
-            fixture.all_songs().is_empty(),
-            "no record is created while the claim is active"
-        );
-        item.state = OperationState::FailedRecoverable;
-        crate::application::ports::OperationJournalRepository::upsert_item(
-            &fixture.database,
-            operation,
-            item,
-        )
-        .unwrap();
-        assert_eq!(
-            recorded
-                .coordinator
-                .handle_event(created(&fixture, "importing.mp3"))
-                .unwrap(),
-            EventOutcome::Deferred { operation },
-            "a recoverable published claim keeps owning the path until recovery"
-        );
-        assert!(fixture.all_songs().is_empty());
-    }
-
-    #[test]
-    fn published_files_reuse_the_persisted_journal_reserved_song_id() {
-        let fixture = ScanFixture::new();
-        fixture.write_file("published.mp3", b"published-bytes");
-        fixture.set_audio("published.mp3", "Published", 1_000);
-        let recorded = coordinator(&fixture);
-
-        // The import published the file (PublishApplied) but the DB commit
-        // has not happened yet: the event races the operation.
-        let operation = OperationId::new();
-        let reserved = crate::domain::ids::SongId::new();
-        crate::application::ports::OperationJournalRepository::ensure_operation(
-            &fixture.database,
-            operation,
-            fixture.root,
-            "import",
-            Some(reserved),
-        )
-        .unwrap();
-        let item = crate::application::ports::OperationItem {
-            kind: OperationResourceKind::Audio,
-            state: OperationState::PublishApplied,
-            song: Some(reserved),
-            source: None,
-            staging_path: None,
-            target_path: RelativeMediaPath::new("media/published.mp3").unwrap(),
-            expected_hash: "a".repeat(64),
-            item_key: "audio".to_owned(),
-            claim_key: RelativeMediaPath::new("media/published.mp3")
-                .unwrap()
-                .identity_key()
-                .to_owned(),
-        };
-        crate::application::ports::OperationJournalRepository::upsert_item(
-            &fixture.database,
-            operation,
-            item,
-        )
-        .unwrap();
-        let outcome = recorded
-            .coordinator
-            .handle_event(created(&fixture, "published.mp3"))
-            .unwrap();
-        assert_eq!(
-            outcome,
-            EventOutcome::Applied {
-                song: reserved,
-                created: true,
-            },
-            "the event completes the record under the reserved identity"
-        );
-        let songs = fixture.all_songs();
-        assert_eq!(songs.len(), 1);
-        assert_eq!(
-            songs[0].id(),
-            reserved,
-            "UUID equals the journal reservation — never a second UUID"
-        );
-        assert_eq!(songs[0].title(), Some("Published"));
-    }
-
-    #[test]
-    fn full_scan_buffers_events_and_release_replays_them() {
-        let fixture = ScanFixture::new();
-        fixture.write_file("a.mp3", b"audio-a");
-        fixture.set_audio("a.mp3", "A", 1_000);
-        fixture.write_file("b.mp3", b"audio-b");
-        fixture.set_audio("b.mp3", "B", 1_000);
-        let recorded = coordinator(&fixture);
-
-        // A scan starts (its token is registered with the supervisor). A slow
-        // probe keeps it in flight long enough to observe the buffering.
-        let deps = ScanDeps {
-            probe: Arc::new(crate::application::testing::small_fakes::SlowProbe::new(
-                Arc::clone(&fixture.deps.probe),
-                std::time::Duration::from_millis(80),
-            )),
-            ..ScanDeps::clone(&fixture.deps)
-        };
-        let supervisor = fixture.supervisor.clone();
-        let root = fixture.root;
-        let scan_thread = std::thread::spawn(move || StartScan::new(&deps, &supervisor).run(root));
-        // Wait until the scan registers (is_scanning) — bounded spin.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !fixture.supervisor.is_scanning(root) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "scan never registered"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        // Events during the scan are buffered, not applied.
-        let outcome = recorded
-            .coordinator
-            .handle_event(created(&fixture, "b.mp3"))
-            .unwrap();
-        assert_eq!(outcome, EventOutcome::Buffered);
-        assert_eq!(recorded.coordinator.buffered().len(), 1);
-
-        let summary = scan_thread.join().unwrap().expect("scan ok");
-        assert_eq!(
-            summary.progress.state,
-            crate::domain::state::scan::ScanState::Completed
-        );
-        // The scan itself created both files; the buffered event replays
-        // idempotently afterwards (fast-skip → Ignored is fine — either way
-        // there is exactly one record per file and no second UUID).
-        let outcomes = recorded.coordinator.release_buffer().unwrap();
-        assert_eq!(outcomes.len(), 1);
-        assert!(matches!(
-            outcomes.first(),
-            Some(EventOutcome::Applied { .. } | EventOutcome::Ignored)
-        ));
-        assert_eq!(
-            fixture.all_songs().len(),
-            2,
-            "still exactly one record per file"
-        );
-    }
-
-    #[test]
-    fn overflow_and_unclassifiable_degrade_to_rescan_requests() {
-        let fixture = ScanFixture::new();
-        let recorded = coordinator(&fixture);
-
-        // Watcher overflow: the sentinel event.
-        let outcome = recorded
-            .coordinator
-            .handle_event(FileEvent {
-                root: fixture.root,
-                path: RelativeMediaPath::new(crate::application::ports::RESCAN_SENTINEL).unwrap(),
-                kind: FileEventKind::RescanNeeded,
-            })
-            .unwrap();
-        assert_eq!(
-            outcome,
-            EventOutcome::RescanRequested(RescanReason::WatcherOverflow)
-        );
-        // Unclassifiable rename: a rescan signal on a real path.
-        let outcome = recorded
-            .coordinator
-            .handle_event(FileEvent {
-                root: fixture.root,
-                path: RelativeMediaPath::new("somewhere.mp3").unwrap(),
-                kind: FileEventKind::RescanNeeded,
-            })
-            .unwrap();
-        assert_eq!(
-            outcome,
-            EventOutcome::RescanRequested(RescanReason::UnclassifiableRename)
-        );
-        let rescans = recorded.rescans.lock().unwrap().clone();
-        assert_eq!(
-            rescans,
-            vec![
-                RescanReason::WatcherOverflow,
-                RescanReason::UnclassifiableRename
-            ]
-        );
-    }
-
-    #[test]
-    fn scripted_stability_is_respected_by_the_case_level() {
-        // The port-level scripted source (out-of-order + duplicate frames)
-        // feeds the same coordinator loop the runtime uses.
-        use crate::application::ports::FileEventSource as _;
-        let fixture = ScanFixture::new();
-        fixture.write_file("a.mp3", b"audio-a");
-        fixture.set_audio("a.mp3", "A", 1_000);
-        let recorded = coordinator(&fixture);
-
-        let source = crate::application::testing::ScriptedFileEvents::new(vec![
-            created(&fixture, "a.mp3"),
-            created(&fixture, "a.mp3"),
-        ]);
-        let mut subscription = source.subscribe(fixture.root).unwrap();
-        let mut outcomes = Vec::new();
-        while let Some(event) = subscription.recv().unwrap() {
-            outcomes.push(recorded.coordinator.handle_event(event).unwrap());
-        }
-        assert_eq!(outcomes.len(), 2);
-        assert!(matches!(outcomes[0], EventOutcome::Applied { .. }));
-        // The duplicate frame finds the record already present and unchanged:
-        // the pipeline fast-skips it — idempotent, no second record.
-        assert!(matches!(outcomes[1], EventOutcome::Ignored));
-        assert_eq!(fixture.all_songs().len(), 1, "duplicates collapse");
-    }
-
-    #[test]
-    fn events_for_unknown_files_are_ignored_cleanly() {
-        let fixture = ScanFixture::new();
-        let recorded = coordinator(&fixture);
-        // Removed for a file Echo never knew.
-        let outcome = recorded
-            .coordinator
-            .handle_event(removed(&fixture, "ghost.mp3"))
-            .unwrap();
-        assert_eq!(outcome, EventOutcome::Ignored);
-        // Created but the file vanished before reconciliation.
-        let outcome = recorded
-            .coordinator
-            .handle_event(created(&fixture, "vanishing.mp3"))
-            .unwrap();
-        assert_eq!(outcome, EventOutcome::Ignored);
-        assert!(fixture.all_songs().is_empty());
-        // Scan cancellation token still usable afterwards.
-        let token = ScanCancelToken::new();
-        token.cancel();
-        assert!(token.is_cancelled());
-        let _ = LibraryRootId::new();
-    }
-
-    fn song_by_path(
-        fixture: &ScanFixture,
-        path: &RelativeMediaPath,
-    ) -> Result<Option<crate::domain::entities::Song>, Error> {
-        SongRepository::by_path(&fixture.database, fixture.root, path)
-    }
-}
+#[path = "watch/tests.rs"]
+mod tests;

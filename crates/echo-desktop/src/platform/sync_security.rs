@@ -1,9 +1,13 @@
 //! Local app-data secrets and publication checkpoints for LAN synchronization.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
 
 #[cfg(windows)]
 mod windows;
@@ -30,7 +34,8 @@ pub fn configure_local_vault(path: PathBuf) -> Result<(), Error> {
 }
 
 /// Opaque app-data vault locator. The handle contains no secret bytes.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
 pub struct SecretHandle(String);
 
 impl SecretHandle {
@@ -92,6 +97,26 @@ impl fmt::Debug for SecretBytes {
     }
 }
 
+/// Minimal secure-store port shared by desktop adapters and test doubles.
+/// Implementations never log or format stored bytes.
+pub trait SecretStore: Send + Sync {
+    /// Store or replace one secret.
+    ///
+    /// # Errors
+    /// Returns the adapter's availability or validation failure.
+    fn set(&self, handle: &SecretHandle, secret: &SecretBytes) -> Result<(), Error>;
+    /// Load one secret, or `None` when the handle has never been stored.
+    ///
+    /// # Errors
+    /// Rejects unsafe, unreadable or corrupt vault state.
+    fn get_optional(&self, handle: &SecretHandle) -> Result<Option<SecretBytes>, Error>;
+    /// Remove one secret.
+    ///
+    /// # Errors
+    /// Returns the adapter's availability failure.
+    fn delete(&self, handle: &SecretHandle) -> Result<(), Error>;
+}
+
 /// Credentials stored outside the library database in Echo's app-data vault.
 /// On Unix the directory and files are owner-only (0700/0600).
 pub struct OsSecureStore;
@@ -134,6 +159,81 @@ impl OsSecureStore {
         fs::remove_file(path)
             .map_err(|_| unavailable("local sync vault could not remove the credential"))?;
         sync_directory(&root)
+    }
+}
+
+impl SecretStore for OsSecureStore {
+    fn set(&self, handle: &SecretHandle, secret: &SecretBytes) -> Result<(), Error> {
+        Self::set(self, handle, secret)
+    }
+
+    fn get_optional(&self, handle: &SecretHandle) -> Result<Option<SecretBytes>, Error> {
+        let _guard = vault_gate()
+            .lock()
+            .map_err(|_| unavailable("vault lock failed"))?;
+        get_optional_at(&vault_root()?, handle)
+    }
+
+    fn delete(&self, handle: &SecretHandle) -> Result<(), Error> {
+        Self::delete(self, handle)
+    }
+}
+
+/// In-memory secure-store stand-in for deterministic tests. It keeps values
+/// behind the same opaque handles and never formats its contents.
+#[derive(Default)]
+pub struct MemorySecretStore {
+    entries: Mutex<BTreeMap<String, Vec<u8>>>,
+}
+
+impl MemorySecretStore {
+    /// Return the stored handles for assertions about non-secret references.
+    #[must_use]
+    pub fn handles(&self) -> Vec<String> {
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    /// Return a copy of every stored value for non-secret assertions.
+    #[must_use]
+    pub fn snapshot(&self) -> Vec<(String, Vec<u8>)> {
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|(handle, value)| (handle.clone(), value.clone()))
+            .collect()
+    }
+}
+
+impl SecretStore for MemorySecretStore {
+    fn set(&self, handle: &SecretHandle, secret: &SecretBytes) -> Result<(), Error> {
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(handle.as_str().to_owned(), secret.expose().to_vec());
+        Ok(())
+    }
+
+    fn get_optional(&self, handle: &SecretHandle) -> Result<Option<SecretBytes>, Error> {
+        Ok(self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(handle.as_str())
+            .map(|value| SecretBytes::new(value.clone())))
+    }
+
+    fn delete(&self, handle: &SecretHandle) -> Result<(), Error> {
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(handle.as_str());
+        Ok(())
     }
 }
 
@@ -186,10 +286,27 @@ fn set_at_with(
     result
 }
 
+fn get_optional_at(root: &Path, handle: &SecretHandle) -> Result<Option<SecretBytes>, Error> {
+    if !credential_exists(root)? {
+        return Ok(None);
+    }
+    validate_private_dir(root)?;
+    let path = credential_path(root, handle);
+    if !credential_exists(&path)? {
+        return Ok(None);
+    }
+    read_secret(&path).map(Some)
+}
+
 fn get_at(root: &Path, handle: &SecretHandle) -> Result<SecretBytes, Error> {
     validate_private_dir(root)?;
     let path = credential_path(root, handle);
     validate_private_file(&path)?;
+    read_secret(&path)
+}
+
+fn read_secret(path: &Path) -> Result<SecretBytes, Error> {
+    validate_private_file(path)?;
     let file =
         File::open(path).map_err(|_| unavailable("local sync vault credential is unavailable"))?;
     let mut stored = Zeroizing::new(String::new());

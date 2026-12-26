@@ -1,6 +1,9 @@
 use crate::domain::catalog::{CatalogCounts, OpaqueCursor, Paged, SongSort};
 use crate::domain::entities::{LibraryRoot, PlaylistMember, Song, SongAvailability};
-use crate::domain::ids::{LibraryRootId, OperationId, PlaylistId, RelativeMediaPath, SongId};
+use crate::domain::ids::{
+    LibraryRootId, OperationId, PlaylistId, RelativeMediaPath, Revision, SongId,
+};
+use crate::domain::library::HybridLogicalClock;
 use crate::error::Error;
 
 pub trait LibraryRepository: Send + Sync {
@@ -83,6 +86,26 @@ pub trait SongRepository: Send + Sync {
     /// counter only ever rises, so a repeated continuation is idempotent (and
     /// never erases plays this device recorded locally).
     fn set_play_count(&self, id: SongId, count: u64) -> Result<(), Error>;
+    /// The durable user override layer of one song, if it has ever been set.
+    /// Adapters without override storage return `None` until they implement it.
+    fn override_of(&self, _id: SongId) -> Result<Option<SongOverride>, Error> {
+        Ok(None)
+    }
+}
+
+/// One song's durable override layer (display metadata and lyrics text).
+///
+/// Overrides are presentation facts only: they never describe or modify the
+/// audio bytes. The revision and HLC mirror the portable `override` record so
+/// a read model rebuild can recover the same value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SongOverride {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub lyrics_text: Option<String>,
+    pub revision: Revision,
+    pub hlc: HybridLogicalClock,
 }
 
 /// Keyset-paginated catalog queries over the **active root** (task 6.1,

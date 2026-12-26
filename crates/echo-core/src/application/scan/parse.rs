@@ -4,6 +4,9 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::application::object_store::evidence::EvidenceState;
+use crate::application::read_accounting::ReadStage;
+use crate::domain::object_store::evidence::FileStamp;
 
 pub fn transition(progress: &mut ScanProgress, next: ScanState) -> Result<(), Error> {
     progress
@@ -20,6 +23,9 @@ pub struct ParsedOutcome {
     pub embedded_lyrics: Option<LyricsCandidate>,
     pub sidecar_lyrics: Option<LyricsCandidate>,
     pub cover: Option<CoverAssetRef>,
+    /// Strong identity/change evidence captured around the parse read. `None`
+    /// when the platform or adapter cannot prove the bytes stayed unchanged.
+    pub stamp: Option<FileStamp>,
 }
 
 /// One worker-produced outcome for a candidate file.
@@ -111,36 +117,194 @@ pub fn parse_single_file(
     root: LibraryRootId,
     path: &RelativeMediaPath,
 ) -> FileOutcome {
-    parse_single_file_with_content_check(deps, root, path, false)
+    parse_inner(
+        deps,
+        root,
+        path,
+        ParseOptions {
+            force_content_check: false,
+            allow_evidence: true,
+            allow_fast_skip: true,
+            fallback_stage: ReadStage::ScanHash,
+            known: None,
+        },
+    )
 }
 
-/// Parse a file event without trusting its size/mtime pair as a content
-/// fingerprint. External tag editors can preserve both while changing the
-/// embedded artwork or lyrics, so watcher events must still hash the bytes.
-pub fn parse_file_event(
+/// Parse one file whose identity is already owned by the library for explicit
+/// metadata indexing. Trusted evidence reuses the verified digest without
+/// rewriting audio bytes, but the file is still probed and its derived assets
+/// are extracted; missing evidence falls back to the normal content check.
+pub fn parse_single_file_evidence(
     deps: &ScanDeps,
     root: LibraryRootId,
     path: &RelativeMediaPath,
+    force_content_check: bool,
 ) -> FileOutcome {
-    parse_single_file_with_content_check(deps, root, path, true)
+    let stage = if force_content_check {
+        ReadStage::WatchProjection
+    } else {
+        ReadStage::ScanHash
+    };
+    parse_inner(
+        deps,
+        root,
+        path,
+        ParseOptions {
+            force_content_check,
+            allow_evidence: true,
+            allow_fast_skip: false,
+            fallback_stage: stage,
+            known: None,
+        },
+    )
 }
 
+/// Parse a file event whose digest was already computed or trusted, together
+/// with the stamp that was current when it was established. If the file
+/// changed since, the parser hashes it again instead of trusting the digest.
+pub fn parse_file_event_with_known(
+    deps: &ScanDeps,
+    root: LibraryRootId,
+    path: &RelativeMediaPath,
+    digest: &str,
+    stamp: Option<FileStamp>,
+    fallback_stage: ReadStage,
+) -> FileOutcome {
+    parse_inner(
+        deps,
+        root,
+        path,
+        ParseOptions {
+            force_content_check: true,
+            allow_evidence: true,
+            allow_fast_skip: false,
+            fallback_stage,
+            known: stamp.map(|stamp| (digest, stamp)),
+        },
+    )
+}
+
+/// Explicit content-check entry used by import/recovery flows. These callers
+/// must always verify bytes and never consume watcher evidence.
 pub fn parse_single_file_with_content_check(
     deps: &ScanDeps,
     root: LibraryRootId,
     path: &RelativeMediaPath,
     force_content_check: bool,
 ) -> FileOutcome {
+    parse_inner(
+        deps,
+        root,
+        path,
+        ParseOptions {
+            force_content_check,
+            allow_evidence: false,
+            allow_fast_skip: false,
+            fallback_stage: ReadStage::ScanHash,
+            known: None,
+        },
+    )
+}
+
+/// Capture the current stamp and validate trusted evidence for one path.
+pub fn evidence_state(
+    deps: &ScanDeps,
+    root: LibraryRootId,
+    path: &RelativeMediaPath,
+) -> (EvidenceState, Option<FileStamp>) {
+    let stamp = deps.fs.file_stamp(root, path).ok();
+    let state = deps
+        .fs
+        .trusted_files()
+        .map_or(EvidenceState::Missing, |store| {
+            store.check(root, path, stamp.as_ref())
+        });
+    (state, stamp)
+}
+
+#[derive(Clone, Copy)]
+struct ParseOptions<'a> {
+    force_content_check: bool,
+    allow_evidence: bool,
+    allow_fast_skip: bool,
+    fallback_stage: ReadStage,
+    known: Option<(&'a str, FileStamp)>,
+}
+
+#[allow(clippy::too_many_lines)]
+fn parse_inner(
+    deps: &ScanDeps,
+    root: LibraryRootId,
+    path: &RelativeMediaPath,
+    options: ParseOptions<'_>,
+) -> FileOutcome {
+    let ParseOptions {
+        force_content_check,
+        allow_evidence,
+        allow_fast_skip,
+        fallback_stage,
+        known,
+    } = options;
     let file_meta: FileMeta = match deps.fs.file_meta(root, path) {
         Ok(meta) => meta,
         Err(error) => return FileOutcome::Diagnostic(diagnostic_of(path, &error)),
     };
+    let stamp_before = deps.fs.file_stamp(root, path).ok();
+    let evidence_state = if allow_evidence {
+        deps.fs
+            .trusted_files()
+            .map_or(EvidenceState::Missing, |store| {
+                store.check(root, path, stamp_before.as_ref())
+            })
+    } else {
+        EvidenceState::Missing
+    };
+    let read_stage = match evidence_state {
+        EvidenceState::Stale => ReadStage::EvidenceInvalidation,
+        _ => fallback_stage,
+    };
+    let existing = deps.songs.by_path(root, path).ok().flatten();
+    let trusted = match &evidence_state {
+        EvidenceState::Trusted(evidence) => Some(evidence),
+        EvidenceState::Stale | EvidenceState::Missing => None,
+    };
+    if allow_fast_skip {
+        if let Some(evidence) = trusted {
+            let digest = evidence.digest().to_string();
+            if let Some(song) = existing.as_ref() {
+                // A projected row without scan facts can still skip the audio
+                // read while its presence is restored; explicit metadata
+                // indexing re-parses it instead. A previously indexed missing
+                // row may be an older partial publication and is re-indexed.
+                let projected = song.format().is_none();
+                let complete = song.file_size() == Some(evidence.stamp().length())
+                    && song.file_mtime_ns().is_some()
+                    && song.availability() != SongAvailability::Missing;
+                let skippable =
+                    song.blake3_hash() == Some(digest.as_str()) && (projected || complete);
+                if skippable {
+                    let restore =
+                        (song.availability() == SongAvailability::Missing).then_some(song.id());
+                    return FileOutcome::FastSkip {
+                        path: path.clone(),
+                        restore,
+                    };
+                }
+            }
+        }
+    }
     if !force_content_check {
-        if let Ok(Some(existing)) = deps.songs.by_path(root, path) {
+        if let Some(existing) = existing.as_ref() {
             let unchanged = existing.blake3_hash().is_some()
                 && existing.file_size() == Some(file_meta.size)
                 && existing.file_mtime_ns() == Some(file_meta.modified_ns);
-            if unchanged {
+            if unchanged
+                && !matches!(
+                    evidence_state,
+                    EvidenceState::Stale | EvidenceState::Trusted(_)
+                )
+            {
                 let restore =
                     (existing.availability() == SongAvailability::Missing).then_some(existing.id());
                 // `PendingDelete` rows stay as they are: Echo's own delete flow
@@ -151,6 +315,11 @@ pub fn parse_single_file_with_content_check(
                 };
             }
         }
+    }
+    // Probe and tag readers read the file without a fixed byte budget; charge
+    // one file length so a watcher/scan miss is observable by stage.
+    if let Some(accounting) = deps.fs.read_accounting() {
+        accounting.add(read_stage, file_meta.size);
     }
 
     // Probe (independent of tags; the extension was only a cheap filter).
@@ -175,10 +344,28 @@ pub fn parse_single_file_with_content_check(
         Err(error) => return FileOutcome::Diagnostic(diagnostic_of(path, &error)),
     };
 
-    // Full-file BLAKE3 (design §6.3).
-    let hash = match deps.hasher.hash(root, path) {
-        Ok(hash) => hash,
-        Err(error) => return FileOutcome::Diagnostic(diagnostic_of(path, &error)),
+    // Full-file BLAKE3 (design §6.3). A digest established moments ago for
+    // the same strong stamp is reused; otherwise hash the bytes now.
+    let known_digest = known
+        .and_then(|(digest, known_stamp)| {
+            stamp_before
+                .is_some_and(|before| before.is_strong() && before.same_file(known_stamp))
+                .then(|| digest.to_owned())
+        })
+        .or_else(|| {
+            trusted.and_then(|evidence| {
+                stamp_before
+                    .is_some_and(|before| before.is_strong() && before.same_file(evidence.stamp()))
+                    .then(|| evidence.digest().to_string())
+            })
+        });
+    let hash = if let Some(digest) = known_digest {
+        digest
+    } else {
+        match deps.hasher.hash_stage(root, path, read_stage) {
+            Ok(hash) => hash,
+            Err(error) => return FileOutcome::Diagnostic(diagnostic_of(path, &error)),
+        }
     };
 
     // Tags + embedded assets (input limits enforced inside the reader).
@@ -213,6 +400,14 @@ pub fn parse_single_file_with_content_check(
             })
     });
 
+    let stamp_after = deps.fs.file_stamp(root, path).ok();
+    let stamp = match (stamp_before, stamp_after) {
+        (Some(before), Some(after)) if before.is_strong() && before.same_file(after) => {
+            Some(before)
+        }
+        _ => None,
+    };
+
     FileOutcome::Parsed(Box::new(ParsedOutcome {
         file: ParsedFile {
             path: path.clone(),
@@ -224,6 +419,7 @@ pub fn parse_single_file_with_content_check(
         embedded_lyrics,
         sidecar_lyrics,
         cover,
+        stamp,
     }))
 }
 

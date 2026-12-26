@@ -1,7 +1,11 @@
 //! Verified resource declarations and immutable user originals.
 use super::{invalid, io, portable, Hook};
+use crate::application::read_accounting::ReadStage;
 use crate::domain::ids::LibraryRootId;
+use crate::domain::object_store::evidence::FileStamp;
+use crate::domain::object_store::Digest;
 use crate::error::Error;
+use crate::infrastructure::filesystem::stamp;
 use crate::infrastructure::filesystem::RootRegistry;
 
 pub(super) fn validate_resource(
@@ -9,7 +13,7 @@ pub(super) fn validate_resource(
     root: LibraryRootId,
     resource: &crate::domain::library::durability::DurableResource,
     hook: &mut Hook<'_>,
-) -> Result<(), Error> {
+) -> Result<(FileStamp, Digest), Error> {
     use std::io::Read as _;
     let path = portable::path(registry, root, &resource.relative_path)?;
     // FlushFileBuffers requires a writable handle on Windows; the publication
@@ -25,8 +29,11 @@ pub(super) fn validate_resource(
     if !metadata.is_file() || metadata.len() != resource.byte_length {
         return Err(invalid("durable resource length mismatch"));
     }
+    let before = stamp::capture_file(&file)
+        .map_err(|e| Error::io("inspect durable resource identity", e, &path))?;
     let mut hash = blake3::Hasher::new();
     let mut buffer = vec![0u8; 65536].into_boxed_slice();
+    let accounting = registry.accounting();
     loop {
         let read = file
             .read(&mut buffer)
@@ -34,8 +41,18 @@ pub(super) fn validate_resource(
         if read == 0 {
             break;
         }
+        accounting.add(ReadStage::DirectoryFinal, read as u64);
         hash.update(&buffer[..read]);
     }
+    let after = stamp::capture_file(&file)
+        .map_err(|e| Error::io("reinspect durable resource identity", e, &path))?;
+    if !before.same_file(after) {
+        return Err(invalid("durable resource changed while verifying"));
+    }
+    let digest = resource
+        .content_hash
+        .parse::<Digest>()
+        .map_err(|_| invalid("durable resource digest is malformed"))?;
     if hash.finalize().to_hex().as_str() != resource.content_hash {
         return Err(invalid("durable resource hash mismatch"));
     }
@@ -49,7 +66,8 @@ pub(super) fn validate_resource(
             .ok_or_else(|| invalid("resource parent missing"))?,
         "resource",
         hook,
-    )
+    )?;
+    Ok((before, digest))
 }
 
 pub(in crate::infrastructure::filesystem) fn write_asset(

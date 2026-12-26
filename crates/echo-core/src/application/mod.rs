@@ -26,6 +26,9 @@
 pub mod artist_cover;
 mod artwork;
 pub use artwork::SUPPORTED_COVER_MIMES;
+// Download staging verifies image originals with the same header-only rules as
+// cover import. Expose only that validator, not the whole artwork module.
+pub(crate) use artwork::validate as validate_cover;
 pub mod boot;
 pub mod catalog;
 pub mod continuation;
@@ -37,12 +40,15 @@ pub mod library_commit;
 pub mod library_projection_worker;
 pub mod library_recovery;
 pub mod local_activity;
+pub mod object_store;
+pub mod overlay;
 pub mod playback_context;
 pub mod playback_recording;
 pub mod playlist;
 pub mod portable;
 pub mod portable_materialize;
 pub mod ports;
+pub mod read_accounting;
 pub mod recover;
 pub mod relink;
 pub mod remote_resources;

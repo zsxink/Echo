@@ -16,6 +16,7 @@ mod library_projection_verified;
 mod library_sync_recovery;
 mod local_library_edit;
 mod media;
+pub mod object_store;
 mod playback_edit;
 mod playlist_cover_edit;
 mod remote_resources;

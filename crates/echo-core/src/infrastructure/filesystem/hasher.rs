@@ -4,6 +4,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use crate::application::ports::ContentHasher;
+use crate::application::read_accounting::ReadStage;
 use crate::domain::ids::{LibraryRootId, RelativeMediaPath};
 use crate::error::Error;
 
@@ -36,11 +37,21 @@ impl Blake3ContentHasher {
 
 impl ContentHasher for Blake3ContentHasher {
     fn hash(&self, root: LibraryRootId, path: &RelativeMediaPath) -> Result<String, Error> {
+        self.hash_stage(root, path, ReadStage::ScanHash)
+    }
+
+    fn hash_stage(
+        &self,
+        root: LibraryRootId,
+        path: &RelativeMediaPath,
+        stage: ReadStage,
+    ) -> Result<String, Error> {
         let abs = self.abs(root, path)?;
         let mut file = std::fs::File::open(&abs)
             .map_err(|source| Error::io("open for hash", source, abs.clone()))?;
         let mut hasher = blake3::Hasher::new();
         let mut buffer = vec![0u8; usize::try_from(self.chunk_bytes).unwrap_or(64 * 1024)];
+        let accounting = self.registry.accounting();
         loop {
             let read = file
                 .read(&mut buffer)
@@ -48,6 +59,7 @@ impl ContentHasher for Blake3ContentHasher {
             if read == 0 {
                 break;
             }
+            accounting.add(stage, read as u64);
             hasher.update(&buffer[..read]);
         }
         Ok(hasher.finalize().to_hex().to_string())
