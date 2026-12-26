@@ -152,7 +152,7 @@ impl LibraryDurabilityPort for RefusingAuthority {
         self.directory().commit(root, batch)
     }
 
-    fn recover(&self, root: LibraryRootId) -> Result<LibraryReplay, Error> {
+    fn recover(&self, root: LibraryRootId) -> Result<Arc<LibraryReplay>, Error> {
         self.directory().recover(root)
     }
 
@@ -221,7 +221,7 @@ fn refuse(
     stack: &ScanStack,
     control: &RootControlPlane,
     before: &str,
-    directory_before: &LibraryReplay,
+    directory_before: &Arc<LibraryReplay>,
     attempt: impl FnOnce() -> Result<(), Error>,
 ) {
     let error = attempt().unwrap_err();

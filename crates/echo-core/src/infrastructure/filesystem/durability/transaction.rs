@@ -11,6 +11,7 @@ use crate::domain::library::durability::{
 };
 use crate::error::Error;
 use crate::infrastructure::filesystem::RootRegistry;
+use std::sync::Arc;
 
 pub(in crate::infrastructure::filesystem) fn commit_with_hook(
     registry: &RootRegistry,
@@ -113,8 +114,14 @@ pub(in crate::infrastructure::filesystem) fn commit_edit(
     if let Err(error) = (|| {
         hook("committed", 0)?;
         if !recovered.materialize_commits {
-            checkpoint::track(&batch.records, &batch.state, &mut recovered.files)?;
-            recovered.replay.commits.push(commit.clone());
+            checkpoint::track(
+                &batch.records,
+                &batch.state,
+                Arc::make_mut(&mut recovered.files),
+            )?;
+            Arc::make_mut(&mut recovered.replay)
+                .commits
+                .push(commit.clone());
             return Ok(());
         }
         // Finish materialization before publishing a complete coverage image.
@@ -126,7 +133,7 @@ pub(in crate::infrastructure::filesystem) fn commit_edit(
             root,
             &batch.records,
             &batch.state,
-            &mut recovered.files,
+            Arc::make_mut(&mut recovered.files),
             hook,
         )?;
         write_checkpoint(
@@ -138,7 +145,9 @@ pub(in crate::infrastructure::filesystem) fn commit_edit(
             &mut recovered.durable_snapshot,
             hook,
         )?;
-        recovered.replay.commits.push(commit.clone());
+        Arc::make_mut(&mut recovered.replay)
+            .commits
+            .push(commit.clone());
         if recovered.replay.commits.len() >= WINDOW {
             // The published anchor now covers the whole suffix. A full journal
             // re-read would return that baseline with an empty commit list, so
@@ -147,10 +156,10 @@ pub(in crate::infrastructure::filesystem) fn commit_edit(
             if let Some(image) =
                 checkpoint::compact(registry, cache, root, &recovered.replay, hook)?
             {
-                recovered.replay = LibraryReplay {
+                recovered.replay = std::sync::Arc::new(LibraryReplay {
                     checkpoint: Some(image),
                     commits: Vec::new(),
-                };
+                });
             }
         }
         Ok(())

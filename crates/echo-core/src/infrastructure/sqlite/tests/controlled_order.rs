@@ -90,7 +90,7 @@ impl Fixture {
         id
     }
 
-    fn replay(&self) -> LibraryReplay {
+    fn replay(&self) -> std::sync::Arc<LibraryReplay> {
         self.control
             .durability()
             .unwrap()

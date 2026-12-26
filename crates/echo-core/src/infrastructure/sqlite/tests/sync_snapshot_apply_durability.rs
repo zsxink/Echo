@@ -122,7 +122,10 @@ fn count(db: &SqliteDatabase, table: &str) -> i64 {
 
 /// Build a brand-new SQLite from the directory replay alone, then report its
 /// visible rows, its applied watermark and any leftover private staging.
-fn rebuild(replica: &Replica, replay: &LibraryReplay) -> (SqliteDatabase, (i64, i64, i64, i64)) {
+fn rebuild(
+    replica: &Replica,
+    replay: &std::sync::Arc<LibraryReplay>,
+) -> (SqliteDatabase, (i64, i64, i64, i64)) {
     let fresh = SqliteDatabase::open(replica.directory.path().join("fresh.sqlite")).unwrap();
     LibraryRepository::upsert(
         &fresh,

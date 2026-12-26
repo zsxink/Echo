@@ -117,13 +117,13 @@ fn library_durability_watcher_reverifies_external_edit_that_kept_size_and_mtime(
         edited,
         "Echo reads externally edited media and never writes source bytes"
     );
-    let commits = fixture
+    let replay = fixture
         .control
         .durability()
         .unwrap()
         .recover(fixture.root)
-        .unwrap()
-        .commits;
+        .unwrap();
+    let commits = &replay.commits;
     assert_eq!(commits.len(), 2, "the edit is one more directory commit");
     assert_eq!(
         commits[1].batch.resources,

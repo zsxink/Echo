@@ -8,19 +8,19 @@ use echo_core::domain::library::durability::{
     ChangeOrigin, LibraryBatch, LibraryProjectionStatus, LibraryRecoveryRecords, LibraryReplay,
 };
 use echo_core::domain::library::{LibraryId, LibraryManifest};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 struct RecordingProjection {
     status_calls: Mutex<usize>,
-    projected: Mutex<Vec<LibraryReplay>>,
+    projected: Mutex<Vec<Arc<LibraryReplay>>>,
 }
 
 impl LibraryProjectionVerifiedPort for RecordingProjection {
     fn project_verified_library_suffix(
         &self,
         root: LibraryRootId,
-        replay: &LibraryReplay,
+        replay: &Arc<LibraryReplay>,
     ) -> Result<(), Error> {
         self.project_library_commits(root, replay)
     }
@@ -37,9 +37,9 @@ impl LibraryProjectionPort for RecordingProjection {
     fn project_library_commits(
         &self,
         _: LibraryRootId,
-        replay: &LibraryReplay,
+        replay: &Arc<LibraryReplay>,
     ) -> Result<(), Error> {
-        self.projected.lock().unwrap().push(replay.clone());
+        self.projected.lock().unwrap().push(Arc::clone(replay));
         Ok(())
     }
 }

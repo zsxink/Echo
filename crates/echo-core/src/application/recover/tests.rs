@@ -415,7 +415,7 @@ impl crate::application::ports::LibraryDurabilityPort for CrashControlPlane {
     fn recover(
         &self,
         root: LibraryRootId,
-    ) -> Result<crate::domain::library::durability::LibraryReplay, Error> {
+    ) -> Result<std::sync::Arc<crate::domain::library::durability::LibraryReplay>, Error> {
         self.inner.recover(root)
     }
     fn read_operation(

@@ -316,7 +316,7 @@ mod tests {
         fn project_library_commits(
             &self,
             _: LibraryRootId,
-            _: &crate::domain::library::durability::LibraryReplay,
+            _: &std::sync::Arc<crate::domain::library::durability::LibraryReplay>,
         ) -> Result<(), Error> {
             let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
             let _ = call;
@@ -328,7 +328,7 @@ mod tests {
         fn project_verified_library_suffix(
             &self,
             root: LibraryRootId,
-            replay: &crate::domain::library::durability::LibraryReplay,
+            replay: &std::sync::Arc<crate::domain::library::durability::LibraryReplay>,
         ) -> Result<(), Error> {
             crate::application::ports::LibraryProjectionPort::project_library_commits(
                 self, root, replay,

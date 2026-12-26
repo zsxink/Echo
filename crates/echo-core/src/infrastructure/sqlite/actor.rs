@@ -32,22 +32,54 @@ struct WriteRequest {
     reply: mpsc::Sender<Result<Box<dyn Any + Send>, Error>>,
 }
 
+/// The write request queue is bounded.
+///
+/// A queued request owns the work it will run. Since the whole-library replay
+/// is shared rather than copied, that work is a reference plus a small
+/// closure, but an unbounded queue still lets a writer that falls behind
+/// accumulate pending work without limit.
+///
+/// The capacity absorbs the bursts a local application actually produces — a
+/// scan pass, an import batch, a synchronization catch-up — while keeping the
+/// pending work bounded. 256 pending requests hold 256 closures and 256
+/// shared handles: the queue state itself stays in the kilobytes, and the
+/// library every request refers to is one shared copy rather than one copy
+/// per request. A full queue makes the submitter wait for the writer to
+/// drain: a write is never dropped and never fails because of the bound.
+const WRITE_QUEUE_CAPACITY: usize = 256;
+
 /// Single-owner SQLite writer. All writes are performed on its dedicated OS
 /// thread, so no transaction can survive an `.await` or contend with another
 /// writer connection.
 #[derive(Clone)]
 pub(super) struct SqliteWriteActor {
-    sender: mpsc::Sender<WriteRequest>,
+    sender: mpsc::SyncSender<WriteRequest>,
     listeners: Arc<Mutex<Vec<mpsc::Sender<()>>>>,
     sync_listeners: Arc<Mutex<Vec<mpsc::Sender<()>>>>,
     /// Async wake-ups for the same sync signal. Held weakly so a dropped
     /// subscriber prunes itself on the next fan-out.
     sync_wake_callbacks: Arc<Mutex<Vec<WeakSyncWakeCallback>>>,
+    /// The requests that reached the queue and are not answered yet.
+    ///
+    /// Test-only: it makes the queue bound observable from a test. The count
+    /// covers the queued requests plus the one the writer is running, so a
+    /// queue that honours its capacity never exceeds the capacity by more
+    /// than one.
+    #[cfg(test)]
+    pending: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl SqliteWriteActor {
     pub(super) fn spawn(connection: Connection) -> Self {
-        let (sender, receiver) = mpsc::channel::<WriteRequest>();
+        Self::spawn_with_capacity(connection, WRITE_QUEUE_CAPACITY)
+    }
+
+    /// Spawn a writer with an explicit queue capacity.
+    ///
+    /// The production capacity is [`WRITE_QUEUE_CAPACITY`]. The tests use a
+    /// small one to exercise the full-queue path deterministically.
+    fn spawn_with_capacity(connection: Connection, capacity: usize) -> Self {
+        let (sender, receiver) = mpsc::sync_channel::<WriteRequest>(capacity);
         let listeners = Arc::new(Mutex::new(Vec::<mpsc::Sender<()>>::new()));
         let worker_listeners = Arc::clone(&listeners);
         let sync_listeners = Arc::new(Mutex::new(Vec::<mpsc::Sender<()>>::new()));
@@ -114,6 +146,8 @@ impl SqliteWriteActor {
             listeners,
             sync_listeners,
             sync_wake_callbacks,
+            #[cfg(test)]
+            pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 
@@ -202,6 +236,8 @@ impl SqliteWriteActor {
         // Untraced requests never read the clock.
         let enqueued = trace.map(|_| std::time::Instant::now());
         let (reply, receiver) = mpsc::channel();
+        // A full queue makes the submitter wait for the writer to drain. The
+        // wait is the backpressure: the request is neither dropped nor failed.
         self.sender
             .send(WriteRequest {
                 action: Box::new(move |connection| {
@@ -234,9 +270,20 @@ impl SqliteWriteActor {
                 reply,
             })
             .map_err(|_| Error::unavailable("database writer", "writer actor stopped"))?;
+        // The request reached the queue. The count lets a test observe that a
+        // bounded queue never holds more than its capacity.
+        #[cfg(test)]
+        self.pending
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let result = receiver
             .recv()
             .map_err(|_| Error::unavailable("database writer", "writer actor stopped"))??;
+        #[cfg(test)]
+        let _ = self.pending.fetch_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |value| Some(value.saturating_sub(1)),
+        );
         result
             .downcast::<T>()
             .map(|boxed| *boxed)
@@ -265,5 +312,91 @@ mod tests {
         // pay for sync queries when synchronization has no subscribers.
         let writer = SqliteWriteActor::spawn(Connection::open_in_memory().unwrap());
         assert_eq!(writer.run(|_| Ok(42)).unwrap(), 42);
+    }
+
+    #[test]
+    fn a_full_write_queue_waits_for_room_instead_of_failing() {
+        // The writer is occupied, so the queue fills up and every submitter
+        // beyond the capacity waits for the writer to drain it. A write is
+        // never dropped and never fails because of the bound.
+        const CAPACITY: usize = 2;
+        const SUBMITTERS: usize = 8;
+        let writer =
+            SqliteWriteActor::spawn_with_capacity(Connection::open_in_memory().unwrap(), CAPACITY);
+        let (release, released) = mpsc::channel::<()>();
+        let occupied = writer.clone();
+        let worker = thread::spawn(move || {
+            occupied.run(move |connection| {
+                connection
+                    .execute_batch("CREATE TABLE probe (value INTEGER NOT NULL)")
+                    .map_err(crate::infrastructure::sqlite::support::storage)?;
+                // Hold the writer until the queue has filled.
+                released.recv().unwrap();
+                Ok(())
+            })
+        });
+
+        let barrier = Arc::new(std::sync::Barrier::new(SUBMITTERS));
+        let mut submitters = Vec::new();
+        for value in 0..SUBMITTERS {
+            let writer = writer.clone();
+            let barrier = Arc::clone(&barrier);
+            let stored =
+                i64::try_from(value).expect("the submitter count fits into a database integer");
+            submitters.push(thread::spawn(move || {
+                barrier.wait();
+                writer.run(move |connection| {
+                    connection
+                        .execute("INSERT INTO probe (value) VALUES (?1)", [stored])
+                        .map_err(crate::infrastructure::sqlite::support::storage)?;
+                    Ok(value)
+                })
+            }));
+        }
+
+        // The queue fills while the writer is occupied.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while writer.pending.load(std::sync::atomic::Ordering::Relaxed) < CAPACITY
+            && std::time::Instant::now() < deadline
+        {
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let depth = writer.pending.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            depth >= CAPACITY,
+            "the queue must reach its capacity, observed depth {depth}"
+        );
+        assert!(
+            depth <= CAPACITY + 1,
+            "a bounded queue must never hold more than its capacity plus the running request, observed depth {depth}"
+        );
+
+        // Draining the writer lets every waiting submitter through.
+        release.send(()).unwrap();
+        worker.join().unwrap().unwrap();
+        let mut done = Vec::new();
+        for submitter in submitters {
+            done.push(submitter.join().unwrap().unwrap());
+        }
+        done.sort_unstable();
+        assert_eq!(
+            done,
+            (0..SUBMITTERS).collect::<Vec<usize>>(),
+            "every write beyond the capacity must still be delivered"
+        );
+
+        // Every write reached the database: none was lost or duplicated.
+        let rows = writer
+            .run(|connection| {
+                connection
+                    .query_row("SELECT COUNT(*) FROM probe", [], |row| row.get::<_, i64>(0))
+                    .map_err(crate::infrastructure::sqlite::support::storage)
+            })
+            .unwrap();
+        assert_eq!(
+            rows,
+            i64::try_from(SUBMITTERS).expect("the submitter count fits into a database integer"),
+            "no write may be lost"
+        );
     }
 }

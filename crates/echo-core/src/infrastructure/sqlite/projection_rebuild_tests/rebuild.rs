@@ -30,12 +30,13 @@ fn library_durability_candidate_rebuild_retains_orphans_and_preserves_active_pro
     assert!(database
         .validate_library_projection(root, library, &candidate)
         .is_err());
-    let mut broken = candidate;
+    let mut broken = std::sync::Arc::new((*candidate).clone());
+    let broken = std::sync::Arc::make_mut(&mut broken);
     broken.commits[0].library_commit_seq = 2;
     broken.commits[0].digest =
         LibraryCommit::calculate_digest(&broken.commits[0].batch, 2, None).unwrap();
     assert!(database
-        .validate_library_projection(root, candidate_library, &broken)
+        .validate_library_projection(root, candidate_library, broken)
         .is_err());
     assert_eq!(database.read_recovery_records(root).unwrap(), before);
     assert!(std::fs::read_dir(directory.path()).unwrap().all(|entry| {

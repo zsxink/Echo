@@ -6,7 +6,7 @@ use crate::domain::library::{HybridLogicalClock, PlaylistItemRecord, PortableRec
 
 fn assert_fresh_projection(
     stack: &ScanStack,
-    replay: &LibraryReplay,
+    replay: &std::sync::Arc<LibraryReplay>,
     playlist: crate::domain::ids::PlaylistId,
 ) {
     let directory = tempfile::tempdir().unwrap();

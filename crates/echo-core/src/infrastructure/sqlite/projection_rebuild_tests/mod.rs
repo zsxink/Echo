@@ -7,8 +7,8 @@ use crate::domain::entities::LibraryRoot;
 use crate::domain::library::durability::{ChangeOrigin, LibraryBatch, LibraryCommit};
 use crate::infrastructure::sqlite::SqliteDatabase;
 
-fn replay(library: LibraryId, records: Vec<PortableRecord>) -> LibraryReplay {
-    chain(library, vec![records])
+fn replay(library: LibraryId, records: Vec<PortableRecord>) -> std::sync::Arc<LibraryReplay> {
+    std::sync::Arc::new(chain(library, vec![records]))
 }
 
 /// An ordered chain of real commits: each batch binds its predecessor digest,

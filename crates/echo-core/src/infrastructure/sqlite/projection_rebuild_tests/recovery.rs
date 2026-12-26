@@ -438,10 +438,10 @@ fn library_durability_rebuild_adopts_a_projection_behind_the_directory_head() {
         ],
     );
     // The database only knows the first link: it is behind the verified head.
-    let behind = LibraryReplay {
+    let behind = std::sync::Arc::new(LibraryReplay {
         checkpoint: None,
         commits: vec![full.commits[0].clone()],
-    };
+    });
     database.project_library_commits(root, &behind).unwrap();
     assert_eq!(
         database

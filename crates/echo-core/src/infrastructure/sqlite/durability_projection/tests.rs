@@ -83,12 +83,12 @@ fn library_durability_projection_retains_orphans_and_links_when_evidence_arrives
         .filter(|record| !matches!(record, PortableRecord::Song(_)))
         .cloned()
         .collect();
-    let mut replay = LibraryReplay::default();
-    append(&mut replay, library, relations);
+    let mut replay = std::sync::Arc::new(LibraryReplay::default());
+    append(std::sync::Arc::make_mut(&mut replay), library, relations);
     db.project_library_commits(root, &replay).unwrap();
     assert!(!db.projection_status(root).unwrap().unresolved.is_empty());
     assert!(db.all_in_root(root).unwrap().is_empty());
-    append(&mut replay, library, songs);
+    append(std::sync::Arc::make_mut(&mut replay), library, songs);
     db.project_library_commits(root, &replay).unwrap();
     assert!(db.projection_status(root).unwrap().unresolved.is_empty());
     assert_eq!(db.all_in_root(root).unwrap().len(), 15);
@@ -139,8 +139,12 @@ fn library_durability_projection_retries_only_new_or_unresolved_records() {
         .unwrap()
         .clone();
     let id = song.object_uuid().to_string();
-    let mut replay = LibraryReplay::default();
-    append(&mut replay, library, vec![song.clone()]);
+    let mut replay = std::sync::Arc::new(LibraryReplay::default());
+    append(
+        std::sync::Arc::make_mut(&mut replay),
+        library,
+        vec![song.clone()],
+    );
     db.project_library_commits(root, &replay).unwrap();
     db.writer.run(move |c| {
         c.execute("UPDATE songs SET title='newer live value',blake3_hash='newer live hash',revision=revision+1 WHERE uuid=?1", [id]).map_err(storage)?;
@@ -148,7 +152,7 @@ fn library_durability_projection_retries_only_new_or_unresolved_records() {
             .map_err(storage)
     }).unwrap();
     db.project_library_commits(root, &replay).unwrap();
-    append(&mut replay, library, vec![]);
+    append(std::sync::Arc::make_mut(&mut replay), library, vec![]);
     db.project_library_commits(root, &replay).unwrap();
     let projected = SongRepository::by_id(&db, SongId::from_uuid(song.object_uuid()))
         .unwrap()
@@ -167,7 +171,11 @@ fn library_durability_projection_retries_only_new_or_unresolved_records() {
     if let PortableRecord::Song(record) = &mut next {
         record.title = Some("next directory value".into());
     }
-    append(&mut replay, library, vec![next.clone()]);
+    append(
+        std::sync::Arc::make_mut(&mut replay),
+        library,
+        vec![next.clone()],
+    );
     db.project_library_commits(root, &replay).unwrap();
     assert_eq!(
         SongRepository::by_id(&db, SongId::from_uuid(next.object_uuid()))
@@ -189,11 +197,15 @@ fn library_durability_verified_suffix_projects_only_after_matching_watermark() {
         .find(|record| matches!(record, PortableRecord::Song(_)))
         .unwrap()
         .clone();
-    let mut replay = LibraryReplay::default();
-    append(&mut replay, library, vec![song.clone()]);
+    let mut replay = std::sync::Arc::new(LibraryReplay::default());
+    append(
+        std::sync::Arc::make_mut(&mut replay),
+        library,
+        vec![song.clone()],
+    );
     db.project_library_commits(root, &replay).unwrap();
 
-    append(&mut replay, library, vec![song]);
+    append(std::sync::Arc::make_mut(&mut replay), library, vec![song]);
     let projection = replay.clone();
     db.writer
         .run(move |connection| project_verified_suffix(connection, root, &projection))
@@ -241,10 +253,18 @@ fn library_durability_verified_commit_projects_only_at_its_predecessor() {
         .take(2)
         .cloned()
         .collect::<Vec<_>>();
-    let mut replay = LibraryReplay::default();
-    append(&mut replay, library, vec![songs[0].clone()]);
+    let mut replay = std::sync::Arc::new(LibraryReplay::default());
+    append(
+        std::sync::Arc::make_mut(&mut replay),
+        library,
+        vec![songs[0].clone()],
+    );
     let first = replay.commits[0].clone();
-    append(&mut replay, library, vec![songs[1].clone()]);
+    append(
+        std::sync::Arc::make_mut(&mut replay),
+        library,
+        vec![songs[1].clone()],
+    );
     let second = replay.commits[1].clone();
     let out_of_order = second.clone();
 
@@ -284,10 +304,14 @@ fn library_durability_projection_rejects_bad_suffix_before_any_database_write() 
     let (_directory, db, root) = database();
     let library = LibraryId::from_uuid(uuid::Uuid::new_v4());
     let fixture = Issue72Fixture::with_database_evidence();
-    let mut replay = LibraryReplay::default();
-    append(&mut replay, library, vec![fixture.database[0].clone()]);
-    append(&mut replay, library, vec![]);
-    let bad = &mut replay.commits[1];
+    let mut replay = std::sync::Arc::new(LibraryReplay::default());
+    append(
+        std::sync::Arc::make_mut(&mut replay),
+        library,
+        vec![fixture.database[0].clone()],
+    );
+    append(std::sync::Arc::make_mut(&mut replay), library, vec![]);
+    let bad = &mut std::sync::Arc::make_mut(&mut replay).commits[1];
     bad.predecessor_digest = None;
     bad.digest = LibraryCommit::calculate_digest(&bad.batch, 2, None).unwrap();
     assert!(db.project_library_commits(root, &replay).is_err());
@@ -342,8 +366,8 @@ fn library_durability_projection_keeps_existing_playlist_timestamps_across_repla
             added_at: Some(1_700_000_050_000),
         }),
     ];
-    let mut replay = LibraryReplay::default();
-    append(&mut replay, library, first);
+    let mut replay = std::sync::Arc::new(LibraryReplay::default());
+    append(std::sync::Arc::make_mut(&mut replay), library, first);
     db.project_library_commits(root, &replay).unwrap();
     let playlist_row = || {
         db.with_reader(|c| {
@@ -393,7 +417,7 @@ fn library_durability_projection_keeps_existing_playlist_timestamps_across_repla
             added_at: None,
         }),
     ];
-    append(&mut replay, library, second);
+    append(std::sync::Arc::make_mut(&mut replay), library, second);
     db.project_library_commits(root, &replay).unwrap();
     assert_eq!(
         playlist_row(),
@@ -410,9 +434,9 @@ fn library_durability_projection_derives_missing_timestamps_from_the_record_cloc
     let device = DeviceId::from_uuid(uuid::Uuid::from_u128(1));
     let playlist_uuid = uuid::Uuid::from_u128(960);
     let member_uuid = uuid::Uuid::from_u128(701);
-    let mut replay = LibraryReplay::default();
+    let mut replay = std::sync::Arc::new(LibraryReplay::default());
     append(
-        &mut replay,
+        std::sync::Arc::make_mut(&mut replay),
         library,
         vec![
             PortableRecord::Song(SongRecord {

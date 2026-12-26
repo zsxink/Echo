@@ -794,18 +794,18 @@ impl crate::application::ports::LibraryDurabilityPort for MemoryControlPlane {
     fn recover(
         &self,
         root: LibraryRootId,
-    ) -> Result<crate::domain::library::durability::LibraryReplay, Error> {
+    ) -> Result<std::sync::Arc<crate::domain::library::durability::LibraryReplay>, Error> {
         self.recover_calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Ok(self.replay(root))
+        Ok(std::sync::Arc::new(self.replay(root)))
     }
     fn replay_projection(
         &self,
         root: LibraryRootId,
         mode: ProjectionReplayMode,
-    ) -> Result<crate::domain::library::durability::LibraryReplay, Error> {
+    ) -> Result<std::sync::Arc<crate::domain::library::durability::LibraryReplay>, Error> {
         self.replay_modes.lock().unwrap().push(mode);
-        Ok(self.replay(root))
+        Ok(std::sync::Arc::new(self.replay(root)))
     }
     fn persisted_head_sequence(&self, root: LibraryRootId) -> Result<Option<u64>, Error> {
         // Mirrors the filesystem adapter: a marker-only head read that never

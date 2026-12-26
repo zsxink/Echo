@@ -36,6 +36,28 @@ use std::collections::BTreeSet;
 
 pub type LibraryOperationId = uuid::Uuid;
 
+/// The batches this thread validated.
+///
+/// A published coverage image is validated where it lies, so a verification
+/// never builds an intermediate batch that holds a second copy of every
+/// record. The counter makes that observable from a test.
+#[cfg(test)]
+pub(crate) mod validation_counter {
+    use std::cell::Cell;
+
+    thread_local! {
+        static VALIDATED_BATCHES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub fn note_batch_validation() {
+        VALIDATED_BATCHES.with(|count| count.set(count.get() + 1));
+    }
+
+    pub fn validated_batches() -> usize {
+        VALIDATED_BATCHES.with(Cell::get)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeOrigin {
@@ -254,112 +276,13 @@ impl LibraryBatch {
     /// # Errors
     /// Rejects invalid or duplicate identities, unsafe resources and malformed
     /// portable envelopes. Directory ownership is checked by the adapter.
-    #[allow(clippy::too_many_lines)]
     pub fn validate(&self) -> Result<(), Error> {
+        #[cfg(test)]
+        validation_counter::note_batch_validation();
         if self.operation_id.is_nil() || self.library_id.as_uuid().is_nil() {
             return Err(Error::conflict("durable operation identity is nil"));
         }
-        // Sync metadata describes an authority-owned identity, not this local
-        // directory owner. Preserving it does not authorize a live sync session.
-        let mut targets = BTreeSet::new();
-        for envelope in &self.records {
-            envelope.validate()?;
-            if envelope.record().object_uuid().is_nil() {
-                return Err(Error::conflict("durable record identity is nil"));
-            }
-            match envelope.record() {
-                super::PortableRecord::Song(song) => {
-                    super::LibraryRelativePath::validate(song.media_path.as_str())?;
-                }
-                super::PortableRecord::PlaylistItem(item)
-                    if item.song_uuid.is_nil() || item.playlist_uuid.is_nil() =>
-                {
-                    return Err(Error::conflict("durable member has no parent identity"));
-                }
-                super::PortableRecord::Playlist(playlist) => {
-                    if let Some(asset) = &playlist.cover_asset {
-                        asset.validate()?;
-                    }
-                }
-                _ => {}
-            }
-            let key = envelope.record().object_key()?;
-            if !targets.insert(serde_json::to_string(&key).map_err(|e| {
-                Error::unavailable_with_source("durable target", "cannot encode target", e)
-            })?) {
-                return Err(Error::conflict("duplicate typed durable record target"));
-            }
-        }
-        // Historical state may name several bindings. Its specialized recovery
-        // use case validates trust; JSON field names cannot establish ownership.
-        let mut states = BTreeSet::new();
-        for state in &self.state {
-            state.validate()?;
-            if state.key.as_ref().is_some_and(|key| {
-                matches!(key.namespace,
-                StateNamespace::LocalUnbound { library_id, .. }
-                | StateNamespace::Library { library_id } if library_id != self.library_id)
-            }) {
-                return Err(Error::conflict(
-                    "unbound state belongs to another local library",
-                ));
-            }
-            if !states.insert(state.storage_key()?) {
-                return Err(Error::conflict("duplicate durable state target"));
-            }
-        }
-        let mut resources = BTreeSet::new();
-        for resource in &self.resources {
-            let path = crate::domain::ids::RelativeMediaPath::new(&resource.relative_path)?;
-            if path
-                .normalized()
-                .split('/')
-                .next()
-                .is_some_and(|p| p.eq_ignore_ascii_case("echo"))
-                && !path.normalized().starts_with("echo/media/")
-                && !path.normalized().starts_with("echo/assets/")
-            {
-                return Err(Error::conflict(
-                    "resource is not media or an immutable asset",
-                ));
-            }
-            if path.normalized() != resource.relative_path
-                || !resources.insert(path.identity_key().to_owned())
-                || resource.relative_path.len() > 4096
-                || !valid_digest(&resource.content_hash)
-                || (path.normalized().starts_with("echo/assets/")
-                    && path.normalized() != format!("echo/assets/{}", resource.content_hash))
-            {
-                return Err(Error::conflict("resource requires a BLAKE3 digest"));
-            }
-        }
-        for state in self.state.iter().filter(|state| {
-            matches!(
-                state.key.as_ref().map(|key| &key.target),
-                Some(StateTarget::ResourceLocation { .. })
-            )
-        }) {
-            publication::validate_resources(&state.payload, &self.resources)?;
-        }
-        for state in self
-            .state
-            .iter()
-            .filter(|state| state.kind == StateKind::ArtistCover)
-        {
-            let artwork = ArtistCoverState::from_change(state)?;
-            if artwork.library_id != self.library_id {
-                return Err(Error::conflict("artist artwork belongs to another library"));
-            }
-            if let Some(asset) = artwork.asset {
-                if !self.resources.iter().any(|resource| {
-                    resource.relative_path == format!("echo/assets/{}", asset.content_hash)
-                        && resource.content_hash == asset.content_hash
-                        && resource.byte_length == asset.byte_len
-                }) {
-                    return Err(Error::conflict("artist artwork original is undeclared"));
-                }
-            }
-        }
+        validate_durable_contents(self.library_id, &self.records, &self.state, &self.resources)?;
         let mut expected = BTreeSet::new();
         for item in &self.expected {
             if item.kind == super::RecordKind::Tombstone
@@ -381,6 +304,141 @@ impl LibraryBatch {
     /// Reports a payload serialization failure.
     pub fn digest(&self) -> Result<String, Error> {
         self.content_hash()
+    }
+}
+
+/// Validate the records, state and resources a durable payload carries.
+///
+/// A submitted batch and a published coverage image hold the same kinds of
+/// contents, so they share one validation order and one set of error messages.
+/// The contents are inspected in place: a verification never has to build a
+/// second copy of the whole library to prove them.
+#[allow(clippy::too_many_lines)]
+fn validate_durable_contents(
+    owner: LibraryId,
+    records: &[PortableRecordEnvelope],
+    states: &[DurableStateChange],
+    resources: &[DurableResource],
+) -> Result<(), Error> {
+    // Sync metadata describes an authority-owned identity, not this local
+    // directory owner. Preserving it does not authorize a live sync session.
+    let mut targets = BTreeSet::new();
+    for envelope in records {
+        envelope.validate()?;
+        if envelope.record().object_uuid().is_nil() {
+            return Err(Error::conflict("durable record identity is nil"));
+        }
+        match envelope.record() {
+            super::PortableRecord::Song(song) => {
+                super::LibraryRelativePath::validate(song.media_path.as_str())?;
+            }
+            super::PortableRecord::PlaylistItem(item)
+                if item.song_uuid.is_nil() || item.playlist_uuid.is_nil() =>
+            {
+                return Err(Error::conflict("durable member has no parent identity"));
+            }
+            super::PortableRecord::Playlist(playlist) => {
+                if let Some(asset) = &playlist.cover_asset {
+                    asset.validate()?;
+                }
+            }
+            _ => {}
+        }
+        let key = envelope.record().object_key()?;
+        if !targets.insert(serde_json::to_string(&key).map_err(|e| {
+            Error::unavailable_with_source("durable target", "cannot encode target", e)
+        })?) {
+            return Err(Error::conflict("duplicate typed durable record target"));
+        }
+    }
+    // Historical state may name several bindings. Its specialized recovery
+    // use case validates trust; JSON field names cannot establish ownership.
+    let mut state_keys = BTreeSet::new();
+    for state in states {
+        state.validate()?;
+        if state.key.as_ref().is_some_and(|key| {
+            matches!(key.namespace,
+                StateNamespace::LocalUnbound { library_id, .. }
+                | StateNamespace::Library { library_id } if library_id != owner)
+        }) {
+            return Err(Error::conflict(
+                "unbound state belongs to another local library",
+            ));
+        }
+        if !state_keys.insert(state.storage_key()?) {
+            return Err(Error::conflict("duplicate durable state target"));
+        }
+    }
+    let mut resource_keys = BTreeSet::new();
+    for resource in resources {
+        let path = crate::domain::ids::RelativeMediaPath::new(&resource.relative_path)?;
+        if path
+            .normalized()
+            .split('/')
+            .next()
+            .is_some_and(|p| p.eq_ignore_ascii_case("echo"))
+            && !path.normalized().starts_with("echo/media/")
+            && !path.normalized().starts_with("echo/assets/")
+        {
+            return Err(Error::conflict(
+                "resource is not media or an immutable asset",
+            ));
+        }
+        if path.normalized() != resource.relative_path
+            || !resource_keys.insert(path.identity_key().to_owned())
+            || resource.relative_path.len() > 4096
+            || !valid_digest(&resource.content_hash)
+            || (path.normalized().starts_with("echo/assets/")
+                && path.normalized() != format!("echo/assets/{}", resource.content_hash))
+        {
+            return Err(Error::conflict("resource requires a BLAKE3 digest"));
+        }
+    }
+    for state in states.iter().filter(|state| {
+        matches!(
+            state.key.as_ref().map(|key| &key.target),
+            Some(StateTarget::ResourceLocation { .. })
+        )
+    }) {
+        publication::validate_resources(&state.payload, resources)?;
+    }
+    for state in states
+        .iter()
+        .filter(|state| state.kind == StateKind::ArtistCover)
+    {
+        let artwork = ArtistCoverState::from_change(state)?;
+        if artwork.library_id != owner {
+            return Err(Error::conflict("artist artwork belongs to another library"));
+        }
+        if let Some(asset) = artwork.asset {
+            if !resources.iter().any(|resource| {
+                resource.relative_path == format!("echo/assets/{}", asset.content_hash)
+                    && resource.content_hash == asset.content_hash
+                    && resource.byte_length == asset.byte_len
+            }) {
+                return Err(Error::conflict("artist artwork original is undeclared"));
+            }
+        }
+    }
+    Ok(())
+}
+
+impl LibraryCheckpoint {
+    /// Validate the image's records, state and resources in place.
+    ///
+    /// A coverage image is not an operation: it carries no operation identity
+    /// and no preconditions, but its contents still have to satisfy the same
+    /// rules a submitted batch does. Validating in place keeps a verification
+    /// from building a second copy of the whole library.
+    ///
+    /// # Errors
+    /// Rejects invalid or duplicate identities, unsafe resources and malformed
+    /// portable envelopes.
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.library_id.as_uuid().is_nil() {
+            return Err(Error::conflict("durable operation identity is nil"));
+        }
+        validate_durable_contents(self.library_id, &self.records, &self.state, &self.resources)
     }
 }
 

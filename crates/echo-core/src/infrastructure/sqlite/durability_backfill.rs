@@ -129,12 +129,14 @@ impl crate::application::ports::LibraryProjectionPort for SqliteDatabase {
     fn project_library_commits(
         &self,
         root: LibraryRootId,
-        commits: &crate::domain::library::durability::LibraryReplay,
+        commits: &Arc<crate::domain::library::durability::LibraryReplay>,
     ) -> Result<(), Error> {
-        let commits = commits.clone();
+        // The shared handle moves into the write request. The queue never
+        // holds a private copy of the whole library.
+        let commits = Arc::clone(commits);
         let control = self.library_control();
         let incremental = self.writer.run({
-            let commits = commits.clone();
+            let commits = Arc::clone(&commits);
             let control = control.clone();
             move |connection| {
                 verify_covered_watermark(connection, root, &commits, control.as_deref())?;
@@ -193,9 +195,11 @@ impl crate::application::ports::LibraryProjectionVerifiedPort for SqliteDatabase
     fn project_verified_library_suffix(
         &self,
         root: LibraryRootId,
-        replay: &crate::domain::library::durability::LibraryReplay,
+        replay: &Arc<crate::domain::library::durability::LibraryReplay>,
     ) -> Result<(), Error> {
-        let replay = replay.clone();
+        // The shared handle moves into the write request instead of a private
+        // copy of the whole library.
+        let replay = Arc::clone(replay);
         let control = self.library_control();
         self.writer.run(move |connection| {
             verify_covered_watermark(connection, root, &replay, control.as_deref())?;
@@ -705,3 +709,6 @@ pub fn export_playback_events(
     })
     .collect()
 }
+
+#[cfg(test)]
+mod tests;

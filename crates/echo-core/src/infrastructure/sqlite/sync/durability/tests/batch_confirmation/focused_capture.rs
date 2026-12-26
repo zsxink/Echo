@@ -337,7 +337,10 @@ fn focused_host_confirmation_rebuilds_like_full_capture() {
             ))
         })
         .unwrap();
-    let last = full.commits.last_mut().unwrap();
+    let last = std::sync::Arc::make_mut(&mut full)
+        .commits
+        .last_mut()
+        .unwrap();
     last.batch.records = records;
     last.batch.state = state;
     last.digest = crate::domain::library::durability::LibraryCommit::calculate_digest(
@@ -358,7 +361,7 @@ fn focused_host_confirmation_rebuilds_like_full_capture() {
 fn rebuilt_host_library(
     f: &Fixture,
     plane: &Arc<crate::infrastructure::filesystem::RootControlPlane>,
-    replay: &crate::domain::library::durability::LibraryReplay,
+    replay: &Arc<crate::domain::library::durability::LibraryReplay>,
     name: &str,
 ) -> crate::infrastructure::sqlite::SqliteDatabase {
     let db =

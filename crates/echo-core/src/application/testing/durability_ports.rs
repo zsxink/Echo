@@ -81,7 +81,7 @@ impl LibraryDurabilityPort for FaultLibraryDurability {
         self.enter(DurabilityBoundary::Commit)?;
         self.directory.commit(root, batch)
     }
-    fn recover(&self, root: LibraryRootId) -> Result<LibraryReplay, Error> {
+    fn recover(&self, root: LibraryRootId) -> Result<Arc<LibraryReplay>, Error> {
         self.enter(DurabilityBoundary::Recover)?;
         self.directory.recover(root)
     }
@@ -108,17 +108,17 @@ impl LibraryDurabilityPort for FaultLibraryDurability {
 #[derive(Clone, Debug, Default)]
 pub struct FaultLibraryProjection {
     failure: Arc<Mutex<bool>>,
-    attempts: Arc<Mutex<Vec<(LibraryRootId, LibraryReplay)>>>,
-    accepted: Arc<Mutex<Vec<(LibraryRootId, LibraryReplay)>>>,
+    attempts: Arc<Mutex<Vec<(LibraryRootId, Arc<LibraryReplay>)>>>,
+    accepted: Arc<Mutex<Vec<(LibraryRootId, Arc<LibraryReplay>)>>>,
 }
 impl FaultLibraryProjection {
     pub fn fail_next_commit(&self) {
         *self.failure.lock().unwrap() = true;
     }
-    pub fn attempts(&self) -> Vec<(LibraryRootId, LibraryReplay)> {
+    pub fn attempts(&self) -> Vec<(LibraryRootId, Arc<LibraryReplay>)> {
         self.attempts.lock().unwrap().clone()
     }
-    pub fn accepted(&self) -> Vec<(LibraryRootId, LibraryReplay)> {
+    pub fn accepted(&self) -> Vec<(LibraryRootId, Arc<LibraryReplay>)> {
         self.accepted.lock().unwrap().clone()
     }
 }
@@ -138,16 +138,22 @@ impl LibraryProjectionPort for FaultLibraryProjection {
     fn project_library_commits(
         &self,
         root: LibraryRootId,
-        replay: &LibraryReplay,
+        replay: &Arc<LibraryReplay>,
     ) -> Result<(), Error> {
-        self.attempts.lock().unwrap().push((root, replay.clone()));
+        self.attempts
+            .lock()
+            .unwrap()
+            .push((root, Arc::clone(replay)));
         if std::mem::take(&mut *self.failure.lock().unwrap()) {
             return Err(Error::unavailable(
                 "library projection fake",
                 "scripted commit failure",
             ));
         }
-        self.accepted.lock().unwrap().push((root, replay.clone()));
+        self.accepted
+            .lock()
+            .unwrap()
+            .push((root, Arc::clone(replay)));
         Ok(())
     }
 }
@@ -156,7 +162,7 @@ impl LibraryProjectionVerifiedPort for FaultLibraryProjection {
     fn project_verified_library_suffix(
         &self,
         root: LibraryRootId,
-        replay: &LibraryReplay,
+        replay: &Arc<LibraryReplay>,
     ) -> Result<(), Error> {
         self.project_library_commits(root, replay)
     }

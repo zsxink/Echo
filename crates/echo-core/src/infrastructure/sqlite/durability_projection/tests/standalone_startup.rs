@@ -48,7 +48,7 @@ struct Catalog {
     song_uuid: uuid::Uuid,
     playlist_uuid: uuid::Uuid,
     member_uuid: uuid::Uuid,
-    replay: LibraryReplay,
+    replay: std::sync::Arc<LibraryReplay>,
 }
 
 fn seed_catalog(
@@ -65,9 +65,9 @@ fn seed_catalog(
     std::fs::create_dir_all(media.parent().unwrap()).unwrap();
     std::fs::write(&media, AUDIO).unwrap();
 
-    let mut replay = LibraryReplay::default();
+    let mut replay = std::sync::Arc::new(LibraryReplay::default());
     append(
-        &mut replay,
+        std::sync::Arc::make_mut(&mut replay),
         library,
         vec![
             PortableRecord::Song(SongRecord {

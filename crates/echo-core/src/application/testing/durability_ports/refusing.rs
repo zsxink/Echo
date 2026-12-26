@@ -163,7 +163,7 @@ impl LibraryDurabilityPort for RefusingAuthority {
         self.directory().commit(root, batch)
     }
 
-    fn recover(&self, root: LibraryRootId) -> Result<LibraryReplay, Error> {
+    fn recover(&self, root: LibraryRootId) -> Result<Arc<LibraryReplay>, Error> {
         self.directory().recover(root)
     }
 
