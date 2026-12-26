@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/echo-core",
     "crates/echo-sync",
+    "crates/echo-object-store",
     "crates/echo-desktop",
     "apps/desktop/src-tauri",
 ]

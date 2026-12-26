@@ -2,6 +2,7 @@
 mod artist_cover;
 mod dependencies;
 mod local_allocation;
+mod playlist;
 mod resource_publication;
 use super::super::support::storage;
 use crate::domain::{
@@ -54,15 +55,18 @@ pub(super) fn save(
             root,
             &key,
             "record",
+            Some(Reason::MissingSyncDependency),
             &serde_json::to_string(&effective).map_err(storage)?,
         )?;
     }
+    playlist::prepare(c, root, records, states)?;
     for state in states {
         put(
             c,
             root,
             &state_key(state)?,
             "state",
+            (state.kind != StateKind::ObjectStore).then_some(Reason::RequiresStateRecovery),
             &serde_json::to_string(state).map_err(storage)?,
         )?;
     }
@@ -72,6 +76,7 @@ pub(super) fn save(
             root,
             &format!("resource:{}", resource.relative_path),
             "resource",
+            None,
             &serde_json::to_string(resource).map_err(storage)?,
         )?;
     }
@@ -82,21 +87,22 @@ fn put(
     root: LibraryRootId,
     key: &str,
     kind: &str,
+    reason: Option<Reason>,
     json: &str,
 ) -> Result<(), Error> {
-    if kind == "state" && is_sync_protocol_state(json)? && !has_sync_binding(c, root)? {
+    if kind == "state"
+        && reason.is_some()
+        && is_sync_protocol_state(json)?
+        && !has_sync_binding(c, root)?
+    {
         // Detached/standalone roots do not retain LAN protocol facts, even when
         // an older immutable journal still contains them.
         return Ok(());
     }
-    let pending = match kind {
-        "record" => Some(Reason::MissingSyncDependency),
-        "state" => Some(Reason::RequiresStateRecovery),
-        _ => None,
-    }
-    .map(|reason| serde_json::to_string(&reason))
-    .transpose()
-    .map_err(storage)?;
+    let pending = reason
+        .map(|reason| serde_json::to_string(&reason))
+        .transpose()
+        .map_err(storage)?;
     c.execute("INSERT INTO library_recovery_records(library_root_uuid,object_key,envelope_json,row_kind,unresolved_reason) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(library_root_uuid,object_key) DO UPDATE SET envelope_json=excluded.envelope_json,row_kind=excluded.row_kind,unresolved_reason=CASE WHEN library_recovery_records.envelope_json=excluded.envelope_json AND library_recovery_records.row_kind=excluded.row_kind THEN library_recovery_records.unresolved_reason ELSE excluded.unresolved_reason END",params![root.to_string(),key,json,kind,pending]).map_err(storage)?;
     Ok(())
 }
@@ -239,7 +245,8 @@ fn read_for_retry(
     let mut statement = c
         .prepare(
             "SELECT object_key,row_kind,envelope_json FROM library_recovery_records \
-             WHERE library_root_uuid=?1 AND row_kind<>'record'",
+             WHERE library_root_uuid=?1 AND row_kind<>'record' \
+             AND (row_kind<>'state' OR json_extract(envelope_json,'$.kind')<>'object_store')",
         )
         .map_err(storage)?;
     let found = statement

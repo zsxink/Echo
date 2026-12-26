@@ -2,6 +2,7 @@
 //! record IO. Read access never creates or acquires a write lock.
 
 mod access_guard;
+mod download;
 mod replay_flight;
 
 #[cfg(test)]

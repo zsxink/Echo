@@ -11,7 +11,7 @@
 //! their effective source, never file contents.
 
 use crate::application::ports::{CoverRepository, LyricsRepository, SongRepository};
-use crate::domain::catalog::collection_keys;
+use crate::domain::catalog::collection_keys_for;
 use crate::domain::entities::{select_effective_lyrics, LyricsSource, Song};
 use crate::domain::ids::RelativeMediaPath;
 use crate::domain::media::AudioParameters;
@@ -156,13 +156,26 @@ impl<'a> GetSongDetail<'a> {
 
     fn build(&self, song: &Song, id: crate::domain::ids::SongId) -> Result<SongDetail, Error> {
         let relative = song.path();
-        let keys = collection_keys(song);
+        let overlay = self.songs.override_of(id)?;
+        let title = overlay
+            .as_ref()
+            .and_then(|value| value.title.clone())
+            .or_else(|| song.title().map(ToOwned::to_owned));
+        let artist = overlay
+            .as_ref()
+            .and_then(|value| value.artist.clone())
+            .or_else(|| song.artist().map(ToOwned::to_owned));
+        let album = overlay
+            .as_ref()
+            .and_then(|value| value.album.clone())
+            .or_else(|| song.album().map(ToOwned::to_owned));
+        let keys = collection_keys_for(artist.as_deref(), album.as_deref());
         Ok(SongDetail {
             song_id: id.to_string(),
             relative_path: relative.display().to_string(),
-            title: song.title().map(ToOwned::to_owned),
-            artist: song.artist().map(ToOwned::to_owned),
-            album: song.album().map(ToOwned::to_owned),
+            title,
+            artist,
+            album,
             artist_key: keys.artist_key,
             album_key: keys.album_key,
             duration_s: song.duration().map(|d| d.as_secs()),
@@ -184,9 +197,7 @@ impl<'a> GetSongDetail<'a> {
         id: crate::domain::ids::SongId,
     ) -> Result<LyricsAvailability, Error> {
         let candidates = self.lyrics.candidates(id)?;
-        Ok(candidates
-            .iter()
-            .find(|c| c.is_effective())
+        Ok(select_effective_lyrics(&candidates)
             .map_or(LyricsAvailability::None, |c| c.source().into()))
     }
 }

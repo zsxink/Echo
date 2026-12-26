@@ -37,6 +37,9 @@ pub const PLAYER_EFFECTS_EVENT: &str = "player://effects";
 /// The event carrying the current LAN sync status to the frontend.
 pub const SYNC_STATUS_EVENT: &str = "sync://status";
 
+/// The event carrying the redacted object-store sync status to the frontend.
+pub const OBJECT_STORE_SYNC_STATUS_EVENT: &str = "object-store-sync://status";
+
 /// The event carrying a batch of decoded file-open paths to the main window.
 pub const FILE_OPEN_REQUEST: &str = "app://file-open-request";
 

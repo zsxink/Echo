@@ -8,9 +8,12 @@ use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::application::object_store::evidence::TrustedFileEvidence;
 use crate::application::ports::filesystem::LegacyLibraryFileSystem;
 use crate::application::ports::{FileMeta, StagedCopy, StagedResource};
+use crate::application::read_accounting::ReadAccounting;
 use crate::domain::ids::{LibraryRootId, OperationId, RelativeMediaPath};
+use crate::domain::object_store::evidence::FileStamp;
 use crate::error::{Error, PermKind};
 
 use super::registry::RootRegistry;
@@ -241,6 +244,23 @@ impl crate::application::ports::filesystem::LegacyLibraryFileSystem for RootCons
                 .map(|duration| i64::try_from(duration.as_nanos()).unwrap_or(i64::MAX))
                 .unwrap_or_default(),
         })
+    }
+
+    fn file_stamp(
+        &self,
+        root: LibraryRootId,
+        path: &RelativeMediaPath,
+    ) -> Result<FileStamp, Error> {
+        let abs = self.abs(root, path)?;
+        super::stamp::capture_path(&abs).map_err(|source| Error::io("stat identity", source, abs))
+    }
+
+    fn trusted_files(&self) -> Option<Arc<TrustedFileEvidence>> {
+        Some(self.registry.trusted_files())
+    }
+
+    fn read_accounting(&self) -> Option<Arc<ReadAccounting>> {
+        Some(self.registry.accounting())
     }
 
     fn read_head(

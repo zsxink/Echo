@@ -184,6 +184,155 @@
   font-size: var(--text-sm);
 }
 
+/* --- object-store library sync ------------------------------------------- */
+.object-store-sync {
+  display: grid;
+  gap: var(--space-3);
+}
+.object-store-status-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.object-store-status-head strong {
+  font-size: var(--text-md);
+}
+.object-store-buckets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.object-store-buckets > div {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.object-store-buckets > div > span:first-child {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.object-store-buckets strong {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.object-store-panel {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+.object-store-panel h3,
+.object-store-panel h4 {
+  margin: 0;
+}
+.object-store-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3);
+}
+.object-store-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-3);
+}
+.object-store-config,
+.object-store-advanced,
+.object-store-preview,
+.object-store-subsection {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.object-store-config {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.object-store-config input,
+.object-store-config select,
+.object-store-panel input[type="text"],
+.object-store-panel select {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+}
+.object-store-config input[type="checkbox"] {
+  width: auto;
+}
+.object-store-warning,
+.object-store-waiting,
+.object-store-conflict {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid color-mix(in oklab, var(--warning, var(--accent)) 45%, var(--border));
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--warning, var(--accent)) 8%, var(--surface));
+  color: var(--fg);
+}
+.object-store-conflict {
+  border-color: color-mix(in oklab, var(--danger) 45%, var(--border));
+  background: color-mix(in oklab, var(--danger) 8%, var(--surface));
+}
+.object-store-space,
+.object-store-two-col {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.object-store-space {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  font-size: var(--text-sm);
+}
+.object-store-two-col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.object-store-two-col > div {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.object-store-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.object-store-list > li {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.object-store-mono {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .object-store-buckets,
+  .object-store-space,
+  .object-store-two-col,
+  .object-store-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .playlist-row-actions {
   display: flex;
   align-items: center;

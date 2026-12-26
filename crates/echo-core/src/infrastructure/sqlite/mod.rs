@@ -33,8 +33,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction};
 use crate::application::ports::{
     CatalogQueryRepository, CoverAssetRef, CoverRepository, LibraryRepository, LyricsRepository,
     OperationItem, OperationJournalRepository, PlaylistRepository, RootWriteRepository,
-    RuntimeStateStore, ScanRunRepository, SongRepository, TxLyricsWriter, TxOperationWriter,
-    TxPlaylistWriter, TxRootWriter, TxSongWriter, TxStateWriter, TxWork, UnitOfWork,
+    RuntimeStateStore, ScanRunRepository, SongOverride, SongRepository, TxLyricsWriter,
+    TxOperationWriter, TxPlaylistWriter, TxRootWriter, TxSongWriter, TxStateWriter, TxWork,
+    UnitOfWork,
 };
 use crate::domain::catalog::{CatalogCounts, OpaqueCursor, Paged, SongSort, RECENT_VIEW_LIMIT};
 use crate::domain::entities::{
@@ -53,6 +54,7 @@ pub(crate) mod device_state;
 pub(crate) mod durability_backfill;
 pub(crate) mod durability_projection;
 mod local_library_edit;
+mod object_store;
 pub(crate) mod query;
 pub(crate) mod statements;
 pub(crate) mod support;

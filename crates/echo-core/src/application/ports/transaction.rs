@@ -35,6 +35,11 @@ pub trait UnitOfWork: Send + Sync {
     fn local_library_edits(&self) -> Option<&dyn super::LocalLibraryEditPort> {
         None
     }
+
+    /// Ordered song overlay edits, when supplied by this adapter.
+    fn song_override_edits(&self) -> Option<&dyn super::SongOverrideEditPort> {
+        None
+    }
 }
 
 /// The boxed, `Send` transaction body [`UnitOfWork::with_tx`] runs.

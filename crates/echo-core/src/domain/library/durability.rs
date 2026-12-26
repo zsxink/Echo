@@ -88,6 +88,7 @@ pub enum StateKind {
     Adoption,
     Claim,
     ArtistCover,
+    ObjectStore,
 }
 
 impl StateKind {
@@ -109,6 +110,7 @@ impl StateKind {
             Self::Adoption => "adoptions",
             Self::Claim => "claims",
             Self::ArtistCover => "artist-covers",
+            Self::ObjectStore => "object-store",
         }
     }
 }
@@ -161,6 +163,9 @@ impl DurableStateChange {
     pub fn validate(&self) -> Result<(), Error> {
         if self.id.is_nil() {
             return Err(Error::conflict("nil durable state identity"));
+        }
+        if self.kind == StateKind::ObjectStore {
+            return crate::domain::object_store::journal::Fact::decode(self).map(|_| ());
         }
         if self.kind == StateKind::ArtistCover {
             return ArtistCoverState::from_change(self).map(|_| ());
@@ -355,7 +360,16 @@ fn validate_durable_contents(
     // use case validates trust; JSON field names cannot establish ownership.
     let mut state_keys = BTreeSet::new();
     for state in states {
-        state.validate()?;
+        if state.kind == StateKind::ObjectStore {
+            let fact = crate::domain::object_store::journal::Fact::decode(state)?;
+            if fact.scope.local != owner {
+                return Err(Error::conflict(
+                    "object store state belongs to another directory",
+                ));
+            }
+        } else {
+            state.validate()?;
+        }
         if state.key.as_ref().is_some_and(|key| {
             matches!(key.namespace,
                 StateNamespace::LocalUnbound { library_id, .. }

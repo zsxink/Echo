@@ -226,6 +226,12 @@ button:focus-visible, input:focus-visible { outline: none; box-shadow: var(--foc
 .settings-nav-icon svg { width: 100%; height: 100%; display: block; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .settings-nav button:hover { background: var(--bg); color: var(--fg); }
 .settings-nav button[aria-selected="true"] { background: var(--surface-warm); color: var(--accent-strong); font-weight: 700; }
+.sync-tabs { display: flex; gap: var(--space-1); margin: 0 0 var(--space-4); border-bottom: 1px solid var(--border-soft); }
+.sync-tab { min-height: 36px; margin-bottom: -1px; padding: 0 var(--space-3); border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--fg-2); font: 600 var(--text-sm)/1 var(--font-body); cursor: pointer; transition: color var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard); }
+.sync-tab:hover { color: var(--fg); }
+.sync-tab[aria-selected="true"] { border-bottom-color: var(--accent-strong); color: var(--fg); }
+.sync-tab:focus-visible { outline: none; border-radius: var(--radius-sm); box-shadow: var(--focus-ring); }
+.sync-tab-panel[hidden] { display: none; }
 .settings-main { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .settings-scroll { min-width: 0; min-height: 0; overflow-y: auto; padding: var(--space-4); overscroll-behavior: contain; }
 .settings-module[hidden] { display: none; }
@@ -1287,7 +1293,12 @@ body.player-mode-open.lyrics-focus-open .lyric-line { font-size: clamp(var(--tex
                 <p class="shortcut-note">输入时不会触发快捷键；播放队列、音效或专注界面打开时，方向键和字母键交由当前界面处理。</p>
               </section>
               <section class="settings-module" id="prototype-settings-panel-sync" role="tabpanel" tabindex="0" aria-labelledby="prototype-settings-tab-sync" aria-hidden="true" hidden>
-                <header class="settings-module-head"><h2>同步</h2><p>管理设备配对、同步状态和冲突处理。</p></header>
+                <header class="settings-module-head"><h2>同步</h2><p>选择局域网同步或对象存储同步，管理配置、同步状态和冲突处理。</p></header>
+                <div class="sync-tabs" role="tablist" aria-label="同步方式">
+                  <button type="button" role="tab" id="prototype-sync-tab-lan" data-sync-tab="lan" aria-controls="prototype-sync-panel-lan" aria-selected="true" tabindex="0">局域网同步</button>
+                  <button type="button" role="tab" id="prototype-sync-tab-object-store" data-sync-tab="object-store" aria-controls="prototype-sync-panel-object-store" aria-selected="false" tabindex="-1">对象存储同步</button>
+                </div>
+                <div class="sync-tab-panel" id="prototype-sync-panel-lan" role="tabpanel" aria-labelledby="prototype-sync-tab-lan" tabindex="0">
                 <section class="settings-section" data-od-id="lan-sync-settings">
             <header class="settings-section-head"><h2>局域网音乐库同步</h2><p class="setting-help lan-sync-intro">音乐库目录：<span class="lan-sync-library-path" id="prototype-sync-library-path" title="原型示例路径；实际应用显示当前选择目录的系统路径">/Users/your-name/Music/仙逆</span></p></header>
             <div class="prototype-sync-preview" role="group" aria-label="同步状态预览">
@@ -1333,6 +1344,17 @@ body.player-mode-open.lyrics-focus-open .lyric-line { font-size: clamp(var(--tex
               <div class="setting-row"><div class="storage-value"><strong>已连接的主机</strong><span class="setting-help">Echo 主机 · 局域网</span></div><span class="lan-sync-address">192.168.25.54:50826</span></div>
             </div>
           </section>
+                </div>
+                <div class="sync-tab-panel" id="prototype-sync-panel-object-store" role="tabpanel" aria-labelledby="prototype-sync-tab-object-store" tabindex="0" hidden>
+            <section class="settings-section" data-od-id="object-store-sync-settings">
+              <header class="settings-section-head"><h2>对象存储同步</h2><p class="setting-help">使用自建 RustFS / S3 兼容服务，在自己的设备间同步音乐库。默认关闭。</p></header>
+              <div class="setting-row"><div class="storage-value"><strong>同步目标</strong><span class="setting-help">配置服务端点、桶、专用前缀和安全凭据。</span></div><button class="btn" type="button" onclick="this.nextElementSibling.open = true">配置…</button><details><summary>配置示例</summary><p><label>服务端点 <input type="url" placeholder="https://storage.example.com"></label></p><p><label>桶 <input placeholder="音乐库桶"></label></p><p><label>专用前缀 <input placeholder="music-library"></label></p><p><label>访问密钥 <input type="password" autocomplete="off"></label></p><p><label>秘密密钥 <input type="password" autocomplete="off"></label></p><button class="btn" type="button">验证连接</button></details></div>
+              <div class="setting-row"><div class="storage-value"><strong>同步状态</strong><span class="setting-help">本地已保存 · 等待同步。传输完成并核对关系后显示已完整同步。</span></div><button class="btn" type="button">立即同步</button></div>
+              <div class="setting-row"><div class="storage-value"><strong>合并预览</strong><span class="setting-help">确认复用、上传、下载、空间需求和冲突后开始合并。</span></div><button class="btn" type="button" onclick="this.nextElementSibling.open = true">查看…</button><details><summary>预览示例</summary><p>复用 3,500 首 · 上传 500 首 · 下载 1,500 首</p><p>取消会保留本地资料。</p><button class="btn" type="button">确认合并</button></details></div>
+              <div class="setting-row"><div class="storage-value"><strong>空间盘点与修复</strong><span class="setting-help">查看有效、受保护、可回收和未知占用。清理需要单独确认。</span></div><button class="btn" type="button">查看空间…</button></div>
+              <div class="setting-row"><div class="storage-value"><strong>解除同步</strong><span class="setting-help">停止联网并保留本地文件和未决修改。</span></div><button class="btn" type="button">解除同步…</button></div>
+            </section>
+                </div>
               </section>
               <section class="settings-module settings-module-about" id="prototype-settings-panel-about" role="tabpanel" tabindex="0" aria-labelledby="prototype-settings-tab-about" aria-hidden="true" hidden>
                 <div class="settings-about-pane">
@@ -2643,6 +2665,30 @@ body.player-mode-open.lyrics-focus-open .lyric-line { font-size: clamp(var(--tex
         else return;
         event.preventDefault();
         selectSettingsModule(settingsTabs[next].dataset.settingsTab, true);
+      });
+    });
+    const syncTabs = [...settingsDialog.querySelectorAll('[data-sync-tab]')];
+    function selectSyncTab(id, focus = false) {
+      for (const tab of syncTabs) {
+        const active = tab.dataset.syncTab === id;
+        tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
+        const panel = document.getElementById(tab.getAttribute('aria-controls'));
+        if (panel) panel.hidden = !active;
+      }
+      if (focus) syncTabs.find(tab => tab.dataset.syncTab === id)?.focus();
+    }
+    syncTabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => selectSyncTab(tab.dataset.syncTab));
+      tab.addEventListener('keydown', event => {
+        let next = index;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (index + 1) % syncTabs.length;
+        else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (index - 1 + syncTabs.length) % syncTabs.length;
+        else if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = syncTabs.length - 1;
+        else return;
+        event.preventDefault();
+        selectSyncTab(syncTabs[next].dataset.syncTab, true);
       });
     });
     const storageDirectoryButton = document.getElementById('storage-directory-button');

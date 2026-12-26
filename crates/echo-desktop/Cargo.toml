@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 echo-core = { path = "../echo-core" }
+echo-object-store = { path = "../echo-object-store" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
@@ -37,6 +38,12 @@ tempfile = "3"
 [dev-dependencies]
 echo-core = { path = "../echo-core", features = ["testkit"] }
 tempfile = "3"
+blake3 = { workspace = true }
+
+# Task 6.2 budget benchmark measures process CPU, context switches, peak RSS and
+# block I/O through `getrusage(2)`. Test-only; production code never links it.
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
 
 [[bin]]
 name = "echo-generate-ipc"

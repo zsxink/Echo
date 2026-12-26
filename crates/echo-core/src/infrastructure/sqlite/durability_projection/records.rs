@@ -66,7 +66,7 @@ pub(super) fn project_record(
             .map_err(storage)?;
         }
         PortableRecord::Override(o) => {
-            c.execute("INSERT INTO song_overrides(song_uuid,title,artist,album,lyrics_text,revision,updated_at) VALUES(?1,?2,?3,?4,?5,?6,0) ON CONFLICT(song_uuid) DO UPDATE SET title=excluded.title,artist=excluded.artist,album=excluded.album,lyrics_text=excluded.lyrics_text,revision=excluded.revision",params![id,o.title,o.artist,o.album,o.lyrics_text,o.revision.as_u64()]).map_err(storage)?;
+            c.execute("INSERT INTO song_overrides(song_uuid,title,artist,album,lyrics_text,version,updated_at,revision,hlc_wall_secs,hlc_counter) VALUES(?1,?2,?3,?4,?5,?6,?7,?6,?8,?9) ON CONFLICT(song_uuid) DO UPDATE SET title=excluded.title,artist=excluded.artist,album=excluded.album,lyrics_text=excluded.lyrics_text,version=excluded.version,updated_at=excluded.updated_at,revision=excluded.revision,hlc_wall_secs=excluded.hlc_wall_secs,hlc_counter=excluded.hlc_counter",params![id,o.title,o.artist,o.album,o.lyrics_text,o.revision.as_u64(),o.hlc.wall_secs.saturating_mul(1000),o.hlc.wall_secs,o.hlc.counter]).map_err(storage)?;
         }
         PortableRecord::Tombstone(t) => match t.deleted_kind {
             crate::domain::library::RecordKind::Song => {

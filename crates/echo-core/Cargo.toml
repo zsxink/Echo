@@ -36,6 +36,14 @@ lofty = { workspace = true }
 symphonia = { workspace = true }
 notify = { workspace = true }
 image = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# TempPath::persist_noclobber uses a non-replacing MoveFileExW on Windows.
+tempfile = "3.27"
+winapi-util = "0.1.11"
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
+[target.'cfg(not(windows))'.dependencies]
 # Backs the test doubles' temp-dir file system. Optional: linked only when the
 # `testkit` feature is enabled or under `cargo test` (via the dev-dependency),
 # never in a production build of the crate.

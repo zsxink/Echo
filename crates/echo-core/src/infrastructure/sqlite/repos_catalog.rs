@@ -121,6 +121,36 @@ impl SongRepository for SqliteDatabase {
             transaction.commit().map_err(storage)
         })
     }
+
+    fn override_of(&self, id: SongId) -> Result<Option<SongOverride>, Error> {
+        self.with_reader(move |connection| {
+            connection
+                .query_row(
+                    "SELECT title,artist,album,lyrics_text,revision,hlc_wall_secs,hlc_counter FROM song_overrides WHERE song_uuid=?1",
+                    params![id.to_string()],
+                    |row| {
+                        let revision: i64 = row.get(4)?;
+                        let wall: i64 = row.get(5)?;
+                        let counter: i64 = row.get(6)?;
+                        Ok(SongOverride {
+                            title: row.get(0)?,
+                            artist: row.get(1)?,
+                            album: row.get(2)?,
+                            lyrics_text: row.get(3)?,
+                            revision: crate::domain::ids::Revision::from_u64(
+                                u64::try_from(revision).unwrap_or(0),
+                            ),
+                            hlc: crate::domain::library::HybridLogicalClock::new(
+                                u64::try_from(wall).unwrap_or(0),
+                                u32::try_from(counter).unwrap_or(0),
+                            ),
+                        })
+                    },
+                )
+                .optional()
+                .map_err(storage)
+        })
+    }
 }
 
 impl CatalogQueryRepository for SqliteDatabase {

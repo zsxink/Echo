@@ -51,6 +51,9 @@ pub mod player;
 /// Lifecycle-bound scheduler for expired delete finalization.
 pub mod trash_worker;
 
+/// Event-triggered object-store library sync runtime (task 5.1).
+pub mod object_store;
+
 /// The phases of the supervisor sequence, in order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StartupPhase {

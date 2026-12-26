@@ -23,7 +23,7 @@ study/research use only, no commercial use, no resale, no redistribution. It
 borrows BUSL-1.1's Change Date / Change License structure but is **not**
 Business Source License 1.1 and must not be labeled with that SPDX id; custom
 licenses are expressed in SPDX via the `LicenseRef-` mechanism. Workspace
-members (`echo-app`, `echo-core`, `echo-desktop`) report
+members (`echo-app`, `echo-core`, `echo-desktop`, `echo-object-store`, `echo-sync`) report
 `LicenseRef-Echo-Personal-Study-1.0` in their manifests via the workspace
 `license` field.
 
@@ -51,13 +51,14 @@ members (`echo-app`, `echo-core`, `echo-desktop`) report
 | `echo-app` | 0.3.2 | LicenseRef-Echo-Personal-Study-1.0* | https://github.com/zsxink/Echo |
 | `echo-core` | 0.3.2 | LicenseRef-Echo-Personal-Study-1.0* | https://github.com/zsxink/Echo |
 | `echo-desktop` | 0.3.2 | LicenseRef-Echo-Personal-Study-1.0* | https://github.com/zsxink/Echo |
+| `echo-object-store` | 0.3.2 | LicenseRef-Echo-Personal-Study-1.0* | https://github.com/zsxink/Echo |
 | `echo-sync` | 0.3.2 | LicenseRef-Echo-Personal-Study-1.0* | https://github.com/zsxink/Echo |
 
 \* Echo Personal Study License 1.0 — an independent custom license, see root `LICENSE`.
 
 ## Rust dependencies (from `cargo metadata`)
 
-Complete lockfile graph, 622 third-party packages (conservative superset, see above).
+Complete lockfile graph, 623 third-party packages (conservative superset, see above).
 
 | Crate | Version | License | Source |
 | --- | --- | --- | --- |
@@ -592,6 +593,7 @@ Complete lockfile graph, 622 third-party packages (conservative superset, see ab
 | web-time | 1.1.0 | MIT OR Apache-2.0 | https://github.com/daxpedda/web-time |
 | webkit2gtk | 2.0.2 | MIT | https://github.com/tauri-apps/webkit2gtk-rs |
 | webkit2gtk-sys | 2.0.2 | MIT | https://github.com/tauri-apps/webkit2gtk-rs |
+| webpki-roots | 1.0.12 | CDLA-Permissive-2.0 | https://github.com/rustls/webpki-roots |
 | webview2-com | 0.38.2 | MIT | https://github.com/wravery/webview2-rs |
 | webview2-com-macros | 0.8.1 | MIT | https://github.com/wravery/webview2-rs |
 | webview2-com-sys | 0.38.2 | MIT | https://github.com/wravery/webview2-rs |
@@ -702,6 +704,7 @@ Complete lockfile graph, 622 third-party packages (conservative superset, see ab
 - `BSD-3-Clause`
 - `BSL-1.0`
 - `CC0-1.0`
+- `CDLA-Permissive-2.0`
 - `ISC`
 - `LGPL-2.1`
 - `LLVM-exception`
