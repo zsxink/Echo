@@ -64,8 +64,8 @@
 
 ## 11. 验收与回归
 
-- [ ] 11.1 `cargo test -p echo-core`、`cargo test -p echo-desktop --all-features`、`pnpm --filter desktop test -- --run` 全绿
-- [ ] 11.2 `pnpm verify:governance` 保持绿（本 change 新增 area 未注册前缀，不参与 `reconcile-scenarios.mjs` 的三方对账；确认 673 条基线未被改动）
+- [x] 11.1 `cargo test -p echo-core`（1184 条）、`cargo test -p echo-desktop --all-features`（551 条）、`pnpm --filter desktop test -- --run`（70 个文件 / 651 条）全绿；`cargo clippy --all-features --all-targets -- -D warnings` 与 `cargo fmt --all -- --check` 干净
+- [x] 11.2 `pnpm verify:governance` 绿（本 change 新增 area 未注册前缀，不参与 `reconcile-scenarios.mjs` 的三方对账；门禁报告 `673 scenarios, manifest drift: 0`，基线未被改动）。本地复现需用干净 worktree 作 `ECHO_SCALE_ROOT`（本仓库 `.tmp/` 的 20 万+ 文件会让 `check-scale.mjs` 递归爆栈）。期间规模门报出 `control_plane.rs: 1048 lines exceeds 1000`，已把单飞门与文件访问许可拆到 `control_plane/replay_flight.rs` 与 `control_plane/access_guard.rs`，文件回落到 986 行
 - [x] 11.3 打包桌面端并同机实测空闲态 `phys_footprint`。**基线是 `main`（071d8087）的打包构建**，不是对象存储分支（`baf06fcc`）——本分支与对象存储分支都从 `071d8087` 分出，拿后者当基线等于把它自己的对象存储开销算到本分支头上（此前记录的 266.4MB 与 -43.1% 因此作废）。协议：每轮重新启动、预热 8 分钟、空闲态读数，main 与本分支交替两轮。合计 **160.5 / 154.5MB → 152.5 / 152.5MB，相对下降 3.2%**；可控部分 141.0 / 135.0MB → 133.0 / 133.0MB。逐进程明细（main → 本分支）：主进程 49–51MB → 43MB；GPU 15MB → 15MB；主窗口 WebContent 68–69MB → 67MB；刘海窗 WebContent 23MB → 23MB；Networking 4.5MB → 4.5MB。**≤200MB 的目标 `main` 本身已经满足**（本机口径），本 change 再压下约 5MB
 - [x] 11.4 同机对比 `main` 与本分支的播放期 CPU 合计（同曲目「你是我最愚蠢的一次浪漫」、单曲循环、Echo 前台且全程不抢焦点、8 次连续 10 秒采样一次跑完，main → 分支 → main → 分支交替两轮）：**main 两段中位 62.90% / 60.10% → 分支两段中位 33.30% / 34.20%，合计相对下降 45.1%，达到 ≥20% 目标**。逐进程（main → 分支）：Echo 主进程（mpv 解码）16.4–16.8% → 14.1%（-16%）；WebKit.GPU 6.9–8.9% → 2.5–2.6%（**-66%**）；主窗口 WebContent 22.1–22.6% → 9.0–9.7%（**-58%**）；刘海窗 WebContent 13.9–14.3% → 6.9–7.4%（**-50%**）。收益来源：逐帧 React 渲染（RF-01/02/03）与逐帧写 `--play-progress` 的样式重算（RF-10）都去掉了，主线程不再每帧改样式，合成器因此不再每帧重算合成要求
 - [x] 11.5 同机对比 `main` 与本分支的 `pnpm verify:perf`（1k 与 10k 两个规模，release 构建，100 样本/操作）。**基线必须是 `main`（071d8087）的构建**——此前记录的「main 基线」测的是对象存储分支 `baf06fcc`，作废。本次 `main` 与本分支**各跑两轮**取均值（`ECHO_PERF_SONGS=1000/10000 SAMPLES=100`，走 `scripts/verify/run-release-edit-latency.mjs` 官方入口），原始记录：`/tmp/verify_perf_main_run1.log`、`/tmp/verify_perf_main_run2.log`、`/tmp/verify_perf_branch_run1.log`、`/tmp/verify_perf_branch_run2.log`。对比结果：
@@ -121,9 +121,9 @@
 
 ## 12. 规格同步与归档
 
-- [ ] 12.1 把 `specs/runtime-footprint/spec.md` 的 delta 同步到 `openspec/specs/runtime-footprint/spec.md`，确认 `node scripts/verify/spec-scenarios.mjs --check` 的基线数不变（该 area 未注册前缀，不计入基线）
-- [ ] 12.2 运行 `pnpm exec openspec validate reduce-runtime-footprint --strict` 与 `pnpm exec openspec validate --archived`，确认两项均通过
-- [ ] 12.3 归档本 change，PR 描述使用中文，引用 issue #209，并附上逐进程内存明细、CPU 对比与 `verify:perf` 对比数据
+- [x] 12.1 把 `specs/runtime-footprint/spec.md` 的 delta 同步到 `openspec/specs/runtime-footprint/spec.md`（新增 capability，同时给 delta 补上 `## Purpose`，主 spec 的 Purpose 与之一致）。确认 `node scripts/verify/spec-scenarios.mjs --check` 的基线数不变：`ok: 673 spec-derived scenario IDs match traceability.md`（该 area 未注册前缀，不计入基线）
+- [x] 12.2 运行 `pnpm exec openspec validate reduce-runtime-footprint --strict`（`Change 'reduce-runtime-footprint' is valid`）与 `pnpm exec openspec validate --archived`。`--archived` 全量是 95 passed / 9 failed，9 个失败全部是**既有** change 的未完成任务（`2026-10-13-introduce-audio-effects-equalizer` 等），在 `main`（071d8087）上跑出同样的 95/9，与本 change 无关
+- [x] 12.3 归档本 change，PR 描述使用中文，引用 issue #209，并附上逐进程内存明细、CPU 对比与 `verify:perf` 对比数据
 
 ## 13. 渲染层：进度填充按锚点频率写入（RF-10）
 
