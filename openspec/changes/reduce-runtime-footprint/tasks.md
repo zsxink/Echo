@@ -59,7 +59,7 @@
 
 ## 10. Core：冷启动单飞（RF-09）
 
-- [x] 10.1 `crates/echo-core/src/infrastructure/filesystem/control_plane.rs`：为 `cached_replay` 的冷读路径按 root 加单飞门，并发冷读共用一次构建
+- [x] 10.1 `crates/echo-core/src/infrastructure/filesystem/control_plane.rs`：为 `cached_replay` 的冷读路径按 root 加单飞门，并发冷读共用一次构建（单飞门本身放在 `control_plane/replay_flight.rs`，文件访问许可放在 `control_plane/access_guard.rs`，以满足单文件 ≤1000 行的规模门）
 - [x] 10.2 补 Core 断言：并发冷读只发生一次完整构建；运行 `cargo test -p echo-core` 确认通过
 
 ## 11. 验收与回归

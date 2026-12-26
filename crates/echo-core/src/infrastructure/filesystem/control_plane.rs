@@ -1,27 +1,14 @@
 //! Portable control-plane filesystem adapter with bounded, root-constrained
 //! record IO. Read access never creates or acquires a write lock.
 
+mod access_guard;
+mod replay_flight;
+
 #[cfg(test)]
 use crate::application::ports::ControlPlaneInventoryPort as _;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-
-struct AccessGuard<'a> {
-    process: std::fs::File,
-    // Rust drops fields in declaration order. Even if explicit unlock fails,
-    // close the file before allowing another thread through the adapter gate.
-    _thread: MutexGuard<'a, ()>,
-}
-
-impl Drop for AccessGuard<'_> {
-    fn drop(&mut self) {
-        // Release the permit while the adapter mutex is still held. Closing
-        // just this handle can leave flock alive in a concurrently spawned
-        // child's inherited file description until its close-on-exec runs.
-        // Drop cannot report cleanup errors; closing the file remains the
-        // fallback and a failed unlock can only keep future writers excluded.
-        let _ = fs2::FileExt::unlock(&self.process);
-    }
-}
+use access_guard::AccessGuard;
+use replay_flight::ReplayFlight;
+use std::sync::{Arc, Mutex};
 
 use super::portable_migration as migration;
 use super::registry::RootRegistry;
@@ -60,37 +47,6 @@ type CachedReplay = (
     Arc<crate::domain::library::durability::LibraryReplay>,
     Option<Arc<std::collections::BTreeMap<String, String>>>,
 );
-
-/// The single-flight gate for one root's cold replay build.
-///
-/// The first cold reader builds the replay; the others wait for that result
-/// and reuse it instead of building a second copy of the whole library.
-#[derive(Debug, Default)]
-struct ReplayFlight {
-    /// `true` while a build is in flight.
-    building: Mutex<bool>,
-    /// Signalled when the in-flight build finishes, successfully or not.
-    finished: Condvar,
-}
-
-/// Releases the single-flight gate even when the build fails, so a follower
-/// never waits for a builder that will never publish a result.
-struct ReplayFlightGuard {
-    flight: Arc<ReplayFlight>,
-}
-
-impl Drop for ReplayFlightGuard {
-    fn drop(&mut self) {
-        let mut building = self
-            .flight
-            .building
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *building = false;
-        drop(building);
-        self.flight.finished.notify_all();
-    }
-}
 
 /// The persisted facts that decide whether a cached replay is still current.
 type JournalIdentity = (
@@ -380,30 +336,13 @@ impl RootControlPlane {
             -> Result<Arc<crate::domain::library::durability::LibraryReplay>, Error>,
     ) -> Result<Arc<crate::domain::library::durability::LibraryReplay>, Error> {
         let flight = self.replay_flight(root);
-        let mut building = flight
-            .building
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        while *building {
-            building = flight
-                .finished
-                .wait(building)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        flight.run(
             // The builder published its result into the cache; a follower
             // reuses it. A failed build leaves nothing to reuse, so the
             // follower simply builds the replay itself.
-            if let Some((replay, _)) = self.cached_replay(root)? {
-                return Ok(replay);
-            }
-        }
-        *building = true;
-        drop(building);
-        // The guard releases the gate even when the build fails, so a follower
-        // never waits for a builder that will never publish a result.
-        let _guard = ReplayFlightGuard {
-            flight: Arc::clone(&flight),
-        };
-        build(self)
+            || Ok(self.cached_replay(root)?.map(|(replay, _)| replay)),
+            || build(self),
+        )
     }
 
     /// The verified replay result for `root`.
@@ -489,10 +428,7 @@ impl RootControlPlane {
             .map_err(|e| Error::io("acquire library write lock", e, &lock_path))?;
         // The guard must own the acquired lock before any fallible recovery or
         // validation, so every early return explicitly unlocks as well.
-        Ok(AccessGuard {
-            process: file,
-            _thread: guard,
-        })
+        Ok(AccessGuard::new(file, guard))
     }
 
     fn prepare_locked_write<'a>(
