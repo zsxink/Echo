@@ -333,11 +333,14 @@ function main() {
   }
 
   const playing = isPlaying(mainProcess.pid);
-  const usage = sampleCpu(pids, args.sampleSeconds);
+  // Not named `usage`: that would shadow the module-level `usage()` helper for
+  // the whole body of `main()`, and the `--help` path would hit its temporal
+  // dead zone.
+  const cpuUsage = sampleCpu(pids, args.sampleSeconds);
 
   const rows = group.map((entry) => ({
     ...entry,
-    cpuPercent: Number((usage.get(entry.pid) ?? 0).toFixed(2)),
+    cpuPercent: Number((cpuUsage.get(entry.pid) ?? 0).toFixed(2)),
   }));
   const totalFootprintMb = Number(
     rows.reduce((total, row) => total + (row.footprintMb ?? 0), 0).toFixed(1),
