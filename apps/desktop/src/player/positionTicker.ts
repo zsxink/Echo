@@ -12,6 +12,13 @@
  * once, synchronously, so a seek made while paused still moves the fill and
  * the lyric line.
  *
+ * The chain runs at frame rate, but the *style* is not rewritten at frame rate:
+ * the fill's custom property carries the target of the progress and is written
+ * at the publish rate (see {@link STYLE_WRITE_INTERVAL_MS}). Writing it every
+ * frame made the browser recompute the element's style and its compositing
+ * requirements on every frame, which was the largest remaining cost in the
+ * renderer (design §4.5).
+ *
  * The module is a singleton per JavaScript realm. Each window (the main
  * window and the notch player) runs in its own realm, so every window owns
  * exactly one chain — shared by all of its progress surfaces.
@@ -27,6 +34,31 @@ export interface PlaybackAnchor {
   readonly duration: number | null;
   /** `performance.now()` at the moment the anchor was taken. */
   readonly at: number;
+}
+
+/**
+ * The interval between writes of the fill's custom property, in milliseconds.
+ *
+ * It matches the rate at which the player publishes its position (10 Hz). The
+ * fill only has to carry the *target* of the progress; how the browser moves
+ * the bar between two writes is its own business. Writing the property on
+ * every frame made the browser recompute the element's style and its
+ * compositing requirements on every frame — the single largest remaining cost
+ * in the renderer (see design §4.5). At this rate a typical track moves the
+ * bar by less than a pixel per write.
+ */
+export const STYLE_WRITE_INTERVAL_MS = 100;
+
+/** What the ticker remembers about one driven element. */
+interface FillState {
+  /** The effective duration of the track, read fresh on every write. */
+  readonly duration: () => number;
+  /** Whether the element has ever been written to. */
+  written: boolean;
+  /** `performance.now()` at the last write. */
+  lastWriteAt: number;
+  /** The ratio written last. */
+  lastRatio: number;
 }
 
 /** Removes a subscription. */
@@ -45,8 +77,9 @@ export interface PositionTicker {
   setAnchor(anchor: PlaybackAnchor): void;
   /**
    * Drive an element's `--play-progress` custom property (0…1 of the given
-   * duration) on every frame. The duration is read through a getter because
-   * the shell's effective duration can arrive after the first frames.
+   * duration). The property is written at the publish rate, not at frame rate.
+   * The duration is read through a getter because the shell's effective
+   * duration can arrive after the first writes.
    */
   subscribeElement(element: HTMLElement, duration: () => number): Unsubscribe;
   /** Listen to the frame-rate position. */
@@ -57,7 +90,7 @@ export interface PositionTicker {
 
 class SharedPositionTicker implements PositionTicker {
   /** The elements whose fill is driven, with their effective duration. */
-  private readonly elements = new Map<HTMLElement, () => number>();
+  private readonly elements = new Map<HTMLElement, FillState>();
   private readonly listeners = new Set<PositionListener>();
   private anchor: PlaybackAnchor = { playing: false, position: null, duration: null, at: 0 };
   /** The pending animation frame; `0` means the chain is parked. */
@@ -69,16 +102,16 @@ class SharedPositionTicker implements PositionTicker {
       // Parked: publish the resting position once so a paused seek or a
       // stopped track still moves the fill and the current lyric line.
       this.stop();
-      this.emit(this.currentPosition());
+      this.emit(this.currentPosition(), true);
       return;
     }
     this.start();
   }
 
   subscribeElement(element: HTMLElement, duration: () => number): Unsubscribe {
-    this.elements.set(element, duration);
+    this.elements.set(element, { duration, written: false, lastWriteAt: 0, lastRatio: 0 });
     // Paint the element right away: a paused player has no frame to wait for.
-    this.emit(this.currentPosition());
+    this.emit(this.currentPosition(), true);
     this.sync();
     return () => {
       this.elements.delete(element);
@@ -141,14 +174,35 @@ class SharedPositionTicker implements PositionTicker {
     this.frame = requestAnimationFrame(this.tick);
   };
 
-  private emit(position: number | null): void {
-    for (const [element, duration] of this.elements) {
-      const total = duration();
+  private emit(position: number | null, force = false): void {
+    const now = performance.now();
+    for (const [element, state] of this.elements) {
+      const total = state.duration();
       const ratio = position !== null && total > 0 ? Math.max(0, Math.min(1, position / total)) : 0;
+      if (!force && !this.due(state, ratio, now)) continue;
       element.style.setProperty("--play-progress", String(ratio));
+      state.written = true;
+      state.lastWriteAt = now;
+      state.lastRatio = ratio;
     }
     if (position === null) return;
     for (const listener of this.listeners) listener(position);
+  }
+
+  /**
+   * Whether the fill's custom property is due for a write.
+   *
+   * A write happens once per publish interval. A jump (a seek, a new track)
+   * is written right away instead of waiting for the next interval: the bar
+   * must not lag behind a seek the user just made.
+   */
+  private due(state: FillState, ratio: number, now: number): boolean {
+    if (!state.written) return true;
+    const elapsedMs = now - state.lastWriteAt;
+    if (elapsedMs >= STYLE_WRITE_INTERVAL_MS) return true;
+    const total = state.duration();
+    const expected = total > 0 ? elapsedMs / 1000 / total : 0;
+    return Math.abs(ratio - state.lastRatio) > expected * 4 + 0.01;
   }
 }
 

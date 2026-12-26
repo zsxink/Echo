@@ -7,6 +7,7 @@
  *  - the chain parks as soon as the transport stops;
  *  - the chain never starts without a subscriber;
  *  - the fill is driven by a custom property written straight onto the element;
+ *  - that property is written at the publish rate, not at frame rate;
  *  - a new authoritative position re-anchors the estimate.
  */
 
@@ -107,6 +108,45 @@ describe("the shared position ticker", () => {
     clock = 1500;
     flushFrame();
     expect(Number(element.style.getPropertyValue("--play-progress"))).toBeCloseTo(30.5 / 120, 6);
+
+    stop();
+  });
+
+  it("writes the fill's custom property at the publish rate, not at frame rate", () => {
+    const element = document.createElement("span");
+    positionTicker.setAnchor(anchor(30));
+    const stop = positionTicker.subscribeElement(element, () => 120);
+
+    let writes = 0;
+    let last = element.style.getPropertyValue("--play-progress");
+    // A second of frames — the property must not be rewritten on every one.
+    for (let step = 0; step < 62; step += 1) {
+      clock += 16;
+      flushFrame();
+      const current = element.style.getPropertyValue("--play-progress");
+      if (current === last) continue;
+      writes += 1;
+      last = current;
+    }
+
+    expect(writes).toBeGreaterThanOrEqual(8);
+    expect(writes).toBeLessThanOrEqual(13);
+
+    stop();
+  });
+
+  it("writes the fill right away when the position jumps", () => {
+    const element = document.createElement("span");
+    positionTicker.setAnchor(anchor(30));
+    const stop = positionTicker.subscribeElement(element, () => 120);
+
+    // A seek lands as a new anchor; the bar must not wait for the next
+    // publish interval to move.
+    positionTicker.setAnchor(anchor(90));
+    clock += 16;
+    flushFrame();
+
+    expect(Number(element.style.getPropertyValue("--play-progress"))).toBeCloseTo(90 / 120, 3);
 
     stop();
   });

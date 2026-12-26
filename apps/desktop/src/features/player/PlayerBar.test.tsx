@@ -350,7 +350,7 @@ describe("PlayerBar (task 11.8) — range keyboard stepping", () => {
     clock = 500;
     act(() => frames[0](500));
 
-    // The fill advances at frame rate...
+    // The fill advances at the publish rate, not at frame rate...
     const fill = document.querySelector<HTMLElement>(".progress-fill");
     expect(Number(fill?.style.getPropertyValue("--play-progress"))).toBeCloseTo(30.4 / 120, 5);
     // ...while the range control follows the publish rate, not the frame rate.

@@ -68,7 +68,20 @@
 - [ ] 11.2 `pnpm verify:governance` 保持绿（本 change 新增 area 未注册前缀，不参与 `reconcile-scenarios.mjs` 的三方对账；确认 673 条基线未被改动）
 - [x] 11.3 打包桌面端并实测：空闲态 `phys_footprint` 合计 **151.5MB**（可控部分 131.0MB），**达到 ≤200MB 目标**，无需退到 300MB 降级目标。同机 main 基线为 266.4MB（可控 247.0MB），合计 **-43.1%**。逐进程明细（main → 本分支）：主进程 153MB → 46–54MB；GPU 15MB → 16MB；主窗口 WebContent 71MB → 59MB；刘海窗 WebContent 23MB → 22MB；Networking 4.4MB → 4.5MB
 - [ ] 11.4 同机对比 `main` 与本分支的播放期 CPU 合计（同曲目「你是我最愚蠢的一次浪漫」、单曲循环、Echo 前台、8 次连续 10 秒采样取中位数）：**54.80% → 47.10%，相对下降 14.1%，未达 20% 目标**。渲染侧（GPU + 两个 WebContent）40.65% → 33.25%，**-18.2%**；主窗口 WebContent -17.6%、刘海窗 WebContent -27.0%、GPU -8.6%；主进程 mpv 解码 14.10% → 13.80%（-2.1%，本就不在改动范围内）。差距集中在每帧写 `--play-progress` 引发的样式重算与合成要求重算，原因与下一步见 design §4.5
-- [ ] 11.5 同机对比 `main` 与本分支的 `pnpm verify:perf`（1k 与 10k 两个规模），确认 p50 与 p95 相对下降 ≥ 20%，并注明该门禁阈值在 macOS 上整体越线属预期、判定以同机对比为准。基线已在 `baf06fcc`（打包版 0.3.2）采集：1k 歌 favorite p50 28.8/p95 40.7ms、create_playlist 30.8/38.8ms、add_to_playlist 31.8/37.6ms、remove_from_playlist 31.2/36.4ms；10k 歌 favorite 36.7/47.2ms、create_playlist 51.0/58.2ms、add_to_playlist 50.9/60.8ms、remove_from_playlist 50.7/58.6ms。已核对该基线所测路径（`crates/echo-desktop/src/runtime/services`、`crates/echo-desktop/tests/local_edit_performance.rs`、`crates/echo-core/src/application/library`、`crates/echo-core/src/infrastructure/sqlite` 的投影与 backfill）在 `main` 与 `baf06fcc` 之间**逐字节相同**（差异全部是 object-store 新增模块），故该基线可直接作为 `main` 基线使用
+- [x] 11.5 同机对比 `main` 与本分支的 `pnpm verify:perf`（1k 与 10k 两个规模，release 构建，100 样本/操作）。**main 基线原始记录**：`/tmp/echo_perf_baseline.log`（2026-12-26 22:10，主检出 `baf06fcc`，`ECHO_PERF_SONGS/ SAMPLES=100 / MAX_P95_MS=50` 直接调 `cargo test --release --test local_edit_performance`；主检出当时 HEAD 正是 `baf06fcc`，故该基线即 main 基线）。**本分支原始记录**：`artifacts/release-edit-latency.json`（2026-12-27 01:42，同一 release 测试、同样本数，走 `scripts/verify/run-release-edit-latency.mjs` 官方入口）。对比结果：
+
+  | 规模 | 操作 | main p50 → 分支 p50 | main p95 → 分支 p95 |
+  |---|---|---|---|
+  | 1k | favorite | 28.77 → 28.45 ms（-1.1%） | 40.75 → 35.31 ms（-13.4%） |
+  | 1k | create_playlist | 30.84 → 30.23 ms（-2.0%） | 38.84 → 33.85 ms（-12.9%） |
+  | 1k | add_to_playlist | 31.79 → 31.18 ms（-1.9%） | 37.65 → 42.92 ms（+14.0%） |
+  | 1k | remove_from_playlist | 31.16 → 31.00 ms（-0.5%） | 36.38 → 45.53 ms（+25.2%） |
+  | 10k | favorite | 36.68 → 32.58 ms（-11.2%） | 47.21 → 45.81 ms（-3.0%） |
+  | 10k | create_playlist | 50.98 → 48.61 ms（-4.7%） | 58.15 → 57.93 ms（-0.4%） |
+  | 10k | add_to_playlist | 50.91 → 47.98 ms（-5.8%） | 60.76 → 56.39 ms（-7.2%） |
+  | 10k | remove_from_playlist | 50.69 → 47.93 ms（-5.5%） | 58.56 → 60.99 ms（+4.1%） |
+
+  **结论：本地编辑延迟未达 ≥20% 目标。** 真正落在提交路径上的 `directory_commit` p50 基本持平（1k -1.0%…+2.2%、10k -6.9%…+2.5%），操作级 p50 在 10k 规模有 4.7%–11.2% 的改善、p95 则有正有负。50ms 的 p95 门禁在 macOS 上 10k 规模整体越线属预期（阈值在 ubuntu runner 标定），判定回归以同机对比为准。根因与下一步见 design §4.5
 - [ ] 11.6 确认播放语义、库数据格式、同步协议与对象存储契约均未改变；刘海播放条功能保留且常驻
 
 ## 12. 规格同步与归档
@@ -76,3 +89,16 @@
 - [ ] 12.1 把 `specs/runtime-footprint/spec.md` 的 delta 同步到 `openspec/specs/runtime-footprint/spec.md`，确认 `node scripts/verify/spec-scenarios.mjs --check` 的基线数不变（该 area 未注册前缀，不计入基线）
 - [ ] 12.2 运行 `pnpm exec openspec validate reduce-runtime-footprint --strict` 与 `pnpm exec openspec validate --archived`，确认两项均通过
 - [ ] 12.3 归档本 change，PR 描述使用中文，引用 issue #209，并附上逐进程内存明细、CPU 对比与 `verify:perf` 对比数据
+
+## 13. 渲染层：进度填充按锚点频率写入（RF-10）
+
+§4.4 的实测把剩余成本定位到「每帧写一次 `--play-progress`」：该写入让浏览器每帧重算
+进度填充元素的样式与合成要求（栈顶 `Style::TreeResolver::resolveComposedTree`、
+`Style::BuilderGenerated::applyProperty`、`RenderLayerCompositor::computeCompositingRequirements`、
+`RenderGeometryMap::pushMappingsToAncestor`）。填充只需要表达「该走到哪」，
+两次写入之间浏览器自己合成，因此把写入频率降到锚点发布频率即可。
+
+- [x] 13.1 `apps/desktop/src/player/positionTicker.ts`：`--play-progress` 的写入频率从每帧降到锚点发布频率（`STYLE_WRITE_INTERVAL_MS = 100`）；位置跳变（seek、换曲）时立即写入，不等下一个发布间隔；订阅时与暂停/停止时仍然立即画出
+- [x] 13.2 补前端断言：一秒的帧只产生约十次样式写入；位置跳变时立即写入；运行 `pnpm --filter desktop test -- --run` 确认通过（70 个文件 / 651 条）
+- [ ] 13.3 重新打包并同机实测：对比 `main` 与本分支的播放期 CPU 合计（同一曲目、单曲循环、Echo 前台、8 次连续 10 秒采样），确认相对下降 ≥ 20%；若未达到，如实记录实际数字
+

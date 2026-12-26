@@ -55,6 +55,10 @@ WebKit 的 XPC 服务是**按客户端应用实例化**的（本次实测中 Ech
 - 新增一个模块级的 ticker，持有 `requestAnimationFrame` 循环与订阅者集合；
 - ticker 每帧计算平滑位置，**直接写目标元素的 CSS 自定义属性**（`--play-progress`），
   由 CSS 用它驱动进度填充的 `transform: scaleX()`；
+- 该自定义属性的**写入频率为锚点发布频率（10Hz）**，不是每帧：写一次就足以表达
+  「进度条该走到哪」，两次写入之间浏览器自己合成。逐帧写会让浏览器每帧重算
+  该元素的样式与合成要求，这是渲染进程里最大的一块剩余开销（见 §4.5）；
+  位置跳变（seek、换曲）时立即写，不等下一个发布间隔；
 - 受控 `<input type="range">` 的 `value` 与 `aria-valuetext` 改为在**锚点频率（10Hz）**更新，
   即跟随 store 的发布节奏，而不是每帧；
 - ticker 只在 `state === "playing"` 时运行，暂停/停止时停机；
