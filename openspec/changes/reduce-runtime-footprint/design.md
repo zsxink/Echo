@@ -335,13 +335,35 @@ macOS 用 `footprint(1)`；Windows/Linux 由 CI 用等价的 `GetProcessMemoryIn
 
 ### 4.5 剩余差距与下一步
 
-**本地编辑延迟没有改善**（见 tasks 11.5 的逐项对比）：提交路径上的 `directory_commit`
-p50 与 main 基本持平。根因已定位到两处按整库规模增长的检查：
+**本地编辑延迟只改善了 1.4%–8.7%，没有达到 ≥20% 的目标**（逐项数据见 tasks 11.5）。
+分解来看：走后台投影的三个操作，后台投影本身快了 5.5%–10%，但**提交路径
+（`directory_commit`）的 p50 慢了 3.0%–6.4%**；两者相抵后操作级只剩 1.4%–4.5% 的改善。
+走前台投影的 favorite 没有这个抵消，p50 改善 8.7%。
+
+对提交路径做了分段计时（每个构建各跑两轮，10k 规模、100 样本/操作）：
+
+| 提交阶段 | main | 本分支 |
+|---|---|---|
+| 预检（容量预检 + 摘要 + 前置条件） | 预检阶段的 p75 是 29.41 / 29.42 ms | 31.66 / 31.89 ms |
+| 发布（journal 落盘 + fsync） | 16.86 / 17.30 ms | 17.26 / 17.43 ms |
+| 收尾（track / materialize / 压缩） | p50 0.01 ms | p50 0.01 ms |
+| 缓存刷新（`remember_replay`） | 1.69 ms | **0.08 ms**（共享引用代替深拷贝） |
+
+预检阶段是唯一的差距来源。进一步拆到 `checkpoint::preflight_capacity` 内部，
+两个构建处理的数据**完全相同**（10,098 条 record、10,097 个物化文件），
+四个子步骤却一致地慢 10%–20%（merge 4.34→5.03ms、encode 6.12→7.17ms、
+snapshot 预检 8.51→9.59ms、物化索引克隆 0.335→0.48ms），且换执行顺序后结论不变
+（`main` 跑在第二位时仍更快）。**这是同一段代码在相同数据上的常数级差异，而不是多做了工作**：
+本 change 对该函数的改动只有 `Arc` 解引用，以及去掉 `checkpoint::load` / `compact` 里
+一次整库拷贝（这两处都只会让它更快）。因此该差异无法归因到本 change 的算法改动，
+按「未解释的常数级回归」记录，需要在后续 change 里继续定位（怀疑是堆布局/分配器状态差异）。
+
+**根因已定位到两处按整库规模增长的检查**，它们是这条路径上真正该改的地方：
 
 1. `crates/echo-core/src/infrastructure/filesystem/durability/transaction.rs:61` 的
    `checkpoint::preflight_capacity`——为了做一次 128MiB 容量预检，每次提交都克隆整库
    record、把整库序列化两遍、再克隆并序列化整库物化索引（`checkpoint.rs:504-526`）。
-   这是提交关键路径上唯一的 O(N)，10k 规模约 5–19ms；把它改成 O(changed) 需要在
+   这是提交关键路径上唯一的 O(N)，10k 规模实测 12–29ms（随提交链长度增长）；把它改成 O(changed) 需要在
    `Coverage`/`Checkpoint` 里持久化已发布镜像的字节数并 bump 格式版本，
    **涉及磁盘格式变更**，因此不在本 change 内做。
 2. `crates/echo-core/src/infrastructure/sqlite/durability_projection/validation.rs:60`

@@ -68,20 +68,45 @@
 - [ ] 11.2 `pnpm verify:governance` 保持绿（本 change 新增 area 未注册前缀，不参与 `reconcile-scenarios.mjs` 的三方对账；确认 673 条基线未被改动）
 - [x] 11.3 打包桌面端并同机实测空闲态 `phys_footprint`。**基线是 `main`（071d8087）的打包构建**，不是对象存储分支（`baf06fcc`）——本分支与对象存储分支都从 `071d8087` 分出，拿后者当基线等于把它自己的对象存储开销算到本分支头上（此前记录的 266.4MB 与 -43.1% 因此作废）。协议：每轮重新启动、预热 8 分钟、空闲态读数，main 与本分支交替两轮。合计 **160.5 / 154.5MB → 152.5 / 152.5MB，相对下降 3.2%**；可控部分 141.0 / 135.0MB → 133.0 / 133.0MB。逐进程明细（main → 本分支）：主进程 49–51MB → 43MB；GPU 15MB → 15MB；主窗口 WebContent 68–69MB → 67MB；刘海窗 WebContent 23MB → 23MB；Networking 4.5MB → 4.5MB。**≤200MB 的目标 `main` 本身已经满足**（本机口径），本 change 再压下约 5MB
 - [x] 11.4 同机对比 `main` 与本分支的播放期 CPU 合计（同曲目「你是我最愚蠢的一次浪漫」、单曲循环、Echo 前台且全程不抢焦点、8 次连续 10 秒采样一次跑完，main → 分支 → main → 分支交替两轮）：**main 两段中位 62.90% / 60.10% → 分支两段中位 33.30% / 34.20%，合计相对下降 45.1%，达到 ≥20% 目标**。逐进程（main → 分支）：Echo 主进程（mpv 解码）16.4–16.8% → 14.1%（-16%）；WebKit.GPU 6.9–8.9% → 2.5–2.6%（**-66%**）；主窗口 WebContent 22.1–22.6% → 9.0–9.7%（**-58%**）；刘海窗 WebContent 13.9–14.3% → 6.9–7.4%（**-50%**）。收益来源：逐帧 React 渲染（RF-01/02/03）与逐帧写 `--play-progress` 的样式重算（RF-10）都去掉了，主线程不再每帧改样式，合成器因此不再每帧重算合成要求
-- [x] 11.5 同机对比 `main` 与本分支的 `pnpm verify:perf`（1k 与 10k 两个规模，release 构建，100 样本/操作）。**main 基线原始记录**：`/tmp/echo_perf_baseline.log`（2026-12-26 22:10，主检出 `baf06fcc`，`ECHO_PERF_SONGS/ SAMPLES=100 / MAX_P95_MS=50` 直接调 `cargo test --release --test local_edit_performance`；主检出当时 HEAD 正是 `baf06fcc`，故该基线即 main 基线）。**本分支原始记录**：`artifacts/release-edit-latency.json`（2026-12-27 01:42，同一 release 测试、同样本数，走 `scripts/verify/run-release-edit-latency.mjs` 官方入口）。对比结果：
+- [x] 11.5 同机对比 `main` 与本分支的 `pnpm verify:perf`（1k 与 10k 两个规模，release 构建，100 样本/操作）。**基线必须是 `main`（071d8087）的构建**——此前记录的「main 基线」测的是对象存储分支 `baf06fcc`，作废。本次 `main` 与本分支**各跑两轮**取均值（`ECHO_PERF_SONGS=1000/10000 SAMPLES=100`，走 `scripts/verify/run-release-edit-latency.mjs` 官方入口），原始记录：`/tmp/verify_perf_main_run1.log`、`/tmp/verify_perf_main_run2.log`、`/tmp/verify_perf_branch_run1.log`、`/tmp/verify_perf_branch_run2.log`。对比结果：
 
-  | 规模 | 操作 | main p50 → 分支 p50 | main p95 → 分支 p95 |
-  |---|---|---|---|
-  | 1k | favorite | 28.77 → 28.45 ms（-1.1%） | 40.75 → 35.31 ms（-13.4%） |
-  | 1k | create_playlist | 30.84 → 30.23 ms（-2.0%） | 38.84 → 33.85 ms（-12.9%） |
-  | 1k | add_to_playlist | 31.79 → 31.18 ms（-1.9%） | 37.65 → 42.92 ms（+14.0%） |
-  | 1k | remove_from_playlist | 31.16 → 31.00 ms（-0.5%） | 36.38 → 45.53 ms（+25.2%） |
-  | 10k | favorite | 36.68 → 32.58 ms（-11.2%） | 47.21 → 45.81 ms（-3.0%） |
-  | 10k | create_playlist | 50.98 → 48.61 ms（-4.7%） | 58.15 → 57.93 ms（-0.4%） |
-  | 10k | add_to_playlist | 50.91 → 47.98 ms（-5.8%） | 60.76 → 56.39 ms（-7.2%） |
-  | 10k | remove_from_playlist | 50.69 → 47.93 ms（-5.5%） | 58.56 → 60.99 ms（+4.1%） |
+  **10000 首**
 
-  **结论：本地编辑延迟未达 ≥20% 目标。** 真正落在提交路径上的 `directory_commit` p50 基本持平（1k -1.0%…+2.2%、10k -6.9%…+2.5%），操作级 p50 在 10k 规模有 4.7%–11.2% 的改善、p95 则有正有负。50ms 的 p95 门禁在 macOS 上 10k 规模整体越线属预期（阈值在 ubuntu runner 标定），判定回归以同机对比为准。根因与下一步见 design §4.5
+  | 操作 | 指标 | main | 本分支 | 变化 |
+  |---|---|---|---|---|
+  | favorite | op p50 | 35.11 ms | 32.05 ms | **-8.7%** |
+  | favorite | directory_commit p50 | 30.47 ms | 29.32 ms | -3.8% |
+  | create_playlist | op p50 | 55.92 ms | 53.43 ms | -4.5% |
+  | create_playlist | directory_commit p50 | 50.15 ms | 51.63 ms | +3.0% |
+  | create_playlist | background_projection p50 | 38.77 ms | 36.01 ms | **-7.1%** |
+  | add_to_playlist | op p50 | 54.53 ms | 53.77 ms | -1.4% |
+  | add_to_playlist | directory_commit p50 | 48.85 ms | 51.98 ms | +6.4% |
+  | add_to_playlist | background_projection p50 | 40.68 ms | 37.77 ms | **-7.2%** |
+  | remove_from_playlist | op p50 | 54.75 ms | 53.21 ms | -2.8% |
+  | remove_from_playlist | directory_commit p50 | 49.32 ms | 51.43 ms | +4.3% |
+  | remove_from_playlist | background_projection p50 | 40.17 ms | 37.25 ms | **-7.3%** |
+
+  **1000 首**
+
+  | 操作 | 指标 | main | 本分支 | 变化 |
+  |---|---|---|---|---|
+  | favorite | op p50 | 29.54 ms | 29.83 ms | +1.0% |
+  | create_playlist | op p50 | 35.05 ms | 33.51 ms | -4.4% |
+  | add_to_playlist | op p50 | 35.12 ms | 33.44 ms | -4.8% |
+  | remove_from_playlist | op p50 | 35.36 ms | 33.34 ms | -5.7% |
+  | create_playlist | background_projection p50 | 10.46 ms | 9.42 ms | **-10.0%** |
+  | remove_from_playlist | background_projection p50 | 12.89 ms | 11.79 ms | -8.5% |
+
+  **噪声口径**：`main` 自身两轮之间的 p50 抖动是 0.3%–3.8%，**p95 的抖动最大到 77%**——
+  p95 在这个测量里不可用于判定回归，只有 p50 可用。
+
+  **结论：本地编辑延迟未达 ≥20% 目标。** 操作级 p50 的改善是 1.4%–8.7%（1k 是 -4.4%…-5.7% 与 +1.0%），
+  离 20% 差一个量级。分解看：走后台投影的三个操作，后台投影本身快了 5.5%–10%，
+  但**提交路径（`directory_commit`）的 p50 慢了 3.0%–6.4%**，两者相抵后操作级只剩 1.4%–4.5% 的改善；
+  走前台投影的 favorite 没有这个抵消，p50 改善 8.7%。
+  50ms 的 p95 门禁在 macOS 上 10k 规模整体越线属预期（阈值在 ubuntu runner 标定）。
+  根因与下一步见 design §4.5
+
 - [x] 11.6 确认播放语义、库数据格式、同步协议与对象存储契约均未改变；刘海播放条功能保留且常驻。逐项核对（对 `main` = 071d8087 全量 diff）：
 
   | 契约面 | 结论 | 依据 |
