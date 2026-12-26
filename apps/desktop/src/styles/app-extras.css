@@ -188,8 +188,6 @@
 .object-store-sync {
   display: grid;
   gap: var(--space-3);
-  border-top: 1px solid var(--border);
-  padding-top: var(--space-4);
 }
 .object-store-status-head {
   display: flex;

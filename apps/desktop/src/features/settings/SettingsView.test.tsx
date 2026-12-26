@@ -260,7 +260,7 @@ describe("SettingsView panel mounting", () => {
     expect(recoveryCalls()).toBe(1);
   });
 
-  it("does not accumulate the sync panel's polling timer or status subscription", async () => {
+  it("does not accumulate sync polling timers or status subscriptions across tabs", async () => {
     mocks.setInvoke("sync_status", {
       ...syncStatus(),
       enabled: true,
@@ -279,9 +279,9 @@ describe("SettingsView panel mounting", () => {
       expiresAtUnixMs: Date.now() + 60_000,
     });
 
-    // The panel polls the authorized peers every 5 s and subscribes to the
-    // sync status event. Both must be released on unmount, so switching panels
-    // repeatedly may not leave a second copy behind.
+    // Each sync tab owns a status subscription and the LAN tab also polls the
+    // authorized peers every 5 s. Both must be released when the tab or the
+    // sync module unmounts, so switching repeatedly may not leave a copy behind.
     // jsdom runs on Node's timers here, so an interval handle is an object,
     // not a number: track it as `unknown` and match by identity.
     const originalSetInterval = window.setInterval.bind(window);
@@ -314,32 +314,112 @@ describe("SettingsView panel mounting", () => {
 
     try {
       render(<SettingsView onClose={() => undefined} />);
-      const cycles: { intervals: number; subscriptions: number }[] = [];
+      const cycles: {
+        lan: { intervals: number; subscriptions: number };
+        objectStore: { intervals: number; subscriptions: number };
+      }[] = [];
       for (let cycle = 0; cycle < 3; cycle += 1) {
         fireEvent.click(screen.getByRole("tab", { name: "同步" }));
+        // The selected sync tab is retained across module switches, so start
+        // each cycle from the LAN tab explicitly.
+        fireEvent.click(screen.getByRole("tab", { name: "局域网同步" }));
         await waitFor(() =>
           expect(screen.getByTestId("lan-sync-state")).toHaveTextContent("正在作为主机运行"),
         );
-        cycles.push({ intervals: liveIntervals.size, subscriptions: activeSubscriptions });
+        const lan = { intervals: liveIntervals.size, subscriptions: activeSubscriptions };
+
+        fireEvent.click(screen.getByRole("tab", { name: "对象存储同步" }));
+        await screen.findByTestId("object-store-buckets");
+        const objectStore = { intervals: liveIntervals.size, subscriptions: activeSubscriptions };
 
         fireEvent.click(screen.getByRole("tab", { name: "通用" }));
         expect(screen.queryByRole("tabpanel", { name: "同步" })).not.toBeInTheDocument();
         await waitFor(() => expect(activeSubscriptions).toBe(0));
         expect(liveIntervals.size).toBe(0);
+        cycles.push({ lan, objectStore });
       }
 
-      // One interval and one subscription per sync feature on each mount (LAN
-      // sync plus object-store sync), not one per visit.
+      // Only the visible sync tab is mounted: LAN owns one interval and one
+      // status subscription; the object-store tab releases them and keeps only
+      // its own status subscription.
       expect(cycles).toEqual([
-        { intervals: 1, subscriptions: 2 },
-        { intervals: 1, subscriptions: 2 },
-        { intervals: 1, subscriptions: 2 },
+        {
+          lan: { intervals: 1, subscriptions: 1 },
+          objectStore: { intervals: 0, subscriptions: 1 },
+        },
+        {
+          lan: { intervals: 1, subscriptions: 1 },
+          objectStore: { intervals: 0, subscriptions: 1 },
+        },
+        {
+          lan: { intervals: 1, subscriptions: 1 },
+          objectStore: { intervals: 0, subscriptions: 1 },
+        },
       ]);
     } finally {
       listenMock.mockImplementation(originalListen);
       setIntervalSpy.mockRestore();
       clearIntervalSpy.mockRestore();
     }
+  });
+});
+
+describe("SettingsView sync tabs", () => {
+  it("shows LAN sync and object store sync in separate tabs and mounts only the active one", async () => {
+    renderSyncSettings();
+
+    const lanTab = screen.getByRole("tab", { name: "局域网同步" });
+    const objectStoreTab = screen.getByRole("tab", { name: "对象存储同步" });
+    expect(lanTab).toHaveAttribute("aria-selected", "true");
+    expect(objectStoreTab).toHaveAttribute("aria-selected", "false");
+    expect(await screen.findByTestId("lan-sync-state")).toBeInTheDocument();
+    expect(screen.queryByTestId("object-store-buckets")).not.toBeInTheDocument();
+    expect(screen.getByRole("tabpanel", { name: "局域网同步" })).toBeInTheDocument();
+
+    fireEvent.click(objectStoreTab);
+
+    expect(lanTab).toHaveAttribute("aria-selected", "false");
+    expect(objectStoreTab).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByTestId("object-store-buckets")).toBeInTheDocument();
+    expect(screen.queryByTestId("lan-sync-state")).not.toBeInTheDocument();
+    expect(screen.getByRole("tabpanel", { name: "对象存储同步" })).toBeInTheDocument();
+    expect(screen.queryByRole("tabpanel", { name: "局域网同步" })).not.toBeInTheDocument();
+  });
+
+  it("switches sync tabs with the arrow, Home and End keys", () => {
+    renderSyncSettings();
+
+    const lanTab = screen.getByRole("tab", { name: "局域网同步" });
+    const objectStoreTab = screen.getByRole("tab", { name: "对象存储同步" });
+    lanTab.focus();
+    fireEvent.keyDown(lanTab, { key: "ArrowRight" });
+    expect(objectStoreTab).toHaveAttribute("aria-selected", "true");
+    expect(objectStoreTab).toHaveFocus();
+
+    fireEvent.keyDown(objectStoreTab, { key: "Home" });
+    expect(lanTab).toHaveAttribute("aria-selected", "true");
+    expect(lanTab).toHaveFocus();
+
+    fireEvent.keyDown(lanTab, { key: "End" });
+    expect(objectStoreTab).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.keyDown(objectStoreTab, { key: "ArrowLeft" });
+    expect(lanTab).toHaveAttribute("aria-selected", "true");
+    expect(lanTab).toHaveFocus();
+  });
+
+  it("keeps the selected sync tab when switching to another settings module and back", async () => {
+    renderSyncSettings();
+
+    fireEvent.click(screen.getByRole("tab", { name: "对象存储同步" }));
+    fireEvent.click(screen.getByRole("tab", { name: "通用" }));
+    fireEvent.click(screen.getByRole("tab", { name: "同步" }));
+
+    expect(screen.getByRole("tab", { name: "对象存储同步" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(await screen.findByTestId("object-store-buckets")).toBeInTheDocument();
   });
 });
 
