@@ -1112,9 +1112,12 @@ dependencies = [
 name = "echo-desktop"
 version = "0.3.2"
 dependencies = [
+ "blake3",
  "chrono",
  "echo-core",
+ "echo-object-store",
  "fs2",
+ "libc",
  "libloading",
  "rustix",
  "serde",

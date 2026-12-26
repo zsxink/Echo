@@ -9,6 +9,8 @@ pub use deletion::DeletionReview;
 pub use edits::EditAdmission;
 mod copies;
 pub use copies::PriorWriter;
+mod import;
+pub use import::{Import, ImportError, ImportItem, ImportOutcome, ImportStatus, TransferReport};
 mod outgoing;
 mod playlists;
 mod ready;

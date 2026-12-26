@@ -70,6 +70,16 @@ impl Mapping {
                     (Status::Proposed, Status::Confirmed | Status::Retired)
                         | (Status::Confirmed, Status::Retired)
                 ))
+            // A provisional local creation is not a confirmed shared identity.
+            // Before it is published, a unique published match may replace it.
+            || (old.local == self.local
+                && old.audio == self.audio
+                && old.status == Status::Proposed
+                && old.basis == Basis::LocalCreation
+                && self.status == Status::Confirmed
+                && self.basis == Basis::UniqueAudio
+                && old.version <= self.version
+                && (old.version < self.version || old.publish_id == self.publish_id))
     }
 }
 
@@ -140,15 +150,21 @@ impl IdentityMap {
     }
 
     pub(crate) fn add(&mut self, link: Mapping) -> Result<(), Error> {
-        if !link.valid()
-            || self
-                .local
-                .get(&link.local)
-                .is_some_and(|old| !link.follows(*old))
-            || self
-                .shared
-                .get(&link.shared)
-                .is_some_and(|old| *old != link.local)
+        if !link.valid() {
+            return Err(conflict());
+        }
+        if let Some(old) = self.local.get(&link.local) {
+            if !link.follows(*old) {
+                return Err(conflict());
+            }
+            if old.shared != link.shared && self.shared.get(&old.shared) == Some(&link.local) {
+                self.shared.remove(&old.shared);
+            }
+        }
+        if self
+            .shared
+            .get(&link.shared)
+            .is_some_and(|old| *old != link.local)
         {
             return Err(conflict());
         }

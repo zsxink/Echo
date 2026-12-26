@@ -3,7 +3,7 @@
 use super::{batch, observe, ready, save_at, work, Error, Incremental, OriginalStatus, Result};
 use crate::application::object_store::publication::{Goal, Progress, Publisher};
 use crate::application::object_store::recovery::Journal;
-use crate::application::object_store::ObjectKey;
+use crate::application::object_store::{Catalog, ObjectKey};
 use crate::application::ports::object_store::{StoreError, StoreResult};
 use crate::domain::library::PortableRecord;
 use crate::domain::object_store::identity::Direction;
@@ -94,6 +94,7 @@ impl Incremental {
         self.publish_selection(journal, publisher, Some(ids), |_| {
             Ok(OriginalStatus::Offline)
         })
+        .map(|(pass, _)| pass)
     }
 
     /// Publish all independent ready operations, leaving blocked work in the
@@ -110,6 +111,49 @@ impl Incremental {
         verify: impl FnMut(&Resource) -> StoreResult<OriginalStatus>,
     ) -> Result<Self> {
         self.publish_selection(journal, publisher, None, verify)
+            .map(|(pass, _)| pass)
+    }
+
+    pub(super) fn publish_ready_counted(
+        self,
+        journal: &Journal<'_>,
+        publisher: &Publisher<'_>,
+        verify: impl FnMut(&Resource) -> StoreResult<OriginalStatus>,
+    ) -> Result<(Self, bool)> {
+        self.publish_selection(journal, publisher, None, verify)
+    }
+
+    /// Freeze only the ready operations, leaving the exact conditional request
+    /// durable without sending it. Used by callers that must recheck identity
+    /// again before a later root attempt.
+    pub(super) fn freeze_ready(
+        mut self,
+        journal: &Journal<'_>,
+        publisher: &Publisher<'_>,
+        mut verify: impl FnMut(&Resource) -> StoreResult<OriginalStatus>,
+    ) -> Result<(Self, bool)> {
+        self.verify(journal)?;
+        publisher.owner(&self.state.writer)?;
+        let (ids, originals) = self.ready(None, &mut verify)?;
+        if ids.is_empty() {
+            return Ok((self, false));
+        }
+        let mut writer = self.state.writer.clone();
+        let _prepared = publisher.freeze_checked(
+            &self.catalog,
+            &mut writer,
+            &ids,
+            || {
+                for resource in &originals {
+                    if verify(resource)? != OriginalStatus::Verified {
+                        return Err(StoreError::Changed);
+                    }
+                }
+                Ok(())
+            },
+            |w| save_writer(journal, &mut self.directory, &mut self.state, w),
+        )?;
+        Ok((self, true))
     }
 
     fn publish_selection(
@@ -118,7 +162,7 @@ impl Incremental {
         publisher: &Publisher<'_>,
         requested: Option<&[Uuid]>,
         mut verify: impl FnMut(&Resource) -> StoreResult<OriginalStatus>,
-    ) -> Result<Self> {
+    ) -> Result<(Self, bool)> {
         self.verify(journal)?;
         publisher.owner(&self.state.writer)?;
         let (ids, originals) = self.ready(requested, &mut verify)?;
@@ -126,7 +170,7 @@ impl Incremental {
             return Err(Error::Pending);
         }
         if ids.is_empty() {
-            return Ok(self);
+            return Ok((self, false));
         }
         let mut writer = self.state.writer.clone();
         let prepared = publisher.freeze_checked(
@@ -153,7 +197,7 @@ impl Incremental {
             work.append(kind, &self.catalog, &mut next, &mut receipt)?;
         }
         self.save(journal, next, receipt)?;
-        Ok(self)
+        Ok((self, true))
     }
 
     /// Reconcile or finish the exact frozen request before accepting new work.
@@ -182,6 +226,35 @@ impl Incremental {
                 }
                 // Leave the proof intact until open can commit the terminal
                 // receipt and covered ranges in the same directory operation.
+                Ok(())
+            },
+            wait,
+        )?;
+        Ok((Self::open(journal, publisher.store)?, progress))
+    }
+
+    pub(super) fn resume_guarded(
+        mut self,
+        journal: &Journal<'_>,
+        publisher: &Publisher<'_>,
+        goal: Goal,
+        allow_apply: impl FnMut(&Catalog) -> bool,
+        wait: impl FnMut(Duration) -> StoreResult<()>,
+    ) -> Result<(Self, Progress)> {
+        self.verify(journal)?;
+        if self.state.writer.frozen().is_none() {
+            return Err(Error::Pending);
+        }
+        let mut writer = self.state.writer.clone();
+        let progress = publisher.resume_guarded(
+            &mut self.catalog,
+            &mut writer,
+            goal,
+            allow_apply,
+            |w| {
+                if w.frozen().is_some() {
+                    save_writer(journal, &mut self.directory, &mut self.state, w)?;
+                }
                 Ok(())
             },
             wait,

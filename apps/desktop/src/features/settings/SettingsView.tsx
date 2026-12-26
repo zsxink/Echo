@@ -29,6 +29,7 @@ import { invalidateLibrary, ScanReportDialog } from "../library";
 import { useLibraryStatus } from "../workspace";
 import { useTheme, type Theme } from "./useTheme";
 import { LanSyncSettings } from "../sync/LanSyncSettings";
+import { ObjectStoreSyncSettings } from "../sync/ObjectStoreSyncSettings";
 import type { ScanIssueDto } from "../../ipc/ipc-types.generated";
 
 /**
@@ -531,6 +532,7 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
                       libraryRoot={status.activeRoot}
                       libraryRootPath={status.activeRootPath}
                     />
+                    <ObjectStoreSyncSettings libraryRoot={status.activeRoot} />
                   </section>
                 ) : null}
                 {activeModule === "about" ? (

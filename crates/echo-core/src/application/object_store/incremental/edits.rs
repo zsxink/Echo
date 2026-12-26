@@ -6,7 +6,9 @@ use crate::application::object_store::{recovery::Journal, ObjectKey};
 use crate::domain::library::durability::{ChangeOrigin, LibraryBatch, PlaybackEvent, StateKind};
 use crate::domain::library::{DeviceId, PlayStatsRecord, PortableRecord, RecordKind};
 use crate::domain::object_store::{
-    identity::Status, journal::LocalKey, Counter, Digest, Kind, ProtocolError, Record,
+    identity::{Direction, Status},
+    journal::LocalKey,
+    Counter, Digest, Kind, ProtocolError, Record,
 };
 use std::collections::BTreeSet;
 use uuid::Uuid;
@@ -48,6 +50,7 @@ impl Incremental {
     ///
     /// # Errors
     /// Refuses inconsistent receipts, counters or a concurrent directory edit.
+    #[allow(clippy::too_many_lines)] // One ordered edit-admission pass with artist repair.
     pub fn admit_edits_with_repairs(
         &mut self,
         journal: &Journal<'_>,
@@ -63,6 +66,7 @@ impl Incremental {
                 RecordKind::Favorite
                     | RecordKind::Playlist
                     | RecordKind::PlaylistItem
+                    | RecordKind::Override
                     | RecordKind::PlayStats
             ) {
                 continue;
@@ -108,6 +112,26 @@ impl Incremental {
                         added_at: value.added_at,
                     }
                 }
+                PortableRecord::Override(value) if self.shared_song(value.song_uuid).is_some() => {
+                    let lyrics = value
+                        .lyrics_text
+                        .as_deref()
+                        .filter(|text| !text.is_empty())
+                        .map(|text| Digest::of(text.as_bytes()));
+                    let cover =
+                        match self.confirmed(ObjectKey::uuid(Kind::Overlay, value.song_uuid)) {
+                            Some(Record::Overlay { cover, .. }) => *cover,
+                            _ => None,
+                        };
+                    Record::Overlay {
+                        song_id: value.song_uuid,
+                        title: value.title,
+                        artist: value.artist,
+                        album: value.album,
+                        lyrics,
+                        cover,
+                    }
+                }
                 PortableRecord::PlayStats(value) => {
                     let Some(song) = self.shared_song(value.song_uuid) else {
                         continue;
@@ -115,10 +139,23 @@ impl Incremental {
                     if !authored_play(&value, &receipt, device) {
                         continue;
                     }
-                    self.statistics(key, device, &value, song)?
+                    let Some(record) = self.statistics(key, device, &value, song)? else {
+                        next.candidates.remove(&key);
+                        next.baselines.remove(&key);
+                        admitted += 1;
+                        continue;
+                    };
+                    record
                 }
                 _ => continue,
             };
+            let translated = self.identities.translate(Direction::Outbound, &converted)?;
+            if self.confirmed(ObjectKey::of(&translated)) == Some(&translated) {
+                next.candidates.remove(&key);
+                next.baselines.remove(&key);
+                admitted += 1;
+                continue;
+            }
             self.convert_edit(&mut next, key, source, &converted)?;
             admitted += 1;
         }
@@ -144,7 +181,7 @@ impl Incremental {
         device: DeviceId,
         value: &PlayStatsRecord,
         shared: Uuid,
-    ) -> Result<Record> {
+    ) -> Result<Option<Record>> {
         // The first captured before-image bounds this burst of sessions. A
         // pre-existing lifetime total may include a backup from another writer.
         let bucket = |r: &PlayStatsRecord| r.by_device.get(&device.as_uuid()).copied().unwrap_or(0);
@@ -153,10 +190,6 @@ impl Incremental {
             Some(PortableRecord::PlayStats(old)) => bucket(old),
             _ => return Err(Error::Pending),
         };
-        let delta = bucket(value)
-            .checked_sub(before)
-            .filter(|n| *n > 0)
-            .ok_or(ProtocolError::Transition)?;
         let writer_id = self.state.scope.writer;
         let target = ObjectKey::uuid(Kind::Statistics, shared);
         // A receipt may have just confirmed a lost PUT while its observed
@@ -180,11 +213,22 @@ impl Incremental {
             })
             .max()
             .unwrap_or(0);
+        let current = bucket(value);
+        if high >= current {
+            // The shared total already covers this local bucket (for example
+            // the same state was published by first publication). Drop the
+            // stale candidate instead of counting it twice.
+            return Ok(None);
+        }
+        let delta = current
+            .checked_sub(before)
+            .filter(|n| *n > 0)
+            .ok_or(ProtocolError::Transition)?;
         let count = high.checked_add(delta).ok_or(ProtocolError::Capacity)?;
-        Ok(Record::Statistics {
+        Ok(Some(Record::Statistics {
             song_id: value.song_uuid,
             counters: vec![Counter { writer_id, count }],
-        })
+        }))
     }
 }
 

@@ -360,3 +360,43 @@ fn a_detached_frozen_writer_cannot_be_dropped_by_starting_an_empty_binding() {
     );
     assert!(pass.has_pending());
 }
+
+#[test]
+fn copied_library_can_reissue_a_reviewed_playlist_as_a_fresh_edit_only_once() {
+    let (original, store, frozen) = hundred();
+    let copy = duplicate(&original);
+    let db = copy.db("new-install");
+    let journal = foreign(&copy, &db).confirm_join(&store).unwrap();
+    let publisher = Publisher {
+        store: &store,
+        writer_id: journal.scope.writer,
+        installation: journal.installation,
+    };
+    let pass = Incremental::open(&journal, &store).unwrap();
+    let (pass, count) = pass
+        .submit_new_edit(&journal, &store, A, &publisher)
+        .unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(pass.state().writer.last().unwrap().batch_id, 1);
+    assert_eq!(
+        pass.prior_writers()[0].retained.writer.frozen(),
+        frozen.writer.frozen()
+    );
+    let current = store.head(None).unwrap().unwrap();
+    assert_eq!(
+        current
+            .head
+            .receipts
+            .iter()
+            .find(|r| r.writer_id == A)
+            .unwrap()
+            .batch_id,
+        99
+    );
+    let reopened = Incremental::open(&journal, &store).unwrap();
+    assert!(!reopened.prior_writers()[0].pending());
+    assert!(reopened
+        .submit_new_edit(&journal, &store, A, &publisher)
+        .is_err());
+    assert!(store.head(Some(&current.token)).unwrap().is_none());
+}

@@ -25,6 +25,7 @@ import type {
   IpcCommandResultMap,
   IpcErrorDto,
   NormalizationPreference,
+  ObjectStoreSyncCommandArguments,
   SyncCommandArguments,
   Theme,
 } from "../ipc/ipc-types.generated";
@@ -36,7 +37,7 @@ type EmptyArgs = [args?: Record<string, never>];
  * JavaScript/Tauri invocation shape. Return values deliberately do not: they
  * are projected from Rust's generated `IpcCommandResultMap` below.
  */
-interface BridgeCommandArguments extends SyncCommandArguments {
+interface BridgeCommandArguments extends SyncCommandArguments, ObjectStoreSyncCommandArguments {
   get_audio_effects_snapshot: EmptyArgs;
   select_audio_effects_preset: [args: { id: string }];
   edit_audio_equalizer: [args: { curve: EqCurve }];

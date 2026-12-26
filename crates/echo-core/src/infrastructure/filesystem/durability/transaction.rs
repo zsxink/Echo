@@ -5,7 +5,7 @@ use super::{
     relative, write_checkpoint, DocumentKind, Hook, Marker, ValidationCache, WriteSessionState,
     LIMIT, MAX_ACTIVE, WINDOW,
 };
-use crate::domain::ids::LibraryRootId;
+use crate::domain::ids::{LibraryRootId, OperationId, RelativeMediaPath};
 use crate::domain::library::durability::StateKind;
 use crate::domain::library::durability::{
     CommitOutcome, CommitStatus, LibraryBatch, LibraryCommit, LibraryReplay,
@@ -13,7 +13,9 @@ use crate::domain::library::durability::{
 use crate::domain::library::{
     LibraryManifest, MANIFEST_PATH, OBJECT_STORE_COMPRESSED_VERSION, OBJECT_STORE_VERSION,
 };
+use crate::domain::object_store::evidence::{FileEvidence, FileStamp};
 use crate::domain::object_store::journal;
+use crate::domain::object_store::Digest;
 use crate::error::Error;
 use crate::infrastructure::filesystem::RootRegistry;
 
@@ -87,6 +89,7 @@ pub(in crate::infrastructure::filesystem) fn commit_edit(
     // Refuse capacity exhaustion before publishing any commit marker. Otherwise
     // a mandatory coverage snapshot could fail only after the new fact is saved.
     checkpoint::preflight_capacity(replay, &recovered.files, batch)?;
+    let mut validated: Vec<(RelativeMediaPath, FileStamp, Digest)> = Vec::new();
     for expected in &batch.expected {
         let path = portable::original_relative(expected.kind, expected.object_uuid, None);
         let actual = portable::read(registry, root, &path, portable::MAX_RECORD_BYTES)?;
@@ -97,7 +100,12 @@ pub(in crate::infrastructure::filesystem) fn commit_edit(
         }
     }
     for resource in &batch.resources {
-        validate_resource(registry, root, resource, hook)?;
+        let (stamp, digest) = validate_resource(registry, root, resource, hook)?;
+        validated.push((
+            RelativeMediaPath::new(&resource.relative_path)?,
+            stamp,
+            digest,
+        ));
     }
     let (seq, predecessor_digest) = replay.head().map_or((1, None), |(seq, digest)| {
         (seq + 1, Some(digest.to_owned()))
@@ -185,6 +193,14 @@ pub(in crate::infrastructure::filesystem) fn commit_edit(
         Ok(())
     })() {
         return Err(saved_error(batch.operation_id, error));
+    }
+    let operation = OperationId::from_uuid(batch.operation_id);
+    for (path, stamp, digest) in validated {
+        if stamp.is_strong() {
+            registry
+                .trusted_files()
+                .record(FileEvidence::new(root, operation, path, seq, stamp, digest));
+        }
     }
     Ok(outcome(&commit, CommitStatus::SavedPendingProjection))
 }

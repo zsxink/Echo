@@ -3,11 +3,14 @@ mod artist_cover;
 mod cover;
 mod deletion;
 mod members;
+mod overlay;
 mod playback;
 mod removal;
 use super::{durability_backfill, durability_projection, statements, storage, SqliteDatabase};
 use crate::application::library_commit::project_committed;
-use crate::application::ports::{ControlPlanePort, LocalLibraryEditPort};
+use crate::application::ports::{
+    ControlPlanePort, LocalLibraryEditPort, SongOverrideEditPort, SongOverrideValues,
+};
 use crate::domain::ids::{LibraryRootId, OperationId, PlaylistId, Revision, SongId};
 use crate::domain::library::durability::{ChangeOrigin, LibraryBatch, LibraryReplay, StateKind};
 use crate::domain::library::{
@@ -160,6 +163,36 @@ impl LocalLibraryEditPort for SqliteDatabase {
     ) -> Result<(), Error> {
         self.edit_library_playlist(control, root, id, name, device, PlaylistEdit::Rename)
             .map(|_| ())
+    }
+}
+
+impl SongOverrideEditPort for SqliteDatabase {
+    fn save_library_override(
+        &self,
+        control: &dyn ControlPlanePort,
+        root: LibraryRootId,
+        song: SongId,
+        values: &SongOverrideValues,
+        device: DeviceId,
+    ) -> Result<(), Error> {
+        let values = values.clone();
+        self.plan_library_edit(
+            control,
+            root,
+            device,
+            false,
+            move |c, authority, library, sequence, _| {
+                overlay::Overlay {
+                    root,
+                    song,
+                    values,
+                    device,
+                    library,
+                    sequence,
+                }
+                .plan(c, authority)
+            },
+        )
     }
 }
 

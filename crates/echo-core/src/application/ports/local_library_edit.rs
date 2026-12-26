@@ -4,6 +4,16 @@ use crate::domain::ids::{LibraryRootId, PlaylistId, SongId};
 use crate::domain::library::DeviceId;
 use crate::error::Error;
 
+/// The complete user-edited overlay values of one song. `None` clears that
+/// field; applying an overlay never copies or modifies the audio file.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SongOverrideValues {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub lyrics_text: Option<String>,
+}
+
 pub trait LocalLibraryEditPort: Send + Sync {
     /// Remove a stable member and freeze the remaining playlist in one operation.
     fn remove_library_member(
@@ -67,4 +77,27 @@ pub trait LocalLibraryEditPort: Send + Sync {
         name: &str,
         device: DeviceId,
     ) -> Result<(), Error>;
+}
+
+/// Freeze a song's complete display/lyrics override before projection.
+///
+/// This is deliberately separate from [`LocalLibraryEditPort`]: overlay edits
+/// are a distinct caller capability, and keeping the playlist/favorite surface
+/// within the six-method port limit avoids a god port.
+pub trait SongOverrideEditPort: Send + Sync {
+    /// Freeze the song's complete override snapshot before updating its read
+    /// model. Implementations without override storage refuse explicitly.
+    fn save_library_override(
+        &self,
+        _control: &dyn ControlPlanePort,
+        _root: LibraryRootId,
+        _song: SongId,
+        _values: &SongOverrideValues,
+        _device: DeviceId,
+    ) -> Result<(), Error> {
+        Err(Error::unavailable(
+            "song override",
+            "ordered override edit adapter is not configured",
+        ))
+    }
 }

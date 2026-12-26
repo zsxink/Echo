@@ -33,6 +33,7 @@ pub fn generated_typescript() -> String {
     out.push_str(super::normalization::typescript());
     out.push_str(super::playback_retry::typescript());
     out.push_str(super::sync::typescript());
+    out.push_str(super::object_store_sync::typescript());
 
     for (name, event) in [
         (
@@ -42,6 +43,10 @@ pub fn generated_typescript() -> String {
         ("PLAYER_QUEUE_EVENT", super::events::PLAYER_QUEUE_EVENT),
         ("PLAYER_EFFECTS_EVENT", super::events::PLAYER_EFFECTS_EVENT),
         ("SYNC_STATUS_EVENT", super::events::SYNC_STATUS_EVENT),
+        (
+            "OBJECT_STORE_SYNC_STATUS_EVENT",
+            super::events::OBJECT_STORE_SYNC_STATUS_EVENT,
+        ),
         ("FILE_OPEN_REQUEST", super::events::FILE_OPEN_REQUEST),
         (
             "LIBRARY_INVALIDATED_EVENT",
@@ -392,6 +397,45 @@ pub fn generated_typescript() -> String {
     out.push_str("  readonly seek: void;\n");
     out.push_str("  readonly report_library_view: void;\n");
     out.push_str("  readonly get_lyrics: SongLyricsDto;\n");
+    for command in [
+        "object_store_sync_status",
+        "object_store_sync_configure",
+        "object_store_sync_enable",
+        "object_store_sync_disable",
+        "object_store_sync_pause",
+        "object_store_sync_resume",
+        "object_store_sync_cancel",
+        "object_store_sync_now",
+        "object_store_sync_retry",
+        "object_store_sync_unbind",
+    ] {
+        let _ = writeln!(out, "  readonly {command}: ObjectStoreSyncStatusDto;");
+    }
+    out.push_str("  readonly object_store_sync_preview: ObjectStoreMergePreviewDto;\n");
+    out.push_str("  readonly object_store_sync_preview_confirm: ObjectStoreMergeConfirmDto;\n");
+    out.push_str("  readonly object_store_sync_preview_cancel: ObjectStoreActionOutcomeDto;\n");
+    out.push_str("  readonly object_store_sync_initial_scope: ObjectStoreInitialScopeDto;\n");
+    out.push_str(
+        "  readonly object_store_sync_initial_scope_confirm: ObjectStoreInitialScopeConfirmDto;\n",
+    );
+    out.push_str(
+        "  readonly object_store_sync_identity_conflicts: ObjectStoreIdentityConflictsDto;\n",
+    );
+    out.push_str("  readonly object_store_sync_identity_resolve: ObjectStoreIdentityResolveDto;\n");
+    out.push_str(
+        "  readonly object_store_sync_playlist_conflicts: ObjectStorePlaylistConflictsDto;\n",
+    );
+    out.push_str("  readonly object_store_sync_playlist_rename: ObjectStorePlaylistResolveDto;\n");
+    out.push_str("  readonly object_store_sync_deletion_reviews: ObjectStoreDeletionReviewsDto;\n");
+    out.push_str("  readonly object_store_sync_deletion_resolve: ObjectStoreDeletionResolveDto;\n");
+    out.push_str("  readonly object_store_sync_prior_writers: ObjectStorePriorWritersDto;\n");
+    out.push_str(
+        "  readonly object_store_sync_prior_writer_resolve: ObjectStorePriorWriterResolveDto;\n",
+    );
+    out.push_str("  readonly object_store_sync_repair_inspect: ObjectStoreRepairInspectionDto;\n");
+    out.push_str("  readonly object_store_sync_repair_confirm: ObjectStoreRepairOutcomeDto;\n");
+    out.push_str("  readonly object_store_sync_inventory: ObjectStoreInventoryDto;\n");
+    out.push_str("  readonly object_store_sync_inventory_cleanup: ObjectStoreCleanupReportDto;\n");
     out.push_str("}\n");
     out
 }

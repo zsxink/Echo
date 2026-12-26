@@ -3,6 +3,7 @@
 mod upload_server;
 
 use echo_core::application::ports::object_store::{StoreError, StoreResult};
+use echo_core::application::read_accounting::ReadStage;
 use echo_core::domain::object_store::{Digest, Resource, ResourceKind};
 use echo_object_store::{S3Client, UploadCheckpoint, UploadControl, UploadOutcome, UploadPolicy};
 use std::fs;
@@ -61,6 +62,10 @@ fn client() -> (Server, S3Client) {
     client.verify_transfer_contract(&server.cleanup()).unwrap();
     server.reset_log();
     (server, client)
+}
+
+fn fresh_client() -> (Server, S3Client) {
+    client()
 }
 
 fn original(bytes: &[u8]) -> (NamedTempFile, Resource) {
@@ -476,5 +481,159 @@ fn content_port_bounds_non_seekable_streams_and_validates_eof_before_publication
             Err(StoreError::Changed)
         );
         assert_eq!(server.active_uploads(), 0);
+    }
+}
+
+#[test]
+fn catalog_hits_do_not_read_local_bytes() {
+    let (server, client) = client();
+    let (file, item) = original(b"music");
+    let mut state = Control {
+        indexed: Some(item.clone()),
+        ..Control::default()
+    };
+    let accounting = client.read_accounting();
+    accounting.reset();
+    assert_eq!(
+        client.upload_file(
+            &item,
+            &file.path().with_extension("missing"),
+            UploadPolicy::default(),
+            &mut state
+        ),
+        Ok(UploadOutcome::Indexed)
+    );
+    assert!(server.requests().is_empty());
+    for stage in ReadStage::ALL {
+        assert_eq!(
+            accounting.bytes(stage),
+            0,
+            "trusted catalog hit read bytes in {}",
+            stage.as_str()
+        );
+    }
+}
+
+#[test]
+fn upload_accounting_separates_send_retry_resume_and_source_change_without_pre_read() {
+    // Single PUT reads and validates the exact bytes it sends once.
+    let (server, client) = client();
+    let (file, item) = original(b"music");
+    let policy = UploadPolicy {
+        single_put_limit: item.byte_len,
+        ..MULTI
+    };
+    let accounting = client.read_accounting();
+    accounting.reset();
+    client
+        .upload_file(&item, file.path(), policy, &mut Control::default())
+        .unwrap();
+    assert_eq!(server.get(&item.key()).unwrap(), b"music");
+    assert_eq!(accounting.bytes(ReadStage::UploadSend), 5);
+    assert_eq!(accounting.bytes(ReadStage::UploadRetry), 0);
+    assert_eq!(accounting.bytes(ReadStage::UploadResumePrefix), 0);
+    assert_eq!(accounting.bytes(ReadStage::UploadSourceChanged), 0);
+    assert_eq!(accounting.bytes(ReadStage::UploadRemoteVerify), 0);
+    assert_eq!(accounting.local_total(), 5);
+
+    // Fresh multipart also reads each part once, with no whole-file pre-read.
+    let (server, client) = fresh_client();
+    let bytes = vec![72; PART + 11];
+    let (file, item) = original(&bytes);
+    let accounting = client.read_accounting();
+    accounting.reset();
+    client
+        .upload_file(&item, file.path(), MULTI, &mut Control::default())
+        .unwrap();
+    assert_eq!(server.get(&item.key()).unwrap(), bytes);
+    assert_eq!(accounting.bytes(ReadStage::UploadSend), bytes.len() as u64);
+    assert_eq!(accounting.bytes(ReadStage::UploadRetry), 0);
+    assert_eq!(accounting.bytes(ReadStage::UploadResumePrefix), 0);
+    assert_eq!(accounting.bytes(ReadStage::UploadSourceChanged), 0);
+    assert_eq!(accounting.local_total(), bytes.len() as u64);
+
+    // A lost part reply is retried after re-reading the confirmed prefix.
+    let (server, client) = fresh_client();
+    let bytes = vec![72; PART + 11];
+    let (file, item) = original(&bytes);
+    let mut state = Control::default();
+    server.intercept(|r| {
+        if r.query.get("partNumber").is_some_and(|n| n == "2") {
+            Action::LoseResponse
+        } else {
+            Action::Pass
+        }
+    });
+    let accounting = client.read_accounting();
+    accounting.reset();
+    assert_eq!(
+        client.upload_file(&item, file.path(), MULTI, &mut state),
+        Err(StoreError::Unknown)
+    );
+    assert_eq!(accounting.local_total(), bytes.len() as u64);
+    assert_eq!(accounting.bytes(ReadStage::UploadSend), bytes.len() as u64);
+    assert_eq!(accounting.bytes(ReadStage::UploadRetry), 0);
+    assert_eq!(accounting.bytes(ReadStage::UploadResumePrefix), 0);
+    accounting.reset();
+    server.intercept(|_| Action::Pass);
+    client
+        .upload_file(&item, file.path(), MULTI, &mut state)
+        .unwrap();
+    assert_eq!(server.get(&item.key()).unwrap(), bytes);
+    assert_eq!(accounting.bytes(ReadStage::UploadResumePrefix), PART as u64);
+    assert_eq!(accounting.bytes(ReadStage::UploadRetry), 11);
+    assert_eq!(accounting.bytes(ReadStage::UploadSend), 0);
+    assert_eq!(accounting.bytes(ReadStage::UploadSourceChanged), 0);
+    assert_eq!(accounting.local_total(), bytes.len() as u64);
+
+    // Source content that no longer matches the expected digest is charged to
+    // source invalidation, never to a successful send.
+    let (server, client) = fresh_client();
+    let (file, item) = original(b"first");
+    let accounting = client.read_accounting();
+    accounting.reset();
+    fs::write(file.path(), b"other").unwrap();
+    assert_eq!(
+        client.upload_file(
+            &item,
+            file.path(),
+            UploadPolicy::default(),
+            &mut Control::default()
+        ),
+        Err(StoreError::Changed)
+    );
+    assert!(server.requests().iter().all(|r| r.method == "GET"));
+    assert_eq!(accounting.bytes(ReadStage::UploadSourceChanged), 5);
+    assert_eq!(accounting.bytes(ReadStage::UploadSend), 0);
+    assert_eq!(accounting.local_total(), 5);
+}
+
+#[test]
+fn source_replacement_during_send_is_charged_to_source_invalidation() {
+    for policy in [UploadPolicy::default(), MULTI] {
+        let (server, client) = client();
+        let (file, item) = original(b"first");
+        let path = file.path().to_owned();
+        server.reset_log();
+        server.intercept(move |r| {
+            if (policy.single_put_limit != 0 && r.method == "GET")
+                || (policy.single_put_limit == 0 && r.method == "PUT")
+            {
+                let replacement = NamedTempFile::new_in(path.parent().unwrap()).unwrap();
+                fs::write(replacement.path(), b"first").unwrap();
+                replacement.persist(&path).unwrap();
+            }
+            Action::Pass
+        });
+        let accounting = client.read_accounting();
+        accounting.reset();
+        assert_eq!(
+            client.upload_file(&item, file.path(), policy, &mut Control::default()),
+            Err(StoreError::Changed)
+        );
+        assert!(server.get(&item.key()).is_none());
+        assert_eq!(accounting.bytes(ReadStage::UploadSourceChanged), 5);
+        assert_eq!(accounting.bytes(ReadStage::UploadSend), 0);
+        assert_eq!(accounting.local_total(), 5);
     }
 }

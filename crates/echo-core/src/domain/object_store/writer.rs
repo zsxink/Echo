@@ -454,6 +454,18 @@ impl WriterState {
         Ok(next)
     }
 
+    /// Drop pending intents whose operation IDs are being replaced after a
+    /// reliably terminated identity conflict. Never touches a frozen request.
+    ///
+    /// # Errors
+    /// Rejects an active frozen batch or a corrupt remaining outbox.
+    pub(crate) fn discard_pending(&mut self, operation_ids: &BTreeSet<Uuid>) -> Result<()> {
+        check(self.frozen.is_none(), ProtocolError::Transition)?;
+        self.pending
+            .retain(|op| !operation_ids.contains(&op.operation_id));
+        self.validate()
+    }
+
     fn observe(&mut self, head: &Head) -> Result<()> {
         self.observed_version = head.version;
         self.observed_digest = Digest::of(&head.encode()?);

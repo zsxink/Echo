@@ -78,15 +78,19 @@ impl Endpoint {
     pub(crate) fn url(&self, key: &str, query: &[(&str, &str)]) -> StoreResult<Url> {
         let mut url = self.origin.clone();
         if key.is_empty() {
-            // Bucket enumeration must be explicitly scoped. Reject duplicate
-            // prefix values even if a proxy would keep only the first one.
-            let mut prefixes = query.iter().filter(|(k, _)| *k == "prefix");
-            if !prefixes
-                .next()
-                .is_some_and(|(_, p)| p.starts_with(&self.prefix))
-                || prefixes.next().is_some()
-            {
-                return Err(StoreError::Denied);
+            // Bucket enumeration and version listing must be explicitly scoped
+            // to the configured prefix. Bucket versioning state is the only
+            // unscoped bucket read allowed by the adapter.
+            let bucket_config = query.len() == 1 && query[0] == ("versioning", "");
+            if !bucket_config {
+                let mut prefixes = query.iter().filter(|(k, _)| *k == "prefix");
+                if !prefixes
+                    .next()
+                    .is_some_and(|(_, p)| p.starts_with(&self.prefix))
+                    || prefixes.next().is_some()
+                {
+                    return Err(StoreError::Denied);
+                }
             }
         } else {
             if !valid_key(key) || self.prefix.len() + key.len() > 1024 {

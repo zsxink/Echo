@@ -1,7 +1,10 @@
 //! Blocking capabilities for a single event-driven sync round. A worker must
 //! release directory locks before calling either remote port.
+pub mod claims;
 pub mod download;
+pub mod maintenance;
 use crate::domain::library::durability::{CommitOutcome, LibraryBatch};
+use crate::domain::library::LibraryRelativePath;
 use crate::domain::object_store::{Head, PageRef, ProtocolError, Resource};
 use crate::{error::Error, LibraryRootId};
 use std::io::Read;
@@ -68,6 +71,17 @@ pub trait ContentStore: Send + Sync {
     fn open(&self, resource: &Resource, start: Start<'_>) -> StoreResult<ContentStream>;
     /// The adapter must verify the bytes before exposing the final object.
     fn create(&self, resource: &Resource, reader: &mut dyn Read) -> StoreResult<String>;
+}
+
+/// Read a local original for upload or targeted repair. `None` means the
+/// original is absent or unavailable; it never authorizes deletion or upload
+/// of a different file.
+pub trait LocalOriginalSource: Send + Sync {
+    fn open(
+        &self,
+        root: LibraryRootId,
+        path: &LibraryRelativePath,
+    ) -> Result<Option<Box<dyn Read + Send>>, Error>;
 }
 
 /// Inbound metadata and its applied range form one durable directory edit.

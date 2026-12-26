@@ -35,6 +35,7 @@ impl Recovery {
         let mut deletions = BTreeMap::new();
         let mut baselines = BTreeMap::new();
         let mut frontier = None;
+        let mut initial = None;
         for change in states
             .into_iter()
             .filter(|s| s.kind == StateKind::ObjectStore)
@@ -60,6 +61,7 @@ impl Recovery {
                 | Body::Identity { .. }
                 | Body::Anchor { .. }
                 | Body::Confirmed { .. } => (),
+                Body::InitialScope { scope } => initial = Some(*scope),
                 Body::Predecessor {
                     writer,
                     disposition,
@@ -114,6 +116,7 @@ impl Recovery {
                 playlists,
                 deletions,
                 baselines,
+                initial,
             }),
         ))
     }

@@ -30,6 +30,10 @@ pub enum Action {
     LoseResponse,
     Race(Vec<u8>),
     Reply(u16, String),
+    /// Replace another key's bytes (new `ETag`) before evaluating this request's
+    /// conditions, e.g. to simulate a concurrent claim version change.
+    #[allow(dead_code)]
+    ReplaceKey(String, Vec<u8>),
 }
 
 pub struct Server {
@@ -118,6 +122,26 @@ impl Server {
             .map(|b| b.bytes.clone())
     }
 
+    #[allow(dead_code)]
+    pub fn keys(&self) -> Vec<String> {
+        self.state.lock().unwrap().objects.keys().cloned().collect()
+    }
+
+    #[allow(dead_code)]
+    pub fn etag(&self, key: &str) -> Option<String> {
+        self.state
+            .lock()
+            .unwrap()
+            .objects
+            .get(key)
+            .map(|b| b.tag.clone())
+    }
+
+    #[allow(dead_code)]
+    pub fn allow_writer_claim_deletes(&self, allowed: bool) {
+        self.state.lock().unwrap().writer_may_delete_claims = allowed;
+    }
+
     pub fn requests(&self) -> Vec<Request> {
         self.state.lock().unwrap().requests.clone()
     }
@@ -158,11 +182,15 @@ fn serve(socket: TcpStream, config: Arc<ServerConfig>, state: &Mutex<State>) {
     let method = words.next().unwrap().to_owned();
     let path = words.next().unwrap();
     let url = reqwest::Url::parse(&format!("https://localhost{path}")).unwrap();
-    let key = url
-        .path()
-        .strip_prefix("/test-bucket/scope/")
-        .unwrap()
-        .to_owned();
+    let key = if matches!(url.path(), "/test-bucket" | "/test-bucket/") {
+        String::new()
+    } else {
+        let rest = url
+            .path()
+            .strip_prefix("/test-bucket/scope")
+            .unwrap_or_else(|| panic!("unexpected request path {}", url.path()));
+        rest.strip_prefix('/').unwrap_or(rest).to_owned()
+    };
     let query = url
         .query_pairs()
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
@@ -293,6 +321,7 @@ struct State {
     uploads: BTreeMap<(String, String), Parts>,
     requests: Vec<Request>,
     hook: Option<Interceptor>,
+    writer_may_delete_claims: bool,
 }
 
 impl State {
@@ -310,6 +339,9 @@ impl State {
             }
             Action::Race(bytes) => {
                 self.objects.insert(req.key.clone(), Blob::new(bytes));
+            }
+            Action::ReplaceKey(key, bytes) => {
+                self.objects.insert(key, Blob::new(bytes));
             }
             Action::Pass | Action::LoseResponse => {}
         }
@@ -333,6 +365,9 @@ impl State {
         }) {
             return Reply::status(if req.method == "GET" { 304 } else { 412 });
         }
+        if req.method == "GET" && req.query.get("list-type").is_some_and(|v| v == "2") {
+            return self.list_objects(req);
+        }
         if req.query.contains_key("uploads") && req.method == "POST" {
             let id = format!("id+/={}", Uuid::new_v4());
             self.uploads
@@ -351,7 +386,12 @@ impl State {
                 reply
             }
             "DELETE" if req.headers["authorization"].contains("Credential=writer/") => {
-                Reply::status(403)
+                if self.writer_may_delete_claims && req.key.starts_with("claims/") {
+                    self.objects.remove(&req.key);
+                    Reply::status(204)
+                } else {
+                    Reply::status(403)
+                }
             }
             "DELETE" => {
                 self.objects.remove(&req.key);
@@ -359,6 +399,21 @@ impl State {
             }
             _ => Reply::status(400),
         }
+    }
+
+    fn list_objects(&self, req: &Request) -> Reply {
+        let prefix = req.query.get("prefix").cloned().unwrap_or_default();
+        let mut contents = String::new();
+        let mut count = 0;
+        for key in self.objects.keys() {
+            if key.starts_with(&prefix) {
+                write!(contents, "<Contents><Key>scope/{key}</Key></Contents>").unwrap();
+                count += 1;
+            }
+        }
+        Reply::xml(format!(
+            "<ListBucketResult><Prefix>{prefix}</Prefix><KeyCount>{count}</KeyCount><IsTruncated>false</IsTruncated>{contents}</ListBucketResult>"
+        ))
     }
 
     fn multipart(&mut self, req: &Request, body: Vec<u8>, id: &str) -> Reply {

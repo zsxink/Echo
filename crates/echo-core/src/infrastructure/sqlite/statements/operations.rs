@@ -428,7 +428,8 @@ pub(crate) fn lyrics_candidates(
         .map_err(storage)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(storage)?;
-    rows.into_iter()
+    let mut candidates = rows
+        .into_iter()
         .map(|(source, kind, raw, timed, parse_error)| {
             let source =
                 super::super::conversion::lyrics_source_from_db(&source).map_err(to_sql_error)?;
@@ -438,24 +439,61 @@ pub(crate) fn lyrics_candidates(
                 .transpose()
                 .map_err(to_sql_error)?
                 .unwrap_or_default();
-            // `plain` rows keep their readable text in raw_text; `empty` rows
-            // are user clearings whose block-fallback semantics must survive
-            // the round-trip.
-            let plain_text = (kind == "plain").then(|| raw.clone().unwrap_or_default());
-            let mut candidate = LyricsCandidate::with_raw_text(
-                source,
-                raw.unwrap_or_default(),
-                lines,
-                plain_text,
-                parse_error,
-            );
+            // `plain` rows keep their original text in raw_text. The readable
+            // plain form is the parsed, line-trimmed text, matching both a
+            // fresh scan and the override fallback below, so a reload never
+            // changes the effective lyrics. `empty` rows are user clearings
+            // whose block-fallback semantics must survive the round-trip.
+            let raw_text = raw.unwrap_or_default();
+            let plain_text = (kind == "plain").then(|| {
+                crate::infrastructure::metadata::lrc::parse_lrc(&raw_text, source)
+                    .plain_text()
+                    .map_or_else(|| raw_text.clone(), ToOwned::to_owned)
+            });
+            let mut candidate =
+                LyricsCandidate::with_raw_text(source, raw_text, lines, plain_text, parse_error);
             if kind == "empty" {
                 candidate.mark_empty_override();
             }
             Ok(candidate)
         })
         .collect::<rusqlite::Result<Vec<LyricsCandidate>>>()
-        .map_err(storage)
+        .map_err(storage)?;
+    if !candidates
+        .iter()
+        .any(|candidate| candidate.source() == LyricsSource::Override)
+    {
+        let lyrics_text: Option<Option<String>> = connection
+            .query_row(
+                "SELECT lyrics_text FROM song_overrides WHERE song_uuid = ?1",
+                params![song.to_string()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(storage)?;
+        if let Some(Some(text)) = lyrics_text {
+            candidates.push(override_candidate_from_text(&text));
+        }
+    }
+    Ok(candidates)
+}
+
+/// Rebuild the override candidate after a projection loss from the durable
+/// override row. Timed LRC lines are parsed again so a rebuilt SQLite still
+/// serves the same effective lyrics.
+fn override_candidate_from_text(text: &str) -> LyricsCandidate {
+    if text.trim().is_empty() {
+        let mut candidate = LyricsCandidate::with_raw_text(
+            LyricsSource::Override,
+            text.to_owned(),
+            Vec::new(),
+            None,
+            None,
+        );
+        candidate.mark_empty_override();
+        return candidate;
+    }
+    crate::infrastructure::metadata::lrc::parse_lrc(text, LyricsSource::Override)
 }
 
 const fn lyrics_source_to_db(source: LyricsSource) -> &'static str {

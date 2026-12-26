@@ -17,6 +17,10 @@ pub(super) struct Evidence {
 }
 
 impl Evidence {
+    pub(super) const fn matches_length(&self, length: u64) -> bool {
+        self.length == length
+    }
+
     fn capture(file: &File) -> StoreResult<Self> {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;

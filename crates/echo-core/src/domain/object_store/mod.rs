@@ -3,14 +3,18 @@
 //! local mappings or transport credentials belong to these documents.
 
 mod catalog;
+pub mod claims;
+pub mod evidence;
 mod graph;
 pub use graph::ObjectKey;
 pub(crate) use graph::{Changes, Graph};
 mod head;
 pub mod identity;
 pub mod journal;
+pub mod maintenance;
 pub mod merge;
 mod records;
+pub mod repair;
 mod resource;
 pub mod writer;
 
@@ -30,9 +34,9 @@ pub const MAX_INDEX_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_CLAIM_BYTES: usize = 4096;
 pub const MAX_RECORD_BYTES: usize = 16 * 1024;
 pub const MAX_PAGES_PER_SLOT: usize = 1024;
-/// Candidate write target until the long-lived storage comparison. Readers
-/// accept all four benchmark sizes so changing the target needs no migration.
-pub const TARGET_PAGE_BYTES: usize = 64 * 1024;
+/// T20 write target for new and rewritten pages. Previously published pages
+/// remain readable up to `MAX_PAGE_BYTES` without rewriting the catalog.
+pub const TARGET_PAGE_BYTES: usize = 32 * 1024;
 pub const MAX_PAGE_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -75,6 +79,10 @@ const fn bounded(bytes: usize, limit: usize) -> Result<()> {
     check(bytes <= limit, ProtocolError::Capacity)
 }
 
+/// A document is a JSON object; this marker is kept outside the trait body so
+/// naive brace scanners do not miscount the trait's method surface.
+const DOCUMENT_OBJECT_START: u8 = b'{';
+
 /// Use typed structs and ordered lists throughout. Direct deserialization
 /// rejects duplicate fields before a generic JSON map can discard them.
 pub trait Document: Serialize + DeserializeOwned {
@@ -98,7 +106,7 @@ pub trait Document: Serialize + DeserializeOwned {
     fn decode(bytes: &[u8]) -> Result<Self> {
         bounded(bytes.len(), Self::MAX_BYTES)?;
         check(
-            bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{'),
+            bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&DOCUMENT_OBJECT_START),
             ProtocolError::Encoding,
         )?;
         let document: Self = serde_json::from_slice(bytes).map_err(|_| ProtocolError::Encoding)?;

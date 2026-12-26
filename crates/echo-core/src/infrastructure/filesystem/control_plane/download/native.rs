@@ -11,6 +11,7 @@ mod media;
 
 use super::{DownloadIntent, DownloadSlot, Error, LibraryRootId, Uuid};
 use crate::application::ports::object_store::download::Prefix;
+use crate::application::read_accounting::ReadStage;
 use crate::infrastructure::filesystem::RootRegistry;
 use crate::RelativeMediaPath;
 use handles::{
@@ -23,6 +24,8 @@ use std::io::{self, ErrorKind, Read, Result, Seek, Write};
 
 const DATA: &str = "download.part";
 const RECEIPT: &str = "download.json";
+const TEMP: &str = "download.json.tmp";
+const VERSION: u32 = 1;
 const LIMIT: u64 = 1024 * 1024;
 #[derive(Clone, Copy)]
 enum Access {
@@ -114,6 +117,7 @@ fn previous(base: &Dir, intent: &DownloadIntent, verify: bool) -> Result<Option<
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Evidence {
+    format_version: u32,
     intent: DownloadIntent,
     root: (u64, u64),
     target_dir: (u64, u64),
@@ -128,17 +132,14 @@ impl Evidence {
             && self.digest == self.intent.destination.content_hash
     }
 
-    fn read(dir: &Dir) -> Result<Self> {
-        let mut bytes = Vec::new();
-        regular(dir, RECEIPT, Access::Read)?
-            .take(LIMIT + 1)
-            .read_to_end(&mut bytes)?;
+    fn parse(bytes: &[u8]) -> Result<Self> {
         if bytes.len() as u64 > LIMIT {
             return Err(invalid());
         }
         let (checksum, body): (String, Self) =
-            serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-        if checksum != body.checksum()?
+            serde_json::from_slice(bytes).map_err(|_| invalid())?;
+        if body.format_version != VERSION
+            || checksum != body.checksum()?
             || body.part.len > body.intent.destination.byte_length
             || (body.part.len == body.intent.destination.byte_length && !body.ready())
             || body.token.len() > 4096
@@ -146,6 +147,25 @@ impl Evidence {
             return Err(invalid());
         }
         Ok(body)
+    }
+
+    fn read(dir: &Dir) -> Result<Self> {
+        let mut bytes = Vec::new();
+        regular(dir, RECEIPT, Access::Read)?
+            .take(LIMIT + 1)
+            .read_to_end(&mut bytes)?;
+        Self::parse(&bytes)
+    }
+
+    fn read_or_damaged(dir: &Dir) -> Result<Option<Self>> {
+        let file = match regular(dir, RECEIPT, Access::Read) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let mut bytes = Vec::new();
+        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        Ok(Self::parse(&bytes).ok())
     }
 
     fn checksum(&self) -> Result<String> {
@@ -158,20 +178,46 @@ impl Evidence {
         if bytes.len() as u64 > LIMIT {
             return Err(invalid());
         }
-        let name = Uuid::new_v4().to_string();
-        let mut file = regular(dir, &name, Access::New)?;
-        let result = (|| -> Result<()> {
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            handles::replace(dir, &name, RECEIPT)?;
-            Ok(())
-        })();
+        clear_temp(dir)?;
+        let mut file = regular(dir, TEMP, Access::New)?;
+        let written = file.write_all(&bytes).and_then(|()| file.sync_all());
+        drop(file);
+        let result = written.and_then(|()| handles::replace(dir, TEMP, RECEIPT));
         if let Err(error) = result {
-            let _ = remove_file(dir, &name);
+            let _ = remove_file(dir, TEMP);
             return Err(error);
         }
         dir.sync_all()
     }
+}
+
+fn clear_temp(dir: &Dir) -> Result<()> {
+    match regular(dir, TEMP, Access::Read) {
+        Ok(file) => {
+            drop(file);
+            remove_file(dir, TEMP)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn reset_damaged(dir: &Dir) -> Result<()> {
+    let mut present = Vec::new();
+    for name in [DATA, RECEIPT, TEMP] {
+        match regular(dir, name, Access::Read) {
+            Ok(file) => {
+                drop(file);
+                present.push(name);
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    for name in present {
+        remove_file(dir, name)?;
+    }
+    Ok(())
 }
 
 struct Slot {
@@ -225,29 +271,44 @@ pub(super) fn stage(
         };
         (data, evidence, false)
     } else {
-        let mut evidence = Evidence::read(&dir)?;
-        // A repair can rotate the physical key without changing the digest
-        // or business operation. A partial prefix cannot cross that boundary.
-        space_changed = evidence.intent.resource_space != intent.resource_space;
-        evidence.intent.resource_space = intent.resource_space;
-        if evidence.intent != *intent
-            || evidence.root != identity(&base)?
-            || evidence.target_dir != target_id
-            || previous(&base, intent, false)? != evidence.previous
-        {
-            return Err(invalid());
-        }
-        if let Some(file) = existing(&dir, DATA, Access::Update)? {
-            if stamp(&file)?.id != evidence.part.id {
-                return Err(invalid());
+        match Evidence::read_or_damaged(&dir)? {
+            None => {
+                reset_damaged(&dir)?;
+                if existing(&target, &name, Access::Read)?.is_some() {
+                    return Err(invalid());
+                }
+                let (data, evidence) = initialize(&base, &dir, &target, &name, intent)?;
+                (data, evidence, false)
             }
-            (file, evidence, false)
-        } else {
-            let file = regular(&target, &name, Access::Read)?;
-            if !evidence.ready() || stamp(&file)? != evidence.part {
-                return Err(invalid());
+            Some(mut evidence) => {
+                // A repair can rotate the physical key without changing the digest
+                // or business operation. A partial prefix cannot cross that boundary.
+                space_changed = evidence.intent.resource_space != intent.resource_space;
+                evidence.intent.resource_space = intent.resource_space;
+                if evidence.intent != *intent
+                    || evidence.root != identity(&base)?
+                    || evidence.target_dir != target_id
+                    || previous(&base, intent, false)? != evidence.previous
+                {
+                    return Err(invalid());
+                }
+                if let Some(file) = existing(&dir, DATA, Access::Update)? {
+                    if stamp(&file)?.id != evidence.part.id {
+                        return Err(invalid());
+                    }
+                    (file, evidence, false)
+                } else if let Some(file) = existing(&target, &name, Access::Read)? {
+                    if !evidence.ready() || stamp(&file)? != evidence.part {
+                        return Err(invalid());
+                    }
+                    (file, evidence, true)
+                } else {
+                    reset_damaged(&dir)?;
+                    space_changed = false;
+                    let (data, evidence) = initialize(&base, &dir, &target, &name, intent)?;
+                    (data, evidence, false)
+                }
             }
-            (file, evidence, true)
         }
     };
     let mut slot = Slot {
@@ -283,6 +344,7 @@ fn initialize(
     let data = regular(dir, DATA, Access::New)?;
     data.sync_all()?;
     let evidence = Evidence {
+        format_version: VERSION,
         intent: intent.clone(),
         root: identity(base)?,
         target_dir: identity(target)?,
@@ -307,6 +369,9 @@ impl Slot {
         let offset = self.evidence.part.len;
         self.data.rewind()?;
         let read = io::copy(&mut (&mut self.data).take(offset), &mut hasher)?;
+        self.registry
+            .accounting()
+            .add(ReadStage::RecoveryReread, read);
         if read != offset || hasher.finalize().to_hex().as_str() != self.evidence.digest {
             self.reset()?;
             hasher.reset();
@@ -393,7 +458,11 @@ impl Slot {
 
 impl Write for Slot {
     fn write(&mut self, buf: &[u8]) -> Result<usize> {
-        self.data.write(buf)
+        let written = self.data.write(buf)?;
+        self.registry
+            .accounting()
+            .add(ReadStage::TransferValidation, written as u64);
+        Ok(written)
     }
     fn flush(&mut self) -> Result<()> {
         self.data.flush()
@@ -447,6 +516,7 @@ pub(super) fn complete(
     {
         return Err(invalid());
     }
+    clear_temp(&dir)?;
     remove_file(&dir, RECEIPT)?;
     drop(guard);
     drop(dir);

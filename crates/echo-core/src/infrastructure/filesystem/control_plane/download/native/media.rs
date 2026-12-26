@@ -28,7 +28,7 @@ pub(super) fn validate(file: &File, mime: &str) -> Result<()> {
     } else if mime.starts_with("image/") {
         let mut bytes = Vec::new();
         file.take(5 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
-        crate::application::artwork::validate(&bytes, mime).is_ok()
+        crate::application::validate_cover(&bytes, mime).is_ok()
     } else {
         let mut text = String::new();
         file.take(2 * 1024 * 1024 + 1).read_to_string(&mut text)?;

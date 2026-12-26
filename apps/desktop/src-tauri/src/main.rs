@@ -28,7 +28,7 @@ use std::{
 // `-D warnings` clippy stays green on Windows/Linux.
 #[cfg(target_os = "macos")]
 use echo_core::application::ports::CoverCache;
-use echo_core::application::ports::SystemTrashPort;
+use echo_core::application::ports::{LibraryRepository, SystemTrashPort};
 #[cfg(not(target_os = "macos"))]
 use echo_core::domain::state::PlaybackState;
 use echo_desktop::ipc::events;
@@ -36,10 +36,17 @@ use echo_desktop::platform::local_state::{CloseBehavior, DesktopStateStore};
 use echo_desktop::platform::status_menu::StatusMenuSink;
 #[cfg(not(target_os = "macos"))]
 use echo_desktop::platform::status_menu::{self, PlaySummary};
+use echo_desktop::platform::sync_security::OsSecureStore;
 use echo_desktop::platform::trash::{TrashCrateBackend, TrashWithBackend};
 use echo_desktop::player::coordinator::PlaybackCoordinator;
 use echo_desktop::player::port::{PlayerCommand, PlayerError, PlayerPort};
 use echo_desktop::runtime::app::assemble;
+use echo_desktop::runtime::object_store::presentation::{config_summary, map_status};
+use echo_desktop::runtime::object_store::{
+    capabilities_for, CoreBackend, ObjectStoreRuntime, ObjectStoreRuntimeDeps,
+    ObjectStoreRuntimeOptions, ObjectStoreStatus, ObjectStoreSyncService, ObjectStoreVault,
+    S3Transport,
+};
 use echo_desktop::runtime::player;
 use echo_desktop::runtime::services::AppServices;
 use echo_desktop::runtime::{trash_worker::TrashFinalizationWorker, StartupSupervisor};
@@ -67,6 +74,7 @@ mod macos_status_row;
 #[cfg(any(target_os = "macos", test))]
 mod macos_window_lifecycle;
 mod notch;
+mod object_store_sync_commands;
 mod open_targets;
 mod player_sync;
 mod restore_retry;
@@ -443,6 +451,65 @@ fn wire_composition(
     app.manage(trash_worker);
     app.manage(routed.registry.clone());
     app.manage(routed.deps.clone());
+
+    // Object-store library sync (task 5.2). The secure vault is already
+    // configured above; reuse the same global vault and app-data scope. The
+    // production S3 transport and Core-backed advanced-operation backend are
+    // composed here; capabilities still depend on the active root's persisted
+    // config and the presence of sync/maintenance credentials in the vault.
+    let object_store_vault = ObjectStoreVault::new(Arc::new(OsSecureStore));
+    let object_store_app = app.handle().clone();
+    let object_store_observer_vault = object_store_vault.clone();
+    let object_store_libraries = routed.database.clone();
+    let object_store_status_observer = Arc::new(move |status: ObjectStoreStatus| {
+        let config = object_store_libraries
+            .active_root()
+            .ok()
+            .flatten()
+            .and_then(|root| {
+                object_store_observer_vault
+                    .load_config(root.id())
+                    .ok()
+                    .flatten()
+            })
+            .map(|config| config_summary(&config, &object_store_observer_vault));
+        let capabilities = capabilities_for(
+            object_store_libraries.as_ref(),
+            &object_store_observer_vault,
+        );
+        let dto = map_status(&status, config, capabilities);
+        let _ = object_store_app.emit(events::OBJECT_STORE_SYNC_STATUS_EVENT, &dto);
+    });
+    let object_store_transport: Arc<dyn echo_desktop::runtime::object_store::ObjectStoreTransport> =
+        Arc::new(S3Transport::new(
+            routed.registry.clone(),
+            routed.download.clone(),
+        ));
+    let object_store_runtime = ObjectStoreRuntime::new(
+        ObjectStoreRuntimeDeps {
+            control: routed.deps.control.clone(),
+            projection: routed.database.clone(),
+            libraries: routed.database.clone(),
+            devices: routed.deps.device_id.clone(),
+            vault: object_store_vault,
+            transport: object_store_transport.clone(),
+            scan: routed.deps.clone(),
+        },
+        ObjectStoreRuntimeOptions {
+            status_observer: Some(object_store_status_observer),
+            ..ObjectStoreRuntimeOptions::default()
+        },
+    );
+    let object_store_backend = Arc::new(CoreBackend::new(
+        object_store_runtime.clone(),
+        routed.deps.clone(),
+        object_store_transport,
+    ));
+    app.manage(Arc::new(ObjectStoreSyncService::new(
+        object_store_runtime,
+        routed.database.clone(),
+        object_store_backend,
+    )));
     // Constructing this boundary performs no discovery, listening or requests.
     // A previously saved host/peer role is restored below after the status
     // notifier is installed, so startup can report progress to the UI.

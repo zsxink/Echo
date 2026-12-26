@@ -1,12 +1,18 @@
 //! A deletion is a conditional decision about a graph, never a collection of
 //! independently sendable tombstones. No physical object is deleted here.
 use super::{outgoing, Error, Incoming, Incremental, Result};
+use crate::application::object_store::join::lyrics_text;
 use crate::application::object_store::{
-    publication::Publisher, recovery::Journal, Change, ObjectKey,
+    publication::Publisher, recovery::Journal, Catalog, Change, ObjectKey,
 };
 use crate::application::ports::object_store::StoreError;
+use crate::domain::ids::Revision;
 use crate::domain::library::durability::{LibraryBatch, StateKind};
-use crate::domain::library::{PortableRecord, RecordKind};
+use crate::domain::library::{
+    next_hlc, DeviceId, FavoriteRecord, HybridLogicalClock, LibraryRelativePath, OverrideRecord,
+    PlayStatsRecord, PlaylistItemRecord, PlaylistRecord, PortableAssetReference, PortableRecord,
+    PortableRecordEnvelope, RecordKind, SongRecord, TombstoneRecord,
+};
 use crate::domain::object_store::identity::{IdentityMap, Status};
 use crate::domain::object_store::journal::{
     deletion::{affected, related, same_records},
@@ -16,7 +22,7 @@ use crate::domain::object_store::writer::Intent;
 use crate::domain::object_store::{Kind, Outcome, ProtocolError, Record};
 use crate::domain::sync::{DeleteIntentState, LocalDeleteIntent};
 use crate::error::Error as LocalError;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 /// The caller must display the current group before explicitly overriding a
@@ -42,6 +48,18 @@ impl DeletionReview {
     #[must_use]
     pub fn changed(&self) -> bool {
         !same_records(&self.observed, &self.current)
+    }
+
+    /// The local object key this review covers.
+    #[must_use]
+    pub const fn key(&self) -> LocalKey {
+        self.key
+    }
+
+    /// The terminal local directory operation that produced the deletion.
+    #[must_use]
+    pub const fn source(&self) -> Uuid {
+        self.source
     }
 }
 
@@ -256,6 +274,343 @@ impl Incremental {
         self.save(journal, next, receipt)
     }
 
+    /// Translate one incoming remote group into a local remote-origin batch.
+    /// Used by explicit keep-remote recovery so the normal receiver validates
+    /// the exact translated after-images before anything is committed.
+    ///
+    /// # Errors
+    /// Rejects invalid portable records or an unresolved local song identity.
+    pub fn restore_batch(
+        &self,
+        journal: &Journal<'_>,
+        incoming: &Incoming,
+        device: DeviceId,
+    ) -> Result<Option<LibraryBatch>> {
+        Self::restore_batch_with(
+            journal,
+            incoming,
+            device,
+            &self.identities,
+            &self.state,
+            &self.catalog,
+        )
+    }
+
+    /// Same translation as [`Self::restore_batch`] with explicit state so a
+    /// caller can build the receiver closure while holding a mutable pass.
+    ///
+    /// # Errors
+    /// Rejects invalid portable records or an unresolved local song identity.
+    #[allow(clippy::too_many_lines)] // One ordered receiver translation for every record kind.
+    pub fn restore_batch_with(
+        journal: &Journal<'_>,
+        incoming: &Incoming,
+        device: DeviceId,
+        identities: &IdentityMap,
+        state: &Recovery,
+        catalog: &Catalog,
+    ) -> Result<Option<LibraryBatch>> {
+        let durability = journal.control.durability().ok_or(Error::Pending)?;
+        let replay = durability.recover(journal.root)?;
+        let mut local_songs: BTreeMap<Uuid, SongRecord> = BTreeMap::new();
+        let mut song_tombstones: BTreeMap<Uuid, TombstoneRecord> = BTreeMap::new();
+        let mut local_overrides: BTreeMap<Uuid, OverrideRecord> = BTreeMap::new();
+        let mut local_favorites: BTreeMap<Uuid, FavoriteRecord> = BTreeMap::new();
+        let mut local_playlists: BTreeMap<Uuid, PlaylistRecord> = BTreeMap::new();
+        let mut local_members: BTreeMap<Uuid, PlaylistItemRecord> = BTreeMap::new();
+        let mut local_stats: BTreeMap<Uuid, PlayStatsRecord> = BTreeMap::new();
+        for envelope in replay
+            .checkpoint
+            .iter()
+            .flat_map(|checkpoint| &checkpoint.records)
+            .chain(
+                replay
+                    .commits
+                    .iter()
+                    .flat_map(|commit| &commit.batch.records),
+            )
+        {
+            match envelope.record() {
+                PortableRecord::Song(song) => {
+                    local_songs.insert(song.song_uuid, song.clone());
+                    song_tombstones.remove(&song.song_uuid);
+                }
+                PortableRecord::Favorite(record) => {
+                    local_favorites.insert(record.song_uuid, record.clone());
+                }
+                PortableRecord::Override(record) => {
+                    local_overrides.insert(record.song_uuid, record.clone());
+                }
+                PortableRecord::Playlist(record) => {
+                    local_playlists.insert(record.playlist_uuid, record.clone());
+                }
+                PortableRecord::PlaylistItem(record) => {
+                    local_members.insert(record.item_uuid, record.clone());
+                }
+                PortableRecord::PlayStats(record) => {
+                    local_stats.insert(record.song_uuid, record.clone());
+                }
+                PortableRecord::Tombstone(tombstone) => match tombstone.deleted_kind {
+                    RecordKind::Song => {
+                        local_songs.remove(&tombstone.object_uuid);
+                        song_tombstones.insert(tombstone.object_uuid, tombstone.clone());
+                    }
+                    RecordKind::Favorite => {
+                        local_favorites.remove(&tombstone.object_uuid);
+                    }
+                    RecordKind::Override => {
+                        local_overrides.remove(&tombstone.object_uuid);
+                    }
+                    RecordKind::Playlist => {
+                        local_playlists.remove(&tombstone.object_uuid);
+                    }
+                    RecordKind::PlaylistItem => {
+                        local_members.remove(&tombstone.object_uuid);
+                    }
+                    RecordKind::PlayStats => {
+                        local_stats.remove(&tombstone.object_uuid);
+                    }
+                    RecordKind::Tombstone => (),
+                },
+            }
+        }
+        let mut records = Vec::new();
+        for record in incoming.local_records(identities)? {
+            let portable = match record {
+                Record::Resource { .. } | Record::ArtistCover { .. } => continue,
+                Record::Song {
+                    song_id,
+                    audio,
+                    path,
+                    added_at,
+                    title,
+                    artist,
+                    album,
+                    ..
+                } => {
+                    let song = if let Some(local) = local_songs.get(&song_id) {
+                        local.clone()
+                    } else if let Some(tombstone) = song_tombstones.get(&song_id) {
+                        SongRecord {
+                            song_uuid: song_id,
+                            revision: Revision::from_u64(
+                                tombstone.revision.as_u64().saturating_add(1),
+                            ),
+                            updated_by_device_id: device,
+                            hlc: next_hlc(tombstone.hlc, tombstone.hlc.wall_secs),
+                            media_path: LibraryRelativePath::new(&format!(
+                                "media/{}",
+                                path.normalized()
+                            ))?,
+                            content_hash: audio.to_string(),
+                            added_at,
+                            title,
+                            artist,
+                            album,
+                        }
+                    } else {
+                        SongRecord {
+                            song_uuid: song_id,
+                            revision: Revision::INITIAL,
+                            updated_by_device_id: device,
+                            hlc: HybridLogicalClock::new(1, 0),
+                            media_path: LibraryRelativePath::new(&format!(
+                                "media/{}",
+                                path.normalized()
+                            ))?,
+                            content_hash: audio.to_string(),
+                            added_at,
+                            title,
+                            artist,
+                            album,
+                        }
+                    };
+                    PortableRecord::Song(song)
+                }
+                Record::Playlist {
+                    playlist_id,
+                    name,
+                    created_at,
+                    cover,
+                } => {
+                    let key = LocalKey {
+                        kind: RecordKind::Playlist,
+                        id: playlist_id,
+                    };
+                    if let Some(&source) = state.candidates.get(&key) {
+                        journal.candidate(key, source)?
+                    } else if let Some(local) = local_playlists.get(&playlist_id).filter(|local| {
+                        local.display_name == name
+                            && local.created_at == created_at
+                            && playlist_cover_matches(local, cover)
+                    }) {
+                        PortableRecord::Playlist(local.clone())
+                    } else {
+                        let cover_asset = match cover {
+                            Some(digest) => {
+                                let Some(Record::Resource { resource }) =
+                                    catalog.get(ObjectKey::resource(digest))
+                                else {
+                                    return Ok(None);
+                                };
+                                Some(PortableAssetReference {
+                                    content_hash: digest.to_string(),
+                                    byte_len: resource.byte_len,
+                                    mime: resource.mime.clone(),
+                                })
+                            }
+                            None => None,
+                        };
+                        PortableRecord::Playlist(PlaylistRecord {
+                            playlist_uuid: playlist_id,
+                            revision: Revision::INITIAL,
+                            updated_by_device_id: device,
+                            hlc: HybridLogicalClock::new(1, 0),
+                            display_name: name,
+                            created_at,
+                            cover_asset,
+                        })
+                    }
+                }
+                Record::Member {
+                    member_id,
+                    playlist_id,
+                    song_id,
+                    append_key,
+                    added_at,
+                    ..
+                } => {
+                    let local = local_members.get(&member_id).filter(|local| {
+                        local.playlist_uuid == playlist_id
+                            && local.song_uuid == song_id
+                            && local.added_at == added_at
+                    });
+                    PortableRecord::PlaylistItem(local.map_or_else(
+                        || PlaylistItemRecord {
+                            item_uuid: member_id,
+                            revision: Revision::INITIAL,
+                            updated_by_device_id: device,
+                            hlc: HybridLogicalClock::new(1, 0),
+                            playlist_uuid: playlist_id,
+                            song_uuid: song_id,
+                            position: append_key,
+                            added_at,
+                        },
+                        Clone::clone,
+                    ))
+                }
+                Record::Favorite { song_id, liked } => {
+                    let local = local_favorites
+                        .get(&song_id)
+                        .filter(|local| local.is_favorite == liked);
+                    PortableRecord::Favorite(local.map_or_else(
+                        || FavoriteRecord {
+                            song_uuid: song_id,
+                            revision: Revision::INITIAL,
+                            updated_by_device_id: device,
+                            hlc: HybridLogicalClock::new(1, 0),
+                            is_favorite: liked,
+                            favorited_at: None,
+                        },
+                        Clone::clone,
+                    ))
+                }
+                Record::Overlay {
+                    song_id,
+                    title,
+                    artist,
+                    album,
+                    lyrics,
+                    ..
+                } => {
+                    let local = local_overrides.get(&song_id).filter(|local| {
+                        local.title == title
+                            && local.artist == artist
+                            && local.album == album
+                            && local_lyrics_digest(local) == lyrics
+                    });
+                    PortableRecord::Override(local.map_or_else(
+                        || {
+                            let text = lyrics_text(
+                                durability,
+                                journal.root,
+                                lyrics,
+                                local_overrides.get(&song_id),
+                            );
+                            OverrideRecord {
+                                song_uuid: song_id,
+                                revision: Revision::INITIAL,
+                                updated_by_device_id: device,
+                                hlc: HybridLogicalClock::new(1, 0),
+                                title,
+                                artist,
+                                album,
+                                lyrics_text: text,
+                            }
+                        },
+                        Clone::clone,
+                    ))
+                }
+                Record::Statistics { song_id, counters } => {
+                    let total = counters
+                        .iter()
+                        .try_fold(0u64, |sum, counter| sum.checked_add(counter.count))
+                        .ok_or(ProtocolError::Capacity)?;
+                    let local = local_stats.get(&song_id).filter(|local| {
+                        local
+                            .by_device
+                            .values()
+                            .try_fold(0u64, |sum, count| sum.checked_add(*count))
+                            == Some(total)
+                    });
+                    PortableRecord::PlayStats(local.map_or_else(
+                        || {
+                            let mut by_device = BTreeMap::new();
+                            if total > 0 {
+                                by_device.insert(device.as_uuid(), total);
+                            }
+                            PlayStatsRecord {
+                                song_uuid: song_id,
+                                revision: Revision::INITIAL,
+                                updated_by_device_id: device,
+                                hlc: HybridLogicalClock::new(1, 0),
+                                by_device,
+                            }
+                        },
+                        Clone::clone,
+                    ))
+                }
+                Record::Tombstone {
+                    target, object_id, ..
+                } => {
+                    let deleted_kind = match target {
+                        Kind::Song => RecordKind::Song,
+                        Kind::Favorite => RecordKind::Favorite,
+                        Kind::Playlist => RecordKind::Playlist,
+                        Kind::Member => RecordKind::PlaylistItem,
+                        Kind::Overlay => RecordKind::Override,
+                        Kind::Statistics => RecordKind::PlayStats,
+                        _ => return Ok(None),
+                    };
+                    PortableRecord::Tombstone(TombstoneRecord {
+                        object_uuid: object_id,
+                        deleted_kind,
+                        revision: Revision::INITIAL,
+                        updated_by_device_id: device,
+                        hlc: HybridLogicalClock::new(1, 0),
+                    })
+                }
+            };
+            records.push(PortableRecordEnvelope::new(portable, None)?);
+        }
+        Ok(Some(LibraryBatch::new(
+            Uuid::new_v4(),
+            journal.scope.local,
+            crate::domain::library::durability::ChangeOrigin::Remote,
+            records,
+        )))
+    }
+
     pub(super) fn defer(
         &self,
         next: &mut Recovery,
@@ -364,4 +719,29 @@ fn clear(next: &mut Recovery, key: LocalKey, source: Uuid) {
         .retain(|k, id| *id != source || !covered(*k));
     next.baselines
         .retain(|k, _| next.candidates.contains_key(k));
+}
+
+fn playlist_cover_matches(
+    local: &PlaylistRecord,
+    cover: Option<crate::domain::object_store::Digest>,
+) -> bool {
+    match (&local.cover_asset, cover) {
+        (None, None) => true,
+        (Some(asset), Some(digest)) => {
+            asset
+                .content_hash
+                .parse::<crate::domain::object_store::Digest>()
+                .ok()
+                == Some(digest)
+        }
+        _ => false,
+    }
+}
+
+fn local_lyrics_digest(local: &OverrideRecord) -> Option<crate::domain::object_store::Digest> {
+    let text = local
+        .lyrics_text
+        .as_deref()
+        .filter(|text| !text.is_empty())?;
+    Some(crate::domain::object_store::Digest::of(text.as_bytes()))
 }

@@ -3,7 +3,7 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-/// Trial settings for the sustained workload. A manual or lifecycle sync can
+/// Event-driven edit and playback batching for v1. A manual or lifecycle sync can
 /// always drain a smaller batch, including after a restart.
 #[derive(Debug, Clone, Copy)]
 pub struct BatchWindow {

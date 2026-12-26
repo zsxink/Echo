@@ -6,6 +6,8 @@
     target_os = "linux",
     target_os = "android"
 ))]
+#[path = "object_store_receive/evidence.rs"]
+mod evidence;
 #[path = "support/object_store.rs"]
 mod memory;
 
@@ -38,7 +40,7 @@ use std::{
     fs,
     io::{self, Cursor, Read, Write},
     path::PathBuf,
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 use uuid::Uuid;
 
@@ -50,10 +52,11 @@ const PREFIX: usize = 2711;
 
 struct Fixture {
     dir: tempfile::TempDir,
+    registry: RootRegistry,
     control: RootControlPlane,
     root: LibraryRootId,
     scope: Scope,
-    db: SqliteDatabase,
+    db: Arc<SqliteDatabase>,
     resource: Resource,
     batch: LibraryBatch,
 }
@@ -66,13 +69,14 @@ impl Fixture {
         fs::create_dir(&path).unwrap();
         let registry = RootRegistry::new();
         registry.register(root, &path);
-        let control = RootControlPlane::new(registry);
+        let control = RootControlPlane::new(registry.clone());
         let local = LibraryId::from_uuid(Uuid::new_v4());
         control
             .write_manifest(root, &LibraryManifest::new(local, "test"))
             .unwrap();
-        let db = SqliteDatabase::open(dir.path().join("db")).unwrap();
-        LibraryRepository::upsert(&db, &LibraryRoot::new(root, path, true, true)).unwrap();
+        let db = Arc::new(SqliteDatabase::open(dir.path().join("db")).unwrap());
+        db.configure_library_control(Arc::new(control.clone()));
+        LibraryRepository::upsert(db.as_ref(), &LibraryRoot::new(root, path, true, true)).unwrap();
         let mut head = Head::initial(Uuid::new_v4(), Uuid::new_v4());
         head.mode = Mode::Normal;
         head.initial_publish.complete = true;
@@ -92,6 +96,7 @@ impl Fixture {
         };
         let mut f = Self {
             dir,
+            registry,
             control,
             root,
             scope: state.scope,
@@ -122,7 +127,7 @@ impl Fixture {
     fn journal(&self) -> Journal<'_> {
         Journal {
             control: &self.control,
-            projection: &self.db,
+            projection: self.db.as_ref(),
             root: self.root,
             scope: self.scope,
             installation: memory::installation(self.root, self.scope.local),
@@ -149,7 +154,10 @@ impl Fixture {
     fn reopen(&mut self) {
         let registry = RootRegistry::new();
         registry.register(self.root, self.path(""));
-        self.control = RootControlPlane::new(registry);
+        self.control = RootControlPlane::new(registry.clone());
+        self.db
+            .configure_library_control(Arc::new(self.control.clone()));
+        self.registry = registry;
     }
     fn path(&self, path: &str) -> PathBuf {
         self.dir.path().join("library").join(path)
@@ -168,7 +176,7 @@ impl Fixture {
     ) -> Result<CommitOutcome, Error> {
         Receiver {
             journal: &self.journal(),
-            libraries: &self.db,
+            libraries: self.db.as_ref(),
             files,
             store,
         }
@@ -343,7 +351,7 @@ fn wrong_digest_length_or_media_type_never_becomes_playable() {
 
 #[test]
 fn t05_edit_unbind_and_root_switch_leave_verified_download_unapplied() {
-    for case in 0..3 {
+    for case in 0..4 {
         let f = Fixture::new();
         let remote = Remote(|_| {
             match case {
@@ -354,7 +362,17 @@ fn t05_edit_unbind_and_root_switch_leave_verified_download_unapplied() {
                         .suspend(&journal.recover().unwrap().unwrap())
                         .unwrap();
                 }
-                _ => LibraryRepository::deactivate(&f.db, f.root).unwrap(),
+                2 => LibraryRepository::deactivate(f.db.as_ref(), f.root).unwrap(),
+                _ => {
+                    let other = LibraryRootId::new();
+                    let path = f.dir.path().join("other-library");
+                    fs::create_dir(&path).unwrap();
+                    LibraryRepository::upsert(
+                        f.db.as_ref(),
+                        &LibraryRoot::new(other, path, true, true),
+                    )
+                    .unwrap();
+                }
             }
             Ok(stream(AUDIO))
         });

@@ -4,6 +4,7 @@ use crate::{etag, S3Client, UploadPolicy};
 use echo_core::application::ports::object_store::{
     ContentStore, ContentStream, Start, StoreError, StoreResult,
 };
+use echo_core::application::read_accounting::ReadStage;
 use echo_core::domain::object_store::{Digest, Record, Resource};
 use reqwest::blocking::Response;
 use reqwest::header::{CONTENT_ENCODING, CONTENT_RANGE};
@@ -63,10 +64,21 @@ impl ContentStore for S3Client {
         let key = resource.key();
         if !policy.multipart(resource.byte_len)? {
             let bytes = chunk(reader, resource.byte_len)?;
-            require_eof(reader)?;
+            let read = bytes.len() as u64;
+            if let Err(error) = require_eof(reader) {
+                let stage = if error == StoreError::Invalid {
+                    ReadStage::UploadSourceChanged
+                } else {
+                    ReadStage::UploadSend
+                };
+                self.accounting.add(stage, read);
+                return Err(error);
+            }
             if Digest::of(&bytes) != resource.digest {
+                self.accounting.add(ReadStage::UploadSourceChanged, read);
                 return Err(StoreError::Invalid);
             }
+            self.accounting.add(ReadStage::UploadSend, read);
             return self.put_original(&key, bytes);
         }
         if !self.multipart_verified {
@@ -129,18 +141,43 @@ impl S3Client {
         let mut tags = vec![];
         let mut hash = blake3::Hasher::new();
         let mut remaining = resource.byte_len;
+        let mut read_total = 0u64;
         while remaining > 0 {
             let len = remaining.min(part_size as u64);
-            let bytes = chunk(reader, len)?;
+            let bytes = match chunk(reader, len) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    self.accounting.add(ReadStage::UploadSend, read_total);
+                    return Err(error);
+                }
+            };
+            read_total = read_total.saturating_add(bytes.len() as u64);
             hash.update(&bytes);
             let number = u16::try_from(tags.len() + 1).map_err(|_| StoreError::Invalid)?;
-            tags.push(self.put_part(key, id, number, bytes)?);
+            match self.put_part(key, id, number, bytes) {
+                Ok(tag) => tags.push(tag),
+                Err(error) => {
+                    self.accounting.add(ReadStage::UploadSend, read_total);
+                    return Err(error);
+                }
+            }
             remaining -= len;
         }
-        require_eof(reader)?;
+        if let Err(error) = require_eof(reader) {
+            let stage = if error == StoreError::Invalid {
+                ReadStage::UploadSourceChanged
+            } else {
+                ReadStage::UploadSend
+            };
+            self.accounting.add(stage, read_total);
+            return Err(error);
+        }
         if hash.finalize().to_hex().as_str() != resource.digest.to_string() {
+            self.accounting
+                .add(ReadStage::UploadSourceChanged, read_total);
             return Err(StoreError::Invalid);
         }
+        self.accounting.add(ReadStage::UploadSend, read_total);
         self.complete_upload(key, id, &tags)
     }
 }

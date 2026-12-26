@@ -5,6 +5,8 @@ pub use artist::ArtistEdit;
 mod capture;
 pub(crate) mod deletion;
 pub use deletion::Deletion;
+mod initial;
+pub use initial::{InitialException, InitialItem, InitialScope};
 mod playlist;
 pub use playlist::PlaylistView;
 mod predecessor;
@@ -145,6 +147,10 @@ pub enum Body {
     Binding {
         enabled: bool,
     },
+    /// Exclusive first-publication scope and confirmed range changes.
+    InitialScope {
+        scope: Box<InitialScope>,
+    },
     /// The earlier writer stays immutable. A terminal observed by its copy
     /// belongs to the new scope and can outlive replacement of the remote slot.
     Predecessor {
@@ -217,6 +223,7 @@ impl Fact {
                 mapping.local,
             )),
             Body::Binding { .. } => serde_json::to_vec(&("binding", scope.local)),
+            Body::InitialScope { .. } => serde_json::to_vec(&("initial_scope", scope)),
             Body::Predecessor { writer, .. } => serde_json::to_vec(&("predecessor", scope, writer)),
             Body::Writer { .. } => serde_json::to_vec(&("writer", scope)),
             Body::Frozen { .. } => serde_json::to_vec(&("frozen", scope)),
@@ -287,6 +294,7 @@ impl Fact {
             }
             Body::Identity { mapping } => mapping.valid(),
             Body::Binding { .. } => true,
+            Body::InitialScope { scope } => scope.valid(),
             Body::Predecessor {
                 writer,
                 disposition,
@@ -349,6 +357,7 @@ pub struct Recovery {
     pub playlists: BTreeMap<Uuid, PlaylistView>,
     pub deletions: BTreeMap<LocalKey, Deletion>,
     pub baselines: BTreeMap<LocalKey, PortableRecord>,
+    pub initial: Option<InitialScope>,
 }
 
 impl Recovery {
@@ -365,7 +374,22 @@ impl Recovery {
             playlists: BTreeMap::new(),
             deletions: BTreeMap::new(),
             baselines: BTreeMap::new(),
+            initial: None,
         }
+    }
+
+    /// Whether the private working set still requires the full incremental
+    /// round: any local outbox/candidate/edit/deletion, a waiting playlist
+    /// definition, or retained predecessor evidence.
+    #[must_use]
+    pub fn has_pending_work(&self) -> bool {
+        !self.writer.pending().is_empty()
+            || self.writer.frozen().is_some()
+            || !self.candidates.is_empty()
+            || !self.artist_edits.is_empty()
+            || !self.deletions.is_empty()
+            || self.playlists.values().any(|view| view.waiting.is_some())
+            || !self.predecessors.is_empty()
     }
 
     /// Move a converted candidate into the writer without losing a newer edit.
@@ -430,6 +454,11 @@ impl Recovery {
                     || p.frontier.complete > self.frontier.complete
                     || (p.frontier.observed == self.frontier.observed
                         && p.frontier.observed_digest != self.frontier.observed_digest)
+                    || match (&p.initial, &self.initial) {
+                        (Some(before), Some(after)) => before.validate_successor(after).is_err(),
+                        (Some(_), None) => true,
+                        _ => false,
+                    }
             })
         {
             return Err(invalid());
@@ -473,6 +502,13 @@ impl Recovery {
             add(Body::Progress {
                 frontier: self.frontier,
             })?;
+        }
+        if let Some(initial) = &self.initial {
+            if previous.and_then(|p| p.initial.as_ref()) != Some(initial) {
+                add(Body::InitialScope {
+                    scope: Box::new(initial.clone()),
+                })?;
+            }
         }
         let pending = |w: &WriterState| {
             w.pending()

@@ -196,6 +196,24 @@ impl Publisher<'_> {
         catalog: &mut Catalog,
         writer: &mut WriterState,
         goal: Goal,
+        save: impl FnMut(&WriterState) -> Result<(), Error>,
+        wait: impl FnMut(Duration) -> StoreResult<()>,
+    ) -> PublishResult<Progress> {
+        self.resume_guarded(catalog, writer, goal, |_| true, save, wait)
+    }
+
+    /// Like [`Self::resume`], but a changed root may not re-stage an apply
+    /// request unless `allow_apply` agrees with the refreshed catalog. A
+    /// rejected apply is reliably terminated as `not_applied` instead.
+    ///
+    /// # Errors
+    /// Same as [`Self::resume`].
+    pub fn resume_guarded(
+        &self,
+        catalog: &mut Catalog,
+        writer: &mut WriterState,
+        goal: Goal,
+        mut allow_apply: impl FnMut(&Catalog) -> bool,
         mut save: impl FnMut(&WriterState) -> Result<(), Error>,
         mut wait: impl FnMut(Duration) -> StoreResult<()>,
     ) -> PublishResult<Progress> {
@@ -219,7 +237,17 @@ impl Publisher<'_> {
                 let jitter = u64::from(Uuid::new_v4().as_bytes()[0]) % 25;
                 wait(Duration::from_millis((25 << attempt) + jitter))?;
             }
-            self.replan(catalog, writer, goal, &mut save)?;
+            let cancel = goal == Goal::Apply
+                && writer
+                    .frozen()
+                    .is_some_and(|batch| batch.cancellation.is_none())
+                && !allow_apply(catalog);
+            self.replan(
+                catalog,
+                writer,
+                if cancel { Goal::Cancel } else { goal },
+                &mut save,
+            )?;
             let batch = writer.frozen().ok_or(ProtocolError::Transition)?;
             let (token, candidate) = batch
                 .cancellation

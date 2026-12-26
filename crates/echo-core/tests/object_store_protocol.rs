@@ -233,6 +233,7 @@ fn capacity_errors_are_explicit_before_any_truncation() {
 
 #[test]
 fn fifty_thousand_songs_and_single_slot_skew_fit_the_v1_limits() {
+    assert_eq!(TARGET_PAGE_BYTES, 32 * 1024);
     let seed = DataPage::decode(sample!("song")).unwrap().records.remove(0);
     for skew in [false, true] {
         let mut records = Vec::with_capacity(50_000);
@@ -261,46 +262,63 @@ fn fifty_thousand_songs_and_single_slot_skew_fit_the_v1_limits() {
         }
         records.sort_by_cached_key(Record::key);
         let kind = records[0].kind();
-        let mut index = TypeIndex {
-            format_version: 1,
-            kind,
-            ranges: Vec::new(),
-        };
-        let mut per_slot = [0usize; 256];
-        let mut total = 0;
-        for slice in records.chunk_by(|a, b| a.key().slot() == b.key().slot()) {
-            for batch in slice.chunks(TARGET_PAGE_BYTES / 384) {
-                let first = batch[0].key();
-                let last = batch.last().unwrap().key();
-                let page = DataPage {
-                    format_version: 1,
-                    kind,
-                    slot: first.slot(),
-                    records: batch.to_vec(),
-                };
-                let bytes = page.encode().unwrap();
-                assert!(bytes.len() <= TARGET_PAGE_BYTES);
-                per_slot[usize::from(first.slot())] += 1;
-                total += batch.len();
-                index.ranges.push(PageRange {
-                    first,
-                    last,
-                    page: PageRef::new(Uuid::from_u128(1), Uuid::from_u128(total as u128), &bytes),
-                });
+        for (kib, songs, resources) in [
+            (32, (762, 3, 259_674), (589, 589, 200_897)),
+            (64, (506, 2, 172_378), (295, 295, 100_643)),
+            (128, (256, 1, 87_341), (147, 147, 50_176)),
+            (256, (256, 1, 87_341), (74, 74, 25_356)),
+        ] {
+            let target = kib * 1024;
+            let mut index = TypeIndex {
+                format_version: 1,
+                kind,
+                ranges: Vec::new(),
+            };
+            let mut per_slot = [0usize; 256];
+            let mut total = 0;
+            for slice in records.chunk_by(|a, b| a.key().slot() == b.key().slot()) {
+                for batch in slice.chunks(target / 384) {
+                    let first = batch[0].key();
+                    let last = batch.last().unwrap().key();
+                    let page = DataPage {
+                        format_version: 1,
+                        kind,
+                        slot: first.slot(),
+                        records: batch.to_vec(),
+                    };
+                    let bytes = page.encode().unwrap();
+                    assert!(bytes.len() <= target);
+                    per_slot[usize::from(first.slot())] += 1;
+                    total += batch.len();
+                    index.ranges.push(PageRange {
+                        first,
+                        last,
+                        page: PageRef::new(
+                            Uuid::from_u128(1),
+                            Uuid::from_u128(total as u128),
+                            &bytes,
+                        ),
+                    });
+                }
             }
-        }
-        assert_eq!(total, 50_000);
-        let bytes = index.encode().unwrap();
-        assert_eq!(TypeIndex::decode(&bytes).unwrap(), index);
-        assert_eq!(
-            per_slot.iter().filter(|n| **n > 0).count(),
-            if skew { 1 } else { 256 }
-        );
-        println!(
-            "{kind:?}: {} bytes in index, {} pages total, {} pages in largest slot",
+            assert_eq!(total, 50_000);
+            let bytes = index.encode().unwrap();
+            assert_eq!(TypeIndex::decode(&bytes).unwrap(), index);
+            assert_eq!(
+                per_slot.iter().filter(|n| **n > 0).count(),
+                if skew { 1 } else { 256 }
+            );
+            let largest = per_slot.into_iter().max().unwrap();
+            assert_eq!(
+                (index.ranges.len(), largest, bytes.len()),
+                if skew { resources } else { songs },
+                "{kib} KiB {kind:?}"
+            );
+            println!(
+            "{kib} KiB {kind:?}: {} bytes in index, {} pages total, {largest} pages in largest slot",
             bytes.len(),
             index.ranges.len(),
-            per_slot.iter().max().unwrap()
         );
+        }
     }
 }

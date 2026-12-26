@@ -591,7 +591,15 @@ impl<B: Backend> ActorLoop<B> {
                     let mut discrete = false;
                     match name.as_str() {
                         "time-pos" => self.position = Some(value),
-                        "duration" => self.duration = Some(value),
+                        "duration" => {
+                            // `duration` is per-file metadata, not a continuous
+                            // clock: mpv reports it once after load. A paused
+                            // load has no later time-pos tick to carry it, so
+                            // throttling it would leave the progress range
+                            // unknown until the user presses play.
+                            self.duration = Some(value);
+                            discrete = true;
+                        }
                         // mpv reports volume in 0.0–100.0; we keep 0.0–1.0.
                         "volume" => {
                             let volume = (value / 100.0).clamp(0.0, 1.0);

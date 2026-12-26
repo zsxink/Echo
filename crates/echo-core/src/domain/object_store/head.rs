@@ -76,6 +76,19 @@ pub struct Head {
 }
 
 impl Head {
+    /// Allocate a fresh resource space that differs from the previous one.
+    /// The protocol forbids reusing a space after maintenance; UUID v4 makes
+    /// accidental reuse with any historical space negligible.
+    #[must_use]
+    pub fn fresh_resource_space_id(previous: Uuid) -> Uuid {
+        loop {
+            let candidate = Uuid::new_v4();
+            if !candidate.is_nil() && candidate != previous {
+                return candidate;
+            }
+        }
+    }
+
     #[must_use]
     pub fn initial(library_id: Uuid, writer_id: Uuid) -> Self {
         Self {
@@ -98,6 +111,57 @@ impl Head {
             indexes: Vec::new(),
             receipts: Vec::new(),
         }
+    }
+
+    /// Enter exclusive maintenance without changing the published tree.
+    ///
+    /// # Errors
+    /// Rejects non-normal roots, nil task IDs and invalid successors.
+    pub fn enter_maintenance(&self, task_id: Uuid, purpose: MaintenancePurpose) -> Result<Self> {
+        self.validate()?;
+        check(
+            self.mode == Mode::Normal && !task_id.is_nil(),
+            ProtocolError::Transition,
+        )?;
+        let mut next = self.next()?;
+        next.mode = Mode::Maintenance;
+        next.maintenance = Some(Maintenance { task_id, purpose });
+        self.validate_successor(&next)?;
+        Ok(next)
+    }
+
+    /// Exit maintenance with a fresh resource space and publication ID.
+    /// The caller must not reuse any previous space or page publication ID.
+    ///
+    /// # Errors
+    /// Rejects a root that is not in maintenance or an invalid successor.
+    pub fn exit_maintenance(&self) -> Result<Self> {
+        let space = Self::fresh_resource_space_id(self.resource_space_id);
+        self.exit_maintenance_with_space(space)
+    }
+
+    /// Exit maintenance using a caller-selected fresh resource space. This is
+    /// the shared entry point for repair, which creates new objects in that
+    /// space before publishing the successor.
+    ///
+    /// # Errors
+    /// Rejects a root that is not in maintenance, a reused space or an
+    /// invalid successor.
+    pub fn exit_maintenance_with_space(&self, resource_space_id: Uuid) -> Result<Self> {
+        self.validate()?;
+        check(
+            self.mode == Mode::Maintenance
+                && self.maintenance.is_some()
+                && !resource_space_id.is_nil()
+                && resource_space_id != self.resource_space_id,
+            ProtocolError::Transition,
+        )?;
+        let mut next = self.next()?;
+        next.mode = Mode::Normal;
+        next.maintenance = None;
+        next.resource_space_id = resource_space_id;
+        self.validate_successor(&next)?;
+        Ok(next)
     }
 
     /// Start a new candidate. Retry a lost response with the same candidate

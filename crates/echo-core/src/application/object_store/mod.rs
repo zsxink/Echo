@@ -2,9 +2,14 @@
 //! raw page bodies. A new root becomes visible only after all changed references
 //! validate. The caller persists local application progress separately.
 pub mod batching;
+pub mod claims;
+pub mod evidence;
 pub mod identity;
 pub mod incremental;
+pub mod join;
+pub mod maintenance;
 mod plan;
+pub mod presentation;
 pub mod publication;
 pub mod receive;
 pub mod recovery;

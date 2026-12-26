@@ -421,3 +421,37 @@ fn inherited_deletion_receipt_does_not_acknowledge_a_later_playlist_edit() {
     f.apply(&mut sync);
     assert!(!sync.has_pending());
 }
+
+#[test]
+fn keep_remote_restores_tombstoned_song_with_a_newer_revision_and_readable_manifest() {
+    use echo_core::application::object_store::identity::Evidence;
+    use echo_core::application::object_store::join::LocalManifest;
+
+    let mut f = Fixture::new();
+    f.initial();
+    finalize(&f, begin(&f));
+    let mut sync = pass(&f);
+    let review = sync.review_deletion(&f.journal(), TRACK).unwrap();
+    let state = sync.state().clone();
+    let catalog = Catalog::load(&f.store).unwrap();
+    sync.keep_remote(&f.journal(), &publisher(&f), &review, |incoming, map| {
+        Incremental::restore_batch_with(
+            &f.journal(),
+            incoming,
+            f.db.current_device_id(),
+            map,
+            &state,
+            &catalog,
+        )
+        .map_err(|_| echo_core::error::Error::conflict("restore translation failed"))
+    })
+    .unwrap();
+    f.reopen();
+    let replay = f.control.durability().unwrap().recover(f.root).unwrap();
+    let manifest = LocalManifest::read(&replay, &Evidence::default()).unwrap();
+    assert!(manifest.songs.contains_key(&TRACK.id));
+    assert!(!manifest.deleted_songs.contains(&TRACK.id));
+}
+
+#[path = "object_store_restore.rs"]
+mod restore;

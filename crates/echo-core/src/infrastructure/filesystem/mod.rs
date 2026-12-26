@@ -35,6 +35,7 @@ pub(crate) mod private_dir;
 pub mod registry;
 pub(crate) mod retained;
 pub mod staging;
+pub(crate) mod stamp;
 pub mod walker;
 pub mod watcher;
 

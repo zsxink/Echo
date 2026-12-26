@@ -41,6 +41,62 @@ beforeEach(() => {
   mocks.setInvoke("sync_status", syncStatus());
   mocks.setInvoke("sync_storage_space", { libraryRoot: "root-1", availableBytes: null });
   mocks.setInvoke("sync_conflicts", []);
+  mocks.setInvoke("object_store_sync_status", {
+    configured: false,
+    enabled: false,
+    paused: false,
+    phase: "unconfigured",
+    syncState: "unconfigured",
+    activeRound: null,
+    saved: { plays: 0, operations: 0 },
+    transferring: {
+      active: false,
+      roundId: null,
+      pendingOperations: 0,
+      pendingCandidates: 0,
+      pendingIncoming: 0,
+    },
+    pending: {
+      operations: 0,
+      candidates: 0,
+      incoming: 0,
+      frozenBatch: false,
+      confirmedBatch: null,
+      waitingUploads: 0,
+      conflicts: 0,
+    },
+    complete: { version: null, observedVersion: null, offlineComplete: false },
+    waiting: {
+      waitingUploads: 0,
+      eligible: false,
+      reason: null,
+      timeoutTakeoverAvailable: false,
+      canRetry: false,
+      messageKey: "objectStoreSync.waiting.none",
+    },
+    conflict: {
+      active: false,
+      kind: null,
+      canRetry: false,
+      messageKey: "objectStoreSync.conflict.none",
+    },
+    config: null,
+    lastFailure: null,
+    credentialRequired: false,
+    capabilities: {
+      transport: false,
+      preview: false,
+      initialScope: false,
+      identity: false,
+      playlistConflicts: false,
+      deletionReviews: false,
+      priorWriters: false,
+      repair: false,
+      inventory: false,
+      cleanup: false,
+      unsupportedReason: "objectStoreSync.unsupported.coreBindingUnavailable",
+    },
+  });
 });
 
 describe("SettingsView close behavior", () => {
@@ -272,11 +328,12 @@ describe("SettingsView panel mounting", () => {
         expect(liveIntervals.size).toBe(0);
       }
 
-      // One interval and one subscription per mount, not one per visit.
+      // One interval and one subscription per sync feature on each mount (LAN
+      // sync plus object-store sync), not one per visit.
       expect(cycles).toEqual([
-        { intervals: 1, subscriptions: 1 },
-        { intervals: 1, subscriptions: 1 },
-        { intervals: 1, subscriptions: 1 },
+        { intervals: 1, subscriptions: 2 },
+        { intervals: 1, subscriptions: 2 },
+        { intervals: 1, subscriptions: 2 },
       ]);
     } finally {
       listenMock.mockImplementation(originalListen);

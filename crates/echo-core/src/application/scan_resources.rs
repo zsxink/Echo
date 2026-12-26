@@ -87,14 +87,31 @@ pub(super) fn verify_parsed_audio(
     root: LibraryRootId,
     parsed: &ParsedOutcome,
 ) -> Result<super::ports::FileMeta, Error> {
+    use crate::application::read_accounting::ReadStage;
     let file = &parsed.file;
     let before = deps.fs.file_meta(root, &file.path)?;
-    let hash = deps.hasher.hash(root, &file.path)?;
-    let after = deps.fs.file_meta(root, &file.path)?;
     let expected = super::ports::FileMeta {
         size: file.size,
         modified_ns: file.mtime_ns,
     };
+    if before != expected {
+        return Err(Error::conflict(
+            "audio changed before its resource declaration was committed",
+        ));
+    }
+    if let Some(stamp) = parsed.stamp {
+        if deps
+            .fs
+            .file_stamp(root, &file.path)
+            .is_ok_and(|current| current.is_strong() && current.same_file(stamp))
+        {
+            return Ok(before);
+        }
+    }
+    let hash = deps
+        .hasher
+        .hash_stage(root, &file.path, ReadStage::ScanHash)?;
+    let after = deps.fs.file_meta(root, &file.path)?;
     if before != after || after != expected || hash != file.hash {
         return Err(Error::conflict(
             "audio changed before its resource declaration was committed",

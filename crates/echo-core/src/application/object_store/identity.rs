@@ -198,6 +198,30 @@ impl IdentityPreview {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// Whether the preview covers a complete verified root.
+    #[must_use]
+    pub const fn complete(&self) -> bool {
+        self.complete
+    }
+
+    /// Whether this installation owns the first-publication writer.
+    #[must_use]
+    pub const fn initial_owner(&self) -> bool {
+        self.initial_owner
+    }
+
+    /// Local songs included in this preview with their recorded content digest.
+    #[must_use]
+    pub const fn songs(&self) -> &BTreeMap<Uuid, Digest> {
+        &self.songs
+    }
+
+    /// Read-only identity map observed by this preview.
+    #[must_use]
+    pub const fn identities(&self) -> &IdentityMap {
+        &self.map
+    }
+
     #[must_use]
     pub fn decision(&self, local: Uuid) -> Decision {
         let prior = self.map.by_local(local);
@@ -212,7 +236,32 @@ impl IdentityPreview {
         }
         if let Some(m) = prior {
             return match m.status {
-                Status::Proposed => Decision::Proposed(m.shared),
+                Status::Proposed => {
+                    let candidates = self.candidates(local);
+                    if self.remote.contains_key(&m.shared) {
+                        if candidates == [m.shared] {
+                            Decision::Proposed(m.shared)
+                        } else {
+                            Decision::Review
+                        }
+                    } else {
+                        match candidates {
+                            [] => Decision::Proposed(m.shared),
+                            [shared]
+                                if self.complete
+                                    && self.counts.get(&m.audio.digest) == Some(&1)
+                                    && self.map.by_shared(*shared).is_none()
+                                    && !self.deleted.contains(shared)
+                                    && !self.terminated.contains(shared)
+                                    && (*shared == local || !self.songs.contains_key(shared))
+                                    && !self.evidence.uncertain.contains(shared) =>
+                            {
+                                Decision::Unique(*shared)
+                            }
+                            _ => Decision::Review,
+                        }
+                    }
+                }
                 Status::Confirmed if self.remote.contains_key(&m.shared) => {
                     Decision::Existing(m.shared)
                 }
@@ -307,7 +356,15 @@ impl IdentityPreview {
             }
             _ => return Err(conflict()),
         };
-        if self.map.by_local(local).is_some() || self.map.by_shared(shared).is_some() {
+        let prior = self.map.by_local(local);
+        let supersedes = prior.is_some_and(|old| {
+            old.status == Status::Proposed
+                && old.shared != shared
+                && old.basis == Basis::LocalCreation
+                && !self.remote.contains_key(&old.shared)
+                && !self.terminated.contains(&old.shared)
+        });
+        if (prior.is_some() && !supersedes) || self.map.by_shared(shared).is_some() {
             return Err(conflict());
         }
         let audio = if basis == Basis::SharedRestore {

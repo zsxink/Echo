@@ -1,21 +1,28 @@
 //! Blocking scoped S3 adapter. Construct and use it on a dedicated worker.
 //! Only sanitized Core errors cross the transport boundary.
+mod claims;
 mod conditions;
 mod content;
 mod contract;
 mod transfer;
 mod upload;
+pub use claims::FileTransfer;
+pub use conditions::Probe;
 pub use contract::TransferCapabilities;
-pub use upload::{UploadCheckpoint, UploadControl, UploadOutcome, UploadPolicy};
+pub use upload::{
+    UploadCheckpoint, UploadCheckpointFile, UploadControl, UploadOutcome, UploadPolicy,
+};
 mod endpoint;
+mod listing;
+mod maintenance;
 mod signing;
 mod version;
 
-pub use conditions::Probe;
 pub use endpoint::{Addressing, Endpoint};
 pub use signing::Credentials;
 
 use echo_core::application::ports::object_store::{StoreError, StoreResult};
+use echo_core::application::read_accounting::ReadAccounting;
 use reqwest::blocking::{Client, Response};
 use reqwest::{Certificate, Method, StatusCode};
 use std::fmt;
@@ -31,6 +38,7 @@ pub struct S3Client {
     client: Client,
     endpoint: Endpoint,
     credentials: Arc<Credentials>,
+    accounting: Arc<ReadAccounting>,
 }
 
 impl fmt::Debug for S3Client {
@@ -83,7 +91,14 @@ impl S3Client {
             client,
             endpoint,
             credentials: Arc::new(credentials),
+            accounting: Arc::new(ReadAccounting::new()),
         })
+    }
+
+    /// Per-stage local read accounting for transfer and upload work.
+    #[must_use]
+    pub fn read_accounting(&self) -> &ReadAccounting {
+        &self.accounting
     }
 
     /// Response bodies are consumed only by a bounded reader or a streaming

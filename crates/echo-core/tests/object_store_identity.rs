@@ -386,3 +386,9 @@ mod durability;
 
 #[path = "support/object_store_artists.rs"]
 mod artists;
+
+#[path = "support/object_store_presentation.rs"]
+mod presentation;
+
+#[path = "support/object_store_presentation_tests.rs"]
+mod presentation_tests;

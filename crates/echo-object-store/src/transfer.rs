@@ -118,6 +118,22 @@ impl S3Client {
         }
     }
 
+    /// Abort one incomplete multipart upload under this client's scope.
+    ///
+    /// # Errors
+    /// Requires a cleanup credential, rejects empty keys or ids and reports
+    /// denied, missing or unexpected server failures. Aborting an already
+    /// missing upload succeeds, making repeated cleanup idempotent.
+    pub fn abort_multipart_upload(&self, key: &str, id: &str) -> StoreResult<()> {
+        if !self.credentials.permits_cleanup() {
+            return Err(StoreError::Denied);
+        }
+        if key.is_empty() {
+            return Err(StoreError::Invalid);
+        }
+        self.abort_upload(key, id)
+    }
+
     pub(crate) fn range(
         &self,
         key: &str,

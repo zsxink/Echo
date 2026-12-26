@@ -1,20 +1,26 @@
 //! Conditional original uploads. The caller owns transfer scheduling, claims
 //! and private checkpoint storage. No directory lock is held across a request.
+mod checkpoint;
 mod parts;
 mod source;
 
+pub use checkpoint::UploadCheckpointFile;
+
 use self::source::{Evidence, Source};
-use crate::{etag, S3Client};
+use crate::{etag, valid_token, S3Client};
 use echo_core::application::ports::object_store::{StoreError, StoreResult};
+use echo_core::application::read_accounting::ReadStage;
 use echo_core::domain::object_store::{Digest, Resource};
 use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::Path;
+use uuid::Uuid;
 
 const MIB: usize = 1024 * 1024;
 const MAX_BUFFER: usize = 16 * MIB;
 const MAX_PARTS: usize = 10_000;
+const CHECKPOINT_VERSION: u32 = 1;
 
 /// The PUT threshold and part size are independent. Reserve at least half
 /// of the 32 MiB budget for metadata, request overhead and other buffers.
@@ -50,6 +56,10 @@ impl UploadPolicy {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UploadCheckpoint {
+    format_version: u32,
+    resource_space_id: Uuid,
+    digest: Digest,
+    byte_len: u64,
     binding: Digest,
     upload_id: String,
     source: Evidence,
@@ -58,6 +68,29 @@ pub struct UploadCheckpoint {
     // Written before PUT. A lost reply permits overwriting only this part
     // number, never adopting an unconfirmed server receipt.
     in_flight: Option<Digest>,
+}
+
+impl UploadCheckpoint {
+    // The checkpoint must describe one concrete resource and a bounded part
+    // plan before any byte or server receipt is trusted.
+    pub(super) fn shape_valid(&self) -> bool {
+        if self.format_version != CHECKPOINT_VERSION
+            || self.resource_space_id.is_nil()
+            || self.byte_len == 0
+            || !(5 * MIB..=MAX_BUFFER).contains(&self.part_size)
+            || !(1..=2048).contains(&self.upload_id.len())
+            || !self.source.matches_length(self.byte_len)
+            || self.parts.len() > MAX_PARTS
+            || !self.parts.iter().all(|part| valid_token(&part.tag))
+        {
+            return false;
+        }
+        let expected = self.byte_len.div_ceil(self.part_size as u64);
+        expected <= MAX_PARTS as u64
+            && u64::try_from(self.parts.len()).is_ok_and(|count| {
+                count <= expected && self.in_flight.is_none_or(|_| count < expected)
+            })
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -88,6 +121,20 @@ pub trait UploadControl {
     /// Cancelled or Changed discards our own upload. Denied preserves the
     /// checkpoint and stops all network requests until access is restored.
     fn check(&mut self) -> StoreResult<()>;
+    /// Verify or renew authority immediately before a single PUT or new part.
+    ///
+    /// # Errors
+    /// Rejects lost authority before the conditional object write is sent.
+    fn before_write(&mut self) -> StoreResult<()> {
+        self.check()
+    }
+    /// Verify or renew authority immediately before conditional completion.
+    ///
+    /// # Errors
+    /// Rejects lost authority before the final object can be published.
+    fn before_complete(&mut self) -> StoreResult<()> {
+        self.check()
+    }
     /// Load only this attempt's local checkpoint, never a peer's upload ID.
     ///
     /// # Errors
@@ -181,7 +228,10 @@ impl Session<'_> {
 
     fn validate_binding(&self) -> StoreResult<()> {
         if let Some(saved) = &self.pending {
-            if !(1..=2048).contains(&saved.upload_id.len())
+            if !saved.shape_valid()
+                || saved.resource_space_id != self.resource.resource_space_id
+                || saved.digest != self.resource.digest
+                || saved.byte_len != self.resource.byte_len
                 || saved.binding != self.binding(&saved.upload_id)?
             {
                 return Err(StoreError::Invalid);
@@ -193,10 +243,9 @@ impl Session<'_> {
     fn discard(&mut self) -> StoreResult<()> {
         if let Some(saved) = &self.pending {
             self.client.abort_upload(&self.key, &saved.upload_id)?;
-            self.control.replace(None)?;
             self.pending = None;
         }
-        Ok(())
+        self.control.replace(None)
     }
 
     fn run(&mut self, path: &Path, policy: UploadPolicy) -> StoreResult<UploadOutcome> {
@@ -240,11 +289,25 @@ impl Session<'_> {
     fn single(&mut self, source: &mut Source<'_>) -> StoreResult<String> {
         let length = usize::try_from(self.resource.byte_len).map_err(|_| StoreError::Invalid)?;
         let bytes = source.read(length)?;
+        let read = bytes.len() as u64;
         if Digest::of(&bytes) != self.resource.digest {
+            self.client
+                .accounting
+                .add(ReadStage::UploadSourceChanged, read);
             return Err(StoreError::Changed);
         }
-        self.control.check()?;
-        source.check()?;
+        if let Err(error) = self.control.check() {
+            self.client.accounting.add(ReadStage::UploadSend, read);
+            return Err(error);
+        }
+        if let Err(error) = source.check() {
+            self.client
+                .accounting
+                .add(ReadStage::UploadSourceChanged, read);
+            return Err(error);
+        }
+        self.client.accounting.add(ReadStage::UploadSend, read);
+        self.control.before_write()?;
         let result = self.client.put_original(&self.key, bytes);
         self.reconcile(result)
     }
@@ -287,6 +350,9 @@ impl Session<'_> {
             remaining = remaining
                 .checked_sub(read as u64)
                 .ok_or(StoreError::Invalid)?;
+            self.client
+                .accounting
+                .add(ReadStage::UploadRemoteVerify, read as u64);
             hash.update(&buffer[..read]);
             self.control.check()?;
         }

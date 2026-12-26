@@ -1,11 +1,13 @@
 //! A directory copy can inspect another installation's outstanding work.
 //! It never confirms that writer, advances its sequence or adopts its outbox.
 use super::{batch, observe, Catalog, Error, Incremental, Journal, Result};
+use crate::application::object_store::publication::Publisher;
 use crate::application::object_store::verify_progress;
 use crate::application::ports::object_store::{StoreError, VersionStore};
 use crate::domain::library::durability::{LibraryReplay, StateKind};
 use crate::domain::object_store::identity::IdentityMap;
 use crate::domain::object_store::journal::{Body, Disposition, Fact, Recovery, Scope};
+use crate::domain::object_store::writer::Intent;
 use crate::domain::object_store::{
     Digest, Document, Head, Mode, ObjectKey, Outcome, ProtocolError, Receipt, Record,
 };
@@ -180,6 +182,85 @@ impl Incremental {
         self.save(journal, next, batch(&self.state))?;
         self.prior[index].accepted = Some(digest);
         Ok(())
+    }
+
+    /// Resolve a prior writer by explicitly submitting its safe metadata
+    /// differences as a new edit based on the latest confirmed remote values.
+    /// Members, statistics, tombstones and original resources are never
+    /// replayed. Returns the number of new operations queued/published.
+    ///
+    /// # Errors
+    /// A newer root, changed directory, unapplied range or conflicting edit
+    /// requires a fresh comparison.
+    pub fn submit_new_edit(
+        mut self,
+        journal: &Journal<'_>,
+        store: &dyn VersionStore,
+        writer: Uuid,
+        publisher: &Publisher<'_>,
+    ) -> Result<(Self, usize)> {
+        self.verify(journal)?;
+        let index = self
+            .prior
+            .iter()
+            .position(|p| p.retained.scope.writer == writer && p.pending())
+            .ok_or(Error::Pending)?;
+        if !self.groups.is_empty()
+            || self.state.writer.frozen().is_some()
+            || self.state.playlists.values().any(|p| p.waiting.is_some())
+        {
+            return Err(Error::Pending);
+        }
+        let snapshot = self.catalog.snapshot();
+        if store.head(Some(&snapshot.token))?.is_some() {
+            return Err(StoreError::Changed.into());
+        }
+        let digest = Digest::of(&snapshot.head.encode()?);
+        let mut ops = Vec::new();
+        {
+            let prior = &self.prior[index];
+            let retained = &prior.retained;
+            // Every frozen key is also pending. Its pending value may have
+            // advanced since the freeze, so replay only the latest edit.
+            for op in retained.writer.pending() {
+                if prior.covered(op.operation_id) {
+                    continue;
+                }
+                if !matches!(
+                    op.local,
+                    Record::Favorite { .. } | Record::Playlist { .. } | Record::Overlay { .. }
+                ) {
+                    continue;
+                }
+                let key = op.key();
+                let base = self.catalog.get(key).cloned();
+                if base.as_ref() == Some(&op.local) {
+                    continue;
+                }
+                ops.push(Intent {
+                    operation_id: Uuid::new_v4(),
+                    base,
+                    local: op.local.clone(),
+                });
+            }
+        }
+        let mut next = self.state.clone();
+        let mut ids = Vec::new();
+        for op in ops {
+            ids.push(op.operation_id);
+            next.writer.queue(op)?;
+        }
+        next.predecessors
+            .get_mut(&writer)
+            .ok_or(Error::Pending)?
+            .accepted = Some(digest);
+        self.save(journal, next, batch(&self.state))?;
+        self.prior[index].accepted = Some(digest);
+        if ids.is_empty() {
+            return Ok((self, 0));
+        }
+        let pass = self.publish(journal, publisher, &ids)?;
+        Ok((pass, ids.len()))
     }
 
     pub(super) fn held_by_copy(&self, value: &Record) -> bool {
