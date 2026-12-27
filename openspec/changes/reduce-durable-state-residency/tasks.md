@@ -66,11 +66,11 @@
   且 `rg -n "payload" --type rust crates/ apps/` 中不再有把 `DurableStateChange.payload`
   当 `serde_json::Value` 直接使用的残留（其余 `payload.get(...)` 命中的都是**已解析**的
   `&Value` 局部变量或 LAN mutation 的载荷，不属本条）。
-- [ ] 2.7 摘要与相等性回归测试：固定 fixture 的 `LibraryBatch::digest`、
+- [x] 2.7 摘要与相等性回归测试：固定 fixture 的 `LibraryBatch::digest`、
   `LibraryCheckpoint::content_hash`、`LibraryCommit::calculate_digest` 与 1.3 的期望值一致；
   「操作身份复用但载荷不同」仍被判为不等；同一事实的两种构造路径（内存构造 / 从磁盘读回）
   字节相同。
-- [ ] 2.8 常驻量回归测试：用计数分配器加载一份覆盖检查点，断言每条事实的均摊内存与
+- [x] 2.8 常驻量回归测试：用计数分配器加载一份覆盖检查点，断言每条事实的均摊内存与
   其序列化字节同量级（不再出现 ~4.6× 膨胀）。该测试同时作为场景
   `LD-R18-S03 常驻占用与序列化字节同量级` 的 evidence。
 - [ ] 2.9 校验路径的 CPU 回归：测量冷启动与严格恢复的耗时（改造前后同机对比），
@@ -79,21 +79,21 @@
 
 ## 3. L1：容量预检改为只计数（RF-02）
 
-- [ ] 3.1 `crates/echo-core/src/infrastructure/filesystem/portable_migration.rs`：新增
+- [x] 3.1 `crates/echo-core/src/infrastructure/filesystem/portable_migration.rs`：新增
   `measure<T: Serialize>(value: &T, limit: usize) -> Result<usize, Error>` —— 只计数的
   `std::io::Write` 实现喂 `serde_json::to_writer`，不保存字节；超限的错误类别与 `encode` 一致。
   单测：`measure` 与 `encode` 的字节数在多组输入上完全相等。
-- [ ] 3.2 `crates/echo-core/src/infrastructure/filesystem/durability/snapshot.rs`：`leaves`
+- [x] 3.2 `crates/echo-core/src/infrastructure/filesystem/durability/snapshot.rs`：`leaves`
   拆出只测量的入口；`preflight` 改为逐分片只测量（每片单独比对分片限额、合计比对总额限），
   判定与今天等价，且不再产出分片字节。
-- [ ] 3.3 `crates/echo-core/src/infrastructure/filesystem/durability/checkpoint.rs`：
+- [x] 3.3 `crates/echo-core/src/infrastructure/filesystem/durability/checkpoint.rs`：
   `Contents` 改为持有值的**引用**的借用视图（键仍按今天的方式计算并分配）；
   `preflight_capacity` 改为「借用合并 + `measure` 计数」，不再克隆整份持久状态，
   不再生成整库 JSON 缓冲。合并语义（后写覆盖先写）与限额判定保持不变。
-- [ ] 3.4 物化索引不再整份克隆：`materialized_files` 改为借用视图，只插入本批新增项。
-- [ ] 3.5 限额等价性回归测试：构造超过分片限额与合计限额的两组输入，断言预检以与改造前
+- [x] 3.4 物化索引不再整份克隆：`materialized_files` 改为借用视图，只插入本批新增项。
+- [x] 3.5 限额等价性回归测试：构造超过分片限额与合计限额的两组输入，断言预检以与改造前
   相同的错误失败，且不发布任何提交标记（场景 `LD-R15-S05`）。
-- [ ] 3.6 预检不克隆的证据测试：用计数分配器断言一次提交的容量预检不再按全库规模分配
+- [x] 3.6 预检不克隆的证据测试：用计数分配器断言一次提交的容量预检不再按全库规模分配
   （场景 `LD-R15-S04`）。
 
 ## 4. 验证

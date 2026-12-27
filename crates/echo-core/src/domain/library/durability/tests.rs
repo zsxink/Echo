@@ -12,9 +12,12 @@ use serde_json::json;
 mod artist_cover;
 mod change_set;
 mod confirmations;
+mod digest_baseline;
 mod portable_fields;
 mod publications;
+mod payload_reading;
 mod receipts;
+mod residency;
 
 fn namespace(epoch: u64) -> StateNamespace {
     StateNamespace::Bound {

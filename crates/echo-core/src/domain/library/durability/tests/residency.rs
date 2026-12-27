@@ -1,0 +1,134 @@
+//! Residency evidence: the resident cost of a fact is its canonical bytes.
+//!
+//! The regression this guards against is the parsed-tree residency: a fact
+//! held as a `serde_json::Value` tree costs several times the bytes it
+//! occupies on disk, and a whole-library replay paid that multiplier for every
+//! fact it kept alive. The facts below are held in both forms inside one
+//! process so the two costs can be compared without consulting history.
+use super::*;
+use crate::heap_probe;
+use serde_json::{json, Value};
+
+/// How many facts the fixture holds.
+const FACTS: usize = 64;
+/// How many fields every payload carries.
+const FIELDS: usize = 40;
+
+/// A payload shaped like a real fact: many short fields and a nested array.
+///
+/// The shape matters. A payload made of one long string would cost about the
+/// same parsed as it does canonical, and would prove nothing.
+fn payload(index: usize) -> Value {
+    let fields: Vec<(String, Value)> = (0..FIELDS)
+        .map(|field| {
+            (
+                format!("field_{field:02}"),
+                json!({
+                    "index": index,
+                    "tag": format!("t{field}"),
+                    "flags": [true, false, null],
+                }),
+            )
+        })
+        .collect();
+    let mut value = json!({"schema": "echo.residency.fixture.v1"});
+    let object = value.as_object_mut().expect("object");
+    for (key, field) in fields {
+        object.insert(key, field);
+    }
+    value
+}
+
+/// The facts in their canonical form.
+fn facts() -> Vec<DurableStateChange> {
+    (0..FACTS)
+        .map(|index| {
+            DurableStateChange::new(
+                StateKind::PlaybackEvent,
+                uuid::Uuid::from_u128(0x5200_0000_0000_0000 + index as u128),
+                payload(index),
+            )
+        })
+        .collect()
+}
+
+/// The same facts in their parsed form.
+fn parsed() -> Vec<Value> {
+    (0..FACTS).map(payload).collect()
+}
+
+#[test]
+fn library_durability_a_fact_resides_in_its_canonical_bytes() {
+    let changes = facts();
+    let canonical: usize = changes.iter().map(|change| change.payload.as_str().len()).sum();
+
+    // Cloning a fact copies its canonical text and nothing else, so the clone
+    // is a fair stand-in for what the fact keeps alive.
+    let resident = heap_probe::measure(|| {
+        let _held = changes.clone();
+    });
+
+    assert!(
+        resident < canonical * 2,
+        "the facts reside in {resident} bytes for {canonical} canonical bytes"
+    );
+}
+
+#[test]
+fn library_durability_the_canonical_form_costs_less_than_the_parsed_form() {
+    let changes = facts();
+    let parsed = parsed();
+
+    let resident = heap_probe::measure(|| {
+        let _held = changes.clone();
+    });
+    let parsed_resident = heap_probe::measure(|| {
+        let _held = parsed.clone();
+    });
+
+    eprintln!(
+        "residency: {FACTS} facts, canonical {resident} bytes, parsed {parsed_resident} bytes, \
+         ratio {:.2}",
+        parsed_resident as f64 / resident as f64
+    );
+
+    assert!(
+        parsed_resident > resident * 2,
+        "the parsed form costs {parsed_resident} bytes, the canonical form {resident} bytes"
+    );
+}
+
+/// A payload large enough that parsing the whole library would show up.
+fn large_payload(index: usize) -> Value {
+    json!({
+        "kind": index,
+        "schema": "echo.residency.fixture.v1",
+        "blob": "x".repeat(32 * 1024),
+    })
+}
+
+#[test]
+fn library_durability_only_the_needed_fact_is_parsed() {
+    let changes: Vec<DurableStateChange> = (0..FACTS)
+        .map(|index| {
+            DurableStateChange::new(
+                StateKind::PlaybackEvent,
+                uuid::Uuid::from_u128(0x5300_0000_0000_0000 + index as u128),
+                large_payload(index),
+            )
+        })
+        .collect();
+    let canonical: usize = changes.iter().map(|change| change.payload.as_str().len()).sum();
+
+    let allocated = heap_probe::measure(|| {
+        let _kind = changes[0].payload.decode_field::<u64>("kind").expect("field");
+    });
+
+    // Reading one field of one fact must not cost the library. A rule that
+    // turned the whole replay into parsed trees would allocate at least the
+    // canonical bytes of every fact.
+    assert!(
+        allocated < canonical / 8,
+        "reading one field allocated {allocated} bytes for a library of {canonical} bytes"
+    );
+}

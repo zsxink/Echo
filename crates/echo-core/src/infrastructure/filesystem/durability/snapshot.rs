@@ -36,18 +36,55 @@ fn owned_temporary(name: &str) -> bool {
     })
 }
 
-fn leaves<T: Serialize>(values: &BTreeMap<String, T>) -> Result<Vec<(String, Vec<u8>)>, Error> {
+/// Group the values into the leaves they are published as.
+///
+/// The partition only depends on the key, so the measuring and the publishing
+/// path always agree on which values share a leaf.
+fn grouped<K: AsRef<str> + Ord, T>(
+    values: &BTreeMap<K, T>,
+) -> BTreeMap<String, BTreeMap<&str, &T>> {
     let mut shards = BTreeMap::<String, BTreeMap<&str, &T>>::new();
     for (key, value) in values {
-        shards.entry(bucket(key)).or_default().insert(key, value);
+        shards
+            .entry(bucket(key.as_ref()))
+            .or_default()
+            .insert(key.as_ref(), value);
     }
+    shards
+}
+
+/// The limits one snapshot publication must satisfy.
+#[derive(Clone, Copy)]
+struct Limits {
+    /// The bytes one leaf may hold.
+    leaf: usize,
+    /// The bytes all leaves together may hold.
+    aggregate: usize,
+}
+
+const LIMITS: Limits = Limits {
+    leaf: LEAF_LIMIT,
+    aggregate: LIMIT,
+};
+
+fn leaves<K: AsRef<str> + Ord, T: Serialize>(
+    values: &BTreeMap<K, T>,
+) -> Result<Vec<(String, Vec<u8>)>, Error> {
+    leaves_within(values, LIMITS)
+}
+
+fn leaves_within<K: AsRef<str> + Ord, T: Serialize>(
+    values: &BTreeMap<K, T>,
+    limits: Limits,
+) -> Result<Vec<(String, Vec<u8>)>, Error> {
+    let shards = grouped(values);
     let mut total = 0_usize;
     let mut result = Vec::with_capacity(shards.len());
     for (prefix, values) in shards {
-        let bytes = portable::encode(&values, LEAF_LIMIT)
+        let bytes = portable::encode(&values, limits.leaf)
             .map_err(|_| invalid("snapshot leaf safety limit exceeded"))?;
         total = total.saturating_add(bytes.len());
-        if total > LIMIT {
+        if total > limits.aggregate {
             return Err(invalid("snapshot aggregate safety limit exceeded"));
         }
         result.push((prefix, bytes));
@@ -55,8 +92,31 @@ fn leaves<T: Serialize>(values: &BTreeMap<String, T>) -> Result<Vec<(String, Vec
     Ok(result)
 }
 
-pub(super) fn preflight<T: Serialize>(values: &BTreeMap<String, T>) -> Result<(), Error> {
-    leaves(values).map(|_| ())
+/// Check the leaf and aggregate limits without producing the leaf bytes.
+///
+/// The counts are the ones `leaves` would have produced, so the decision is
+/// the same as publishing the leaves would make.
+pub(super) fn preflight<K: AsRef<str> + Ord, T: Serialize>(
+    values: &BTreeMap<K, T>,
+) -> Result<(), Error> {
+    preflight_within(values, LIMITS)
+}
+
+fn preflight_within<K: AsRef<str> + Ord, T: Serialize>(
+    values: &BTreeMap<K, T>,
+    limits: Limits,
+) -> Result<(), Error> {
+    let shards = grouped(values);
+    let mut total = 0_usize;
+    for values in shards.values() {
+        let bytes = portable::measure(values, limits.leaf)
+            .map_err(|_| invalid("snapshot leaf safety limit exceeded"))?;
+        total = total.saturating_add(bytes);
+        if total > limits.aggregate {
+            return Err(invalid("snapshot aggregate safety limit exceeded"));
+        }
+    }
+    Ok(())
 }
 
 /// Reuse only leaves referenced by a verified materialization checkpoint, a
@@ -64,10 +124,10 @@ pub(super) fn preflight<T: Serialize>(values: &BTreeMap<String, T>) -> Result<()
 /// writer call. Those references can appear only after each leaf completed its
 /// file and ancestor-directory syncs. Merely finding an immutable leaf on disk
 /// is insufficient after interruption.
-pub(super) fn publish_reusing<T: Serialize>(
+pub(super) fn publish_reusing<K: AsRef<str> + Ord, T: Serialize>(
     registry: &RootRegistry,
     root: LibraryRootId,
-    values: &BTreeMap<String, T>,
+    values: &BTreeMap<K, T>,
     durable: Option<&Snapshot>,
     hook: &mut Hook<'_>,
 ) -> Result<Snapshot, Error> {
@@ -273,4 +333,62 @@ pub(super) fn collect(
         io::sync_ancestors(registry, root, &folder, "snapshot_gc", hook)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{leaves_within, preflight_within, Limits};
+
+    fn message(result: Result<(), crate::error::Error>) -> String {
+        result.map_or_else(|error| error.to_string(), |()| String::new())
+    }
+
+    /// One value whose serialized size is far above the leaf limit.
+    fn oversized_leaf() -> std::collections::BTreeMap<String, String> {
+        std::collections::BTreeMap::from([("a".to_owned(), "x".repeat(64))])
+    }
+
+    /// Many values, each below the leaf limit, together above the aggregate.
+    fn oversized_aggregate() -> std::collections::BTreeMap<String, String> {
+        (0..64)
+            .map(|index| (format!("key-{index:04}"), "y".repeat(64)))
+            .collect()
+    }
+
+    #[test]
+    fn the_leaf_limit_fails_the_same_way_when_publishing_and_when_measuring() {
+        let values = oversized_leaf();
+        let limits = Limits {
+            leaf: 16,
+            aggregate: 4096,
+        };
+        let published = message(leaves_within(&values, limits).map(|_| ()));
+        let measured = message(preflight_within(&values, limits));
+        assert_eq!(published, measured);
+        assert!(published.contains("snapshot leaf safety limit exceeded"));
+    }
+
+    #[test]
+    fn the_aggregate_limit_fails_the_same_way_when_publishing_and_when_measuring() {
+        let values = oversized_aggregate();
+        let limits = Limits {
+            leaf: 1024,
+            aggregate: 1024,
+        };
+        let published = message(leaves_within(&values, limits).map(|_| ()));
+        let measured = message(preflight_within(&values, limits));
+        assert_eq!(published, measured);
+        assert!(published.contains("snapshot aggregate safety limit exceeded"));
+    }
+
+    #[test]
+    fn a_snapshot_inside_both_limits_is_accepted_by_both_paths() {
+        let values = oversized_aggregate();
+        let limits = Limits {
+            leaf: 1024,
+            aggregate: 1024 * 1024,
+        };
+        assert!(leaves_within(&values, limits).is_ok());
+        assert!(preflight_within(&values, limits).is_ok());
+    }
 }

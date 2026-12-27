@@ -39,5 +39,10 @@ pub mod logging;
 
 pub use logging::{init_test_logger, redact_path, redact_sensitive};
 
+/// Heap accounting for the durability residency evidence. The counting
+/// allocator exists in the test binary only.
+#[cfg(test)]
+mod heap_probe;
+
 /// Convenience re-export for callers that own the diagnostics-mode switch.
 pub use logging::DiagnosticMode;
