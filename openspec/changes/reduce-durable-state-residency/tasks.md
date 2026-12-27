@@ -56,12 +56,16 @@
   `apps/desktop/src-tauri`。
   **3 处就地修改载荷**（`durability.rs::scoped`、`sync/durability.rs::complete_confirmations`、
   `sync/durability/publication.rs::matches_staged`）统一走「解析 → 修改 → 重新规范化」。
-- [x] 2.6 跨 crate 调用点收尾：`crates/echo-sync`、`crates/echo-object-store`、
-  `crates/echo-desktop`、`apps/desktop/src-tauri` 中构造或读取 `DurableStateChange.payload`
-  的位置（含 `infrastructure/sqlite/sync/durability.rs` 的导出路径）。
+- [x] 2.6 跨 crate 调用点收尾：`crates/echo-desktop`、`apps/desktop/src-tauri` 中构造或读取
+  `DurableStateChange.payload` 的位置（含 `infrastructure/sqlite/sync/durability.rs` 的导出路径）。
+  **清点结论**：`crates/echo-sync` 与 `crates/echo-object-store` 里没有 `DurableStateChange`
+  的调用点 —— `echo-sync` 的 `payload` 是 LAN 协议的 `MutationPayload`（`serde_json::Value`），
+  与本次改动的持久状态载荷无关，**不在这条路径上**；`echo-object-store` 完全不碰 `payload`。
+  两个 crate 的编译通过即证明它们的边界未受影响。
   验证：`cargo clippy --workspace --all-targets --all-features -- -D warnings` 通过，
-  且 `rg -n "payload" --type rust crates/ apps/` 中不再有把 payload 当 `serde_json::Value`
-  直接使用的残留。
+  且 `rg -n "payload" --type rust crates/ apps/` 中不再有把 `DurableStateChange.payload`
+  当 `serde_json::Value` 直接使用的残留（其余 `payload.get(...)` 命中的都是**已解析**的
+  `&Value` 局部变量或 LAN mutation 的载荷，不属本条）。
 - [ ] 2.7 摘要与相等性回归测试：固定 fixture 的 `LibraryBatch::digest`、
   `LibraryCheckpoint::content_hash`、`LibraryCommit::calculate_digest` 与 1.3 的期望值一致；
   「操作身份复用但载荷不同」仍被判为不等；同一事实的两种构造路径（内存构造 / 从磁盘读回）

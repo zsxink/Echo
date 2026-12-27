@@ -20,9 +20,12 @@
 //!   of a document this type produced.
 
 use serde::de::DeserializeOwned;
+use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
 use serde_json::Value;
+use std::fmt;
+use std::marker::PhantomData;
 
 use crate::error::Error;
 
@@ -93,6 +96,9 @@ impl StatePayload {
     /// An absent field is not an error: the caller decides whether the fact
     /// requires it.
     ///
+    /// Only the named field is decoded. The other fields are skipped while
+    /// reading, so no parsed tree of the whole payload is built.
+    ///
     /// # Errors
     ///
     /// Reports a payload decoding failure.
@@ -100,10 +106,12 @@ impl StatePayload {
         &self,
         field: &str,
     ) -> Result<Option<T>, serde_json::Error> {
-        let Some(value) = self.value().get(field).cloned() else {
-            return Ok(None);
-        };
-        serde_json::from_value(value).map(Some)
+        let mut deserializer = serde_json::Deserializer::from_str(self.as_str());
+        FieldSeed {
+            name: field,
+            marker: PhantomData,
+        }
+        .deserialize(&mut deserializer)
     }
 
     /// Change the payload and canonicalize the result.
@@ -166,6 +174,54 @@ impl<'de> Deserialize<'de> for StatePayload {
 
 fn decode(error: serde_json::Error) -> Error {
     Error::unavailable_with_source("durable state", "cannot decode typed fact", error)
+}
+
+/// Reads one named field of a JSON object into a typed value.
+struct FieldSeed<'a, T> {
+    name: &'a str,
+    marker: PhantomData<T>,
+}
+
+impl<'de, T: DeserializeOwned> DeserializeSeed<'de> for FieldSeed<'_, T> {
+    type Value = Option<T>;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_map(FieldVisitor {
+            name: self.name,
+            value: None,
+        })
+    }
+}
+
+/// Collects the named field while skipping every other one.
+struct FieldVisitor<'a, T> {
+    name: &'a str,
+    value: Option<T>,
+}
+
+impl<'de, T: DeserializeOwned> Visitor<'de> for FieldVisitor<'_, T> {
+    type Value = Option<T>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("a JSON object")
+    }
+
+    fn visit_map<A>(mut self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        while let Some(key) = map.next_key::<String>()? {
+            if key == self.name {
+                self.value = Some(map.next_value()?);
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(self.value)
+    }
 }
 
 #[cfg(test)]

@@ -157,35 +157,51 @@ impl DurableStateChange {
         let Some(key) = &self.key else {
             return Ok(());
         };
-        // One parse serves every rule below: the payload is read as often as
-        // the rules need it, not once per rule.
-        let payload = self.payload.value();
-        if self.id != key.storage_id()?
-            || self.kind != key.target.kind()
-            || payload.get("state_key") != Some(&serde_json::to_value(key).map_err(state::encode)?)
-        {
+        if self.id != key.storage_id()? || self.kind != key.target.kind() {
             return Err(Error::conflict("durable state key/id/payload mismatch"));
         }
+        let expected_key = serde_json::to_value(key).map_err(state::encode)?;
         match key.target {
-            StateTarget::Mutation { .. } => serde_json::from_value::<FrozenMutation>(
-                payload
-                    .get("frozen")
-                    .cloned()
-                    .ok_or_else(|| Error::conflict("missing frozen mutation body"))?,
-            )
-            .map_err(state::encode)?
-            .validate(key)?,
-            StateTarget::MutationDisposition { .. } => {
-                serde_json::from_value::<MutationDisposition>(
-                    payload
-                        .get("disposition")
-                        .cloned()
-                        .ok_or_else(|| Error::conflict("missing mutation disposition"))?,
-                )
-                .map_err(state::encode)?
-                .validate(key)?;
+            // The typed bodies are read straight out of the stored bytes: a
+            // parsed tree of the whole payload is never built for them.
+            StateTarget::Mutation { .. } => {
+                self.require_state_key(&expected_key)?;
+                let frozen = self
+                    .payload
+                    .decode_field::<FrozenMutation>("frozen")
+                    .map_err(state::encode)?
+                    .ok_or_else(|| Error::conflict("missing frozen mutation body"))?;
+                frozen.validate(key)?;
             }
-            _ => state::validate_payload(key, &payload)?,
+            StateTarget::MutationDisposition { .. } => {
+                self.require_state_key(&expected_key)?;
+                let disposition = self
+                    .payload
+                    .decode_field::<MutationDisposition>("disposition")
+                    .map_err(state::encode)?
+                    .ok_or_else(|| Error::conflict("missing mutation disposition"))?;
+                disposition.validate(key)?;
+            }
+            _ => {
+                // One parse serves every rule below: the payload is read as
+                // often as the rules need it, not once per rule.
+                let payload = self.payload.value();
+                if payload.get("state_key") != Some(&expected_key) {
+                    return Err(Error::conflict("durable state key/id/payload mismatch"));
+                }
+                state::validate_payload(key, &payload)?;
+            }
+        }
+        Ok(())
+    }
+    /// The scoped payload must carry the very key it is filed under.
+    fn require_state_key(&self, expected: &serde_json::Value) -> Result<(), Error> {
+        let found = self
+            .payload
+            .decode_field::<serde_json::Value>("state_key")
+            .map_err(state::encode)?;
+        if found.as_ref() != Some(expected) {
+            return Err(Error::conflict("durable state key/id/payload mismatch"));
         }
         Ok(())
     }
