@@ -10,6 +10,7 @@
 ## 2. clippy：Windows 专属分支
 
 - [x] 2.1 给 `crates/echo-object-store/src/upload/checkpoint.rs` 的非 Unix `sync_dir` stub 加 `#[allow(clippy::missing_const_for_fn, clippy::unnecessary_wraps)]` 并写明理由。
+- [x] 2.2 把 `crates/echo-desktop/tests/object_store_budget.rs` 限定为 unix 编译（crate 级 `#![cfg(unix)]`）：它用 `libc::getrusage`，而 `libc` 是 `cfg(unix)` dev-dependency，Windows 上编不过；该失败此前被 `echo-object-store` 的编译错误掩盖。
 
 ## 3. 桌面端：放宽墙钟断言而不动产品预算
 
@@ -24,6 +25,7 @@
 - [x] 4.4 独占运行 `pnpm verify:governance`（含覆盖率门：`cargo llvm-cov -p echo-core --all-features --ignore-filename-regex application/testing --fail-under-lines 90`）。
 - [x] 4.5 运行 `node scripts/verify/check-scale.mjs`。
 - [x] 4.6 运行 `openspec validate --strict`，无 delta spec 后归档。
+- [x] 4.7 运行 `cargo clippy --workspace --all-targets --all-features --target x86_64-pc-windows-gnu -- -D warnings`，确认 Windows 侧没有第二个被掩盖的失败。
 
 ## Workflow follow-up
 

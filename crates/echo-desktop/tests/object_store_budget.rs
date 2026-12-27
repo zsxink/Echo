@@ -5,6 +5,12 @@
 //! stand-in; `ECHO_BUDGET_ROLE=client` runs one scenario against it and writes
 //! a JSON report. Every scenario is `#[ignore]` so ordinary test runs skip it.
 
+// The benchmark samples process CPU time, context switches, peak RSS and block
+// I/O through `getrusage(2)`, which has no Windows counterpart; `libc` is a
+// `cfg(unix)` dev-dependency for exactly that reason. Windows has no way to
+// run this benchmark meaningfully, so the whole target is unix-only rather
+// than shipping a stub that reports zeros.
+#![cfg(unix)]
 #![allow(clippy::missing_panics_doc)]
 
 #[path = "object_store_budget/client.rs"]
