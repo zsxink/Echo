@@ -209,7 +209,13 @@ fn sync_dir(dir: &Path) -> StoreResult<()> {
     }
 }
 
+// Non-unix platforms have no directory-fsync primitive, so the stub keeps the
+// `StoreResult<()>` shape its call sites expect. Clippy's `missing_const_for_fn`
+// and `unnecessary_wraps` both fire on the empty body, but each suggestion would
+// change the shared signature the unix variant and the callers use, so the two
+// lints are silenced here on purpose.
 #[cfg(not(unix))]
+#[allow(clippy::missing_const_for_fn, clippy::unnecessary_wraps)]
 fn sync_dir(_dir: &Path) -> StoreResult<()> {
     Ok(())
 }

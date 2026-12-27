@@ -1,4 +1,6 @@
 //! Recover current physical locations without restoring network trust or media readiness.
+#[cfg(test)]
+mod tests;
 use super::{dependencies, storage, Reason};
 use crate::application::ports::RemoteResourcePublication;
 use crate::domain::{

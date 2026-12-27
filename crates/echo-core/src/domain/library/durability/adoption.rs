@@ -186,3 +186,95 @@ pub fn adoption(payload: &Value) -> Result<AdoptionState, Error> {
     )
     .map_err(encode)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{
+        ids::LibraryRootId,
+        sync::{AuthorityId, Epoch, LibraryId},
+    };
+
+    /// The binding a kept intent is replaced under.
+    fn binding() -> SyncBinding {
+        SyncBinding {
+            library_id: LibraryId::from_uuid(uuid::Uuid::from_u128(101)),
+            authority_id: AuthorityId::from_uuid(uuid::Uuid::from_u128(11)),
+            epoch: Epoch::INITIAL,
+        }
+    }
+
+    /// The typed key one adoption record is filed under.
+    fn key() -> StateKey {
+        StateKey {
+            namespace: StateNamespace::Bound { binding: binding() },
+            target: StateTarget::Adoption {
+                old_author: DeviceId::from_uuid(uuid::Uuid::from_u128(1)),
+                old_mutation_id: MutationId::from_uuid(uuid::Uuid::from_u128(2)),
+            },
+        }
+    }
+
+    /// A kept, unprovable intent and the key it is filed under.
+    fn kept_intent() -> (StateKey, AdoptionState) {
+        let key = key();
+        let state = AdoptionState {
+            old_author: DeviceId::from_uuid(uuid::Uuid::from_u128(1)),
+            old_mutation_id: MutationId::from_uuid(uuid::Uuid::from_u128(2)),
+            old_body_digest: "a".repeat(64),
+            old_object_type: "favorite".to_owned(),
+            old_object_uuid: uuid::Uuid::from_u128(55),
+            old_frozen_at_ms: 1234,
+            old_operation: MutationOperation::Upsert,
+            original_body: "{}".to_owned(),
+            original_resources_body: "[]".to_owned(),
+            verdict: IntentVerdict::Unprovable,
+            evidence: None,
+            user_kept_intent: true,
+            new_binding: binding(),
+            new_author: DeviceId::from_uuid(uuid::Uuid::from_u128(22)),
+            new_mutation_id: Some(AdoptionState::new_mutation_id(&key).expect("mutation id")),
+        };
+        (key, state)
+    }
+
+    #[test]
+    fn library_durability_adoption_requires_its_new_binding_scope() {
+        let (_, state) = kept_intent();
+        let mut other = key();
+        other.namespace = StateNamespace::LegacyEvidence {
+            source_root: LibraryRootId::new(),
+        };
+        assert!(
+            state.validate(&other).is_err(),
+            "an adoption record belongs to the binding it replaces"
+        );
+    }
+
+    #[test]
+    fn library_durability_adoption_rejects_an_unreadable_proof_digest() {
+        let (key, mut state) = kept_intent();
+        state.verdict = IntentVerdict::Accepted;
+        state.user_kept_intent = false;
+        state.new_mutation_id = None;
+        state.evidence = Some(AdoptionEvidence {
+            kind: AdoptionEvidenceKind::Ledger,
+            sequence: Some(3),
+            digest: Some("not-a-digest".to_owned()),
+        });
+        assert!(
+            state.validate(&key).is_err(),
+            "a proof with an unreadable digest is not a proof"
+        );
+    }
+
+    #[test]
+    fn library_durability_adoption_rejects_a_foreign_replacement_identity() {
+        let (key, mut state) = kept_intent();
+        state.new_mutation_id = Some(MutationId::from_uuid(uuid::Uuid::from_u128(9)));
+        assert!(
+            state.validate(&key).is_err(),
+            "the replacement identity is the stable transition identity"
+        );
+    }
+}
