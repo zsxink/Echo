@@ -13,9 +13,9 @@ mod artist_cover;
 mod change_set;
 mod confirmations;
 mod digest_baseline;
+mod payload_reading;
 mod portable_fields;
 mod publications;
-mod payload_reading;
 mod receipts;
 mod residency;
 

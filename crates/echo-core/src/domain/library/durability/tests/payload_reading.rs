@@ -18,10 +18,7 @@ fn batch_with(change: DurableStateChange) -> LibraryBatch {
 #[test]
 fn library_durability_text_that_is_not_json_is_rejected() {
     let error = StatePayload::from_raw("{\"schema\":").expect_err("not json");
-    assert!(
-        error.to_string().contains("durable state"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("durable state"), "{error}");
 }
 
 #[test]

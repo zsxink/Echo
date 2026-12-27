@@ -28,7 +28,10 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use echo_core::domain::library::durability::{DurableStateChange, StateKey, StateKind};
+use echo_core::domain::library::durability::{
+    DurableStateChange, LibraryCheckpoint, StateKey, StateKind,
+};
+use echo_core::domain::library::{LibraryId, PortableSerialize};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::Value;
@@ -257,6 +260,73 @@ fn main() {
         canonical.elapsed,
     );
     report("raw", raw_entries, disk_bytes, raw.live_bytes, raw.elapsed);
+
+    // The production read path: the coverage checkpoint is loaded, its content
+    // digest is recomputed over the whole library, and every fact is
+    // validated. This is what a cold start and a strict recovery pay.
+    let (production, production_measurement) = measure(|| {
+        let mut state = Vec::with_capacity(canonical_entries);
+        for bytes in &shards {
+            let leaf: BTreeMap<String, DurableStateChange> =
+                serde_json::from_slice(bytes).expect("leaf");
+            state.extend(leaf.into_values());
+        }
+        let checkpoint = LibraryCheckpoint {
+            library_id: LibraryId::from_uuid(uuid::Uuid::from_u128(1)),
+            library_commit_seq: 1,
+            head_digest: "0".repeat(64),
+            records: Vec::new(),
+            state,
+            resources: Vec::new(),
+        };
+        let digest = checkpoint.content_hash().expect("content hash");
+        for fact in &checkpoint.state {
+            fact.validate().expect("fact");
+        }
+        println!("production digest: {digest}");
+        checkpoint
+    });
+    report(
+        "production",
+        production.state.len(),
+        disk_bytes,
+        production_measurement.live_bytes,
+        production_measurement.elapsed,
+    );
+
+    // The capacity preflight every commit pays. Before the change it cloned
+    // the whole library and serialized the clone; the change measures the
+    // merged library in place.
+    let (preflight, preflight_measurement) = measure(|| {
+        let merged = production.clone();
+        let bytes = serde_json::to_string(&merged).expect("merged library");
+        (merged, bytes.len())
+    });
+    println!(
+        "preflight: {} bytes of merged library in {:?} (live {} B)",
+        preflight.1,
+        preflight_measurement.elapsed,
+        preflight_measurement.live_bytes
+    );
+
+    // The replay every commit keeps in the cache. Cloning it is a deep copy of
+    // every fact the library holds.
+    let (replay_clone, clone_measurement) = measure(|| production.clone());
+    println!(
+        "replay clone: {} facts in {:?} (live {} B)",
+        replay_clone.state.len(),
+        clone_measurement.elapsed,
+        clone_measurement.live_bytes
+    );
+
+    // The byte count the capacity preflight has to produce.
+    let (serialized, serialize_measurement) = measure(|| {
+        serde_json::to_string(&production).expect("library").len()
+    });
+    println!(
+        "serialize: {serialized} bytes in {:?}",
+        serialize_measurement.elapsed
+    );
 
     // Keep the measured shapes alive until every number is printed.
     println!(

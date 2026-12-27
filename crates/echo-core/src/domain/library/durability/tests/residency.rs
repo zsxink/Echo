@@ -60,7 +60,10 @@ fn parsed() -> Vec<Value> {
 #[test]
 fn library_durability_a_fact_resides_in_its_canonical_bytes() {
     let changes = facts();
-    let canonical: usize = changes.iter().map(|change| change.payload.as_str().len()).sum();
+    let canonical: usize = changes
+        .iter()
+        .map(|change| change.payload.as_str().len())
+        .sum();
 
     // Cloning a fact copies its canonical text and nothing else, so the clone
     // is a fair stand-in for what the fact keeps alive.
@@ -88,8 +91,8 @@ fn library_durability_the_canonical_form_costs_less_than_the_parsed_form() {
 
     eprintln!(
         "residency: {FACTS} facts, canonical {resident} bytes, parsed {parsed_resident} bytes, \
-         ratio {:.2}",
-        parsed_resident as f64 / resident as f64
+         parsed is {}x the canonical form",
+        parsed_resident / resident.max(1)
     );
 
     assert!(
@@ -108,6 +111,36 @@ fn large_payload(index: usize) -> Value {
 }
 
 #[test]
+fn library_durability_a_checkpoint_read_back_resides_in_its_canonical_bytes() {
+    let checkpoint = LibraryCheckpoint {
+        library_id: LibraryId::from_uuid(uuid::Uuid::from_u128(0x5500_0000_0000_0001)),
+        library_commit_seq: 7,
+        head_digest: "c".repeat(64),
+        records: vec![],
+        state: facts(),
+        resources: vec![],
+    };
+    let encoded = serde_json::to_string(&checkpoint).expect("checkpoint");
+    // The production read path: the checkpoint is read from its bytes.
+    let read_back: LibraryCheckpoint = serde_json::from_str(&encoded).expect("checkpoint");
+    let canonical: usize = read_back
+        .state
+        .iter()
+        .map(|change| change.payload.as_str().len())
+        .sum();
+
+    let resident = heap_probe::measure(|| {
+        let _held = read_back.state.clone();
+    });
+
+    assert!(
+        resident < canonical * 2,
+        "the replay of a checkpoint read back resides in {resident} bytes for {canonical} \
+         canonical bytes"
+    );
+}
+
+#[test]
 fn library_durability_only_the_needed_fact_is_parsed() {
     let changes: Vec<DurableStateChange> = (0..FACTS)
         .map(|index| {
@@ -118,10 +151,16 @@ fn library_durability_only_the_needed_fact_is_parsed() {
             )
         })
         .collect();
-    let canonical: usize = changes.iter().map(|change| change.payload.as_str().len()).sum();
+    let canonical: usize = changes
+        .iter()
+        .map(|change| change.payload.as_str().len())
+        .sum();
 
     let allocated = heap_probe::measure(|| {
-        let _kind = changes[0].payload.decode_field::<u64>("kind").expect("field");
+        let _kind = changes[0]
+            .payload
+            .decode_field::<u64>("kind")
+            .expect("field");
     });
 
     // Reading one field of one fact must not cost the library. A rule that

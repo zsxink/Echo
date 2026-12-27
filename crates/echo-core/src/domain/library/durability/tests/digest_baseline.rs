@@ -57,14 +57,12 @@ fn checkpoint() -> LibraryCheckpoint {
 }
 
 /// The digest the parsed-payload implementation produced.
-const BATCH_DIGEST: &str =
-    "81eb318d2d964d0cdd5bfce0cf6db02ab1e1bb00756b2163075f37c06ba3dce8";
+const BATCH_DIGEST: &str = "81eb318d2d964d0cdd5bfce0cf6db02ab1e1bb00756b2163075f37c06ba3dce8";
 /// The content hash the parsed-payload implementation produced.
 const CHECKPOINT_CONTENT_HASH: &str =
     "75509292b45559b6e893c72ae9c495ed0cb5e8fa3da7a05f6267ce4f4f567bce";
 /// The commit digest the parsed-payload implementation produced.
-const COMMIT_DIGEST: &str =
-    "fc592e3387268655011118a99d5df8cf6fea8a72b6e8fa1ad11539fe3bd7b227";
+const COMMIT_DIGEST: &str = "fc592e3387268655011118a99d5df8cf6fea8a72b6e8fa1ad11539fe3bd7b227";
 
 #[test]
 fn library_durability_batch_digest_matches_the_parsed_payload_baseline() {
