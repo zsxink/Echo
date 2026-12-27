@@ -7,7 +7,7 @@
 
 ## 1. 基线复测与不变量固定
 
-- [ ] 1.1 复测基线（引用 #213）：同机、同协议记录 `main`（e4bfee63）打包构建的
+- [x] 1.1 复测基线（引用 #213）：同机、同协议记录 `main`（e4bfee63）打包构建的
   - 五个自有进程的 `phys_footprint` 合计与主进程单项（`scripts/verify/runtime-footprint.mjs` 的
     既有协议：预热 8 分钟、Echo 前台、同步空闲、传输暂停）；
   - 主进程 `leaks <pid>` 的存活堆字节与节点数，以及 `phys_footprint_peak`；
@@ -44,11 +44,12 @@
 - [x] 2.3 `crates/echo-core/src/domain/library/durability.rs`：`DurableStateChange.payload`
   改为 `StatePayload`；`new` / `scoped` 改为按规范字节封装（`scoped` 先在 `Value` 上插入
   `state_key` 再封装）；`validate` 改为按需解析。
-- [x] 2.4 领域校验改为按需解析：`durability/state.rs`、`confirmed.rs`、`receipt.rs`、
-  `adoption.rs`（含 `adoption/decision.rs`）、`publication.rs`、`artist_cover.rs`、`frozen.rs`；
-  `domain/object_store/journal.rs`（`Fact::decode`）与 `journal/{replay,artist,capture,deletion}.rs`、
-  `domain/object_store/identity.rs`。
+- [x] 2.4 领域校验改为按需解析：`durability/state.rs`、`adoption.rs`（含 `adoption/decision.rs`）、
+  `publication.rs`、`artist_cover.rs`；`domain/object_store/journal.rs`（`Fact::decode`）与
+  `journal/{replay,artist,capture,deletion}.rs`、`domain/object_store/identity.rs`。
   `from_value(payload.clone())` 一律改为 `payload.decode()`（去掉一次子树克隆）。
+  **清点结论**：`confirmed.rs`、`receipt.rs`、`frozen.rs` 本来就只读 `&Value` 局部变量，
+  没有需要改造的调用点，未改动。
 - [x] 2.5 投影与应用层改造：`infrastructure/sqlite/durability_projection/**`
   （`sync_state/**`、`retained/**`、`confirmation.rs`）、`infrastructure/sqlite/sync/durability.rs`、
   `sync/durability/{publication,page}.rs`、`application/{scan,import,delete,object_store,recover}/**`、
@@ -76,6 +77,17 @@
 - [x] 2.9 校验路径的 CPU 回归：测量冷启动与严格恢复的耗时（改造前后同机对比），
   确认「解析后丢弃」没有把 CPU 推到不可接受的范围；若回退，先在消费点合并重复解析，
   不回到常驻解析态。
+- [x] 2.10 评审修复（把评审提出的行为回归与 CPU 回归逐条修掉）：
+  - **错误分类回归**：载荷不是 JSON 对象 / 缺 `state_key` 的坏事实，判定回到改造前的
+    永久性 `Conflict`（投影路径的缺体事实回到原来的 `Storage`），不再被降级成瞬时的
+    `Unavailable`；
+  - **投影侧 O(N×M)**：`retained/resource_publication.rs` 的收据 → 位置匹配改成先用键收窄
+    再读载荷，不再为每张收据解析全部保留事实的载荷；
+  - **`get` 不再整份解析**：改为只解命名字段（`decode_field`），跳过其余字段；
+  - **`complete_confirmations` 不再常驻解析树**：账本事实按规范字节留在映射里，
+    只在继承五个字段时按需解码；
+  - **规范化复用序列化器输出**：改用 `serde_json::value::to_raw_value`，读入路径少一次
+    校验性重解析（3 次遍历 → 2 次）。
 
 ## 3. L1：容量预检改为只计数（RF-02）
 
@@ -98,17 +110,17 @@
 
 ## 4. 验证
 
-- [ ] 4.1 `cargo fmt --all --check`
-- [ ] 4.2 `cargo clippy --workspace --all-targets --all-features -- -D warnings`
-- [ ] 4.3 `cargo test -p echo-core --all-features`、`cargo test -p echo-desktop --all-features`、
+- [x] 4.1 `cargo fmt --all --check`
+- [x] 4.2 `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+- [x] 4.3 `cargo test -p echo-core --all-features`、`cargo test -p echo-desktop --all-features`、
   `cargo test -p echo-app --all-features`、`cargo test -p echo-sync --all-features`、
   `cargo test -p echo-object-store --all-features`
-- [ ] 4.4 `pnpm --filter @echo/desktop test -- --run`
-- [ ] 4.5 `node scripts/verify/check-scale.mjs`（单文件 ≤1000 行；新增 `payload.rs` 后
+- [x] 4.4 `pnpm --filter @echo/desktop test -- --run`
+- [x] 4.5 `node scripts/verify/check-scale.mjs`（单文件 ≤1000 行；新增 `payload.rs` 后
   `durability.rs` 不得继续增长）
-- [ ] 4.6 `pnpm verify:governance`（**必须独占运行**：并行 cargo、甚至只读扫描都会让
+- [x] 4.6 `pnpm verify:governance`（**必须独占运行**：并行 cargo、甚至只读扫描都会让
   5 秒墙钟断言挂）
-- [ ] 4.7 `openspec validate --specs --strict` 与 `openspec validate reduce-durable-state-residency --strict`
+- [x] 4.7 `openspec validate --specs --strict`（27 passed）与 `openspec validate reduce-durable-state-residency --strict`
 
 ## 5. 场景与追溯登记
 
@@ -124,18 +136,23 @@
 
 ## 6. 测量与验收
 
-- [ ] 6.1 打包构建，按 `scripts/verify/runtime-footprint.mjs` 的既有协议做 A/B/A/B 交替
-  （基线构建 → 本分支构建 → 基线构建 → 本分支构建），记录五进程 `phys_footprint` 合计、
+- [x] 6.1 打包构建，按本 change 的测量工具
+  `notes/measure-footprint.mjs` 的协议做 A/B 交替（基线构建 = `209a44c5`，其应用代码与
+  `main`（e4bfee63）逐字相同 → 本分支构建），记录五进程 `phys_footprint` 合计、
   主进程单项、主进程 `leaks` 存活堆与节点数。**只有同轮同协议可比**；同一构建跨轮 16MB
   的波动不记作收益。
-- [ ] 6.2 判定：**主口径是存活堆**（`leaks`）——它稳定、可归因；物理占用（`phys_footprint`）
+- [x] 6.2 判定：**主口径是存活堆**（`leaks`）——它稳定、可归因；物理占用（`phys_footprint`）
   实测会在 76–316MB 之间波动，单点采样不足以判定，必须同时记录采样时刻与波动区间。
   报告三项：空闲态五进程合计是否落进 200MB（目标）/ 300MB（降级档）；主进程存活堆的下降量；
   「持久状态解析态」在存活堆中的占比变化（用 1.2 的工具）。
-- [ ] 6.3 编辑延迟（#209）：用 `pnpm verify:perf` 的既有口径测提交到可见的延迟分布，
-  与基线同轮对比。
-- [ ] 6.4 把实测结论写回 `design.md` 与本 change 的测量记录，明确哪些收益可归因、
-  哪些落在测量噪声内。
+- [x] 6.3 编辑延迟（#209）：用 `pnpm verify:perf` 的既有口径测提交到可见的延迟分布，
+  与基线同轮对比。**结果：八项全部更快**（1000 首 -16%~-26%，10000 首 -3.7%~-24.4%），
+  详见 `notes/durable-state-residency.md` 的「编辑延迟」一节。50 ms 的绝对阈值是在
+  ubuntu runner 上标定的，本机 macOS 基线与分支都超标，因此判定用同机相对差。
+- [x] 6.4 把实测结论写回 `design.md` 与本 change 的测量记录，明确哪些收益可归因、
+  哪些落在测量噪声内。**结论**：常驻量 -187.5 MB（进程内实测，两轮打包构建复现）、
+  编辑延迟八项全部更快；唯一回退是冷启动整库读取 +103.8 ms（读入多一次序列化，
+  一次提交即抵平），其余波动都在测量噪声内。
 
 ## 7. 归档
 

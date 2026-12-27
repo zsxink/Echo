@@ -146,10 +146,13 @@
   因此 `to_string` 的输出与插入顺序无关，唯一，且 `to_string(to_string(v).parse()) == to_string(v)`
   幂等。
 - **I1'（无条件规范化）**：`StatePayload` 的**两个**入口都做规范化 ——
-  `from_value(Value)` 直接 `to_string`；**反序列化实现也走 `Value` 再 `to_string`**，
+  `from_value(Value)` 直接序列化；**反序列化实现也走 `Value` 再序列化**，
   而不是原样捕获磁盘字节。这样「字节是规范形式」不依赖「磁盘上一定存着规范字节」这个
   外部假设，既有资料库即便存了非规范字节也只是被规范化，不会让摘要漂移。
-  代价是读入时多一次序列化（今天读入时本来就要解析，净增量是「解析 + 序列化」对「解析 + 常驻」）。
+  规范化复用**序列化器自己的输出**（`serde_json::value::to_raw_value`，内部走
+  `RawValue::from_owned`），不再把已经生成的文本重新解析一遍做校验 ——
+  因此读入路径是「解析 + 序列化」两次遍历，对「今天读入时的解析 + 常驻」，
+  净增量恰好是一次序列化。
 - **I2（落盘一致）**：写路径落盘的载荷字节 == `StatePayload` 的字节。写路径先由 `Value`
   生成规范字节再封装，落盘时 `StatePayload` 原样输出该字节。
 - **I3（摘要不变）**：`LibraryCommit::calculate_digest` 与 `LibraryCheckpoint::content_hash`
@@ -161,16 +164,29 @@
   `68910618ffce…`）。
 - **I4（相等性等价）**：`StatePayload` 的相等是字节比较。因 I1'，字节相等 ⟺ 结构相等，
   与今天 `Value` 的结构相等等价（数字字面量差异在 `Value` 里本就是不同的 `Number`，
-  两边一致）。
+  两边一致；唯一的例外是 `-0.0` 与 `0.0` —— 二者在 `Value` 里相等、规范字节不同，
+  而持久状态载荷不含浮点数）。
 
 **接口**：
 
-- 构造：`StatePayload::from_value(Value) -> Result<Self, Error>`（先 `to_string` 再校验）、
-  `StatePayload::from_raw(&str) -> Result<Self, Error>`（用于反序列化，校验是合法 JSON）；
-- 访问：`value(&self) -> Result<Value, Error>`（按需解析）、`decode<T: DeserializeOwned>(&self)`
-  （按需解成具体类型）、`get(&self, field) -> Result<Option<...>, Error>`（按需解析后取字段）；
+- 构造：`StatePayload::from_value(&Value) -> Self`（序列化成规范字节）、
+  `StatePayload::from_raw(&str) -> Result<Self, Error>`（校验是合法 JSON 后规范化）；
+- 访问：`try_value(&self) -> Result<Value, Error>`（按需解析）、`decode<T: DeserializeOwned>(&self) -> Result<T, Error>`
+  （按需解成具体类型）、`decode_field<T>(&self, field) -> Result<Option<T>, Error>`
+  （只解命名字段、其余字段跳过，不建整棵树）、`decode_required_field<T>(&self, field) -> Result<T, Error>`
+  （缺失即解码失败，让调用方按「坏事实」而不是「没这个字段」上报）、
+  `get(&self, field) -> Option<Value>`（按需取字段）；
+- 修改：`mutate<F>(self, edit) -> Result<Self, Error>` —— **唯一的修改入口**，
+  「解析 → 修改 → 重新规范化」，不允许外部直接改字节；
 - 领域规则：`DurableStateChange::scoped` 仍以 `Value` 接收（先插入 `state_key` 再封装），
   `DurableStateChange::validate` 内部按需解析。
+
+**读路径为什么是可失败的**：JSON 读取器拒绝嵌套过深的文档（上限 128 层）。规范化
+把文档变成文本后，文本可能比读取器能接受的更深 —— 只在**程序化**构造出这种文档时
+才会发生（局域网协议把载荷深度限制在 64，磁盘读入的文档受读取器自己的上限约束）。
+改造前 `scoped` 直接在内存里的 `Value` 上插入字段，从不重新解析，因此没有这个失败
+面。现在 `try_value` / `mutate` 都返回错误：读不回来的事实被**报告**（永久冲突），
+而不是让进程在 panic 里退出。
 
 **影响面（按需改造的调用点）**：
 
@@ -181,10 +197,9 @@
 | `durability.rs::DurableStateChange::validate` | `payload.get("state_key")`、`from_value(payload.get("frozen"))` | 按需解析后取字段 |
 | `durability.rs::DurableStateChange::scoped` | `payload.as_object_mut().insert("state_key", …)` | 先在 `Value` 上插入再封装 |
 | `durability/state.rs::validate_payload` | `payload.get("schema")` 等 | 解析一次后复用 |
-| `durability/{confirmed,receipt,adoption,publication}.rs` | `from_value(payload.clone())`、`payload["x"]` | `payload.decode()` / 解析后取值 |
+| `durability/{publication,artist_cover}.rs` | `from_value(payload.clone())`、`payload["x"]` | `payload.decode()` / 解析后取值 |
 | `durability/adoption/decision.rs` | `payload["frozen"]`、`payload.get("sequence")` | 同上 |
 | `durability/artist_cover.rs::from_change` | `from_value(payload.clone())` | `payload.decode()`，去掉一次克隆 |
-| `durability/frozen.rs` | `from_str::<Value>(&original_body) != candidate.payload` | 两侧都取规范字节比较 |
 | `domain/object_store/journal.rs::Fact::decode` | `from_value(payload.clone())` | `payload.decode()`，去掉一次克隆 |
 | `domain/object_store/{identity.rs, journal/{replay,artist,capture,deletion}.rs}` | `payload["body"]["fact"]`、`payload.pointer(...)` | 解析后取值 |
 
@@ -206,6 +221,15 @@ SQLite 投影层（`infrastructure/sqlite/`）：`durability_projection/sync_sta
 - 校验路径从「解析一次并保留」变成「解析一次并丢弃」。今天的 `from_value` 需要先克隆子树，
   新的 `decode` 直接解析原始字节，**单条成本不升反降**；总 CPU 由「解析 + 常驻」变成
   「解析 + 丢弃」，常驻收益即为净收益。
+- **错误分类保持不变**：载荷不是 JSON 对象、缺 `state_key`、缺 `frozen` / `disposition`
+  体，这些坏事实的判定与改造前逐条一致 —— 永久性冲突仍是 `Conflict`（或投影路径原本的
+  `Storage`），不被降级成瞬时的 `Unavailable`（那是「重试可能好」的语义，坏事实重试不会好）。
+  投影路径用 `decode_required_field` 把「缺字段」也算成解码失败，从而回到原来的错误类别。
+- **投影路径不能按需解析到零成本**：投影要在一堆保留事实里找匹配项，而匹配条件写在
+  **载荷**里。`retained/resource_publication.rs` 的收据 → 位置匹配因此改成先用**键**
+  （`StateTarget::ResourceLocation { object }` 与 `StateNamespace::Library`）收窄，
+  再读载荷 —— 否则每张收据都要把全部保留事实的载荷解析一遍（N×M 次解析）。
+  代价：一条「载荷说是位置事实、键却不是」的损坏事实会被跳过而不是报错（今天会报冲突）。
 - `DurableStateChange.payload` 是 Core 的公开字段，类型变化属于 §9 的「Core 公共 API 变化」，
   影响面覆盖 crates/echo-core、crates/echo-sync、crates/echo-object-store、
   crates/echo-desktop、apps/desktop/src-tauri（见 §5.1）。
@@ -270,8 +294,7 @@ serde_json = { version = "1", features = ["raw_value"] }
 |---|---|
 | `domain/library/durability/payload.rs`（新增） | `StatePayload` 类型与 I1/I1'/I4 的单元测试 |
 | `domain/library/durability.rs` | `DurableStateChange.payload` 类型、构造（`new`/`scoped`）、校验入口 |
-| `domain/library/durability/{state,confirmed,receipt,adoption,publication,artist_cover,frozen}.rs` | 按需解析的结构化校验；相等性改按规范字节比较 |
-| `domain/library/durability/adoption/decision.rs` | 同上 |
+| `domain/library/durability/{state,publication,artist_cover}.rs`、`durability/adoption/decision.rs` | 按需解析的结构化校验；相等性改按规范字节比较 |
 | `domain/object_store/journal.rs` 及 `journal/{replay,artist,capture,deletion}.rs`、`object_store/identity.rs` | `Fact::decode` 等改为对原始字节解码/取值 |
 | `infrastructure/sqlite/durability_projection/**`（`sync_state/**`、`retained/**`、`confirmation.rs`） | 投影侧取值改为按需解析；`retained.rs` 写入 `envelope_json` 的字节保持不变 |
 | `infrastructure/sqlite/sync/durability.rs`、`sync/durability/{publication,page}.rs` | 导出路径按规范字节封装；3 处就地修改载荷改为「解析 → 修改 → 重新规范化」 |
@@ -280,7 +303,6 @@ serde_json = { version = "1", features = ["raw_value"] }
 | `infrastructure/filesystem/durability/checkpoint.rs` | 借用合并视图；`preflight_capacity` 只计数 |
 | `infrastructure/filesystem/durability/snapshot.rs` | `leaves` 拆出只测量的分片入口 |
 | `infrastructure/filesystem/portable_migration.rs` | `measure`（只计数写入端） |
-| `infrastructure/filesystem/durability.rs` | `checkpoint::load` 的校验克隆改为不重复持有 payload |
 
 ### 5.2 治理登记
 
@@ -300,6 +322,7 @@ serde_json = { version = "1", features = ["raw_value"] }
 | R5 Core 公开字段类型变化 | 跨 crate 编译失败 | 一次性清点全部调用点（§5.1），编译期暴露；不保留双形态过渡层 |
 | R6 就地修改载荷的 3 处调用点 | 改写后字节不再是规范形式 | 这 3 处统一走「解析 → 修改 → 重新规范化」，并在 `StatePayload` 上提供唯一的修改入口，不允许外部直接改字节 |
 | R7 借用视图的键分配仍是 O(全库) | 每次提交仍有约 1.4MB 瞬时分配 | 相对今天的 ~386MB 已是两个数量级的改进；进一步优化（缓存 storage_key）需要改磁盘格式，超出本 change |
+| R8 `checkpoint::load` 的校验仍要克隆整库 | 冷启动多一次整库拷贝 | 克隆的是**规范字节**（~71MB）而不是解析树（今天 ~315MB），量级已降 4.4 倍；彻底消除需要把 `LibraryBatch::validate` 改成借用式签名，超出本 change |
 
 ## 7. 测量与验收口径
 
@@ -326,17 +349,61 @@ serde_json = { version = "1", features = ["raw_value"] }
 
 | 项 | 改造前 | 本分支 | 变化 |
 |---|---:|---:|---:|
-| 常驻（生产路径持有整库） | 243.7 MB | **56.7 MB** | **-187.0 MB（-77%）** |
+| 常驻（生产路径持有整库） | 249.2 MB | **61.7 MB** | **-187.5 MB（-75%）** |
 | 整库内容摘要 | `16f19258…f658e` | `16f19258…f658e` | **逐字节相同** |
-| 冷启动/严格恢复的整库读取 | 290.5 ms | 418.6 ms | +128.1 ms |
-| 每次提交的容量预检 | 73.3 ms | **14.1 ms** | **-81%** |
-| 每次提交刷新 replay 缓存 | 33.8 ms | **4.9 ms** | **-85%** |
+| 冷启动/严格恢复的整库读取 | 295.6 ms | 399.4 ms | +103.8 ms |
+| 每次提交的容量预检（代理口径） | 72.1 ms | **15.1 ms** | **-79%** |
+| 每次提交刷新 replay 缓存（代理口径） | 32.6 ms | **5.3 ms** | **-84%** |
+| 整库序列化 | 37.0 ms | 9.7 ms | -74% |
 
-**R3 的实测结论**：读入多一次序列化确实让整库读取慢了 128 ms，但每次提交
-省下 92 ms（预检 + replay 缓存刷新不再深拷贝解析树，序列化从走树变成原样
-拷贝字节），一次提交即抵平，两次提交起净收益为正；而 187 MB 是每次提交、
+**R3 的实测结论**：读入多一次序列化让整库读取慢了 103.8 ms（评审修复把规范化
+改成复用序列化器输出、去掉一次重解析之后，从 128.1 ms 降下来），但每次提交
+省下 84 ms（预检 + replay 缓存刷新不再深拷贝解析树，序列化从走树变成原样
+拷贝字节），一次提交即抵平，两次提交起净收益为正；而 187.5 MB 是每次提交、
 每次读取都省下的常驻量。这与 R3 的对策一致 —— 回退路径（不回到常驻解析态）
 没有被触发。
+
+**编辑延迟（#209，任务 6.3）**：`pnpm verify:perf` 的 release 口径，本机 macOS 独占运行。
+50 ms 的 p95 阈值是在 ubuntu runner 上标定的，**本机两边都超标**（基线 10000 首
+create_playlist p95 = 50.2 ms），因此判定口径是同机 A/B 的相对差：
+
+| 规模 | 操作 | 基线 p95 | 本分支 p95 | 变化 |
+|---|---|---:|---:|---:|
+| 1000 首 | add_to_playlist | 38.5 ms | 31.9 ms | -17.2% |
+| 1000 首 | create_playlist | 39.2 ms | 28.9 ms | -26.3% |
+| 1000 首 | remove_from_playlist | 35.2 ms | 29.5 ms | -16.2% |
+| 1000 首 | favorite | 31.2 ms | 26.2 ms | -16.1% |
+| 10000 首 | add_to_playlist | 48.5 ms | 44.2 ms | -8.9% |
+| 10000 首 | create_playlist | 50.2 ms | 48.4 ms | -3.7% |
+| 10000 首 | remove_from_playlist | 51.2 ms | 48.2 ms | -5.7% |
+| 10000 首 | favorite | 41.6 ms | 31.5 ms | -24.4% |
+
+**八项全部更快，没有回退。**
+
+**打包构建 A/B（A/B/A/B 交替，同机同协议）**：
+
+| 轮次 | 构建 | 5 进程 `phys_footprint` 合计 | 主进程 `phys_footprint` | 主进程存活堆 | 存活堆节点数 |
+|---|---|---:|---:|---:|---:|
+| A1 | 基线（= `main` 的应用代码） | 263.3 MB | 144.8 MB | 283,163 KB（276.5 MB） | 2,081,848 |
+| B1 | 本分支 | 217.0 MB | 97.1 MB | 87,684 KB（85.6 MB） | 238,718 |
+| A2 | 基线 | 259.8 MB | 139.6 MB | 282,996 KB（276.4 MB） | 2,080,162 |
+| B2 | 本分支 | 217.8 MB | 98.6 MB | 87,835 KB（85.8 MB） | 236,971 |
+
+- **主口径（存活堆）：276.5 MB → 85.7 MB，-190.8 MB（-69.0%）**，与进程内
+  实测的 -187.7 MB 吻合。两轮各自复现（基线两轮差 0.2MB，本分支两轮差
+  0.2MB），收益远在噪声之外。
+- 辅助口径（物理占用）：主进程 142.2 MB → 97.9 MB；5 进程合计 261.6 MB →
+  217.4 MB。降幅小于存活堆，因为释放的是可回收的解析树，辅助进程各自的页
+  开销不变。
+- **目标判定**：5 进程合计 217.4 MB，落进 300MB 降级档，**未落进 200MB
+  目标**。剩余 ~120MB 在四个 WebKit 辅助进程（渲染器 / GPU / 网络）里，与
+  持久状态无关。
+- 四个构建-测量轮次之后，既有资料库的覆盖检查点摘要、提交摘要、库序号、
+  事实数与字节数、`library_recovery_records` 行数**逐项不变**：两个构建读
+  的是逐字相同的资料库，摘要一条不差。
+- 这四轮测的是评审修复**之前**的构建。评审修复只动错误分类、按需解码的粒度与
+  规范化的实现方式，**不改变载荷的持有形态**（规范字节逐条相同），因此上表的
+  存活堆与节点数对当前代码仍然成立；受影响的只有读入与投影的 CPU（见 §7.1 上表）。
 
 ## 8. 备选方案与否决理由
 
