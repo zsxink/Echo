@@ -198,7 +198,8 @@ fn synthetic_shards() -> Vec<Vec<u8>> {
     for shard in 0..FACTS / PER_SHARD {
         let mut leaf = BTreeMap::new();
         for index in 0..PER_SHARD {
-            let id = uuid::Uuid::from_u128(0x9000_0000_0000_0000 + (shard * PER_SHARD + index) as u128);
+            let id =
+                uuid::Uuid::from_u128(0x9000_0000_0000_0000 + (shard * PER_SHARD + index) as u128);
             let change = DurableStateChange::new(
                 StateKind::PlaybackEvent,
                 id,
@@ -233,53 +234,93 @@ fn measure<T>(build: impl FnOnce() -> T) -> (T, Measurement) {
     )
 }
 
+/// Hold every leaf in one shape and report how many facts it holds.
+fn hold<T: serde::de::DeserializeOwned>(shards: &[Vec<u8>]) -> (Vec<BTreeMap<String, T>>, usize) {
+    let mut all = Vec::with_capacity(shards.len());
+    let mut entries = 0_usize;
+    for bytes in shards {
+        let leaf: BTreeMap<String, T> = serde_json::from_slice(bytes).expect("leaf");
+        entries += leaf.len();
+        all.push(leaf);
+    }
+    (all, entries)
+}
+
+/// The production read path: load the checkpoint, recompute its content digest
+/// over the whole library, and validate every fact. This is what a cold start
+/// and a strict recovery pay.
+fn production_read(shards: &[Vec<u8>]) -> LibraryCheckpoint {
+    let mut state = Vec::new();
+    for bytes in shards {
+        let leaf: BTreeMap<String, DurableStateChange> =
+            serde_json::from_slice(bytes).expect("leaf");
+        state.extend(leaf.into_values());
+    }
+    let checkpoint = LibraryCheckpoint {
+        library_id: LibraryId::from_uuid(uuid::Uuid::from_u128(1)),
+        library_commit_seq: 1,
+        head_digest: "0".repeat(64),
+        records: Vec::new(),
+        state,
+        resources: Vec::new(),
+    };
+    let digest = checkpoint.content_hash().expect("content hash");
+    for fact in &checkpoint.state {
+        fact.validate().expect("fact");
+    }
+    println!("production digest: {digest}");
+    checkpoint
+}
+
+/// The costs every commit pays.
+fn report_commit_costs(production: &LibraryCheckpoint) {
+    // The capacity preflight every commit pays. Before the change it cloned
+    // the whole library and serialized the clone; the change measures the
+    // merged library in place.
+    let (preflight, preflight_measurement) = measure(|| {
+        let merged = production.clone();
+        let bytes = serde_json::to_string(&merged).expect("merged library");
+        (merged, bytes.len())
+    });
+    println!(
+        "preflight: {} bytes of merged library in {:?} (live {} B)",
+        preflight.1, preflight_measurement.elapsed, preflight_measurement.live_bytes
+    );
+
+    // The replay every commit keeps in the cache. Cloning it is a deep copy of
+    // every fact the library holds.
+    let (replay_clone, clone_measurement) = measure(|| production.clone());
+    println!(
+        "replay clone: {} facts in {:?} (live {} B)",
+        replay_clone.state.len(),
+        clone_measurement.elapsed,
+        clone_measurement.live_bytes
+    );
+
+    // The byte count the capacity preflight has to produce.
+    let (serialized, serialize_measurement) =
+        measure(|| serde_json::to_string(production).expect("library").len());
+    println!(
+        "serialize: {serialized} bytes in {:?}",
+        serialize_measurement.elapsed
+    );
+}
+
 fn main() {
     let mut arguments = std::env::args().skip(1);
-    let shards = match arguments.next() {
-        Some(root) => {
-            let root = std::path::PathBuf::from(root);
-            read_shards(&root)
-        }
-        None => {
+    let shards = arguments.next().map_or_else(
+        || {
             eprintln!("no library root given: measuring a built-in fixture instead");
             synthetic_shards()
-        }
-    };
+        },
+        |root| read_shards(&std::path::PathBuf::from(root)),
+    );
     let disk_bytes = shards.iter().map(|bytes| bytes.len() as u64).sum();
 
-    let ((parsed_leaves, parsed_entries), parsed) = measure(|| {
-        let mut all = Vec::with_capacity(shards.len());
-        let mut entries = 0_usize;
-        for bytes in &shards {
-            let leaf: BTreeMap<String, ParsedFact> = serde_json::from_slice(bytes).expect("leaf");
-            entries += leaf.len();
-            all.push(leaf);
-        }
-        (all, entries)
-    });
-
-    let ((canonical_leaves, canonical_entries), canonical) = measure(|| {
-        let mut all = Vec::with_capacity(shards.len());
-        let mut entries = 0_usize;
-        for bytes in &shards {
-            let leaf: BTreeMap<String, DurableStateChange> =
-                serde_json::from_slice(bytes).expect("leaf");
-            entries += leaf.len();
-            all.push(leaf);
-        }
-        (all, entries)
-    });
-
-    let ((raw_leaves, raw_entries), raw) = measure(|| {
-        let mut all = Vec::with_capacity(shards.len());
-        let mut entries = 0_usize;
-        for bytes in &shards {
-            let leaf: BTreeMap<String, RawFact> = serde_json::from_slice(bytes).expect("leaf");
-            entries += leaf.len();
-            all.push(leaf);
-        }
-        (all, entries)
-    });
+    let ((parsed_leaves, parsed_entries), parsed) = measure(|| hold::<ParsedFact>(&shards));
+    let ((canonical_leaves, canonical_entries), canonical) =
+        measure(|| hold::<DurableStateChange>(&shards));
+    let ((raw_leaves, raw_entries), raw) = measure(|| hold::<RawFact>(&shards));
 
     report(
         "parsed",
@@ -297,31 +338,7 @@ fn main() {
     );
     report("raw", raw_entries, disk_bytes, raw.live_bytes, raw.elapsed);
 
-    // The production read path: the coverage checkpoint is loaded, its content
-    // digest is recomputed over the whole library, and every fact is
-    // validated. This is what a cold start and a strict recovery pay.
-    let (production, production_measurement) = measure(|| {
-        let mut state = Vec::with_capacity(canonical_entries);
-        for bytes in &shards {
-            let leaf: BTreeMap<String, DurableStateChange> =
-                serde_json::from_slice(bytes).expect("leaf");
-            state.extend(leaf.into_values());
-        }
-        let checkpoint = LibraryCheckpoint {
-            library_id: LibraryId::from_uuid(uuid::Uuid::from_u128(1)),
-            library_commit_seq: 1,
-            head_digest: "0".repeat(64),
-            records: Vec::new(),
-            state,
-            resources: Vec::new(),
-        };
-        let digest = checkpoint.content_hash().expect("content hash");
-        for fact in &checkpoint.state {
-            fact.validate().expect("fact");
-        }
-        println!("production digest: {digest}");
-        checkpoint
-    });
+    let (production, production_measurement) = measure(|| production_read(&shards));
     report(
         "production",
         production.state.len(),
@@ -330,39 +347,7 @@ fn main() {
         production_measurement.elapsed,
     );
 
-    // The capacity preflight every commit pays. Before the change it cloned
-    // the whole library and serialized the clone; the change measures the
-    // merged library in place.
-    let (preflight, preflight_measurement) = measure(|| {
-        let merged = production.clone();
-        let bytes = serde_json::to_string(&merged).expect("merged library");
-        (merged, bytes.len())
-    });
-    println!(
-        "preflight: {} bytes of merged library in {:?} (live {} B)",
-        preflight.1,
-        preflight_measurement.elapsed,
-        preflight_measurement.live_bytes
-    );
-
-    // The replay every commit keeps in the cache. Cloning it is a deep copy of
-    // every fact the library holds.
-    let (replay_clone, clone_measurement) = measure(|| production.clone());
-    println!(
-        "replay clone: {} facts in {:?} (live {} B)",
-        replay_clone.state.len(),
-        clone_measurement.elapsed,
-        clone_measurement.live_bytes
-    );
-
-    // The byte count the capacity preflight has to produce.
-    let (serialized, serialize_measurement) = measure(|| {
-        serde_json::to_string(&production).expect("library").len()
-    });
-    println!(
-        "serialize: {serialized} bytes in {:?}",
-        serialize_measurement.elapsed
-    );
+    report_commit_costs(&production);
 
     // Keep the measured shapes alive until every number is printed.
     println!(

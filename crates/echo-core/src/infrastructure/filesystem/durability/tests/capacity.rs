@@ -1,7 +1,7 @@
 //! Capacity preflight evidence: the safety limits still refuse the same
 //! inputs, and the check no longer allocates on the scale of the whole library.
 use super::*;
-use crate::heap_probe;
+use crate::testing::heap_probe;
 
 /// A payload far above the snapshot leaf limit of four mebibytes.
 const OVERSIZED_PAYLOAD: usize = 4 * 1024 * 1024 + 64;

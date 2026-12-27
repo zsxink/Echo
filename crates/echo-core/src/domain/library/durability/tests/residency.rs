@@ -6,7 +6,7 @@
 //! fact it kept alive. The facts below are held in both forms inside one
 //! process so the two costs can be compared without consulting history.
 use super::*;
-use crate::heap_probe;
+use crate::testing::heap_probe;
 use serde_json::{json, Value};
 
 /// How many facts the fixture holds.

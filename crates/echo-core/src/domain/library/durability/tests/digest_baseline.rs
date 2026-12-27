@@ -26,7 +26,7 @@ fn fixture() -> LibraryBatch {
                 "nothing": null,
                 "empty_object": {},
                 "empty_array": [],
-                "count": 9007199254740993_u64
+                "count": 9_007_199_254_740_993_u64
             }),
         ),
         DurableStateChange::new(
@@ -46,13 +46,20 @@ fn fixture() -> LibraryBatch {
 /// The checkpoint every baseline is computed from.
 fn checkpoint() -> LibraryCheckpoint {
     let batch = fixture();
+    let LibraryBatch {
+        library_id,
+        records,
+        state,
+        resources,
+        ..
+    } = batch;
     LibraryCheckpoint {
-        library_id: batch.library_id,
+        library_id,
         library_commit_seq: 42,
         head_digest: "b".repeat(64),
-        records: batch.records.clone(),
-        state: batch.state.clone(),
-        resources: batch.resources.clone(),
+        records,
+        state,
+        resources,
     }
 }
 
@@ -100,7 +107,7 @@ fn library_durability_a_reused_operation_with_a_different_payload_is_not_equal()
             "nothing": null,
             "empty_object": {},
             "empty_array": [],
-            "count": 9007199254740993_u64
+            "count": 9_007_199_254_740_993_u64
         }),
     );
     assert_eq!(original.operation_id, changed.operation_id);
