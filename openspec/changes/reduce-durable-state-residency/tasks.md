@@ -21,7 +21,7 @@
   输出条目数、每条均摊字节与膨胀倍数。当前基线（真实资料库，484 首歌）：
   34,686 条 / 70.8MB 序列化 / 315.3MB 解析态 / 5,212,235 次分配 / 9,089 B 每条。
   运行命令登记进 `scripts/verify/manifest.json` 的任务表。
-- [ ] 1.3 固定摘要基线：构造一份持久状态 fixture（嵌套对象、数组、Unicode、数字、`null`、
+- [x] 1.3 固定摘要基线：构造一份持久状态 fixture（嵌套对象、数组、Unicode、数字、`null`、
   空对象、空数组），记录改造前 `LibraryBatch::digest` 与 `LibraryCheckpoint::content_hash`
   的期望值，作为回归测试常量（design §4 D1 的 I1/I3）。
 - [x] 1.4 记录既有资料库的可读性基线：用当前真实资料库记录覆盖检查点摘要、提交摘要与
@@ -112,14 +112,14 @@
 
 ## 5. 场景与追溯登记
 
-- [ ] 5.1 `docs/traceability.md`：新增 5 个场景行（`LD-R18-S01`–`LD-R18-S05`）与
+- [x] 5.1 `docs/traceability.md`：新增 5 个场景行（`LD-R18-S01`–`LD-R18-S05`）与
   `LD-R15-S04`、`LD-R15-S05`；更新基线计数（Requirement +1、Scenario +7）。
   验证：`node scripts/verify/spec-scenarios.mjs --check`
-- [ ] 5.2 `scripts/verify/scenario-commands.mjs`：为 7 个新场景 ID 各补一条
+- [x] 5.2 `scripts/verify/scenario-commands.mjs`：为 7 个新场景 ID 各补一条
   `command` + `evidence`（evidence 指向 2.2/2.7/2.8/3.5/3.6 里新增的测试名，
   运行时必须在命令输出中被观察到）。
   验证：`node scripts/verify/check-scenario-command-proof.mjs`
-- [ ] 5.3 `node scripts/verify/gen-scenario-manifests.mjs --write` 重新生成
+- [x] 5.3 `node scripts/verify/gen-scenario-manifests.mjs --write` 重新生成
   `scripts/verify/manifest.json`（生成物不手工编辑），再跑 `node scripts/verify/reconcile-scenarios.mjs`。
 
 ## 6. 测量与验收
@@ -139,7 +139,7 @@
 
 ## 7. 归档
 
-- [ ] 7.1 `openspec sync` 把 delta spec 合并进 `openspec/specs/library-durability/spec.md`，
+- [x] 7.1 `openspec sync` 把 delta spec 合并进 `openspec/specs/library-durability/spec.md`，
   **确认新增 Requirement 落在文件末尾**（`LD-R18`），既有 Requirement 与场景的编号不变。
 - [ ] 7.2 `openspec validate --specs --strict` 通过后归档本 change。
 - [ ] 7.3 归档完成后提 PR，关联 issue #213。
