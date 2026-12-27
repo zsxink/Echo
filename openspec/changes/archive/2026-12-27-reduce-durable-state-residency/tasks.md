@@ -158,5 +158,5 @@
 
 - [x] 7.1 `openspec sync` 把 delta spec 合并进 `openspec/specs/library-durability/spec.md`，
   **确认新增 Requirement 落在文件末尾**（`LD-R18`），既有 Requirement 与场景的编号不变。
-- [ ] 7.2 `openspec validate --specs --strict` 通过后归档本 change。
-- [ ] 7.3 归档完成后提 PR，关联 issue #213。
+- [x] 7.2 `openspec validate --specs --strict` 通过后归档本 change。
+- [x] 7.3 归档完成后提 PR，关联 issue #213。
