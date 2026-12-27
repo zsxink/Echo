@@ -24,7 +24,7 @@
  *    claiming the table implements the ARIA grid selection model.
  */
 
-import { useState, type KeyboardEvent, type MouseEvent } from "react";
+import { memo, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import type { SongView } from "../../ipc/ipc-types.generated";
 import { assetUrl } from "../../bridge";
@@ -57,12 +57,19 @@ export interface SongRowProps {
    * placeholder is what a song without artwork renders — never an empty box.
    */
   readonly coverKey?: string | null;
-  readonly onPlay: () => void;
-  readonly onFavorite: (favorite: boolean) => void;
-  readonly onPlayNext: () => void;
-  readonly onToggleSelection?: () => void;
+  /**
+   * The row's actions take the song they act on.
+   *
+   * The callbacks are the *view's* functions, not per-row closures: a stable
+   * identity is what lets the memoized row survive a re-render of the list
+   * (design §2.5). A closure created per render would defeat the memo.
+   */
+  readonly onPlay: (song: SongView) => void;
+  readonly onFavorite: (song: SongView, favorite: boolean) => void;
+  readonly onPlayNext: (song: SongView) => void;
+  readonly onToggleSelection?: (song: SongView) => void;
   /** Opens the selection-aware menu without triggering playback. */
-  readonly onContextMenu?: (anchor: MenuAnchor) => void;
+  readonly onContextMenu?: (song: SongView, anchor: MenuAnchor) => void;
   /**
    * The menu anchors to the control that opened it, as the prototype does.
    *
@@ -73,7 +80,7 @@ export interface SongRowProps {
    * control alone is interior to the menu — a press on the row body still
    * dismisses it.
    */
-  readonly onOpenMenu: (anchor: MenuAnchor) => void;
+  readonly onOpenMenu: (song: SongView, anchor: MenuAnchor) => void;
 }
 
 /**
@@ -87,7 +94,7 @@ function fromRowControl(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("button") !== null;
 }
 
-export function SongRow({
+function SongRowView({
   song,
   index,
   readOnly,
@@ -121,7 +128,7 @@ export function SongRow({
 
   const play = () => {
     if (unavailable) return;
-    onPlay();
+    onPlay(song);
   };
 
   return (
@@ -155,7 +162,7 @@ export function SongRow({
           (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))
         ) {
           event.preventDefault();
-          onContextMenu?.(anchorOf(event.currentTarget));
+          onContextMenu?.(song, anchorOf(event.currentTarget));
           return;
         }
         if (event.key !== "Enter" && event.key !== " ") return;
@@ -166,7 +173,7 @@ export function SongRow({
       onContextMenu={(event) => {
         if (!onContextMenu) return;
         event.preventDefault();
-        onContextMenu?.(pointerAnchorOf(event.clientX, event.clientY));
+        onContextMenu?.(song, pointerAnchorOf(event.clientX, event.clientY));
       }}
       data-song-id={song.id}
       data-testid={`song-row-${song.id}`}
@@ -181,7 +188,7 @@ export function SongRow({
             data-testid={`song-select-${song.id}`}
             onClick={(event) => {
               event.stopPropagation();
-              onToggleSelection?.();
+              onToggleSelection?.(song);
             }}
           >
             {bulkSelected ? <Icon name="check" /> : null}
@@ -222,7 +229,13 @@ export function SongRow({
             aria-hidden="true"
           >
             {artwork ? (
-              <img src={artwork} alt="" onError={() => setArtworkUnavailable(true)} />
+              <img
+                loading="lazy"
+                decoding="async"
+                src={artwork}
+                alt=""
+                onError={() => setArtworkUnavailable(true)}
+              />
             ) : null}
           </div>
           <div className="track-text">
@@ -290,7 +303,7 @@ export function SongRow({
             aria-pressed={song.favorite}
             aria-label={song.favorite ? `取消喜欢${title}` : `喜欢${title}`}
             disabled={readOnly || unavailable}
-            onClick={() => onFavorite(!song.favorite)}
+            onClick={() => onFavorite(song, !song.favorite)}
           >
             <Icon name="heart" filled={song.favorite} />
           </button>
@@ -299,7 +312,7 @@ export function SongRow({
             className="row-action add-queue"
             aria-label={`将${title}设为下一首播放`}
             disabled={readOnly || unavailable}
-            onClick={onPlayNext}
+            onClick={() => onPlayNext(song)}
           >
             <Icon name="plus" />
           </button>
@@ -310,7 +323,7 @@ export function SongRow({
             title="歌曲操作"
             onClick={(event: MouseEvent<HTMLButtonElement>) => {
               const box = event.currentTarget.getBoundingClientRect();
-              onOpenMenu({
+              onOpenMenu(song, {
                 top: box.top,
                 right: box.right,
                 bottom: box.bottom,
@@ -325,6 +338,16 @@ export function SongRow({
     </tr>
   );
 }
+
+/**
+ * One song row, memoized.
+ *
+ * The visible rows must not re-render when the player publishes a snapshot:
+ * the library grid, the playlist view and the directory all re-render on a
+ * track change, and diffing every visible row again is pure waste
+ * (design §2.5).
+ */
+export const SongRow = memo(SongRowView);
 
 function anchorOf(element: HTMLElement): MenuAnchor {
   const box = element.getBoundingClientRect();

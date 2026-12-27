@@ -241,7 +241,12 @@ export function AddToPlaylistDialog({
                       aria-hidden="true"
                     >
                       {playlist.coverKey ? (
-                        <img src={bridge.assetUrl(playlist.coverKey, "list")} alt="" />
+                        <img
+                          loading="lazy"
+                          decoding="async"
+                          src={bridge.assetUrl(playlist.coverKey, "list")}
+                          alt=""
+                        />
                       ) : null}
                     </span>
                     <span className="playlist-picker-copy">

@@ -293,13 +293,15 @@ describe("PlayerBar (task 11.8) — range keyboard stepping", () => {
     expect(seek).toHaveAttribute("max", "120");
   });
 
-  it("renders the fill from the same position as the native seek thumb", () => {
+  it("drives the fill from the same position as the native seek thumb", () => {
     const { container } = renderWithSnapshot({ state: "paused", position: 30 });
     const seek = screen.getByRole("slider", { name: "播放进度" });
     const fill = container.querySelector<HTMLElement>(".progress-fill");
 
     expect(seek).toHaveValue("30");
-    expect(fill).toHaveStyle({ transform: "scaleX(0.25)" });
+    // The fill is driven by the shared ticker through a custom property: the
+    // frame-rate value never passes through React (design §2.1).
+    expect(fill?.style.getPropertyValue("--play-progress")).toBe("0.25");
   });
 
   it("keeps sibling player content out of frame-rate position renders", () => {
@@ -342,11 +344,18 @@ describe("PlayerBar (task 11.8) — range keyboard stepping", () => {
       </>,
     );
 
+    // One chain, one frame: the window's progress surfaces share a single
+    // ticker instead of each owning a requestAnimationFrame loop.
     expect(frames).toHaveLength(1);
     clock = 500;
     act(() => frames[0](500));
 
-    expect(screen.getByRole("slider", { name: "播放进度" })).toHaveValue("30.4");
+    // The fill advances at the publish rate, not at frame rate...
+    const fill = document.querySelector<HTMLElement>(".progress-fill");
+    expect(Number(fill?.style.getPropertyValue("--play-progress"))).toBeCloseTo(30.4 / 120, 5);
+    // ...while the range control follows the publish rate, not the frame rate.
+    expect(screen.getByRole("slider", { name: "播放进度" })).toHaveValue("30");
+    // And nothing in the tree re-rendered.
     expect(siblingRenders).toBe(1);
     view.unmount();
     vi.restoreAllMocks();

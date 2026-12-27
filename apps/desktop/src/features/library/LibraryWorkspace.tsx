@@ -22,6 +22,7 @@ import { SongList } from "./SongList";
 import { useSongs } from "./useSongs";
 import { subscribeSongUpdates } from "./songUpdates";
 import { SongMenu } from "./SongMenu";
+import type { MenuAnchor } from "./SongMenu";
 import { BatchSongMenu, SelectionModeButton } from "./BatchSongActions";
 import { useSongMenuAnchor } from "./menuAnchor";
 import { useBatchSongActions } from "./useBatchSongActions";
@@ -168,6 +169,29 @@ export function LibraryWorkspace({
   // 音乐 each own a saved menu selection rather than sharing one global sort.
   const showSort = view !== "recent";
 
+  // The row callbacks are stable: the rows are memoized, so a fresh closure
+  // per render would give every visible row a new identity and re-render it
+  // (design §2.5).
+  // `toggle` is bound to the selection scope, not to the selection object:
+  // the object is rebuilt whenever the selection changes, the function is not.
+  const { toggle: toggleSelection } = selection;
+  const onToggleSelection = useCallback(
+    (song: SongView) => toggleSelection(song.id),
+    [toggleSelection],
+  );
+  const onContextMenu = useCallback(
+    (song: SongView, anchor: MenuAnchor) => {
+      if (selectionMode) openBatchMenu(song, anchor);
+      else setMenuFor({ song, anchor }, { songId: song.id, control: false });
+    },
+    [openBatchMenu, selectionMode, setMenuFor],
+  );
+  const onOpenMenu = useCallback(
+    (song: SongView, anchor: MenuAnchor) =>
+      setMenuFor({ song, anchor }, { songId: song.id, control: true }),
+    [setMenuFor],
+  );
+
   return (
     <>
       <Topbar title={title}>
@@ -214,12 +238,9 @@ export function LibraryWorkspace({
             selectionMode={selectionMode}
             selectedIds={selection.selectedIds}
             allLoadedSelected={allLoadedSelected}
-            onToggleSelection={(song) => selection.toggle(song.id)}
+            onToggleSelection={onToggleSelection}
             onToggleSelectAll={() => selection.toggleAllLoaded(page.songs.map((song) => song.id))}
-            onContextMenu={(song, anchor) => {
-              if (selectionMode) openBatchMenu(song, anchor);
-              else setMenuFor({ song, anchor }, { songId: song.id, control: false });
-            }}
+            onContextMenu={onContextMenu}
             error={error}
             onRetry={retry}
             onLoadMore={loadMore}
@@ -227,9 +248,7 @@ export function LibraryWorkspace({
             onPlay={onPlay}
             onFavorite={onFavorite}
             onPlayNext={onPlayNext}
-            onOpenMenu={(song, anchor) =>
-              setMenuFor({ song, anchor }, { songId: song.id, control: true })
-            }
+            onOpenMenu={onOpenMenu}
           />
         </div>
       </main>

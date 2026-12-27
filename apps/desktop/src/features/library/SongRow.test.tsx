@@ -113,7 +113,7 @@ describe("SongRow playback binding", () => {
     const { props } = renderRow();
 
     fireEvent.click(screen.getByRole("button", { name: "喜欢心房" }));
-    expect(props.onFavorite).toHaveBeenCalledWith(true);
+    expect(props.onFavorite).toHaveBeenCalledWith(props.song, true);
     expect(props.onPlay).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "将心房设为下一首播放" }));
@@ -137,7 +137,7 @@ describe("SongRow playback binding", () => {
     // node here — windowing replaces the `<tr>` between two presses of the same
     // row — so the caller identifies the entry point by the song the list passes
     // it, not by a node (fix-queue-trigger-toggle).
-    expect(onContextMenu).toHaveBeenCalledWith({
+    expect(onContextMenu).toHaveBeenCalledWith(props.song, {
       top: 230,
       right: 120,
       bottom: 230,

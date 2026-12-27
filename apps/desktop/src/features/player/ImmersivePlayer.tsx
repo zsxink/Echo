@@ -48,12 +48,7 @@ import { assetUrl } from "../../bridge";
 import { useCoverKeys } from "../../app/coverArt";
 import { OverlayTier, useFocusTrap, useOverlay } from "../../app/overlays";
 import { Icon } from "../../app/Icon";
-import {
-  usePlayerSnapshot,
-  usePlayerUi,
-  useSmoothPosition,
-  playerStore,
-} from "../../player/playerStore";
+import { usePlayerSnapshot, usePlayerUi, playerStore } from "../../player/playerStore";
 import { formatDuration } from "../library";
 import { useSongDetail } from "./useSongDetail";
 import { useOptionalCollectionNavigation } from "../library";
@@ -61,7 +56,7 @@ import { clearArtworkTint, useArtworkTint } from "./useArtworkTint";
 import { useLyrics } from "./useLyrics";
 import { useLyricsFollow } from "./useLyricsFollow";
 import { useLyricsStartOffset } from "./useLyricsStartOffset";
-import { LyricsColumn } from "./LyricsColumn";
+import { SyncedLyricsColumn } from "./SyncedLyricsColumn";
 import {
   IMMERSIVE_EXIT_MS,
   prefersReducedMotion,
@@ -252,7 +247,7 @@ function ImmersiveBody(props: {
   const [failedCoverId, setFailedCoverId] = useState<string | null>(null);
   const coverKey = songId ? (coverKeys.get(songId) ?? null) : (snapshot.currentCoverKey ?? null);
   const artwork: string | null =
-    coverKey && failedCoverId !== (songId ?? coverKey) ? assetUrl(coverKey, "original") : null;
+    coverKey && failedCoverId !== (songId ?? coverKey) ? assetUrl(coverKey, "detail") : null;
   useArtworkTint(coverKey, artwork, !!coverKey && failedCoverId !== (songId ?? coverKey));
 
   // 切歌连续性: keep the previous label for one short crossfade instead of
@@ -376,6 +371,8 @@ function ImmersiveBody(props: {
             <span className="ring">
               {previousArtwork ? (
                 <img
+                  loading="lazy"
+                  decoding="async"
                   className="ring-art is-crossfading-out"
                   src={previousArtwork}
                   alt=""
@@ -384,6 +381,8 @@ function ImmersiveBody(props: {
               ) : null}
               {artwork ? (
                 <img
+                  loading="lazy"
+                  decoding="async"
                   key={artwork}
                   className={`ring-art${previousArtwork ? " is-crossfading-in" : ""}`}
                   src={artwork}
@@ -447,7 +446,7 @@ function ImmersiveBody(props: {
             </p>
           </div>
 
-          <SmoothLyricsColumn
+          <SyncedLyricsColumn
             lyrics={lyrics}
             focusOpen={focusLayout}
             autoScroll={autoScroll}
@@ -464,17 +463,4 @@ function ImmersiveBody(props: {
             up here duplicated the bar and ate the lyrics column. */}
     </div>
   );
-}
-
-/** Keep frame-rate lyric synchronization out of the immersive surface render. */
-function SmoothLyricsColumn(props: {
-  readonly lyrics: Parameters<typeof LyricsColumn>[0]["lyrics"];
-  readonly focusOpen: boolean;
-  readonly autoScroll: boolean;
-  readonly geometrySettled: boolean;
-  readonly onResume: () => void;
-  readonly onToggleFocus: () => void;
-}) {
-  const currentPosition = useSmoothPosition() ?? 0;
-  return <LyricsColumn {...props} currentPosition={currentPosition} />;
 }

@@ -12,7 +12,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { invalidateCovers, useCoverKeys } from "./coverArt";
+import {
+  COVER_REGISTRY_LIMIT,
+  coverRegistrySize,
+  invalidateCovers,
+  useCoverKeys,
+} from "./coverArt";
 
 /** The hook the test setup exposes on `globalThis` to seed command results. */
 const testHooks = (
@@ -108,5 +113,46 @@ describe("useCoverKeys", () => {
 
     await waitFor(() => expect(result.current.get("song-1")).toBe("cv1-a"));
     expect(coverRequests()).toHaveLength(2);
+  });
+});
+
+/**
+ * The registry is bounded (design §2.4).
+ *
+ * Both registries are keyed by song id and would otherwise grow with every
+ * song the session ever saw. The oldest entries are evicted, and an evicted
+ * song may be asked again — a song that lost its key must not keep the
+ * placeholder forever.
+ */
+describe("the cover registry bound", () => {
+  it("keeps the entries below the cap while the user browses far more songs", async () => {
+    const ids = Array.from({ length: COVER_REGISTRY_LIMIT + 100 }, (_, index) => `song-${index}`);
+    const answer: Record<string, string> = {};
+    for (const id of ids) answer[id] = `cv1-${id}`;
+    testHooks.setInvoke("song_cover_keys", answer);
+
+    const { result } = renderHook(() => useCoverKeys(ids));
+    await waitFor(() => expect(result.current.size).toBe(COVER_REGISTRY_LIMIT));
+
+    const size = coverRegistrySize();
+    expect(size.covers).toBe(COVER_REGISTRY_LIMIT);
+    expect(size.asked).toBeLessThanOrEqual(COVER_REGISTRY_LIMIT);
+  });
+
+  it("asks again for a song whose entry was evicted", async () => {
+    const ids = Array.from({ length: COVER_REGISTRY_LIMIT + 10 }, (_, index) => `song-${index}`);
+    const answer: Record<string, string> = {};
+    for (const id of ids) answer[id] = `cv1-${id}`;
+    testHooks.setInvoke("song_cover_keys", answer);
+
+    const { result } = renderHook(() => useCoverKeys(ids));
+    await waitFor(() => expect(result.current.size).toBe(COVER_REGISTRY_LIMIT));
+
+    // The oldest song lost its entry and left the "asked" set with it.
+    expect(result.current.get("song-0")).toBeUndefined();
+
+    testHooks.setInvoke("song_cover_keys", { "song-0": "cv1-song-0" });
+    const { result: again } = renderHook(() => useCoverKeys(["song-0"]));
+    await waitFor(() => expect(again.current.get("song-0")).toBe("cv1-song-0"));
   });
 });

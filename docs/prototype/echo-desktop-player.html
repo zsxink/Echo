@@ -596,7 +596,7 @@ h1 { margin-bottom: 0; font: 750 var(--text-2xl)/var(--leading-tight) var(--font
 
 .playing-cover { width: 176px; aspect-ratio: 1; position: relative; isolation: isolate; border: 3px solid #08090a; border-radius: 50%; overflow: visible; background: repeating-radial-gradient(circle at center, #0e0f12 0 1.8px, #191b1f 2.4px 3.6px, #0a0b0d 4.2px 5.4px); box-shadow: 0 28px 52px rgba(0,0,0,.42), inset 0 0 0 1px rgba(255,255,255,.05); }
 .playing-cover::before { content: ""; position: absolute; z-index: -1; inset: -4.5%; border: 1px solid rgba(255,255,255,.10); border-radius: 50%; background: linear-gradient(145deg, #3b4048, #2c3036 62%); box-shadow: inset 0 0 0 1px rgba(0,0,0,.38), 0 18px 30px rgba(0,0,0,.2); }
-.playing-cover::after { content: ""; position: absolute; z-index: 1; inset: 3%; border-radius: 50%; pointer-events: none; background: conic-gradient(from 212deg, transparent 0deg 48deg, rgba(255,255,255,.07) 68deg, transparent 106deg 192deg, rgba(255,255,255,.028) 228deg, transparent 268deg); mix-blend-mode: screen; }
+.playing-cover::after { content: ""; position: absolute; z-index: 1; inset: 3%; border-radius: 50%; pointer-events: none; background: conic-gradient(from 212deg, transparent 0deg 48deg, rgba(255,255,255,.09) 68deg, transparent 106deg 192deg, rgba(255,255,255,.036) 228deg, transparent 268deg); }
 .playing-cover .ring { position: absolute; z-index: 2; inset: 15.5%; overflow: hidden; border: 5px solid #0a0b0c; border-radius: 50%; background: linear-gradient(138deg, #ece3db 0 28%, #c9dae2 28% 51%, #e9c2b1 51% 69%, #fbecdf 69% 100%); box-shadow: 0 0 0 1px rgba(255,255,255,.10), inset 0 0 26px rgba(0,0,0,.16); display: grid; place-items: center; }
 .playing-cover .ring::before { content: ""; position: absolute; inset: 0; background: linear-gradient(112deg, transparent 0 36%, rgba(114,77,68,.47) 36.5% 38.5%, transparent 39% 56%, rgba(255,255,255,.48) 56.5% 59%, transparent 59.5%); transform: rotate(-12deg) scale(1.2); }
 .playing-cover .ring::after { display: none; }
@@ -700,7 +700,7 @@ h1 { margin-bottom: 0; font: 750 var(--text-2xl)/var(--leading-tight) var(--font
 .progress-line { --slider-track-height: 4px; position: absolute; z-index: 3; inset: -4px 0 auto; width: 100%; height: 8px; }
 .progress-line::before, .progress-fill { content: ""; position: absolute; top: calc((8px - var(--slider-track-height)) / 2); height: var(--slider-track-height); border-radius: var(--radius-pill); pointer-events: none; }
 .progress-line::before { right: 0; left: 0; background: color-mix(in oklab, var(--fg), transparent 78%); }
-.progress-fill { left: 0; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left center; }
+.progress-fill { left: 0; width: 100%; background: var(--accent); transform: scaleX(var(--play-progress, 0)); transform-origin: left center; }
 .progress { position: relative; z-index: 1; display: block; width: 100%; height: 8px; margin: 0; appearance: none; -webkit-appearance: none; background: transparent; cursor: pointer; }
 .progress::-webkit-slider-runnable-track { height: 8px; background: transparent; }
 .progress::-webkit-slider-thumb { width: 12px; height: 12px; margin-top: -2px; appearance: none; -webkit-appearance: none; border: 2px solid var(--bg); border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent), var(--border) 62%); transition: transform var(--motion-fast) var(--ease-standard); }

@@ -382,7 +382,12 @@ export function App() {
                           aria-hidden="true"
                         >
                           {playlist.coverKey ? (
-                            <img src={bridge.assetUrl(playlist.coverKey, "list")} alt="" />
+                            <img
+                              loading="lazy"
+                              decoding="async"
+                              src={bridge.assetUrl(playlist.coverKey, "list")}
+                              alt=""
+                            />
                           ) : null}
                         </span>
                         <span className="playlist-name">{playlist.name}</span>

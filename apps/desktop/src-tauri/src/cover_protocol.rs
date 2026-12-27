@@ -56,6 +56,13 @@ pub fn cover_bytes(
 /// The asset key is content-addressed, so the bytes for a given `(key, tier)`
 /// never change; mark the response immutable so the `WebView` can keep its
 /// decoded copy instead of refetching it for every list row that reuses it.
+///
+/// The `immutable` marking stays correct because the key is the content
+/// address, not a locator that can be repointed: a key never resolves to
+/// different bytes. The UI no longer requests the `original` tier (the
+/// record ring and the artwork tint probe both ask for `detail`), so the
+/// original bytes stay off the decode path; `original` remains served for
+/// callers that still ask for it explicitly.
 #[must_use]
 pub fn cover_response(bytes: Vec<u8>, origin: Option<&str>) -> HttpResponse<Vec<u8>> {
     let mut response = HttpResponse::builder()

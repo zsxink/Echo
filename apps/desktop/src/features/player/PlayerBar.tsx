@@ -155,7 +155,13 @@ export function PlayerBar({
         >
           <div className={`mini-cover${artwork ? " has-image" : ""}`} aria-hidden="true">
             {artwork ? (
-              <img src={artwork} alt="" onError={() => setFailedCoverId(songId ?? coverKey)} />
+              <img
+                loading="lazy"
+                decoding="async"
+                src={artwork}
+                alt=""
+                onError={() => setFailedCoverId(songId ?? coverKey)}
+              />
             ) : null}
           </div>
           <div className="player-track-text">
