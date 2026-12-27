@@ -23,7 +23,7 @@ fn catch_up_counting_checkpoints(
     registry: &RootRegistry,
     root: LibraryRootId,
     hook: &mut Hook<'_>,
-) -> Result<Arc<LibraryReplay>, Error> {
+) -> Result<LibraryReplay, Error> {
     super::catch_up_projection(registry, &ValidationCache::default(), root, None, hook)
 }
 

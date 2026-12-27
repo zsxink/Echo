@@ -180,7 +180,6 @@ fn library_durability_repeated_coverage_sync_failure_never_collects_redo() {
                 recover(&registry, root)
                     .unwrap()
                     .checkpoint
-                    .as_ref()
                     .unwrap()
                     .library_commit_seq,
                 1

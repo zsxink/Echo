@@ -261,8 +261,8 @@ fn tied_appends_survive_rebuild_and_observed_remove_rejects_old_pages() {
         .recover(f.root)
         .unwrap()
         .commits
-        .iter()
-        .flat_map(|c| c.batch.records.iter().cloned())
+        .into_iter()
+        .flat_map(|c| c.batch.records)
         .find(|r| matches!(r.record(), PortableRecord::PlaylistItem(m) if m.item_uuid == FIRST))
         .unwrap();
     let key = remove(&f, DUPLICATE);

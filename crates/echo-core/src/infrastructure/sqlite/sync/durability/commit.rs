@@ -464,7 +464,7 @@ pub(crate) fn commit_resource_transition(
         manifest.library_id,
         operation,
         publication,
-        session.as_ref().map(|session| session.replay().as_ref()),
+        session.as_ref().map(|session| session.replay()),
     )?;
     batch.validate()?;
     let outcome = match session.as_mut() {

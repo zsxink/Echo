@@ -127,7 +127,7 @@ impl LibraryProjectionPort for RefusingProjection {
     fn project_library_commits(
         &self,
         _root: crate::domain::ids::LibraryRootId,
-        _replay: &std::sync::Arc<LibraryReplay>,
+        _replay: &LibraryReplay,
     ) -> Result<(), crate::error::Error> {
         Err(crate::error::Error::unavailable(
             "test projection",
@@ -140,7 +140,7 @@ impl LibraryProjectionVerifiedPort for RefusingProjection {
     fn project_verified_library_suffix(
         &self,
         _root: crate::domain::ids::LibraryRootId,
-        _replay: &std::sync::Arc<LibraryReplay>,
+        _replay: &LibraryReplay,
     ) -> Result<(), crate::error::Error> {
         Err(crate::error::Error::unavailable(
             "test projection",

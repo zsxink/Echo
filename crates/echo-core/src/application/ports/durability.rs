@@ -4,17 +4,11 @@ use crate::domain::library::durability::{
     CommitOutcome, LibraryBatch, LibraryCommit, LibraryReplay,
 };
 use crate::error::Error;
-use std::sync::Arc;
 
 /// A single ordered edit whose recovery proof remains protected by the
 /// directory writer lock until publication finishes.
 pub trait LibraryWriteSession {
-    /// The whole-library replay this session extends.
-    ///
-    /// The handle is shared ownership: the session publishes the same replay
-    /// the adapter's cache holds, so a caller never receives a copy of the
-    /// library.
-    fn replay(&self) -> &Arc<LibraryReplay>;
+    fn replay(&self) -> &LibraryReplay;
     fn commit(&mut self, batch: &LibraryBatch) -> Result<CommitOutcome, Error>;
 }
 
@@ -50,11 +44,7 @@ pub enum ProjectionReplayMode {
 /// the directory.
 pub trait LibraryDurabilityPort: LibraryAssetPort + LibraryWriteSessionPort + Send + Sync {
     fn commit(&self, root: LibraryRootId, batch: &LibraryBatch) -> Result<CommitOutcome, Error>;
-    /// The whole-library replay, shared with the adapter's cache.
-    ///
-    /// The handle is shared ownership: a caller never receives a second copy
-    /// of the library, and a projection can move it into its write request.
-    fn recover(&self, root: LibraryRootId) -> Result<Arc<LibraryReplay>, Error>;
+    fn recover(&self, root: LibraryRootId) -> Result<LibraryReplay, Error>;
     /// Replay the authenticated journal for background read-model work.
     /// Implementations may skip the expensive full-tree audit here; `recover`
     /// remains the strict verification boundary. The default falls back to
@@ -64,7 +54,7 @@ pub trait LibraryDurabilityPort: LibraryAssetPort + LibraryWriteSessionPort + Se
         &self,
         root: LibraryRootId,
         mode: ProjectionReplayMode,
-    ) -> Result<Arc<LibraryReplay>, Error> {
+    ) -> Result<LibraryReplay, Error> {
         let _ = mode;
         self.recover(root)
     }

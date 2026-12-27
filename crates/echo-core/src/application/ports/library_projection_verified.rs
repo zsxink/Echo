@@ -2,7 +2,6 @@
 use crate::domain::ids::LibraryRootId;
 use crate::domain::library::durability::{LibraryCommit, LibraryReplay};
 use crate::error::Error;
-use std::sync::Arc;
 
 /// Fast-path application of verified directory evidence without a full replay.
 pub trait LibraryProjectionVerifiedPort: Send + Sync {
@@ -11,13 +10,10 @@ pub trait LibraryProjectionVerifiedPort: Send + Sync {
     ///
     /// This operation also retries retained dependencies after applying the
     /// suffix, since a newly imported song can satisfy an older playlist item.
-    ///
-    /// The replay arrives as shared ownership: the implementation moves that
-    /// handle into its write request instead of copying the whole library.
     fn project_verified_library_suffix(
         &self,
         root: LibraryRootId,
-        replay: &Arc<LibraryReplay>,
+        replay: &LibraryReplay,
     ) -> Result<(), Error>;
     /// Apply one directory-verified commit when it directly follows the
     /// current SQLite watermark. Returns `false` when a catch-up replay is

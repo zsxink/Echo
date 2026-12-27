@@ -18,7 +18,7 @@ use echo_core::error::Error;
 use echo_core::LibraryRootId;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use uuid::Uuid;
 
 struct ControlState {
@@ -356,7 +356,7 @@ impl LocalControl {
         }
     }
 
-    fn replay(&self, full: bool) -> Arc<LibraryReplay> {
+    fn replay(&self, full: bool) -> LibraryReplay {
         let mut state = self
             .state
             .lock()
@@ -368,20 +368,20 @@ impl LocalControl {
             .replay_records
             .saturating_add(checkpoint.records.len() as u64);
         drop(state);
-        Arc::new(LibraryReplay {
+        LibraryReplay {
             checkpoint: Some(checkpoint),
             commits: Vec::new(),
-        })
+        }
     }
 }
 
 pub struct LocalSession<'a> {
     control: &'a LocalControl,
-    replay: Arc<LibraryReplay>,
+    replay: LibraryReplay,
 }
 
 impl LibraryWriteSession for LocalSession<'_> {
-    fn replay(&self) -> &Arc<LibraryReplay> {
+    fn replay(&self) -> &LibraryReplay {
         &self.replay
     }
 
@@ -546,7 +546,7 @@ impl LibraryDurabilityPort for LocalControl {
         self.commit_batch(batch)
     }
 
-    fn recover(&self, _root: LibraryRootId) -> Result<Arc<LibraryReplay>, Error> {
+    fn recover(&self, _root: LibraryRootId) -> Result<LibraryReplay, Error> {
         Ok(self.replay(true))
     }
 
@@ -554,7 +554,7 @@ impl LibraryDurabilityPort for LocalControl {
         &self,
         _root: LibraryRootId,
         _mode: ProjectionReplayMode,
-    ) -> Result<Arc<LibraryReplay>, Error> {
+    ) -> Result<LibraryReplay, Error> {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -608,7 +608,7 @@ impl LibraryProjectionVerifiedPort for LocalProjection {
     fn project_verified_library_suffix(
         &self,
         _root: LibraryRootId,
-        _replay: &Arc<LibraryReplay>,
+        _replay: &LibraryReplay,
     ) -> Result<(), Error> {
         Ok(())
     }
@@ -634,7 +634,7 @@ impl LibraryProjectionPort for LocalProjection {
     fn project_library_commits(
         &self,
         _root: LibraryRootId,
-        _replay: &Arc<LibraryReplay>,
+        _replay: &LibraryReplay,
     ) -> Result<(), Error> {
         Ok(())
     }

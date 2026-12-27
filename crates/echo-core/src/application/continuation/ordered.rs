@@ -12,7 +12,6 @@ use crate::domain::library::{
 use crate::domain::sync::ObjectKey;
 use crate::error::Error;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 pub(super) fn project(
     control: &dyn ControlPlanePort,
@@ -34,7 +33,7 @@ pub(super) fn project(
             })?
             .recover(root)?
     } else {
-        Arc::new(LibraryReplay::default())
+        LibraryReplay::default()
     };
     let snapshots = uncovered_snapshots(control, root, &replay)?;
     if !snapshots.is_empty() {

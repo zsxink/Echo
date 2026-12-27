@@ -21,7 +21,6 @@ use crate::domain::sync::ObjectKey;
 use crate::domain::text::playlist_name_key;
 use crate::error::Error;
 use rusqlite::{Connection, OptionalExtension};
-use std::sync::Arc;
 
 enum PlaylistEdit {
     Create,
@@ -337,28 +336,15 @@ impl SqliteDatabase {
             let mut session = durable.begin_write(root)?;
             trace_local_edit_stage(root, "begin_write", stage_started);
             let stage_started = std::time::Instant::now();
-            // The planning baseline. A write session lends the replay it
-            // already holds; a recovery without a session owns one. Neither
-            // is copied here: a second handle to the shared replay would make
-            // the commit that follows copy the whole library.
-            let recovered = match &session {
-                Some(_) => None,
-                None => Some(durable.recover(root)?),
+            let baseline = match &session {
+                Some(session) => session.replay().clone(),
+                None => durable.recover(root)?,
             };
-            let baseline = match (&session, &recovered) {
-                (Some(session), _) => session.replay().as_ref(),
-                (None, Some(recovered)) => recovered.as_ref(),
-                (None, None) => {
-                    return Err(Error::InvariantViolation {
-                        why: "a recovery without a write session owns no baseline".to_owned(),
-                    });
-                }
-            };
-            if !durability_projection::is_current(connection, root, baseline)? {
+            if !durability_projection::is_current(connection, root, &baseline)? {
                 durability_backfill::verify_covered_watermark(
                     connection,
                     root,
-                    baseline,
+                    &baseline,
                     Some(authority.as_ref()),
                 )?;
                 // Both the foreground catch-up and the background worker
@@ -369,9 +355,9 @@ impl SqliteDatabase {
                 // back to it internally when the watermark is behind the
                 // checkpoint.
                 let projection =
-                    durability_projection::project_verified_suffix(connection, root, baseline);
+                    durability_projection::project_verified_suffix(connection, root, &baseline);
                 projection.map_err(|error| {
-                    saved_pending_catch_up(connection, root, baseline, retry_operation, error)
+                    saved_pending_catch_up(connection, root, &baseline, retry_operation, error)
                 })?;
             }
             trace_local_edit_stage(root, "sqlite_catch_up", stage_started);
@@ -383,27 +369,19 @@ impl SqliteDatabase {
                 "SELECT origin_seq FROM sync_local_origin_cursors WHERE local_root_uuid=?1 AND origin_device_id=?2",
                 rusqlite::params![root.to_string(), device.to_string()], |row| row.get::<_, u64>(0),
             ).optional().map_err(storage)?.unwrap_or(0);
-            let (batch, result) = plan(&tx, authority.as_ref(), manifest.library_id, sequence, baseline)?;
+            let (batch, result) = plan(&tx, authority.as_ref(), manifest.library_id, sequence, &baseline)?;
             tx.rollback().map_err(storage)?;
             trace_local_edit_stage(root, "plan", stage_started);
             if batch.records.is_empty() && batch.state.is_empty() && batch.resources.is_empty() {
                 return Ok(result);
             }
             batch.validate()?;
-            // The head the plan was built against. The projection below
-            // compares the committed operation against it, so it is captured
-            // while the baseline is still in hand.
-            let baseline_head = baseline
-                .head()
-                .map(|(sequence, digest)| (sequence, digest.to_owned()));
             let stage_started = std::time::Instant::now();
             let outcome = match &mut session {
                 Some(session) => session.commit(&batch)?,
                 None => durable.commit(root, &batch)?,
             };
             trace_local_edit_stage(root, "directory_commit", stage_started);
-            // The write session now holds the replay extended by this commit.
-            let extended = session.as_ref().map(|session| session.replay().clone());
             drop(session);
             if let Some(projection_worker) = projection_worker {
                 // The folder journal has acknowledged the favorite/playlist
@@ -414,36 +392,20 @@ impl SqliteDatabase {
             } else {
                 let stage_started = std::time::Instant::now();
                 project_committed(authority.as_ref(), root, &batch, outcome, |committed| {
-                    let extends_baseline = baseline_head.map_or_else(
+                    let extends_baseline = baseline.head().map_or_else(
                         || {
                             committed.library_commit_seq == 1
                                 && committed.predecessor_digest.is_none()
                         },
                         |(sequence, digest)| {
                             sequence.checked_add(1) == Some(committed.library_commit_seq)
-                                && committed.predecessor_digest.as_deref() == Some(digest.as_str())
+                                && committed.predecessor_digest.as_deref() == Some(digest)
                         },
                     );
                     let replay = if extends_baseline {
-                        if let Some(replay) = extended {
-                            // The write session already extended the shared
-                            // replay with this commit.
-                            replay
-                        } else {
-                            // A recovery without a write session owns the
-                            // baseline, so the committed operation is
-                            // appended to it.
-                            let mut replay = recovered.ok_or_else(|| {
-                                Error::InvariantViolation {
-                                    why: "a recovery without a write session owns no baseline"
-                                        .to_owned(),
-                                }
-                            })?;
-                            Arc::make_mut(&mut replay)
-                                .commits
-                                .push(committed.clone());
-                            replay
-                        }
+                        let mut replay = baseline;
+                        replay.commits.push(committed.clone());
+                        replay
                     } else {
                         durable.recover(root)?
                     };

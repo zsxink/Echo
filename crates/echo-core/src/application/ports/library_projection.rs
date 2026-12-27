@@ -6,7 +6,6 @@ use crate::domain::library::durability::{
 };
 use crate::domain::library::{LibraryId, PortableRecordEnvelope};
 use crate::error::Error;
-use std::sync::Arc;
 
 /// A verified disposable projection. No local database path or network
 /// authorization is exposed; unresolved originals remain represented in status.
@@ -69,13 +68,9 @@ pub trait LibraryProjectionPort: LibraryProjectionVerifiedPort + Send + Sync {
             "the projection adapter does not support legacy snapshots",
         ))
     }
-    /// Project the directory's committed suffix into the read model.
-    ///
-    /// The replay arrives as shared ownership: the implementation moves that
-    /// handle into its write request instead of copying the whole library.
     fn project_library_commits(
         &self,
         root: LibraryRootId,
-        replay: &Arc<LibraryReplay>,
+        replay: &LibraryReplay,
     ) -> Result<(), Error>;
 }

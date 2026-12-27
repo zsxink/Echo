@@ -21,7 +21,6 @@ use crate::domain::object_store::journal::{InitialItem, InitialScope, LocalKey, 
 use crate::domain::object_store::writer::Installation;
 use crate::domain::object_store::{Digest, Mode, Receipt};
 use crate::LibraryRootId;
-use std::sync::Arc;
 use uuid::Uuid;
 
 mod batch;
@@ -111,9 +110,7 @@ struct Opened<'a> {
     journal: Journal<'a>,
     scope: Scope,
     recovery: Recovery,
-    /// The whole-library replay. It is shared with the durability control
-    /// plane, so holding it here never copies the library.
-    replay: Arc<LibraryReplay>,
+    replay: LibraryReplay,
     catalog: Catalog,
     remote: RemoteManifest,
     manifest: LocalManifest,
@@ -123,7 +120,7 @@ type Unbound<'a> = (
     Journal<'a>,
     Scope,
     Recovery,
-    Arc<LibraryReplay>,
+    LibraryReplay,
     Catalog,
     RemoteManifest,
     LocalManifest,

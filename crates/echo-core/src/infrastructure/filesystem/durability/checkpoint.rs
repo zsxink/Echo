@@ -7,7 +7,7 @@ use crate::domain::ids::LibraryRootId;
 use crate::domain::library::durability::{
     DurableResource, DurableStateChange, LibraryBatch, LibraryCheckpoint, LibraryReplay,
 };
-use crate::domain::library::{LibraryId, PortableRecordEnvelope, PortableSerialize};
+use crate::domain::library::{PortableRecordEnvelope, PortableSerialize};
 use crate::error::Error;
 use crate::infrastructure::filesystem::RootRegistry;
 use serde::{Deserialize, Serialize};
@@ -135,9 +135,15 @@ pub(super) fn load(
         {
             return Err(invalid("coverage checkpoint identity or checksum mismatch"));
         }
-        // The image is validated where it lies. A verification must not build
-        // a second copy of the whole library just to check it.
-        image.validate()
+        let mut validation = LibraryBatch::new(
+            uuid::Uuid::from_u128(1),
+            image.library_id,
+            crate::domain::library::durability::ChangeOrigin::Recovery,
+            image.records.clone(),
+        );
+        validation.state.clone_from(&image.state);
+        validation.resources.clone_from(&image.resources);
+        validation.validate()
     })?;
     Ok(Some(image))
 }
@@ -329,6 +335,15 @@ pub(super) fn compact(
     };
     let contents = Contents::merge(replay, None)?;
     let format = manifest(registry, root)?;
+    let merged = LibraryCheckpoint {
+        library_id: format.library_id,
+        library_commit_seq: seq,
+        head_digest: head.to_owned(),
+        records: contents.records.values().cloned().collect(),
+        state: contents.states.values().cloned().collect(),
+        resources: contents.resources.values().cloned().collect(),
+    };
+    let digest = merged.content_hash()?;
     // Reuse every leaf the previous anchor already published; only shards whose
     // bytes changed are written and synchronized again. The previous anchor's
     // leaves were verified by `load` before this replay was built, and
@@ -359,11 +374,6 @@ pub(super) fn compact(
         previous.as_ref().map(|snapshots| &snapshots.resources),
         hook,
     )?;
-    // The merged contents move into the checkpoint. The compaction therefore
-    // holds one whole-library copy of the merged facts, not two: the maps are
-    // emptied into the checkpoint instead of being cloned into it.
-    let merged = contents.into_checkpoint(format.library_id, seq, head.to_owned());
-    let digest = merged.content_hash()?;
     let image = LibraryCheckpoint {
         library_id: merged.library_id,
         library_commit_seq: merged.library_commit_seq,
@@ -477,28 +487,6 @@ impl Contents {
         }
         Ok(result)
     }
-
-    /// Move the merged contents into a checkpoint.
-    ///
-    /// The maps are emptied into the checkpoint instead of being cloned into
-    /// it: a compaction holds one whole-library copy of the merged facts, not
-    /// two. The facts keep their identity, so a caller can tell the move from
-    /// a copy.
-    fn into_checkpoint(
-        self,
-        library_id: LibraryId,
-        library_commit_seq: u64,
-        head_digest: String,
-    ) -> LibraryCheckpoint {
-        LibraryCheckpoint {
-            library_id,
-            library_commit_seq,
-            head_digest,
-            records: self.records.into_values().collect(),
-            state: self.states.into_values().collect(),
-            resources: self.resources.into_values().collect(),
-        }
-    }
 }
 
 pub(super) fn preflight_capacity(
@@ -609,6 +597,3 @@ pub(super) fn cleanup_covered(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

@@ -111,7 +111,7 @@ fn collect_evidence(env: &Env<'_>) -> Result<Evidence, FlowError> {
     super::evidence::collect(env.inner.scan.as_ref(), env.root, &replay).map_err(FlowError::from)
 }
 
-fn load_replay(env: &Env<'_>) -> Result<Arc<LibraryReplay>, FlowError> {
+fn load_replay(env: &Env<'_>) -> Result<LibraryReplay, FlowError> {
     let durability = env.inner.control.durability().ok_or_else(|| {
         FlowError::Failed(ObjectStoreFailure::new(
             FailureKind::Local,

@@ -101,7 +101,7 @@ fn anchor(binding: SyncBinding, commit: Option<&RemoteCommit>) -> CommitCheckpoi
     }
 }
 
-fn replay(replica: &Replica) -> std::sync::Arc<LibraryReplay> {
+fn replay(replica: &Replica) -> LibraryReplay {
     replica
         .plane
         .durability()
@@ -110,11 +110,8 @@ fn replay(replica: &Replica) -> std::sync::Arc<LibraryReplay> {
         .unwrap()
 }
 
-fn full_reference(
-    replica: &Replica,
-    focused: &std::sync::Arc<LibraryReplay>,
-) -> std::sync::Arc<LibraryReplay> {
-    let mut full = (**focused).clone();
+fn full_reference(replica: &Replica, focused: &LibraryReplay) -> LibraryReplay {
+    let mut full = focused.clone();
     let root = replica.root;
     let (records, state) = replica
         .db
@@ -136,14 +133,10 @@ fn full_reference(
         last.predecessor_digest.as_deref(),
     )
     .unwrap();
-    std::sync::Arc::new(full)
+    full
 }
 
-fn rebuilt(
-    replica: &Replica,
-    replay: &std::sync::Arc<LibraryReplay>,
-    name: &str,
-) -> SqliteDatabase {
+fn rebuilt(replica: &Replica, replay: &LibraryReplay, name: &str) -> SqliteDatabase {
     let db = SqliteDatabase::open(replica.directory.path().join(name)).unwrap();
     LibraryRepository::upsert(
         &db,

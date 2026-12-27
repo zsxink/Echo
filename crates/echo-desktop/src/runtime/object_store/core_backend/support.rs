@@ -38,7 +38,7 @@ impl CoreBackend {
     pub(super) fn replay(
         &self,
         root: LibraryRootId,
-    ) -> Result<Arc<LibraryReplay>, ObjectStoreSyncError> {
+    ) -> Result<LibraryReplay, ObjectStoreSyncError> {
         let durability = self
             .deps
             .control
@@ -62,7 +62,7 @@ impl CoreBackend {
     pub(super) fn binding(
         &self,
         root: LibraryRootId,
-    ) -> Result<(Scope, Arc<LibraryReplay>), ObjectStoreSyncError> {
+    ) -> Result<(Scope, LibraryReplay), ObjectStoreSyncError> {
         let replay = self.replay(root)?;
         let scope = read_active_scope(&replay)
             .map_err(map_join_error)?

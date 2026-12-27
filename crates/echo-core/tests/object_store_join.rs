@@ -426,7 +426,6 @@ fn local_control_songs(device: &Device) -> usize {
         .recover(device.root)
         .unwrap()
         .checkpoint
-        .as_ref()
         .unwrap()
         .records
         .iter()

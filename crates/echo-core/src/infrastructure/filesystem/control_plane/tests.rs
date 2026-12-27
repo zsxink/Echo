@@ -25,7 +25,7 @@ fn library_durability_writer_permit_releases_lock_with_a_duplicated_handle_alive
     let guard = plane.prepare_write(root, true).unwrap();
     // A concurrent process spawn can temporarily inherit an open file
     // description before close-on-exec. Its lifetime is not a write permit.
-    let inherited = guard.try_clone_process().unwrap();
+    let inherited = guard.process.try_clone().unwrap();
     drop(guard);
     let next = RootControlPlane::new(registry);
     let permit = next.prepare_write(root, true).unwrap();
@@ -44,7 +44,7 @@ fn library_durability_failed_write_preparation_unlocks_with_a_duplicated_handle_
     std::fs::write(&invalid, "not valid JSON").unwrap();
 
     let guard = plane.acquire_write(root).unwrap();
-    let inherited = guard.try_clone_process().unwrap();
+    let inherited = guard.process.try_clone().unwrap();
     let competing = RootControlPlane::new(registry);
     assert!(competing.acquire_write(root).is_err());
     assert!(plane.prepare_locked_write(root, false, guard).is_err());

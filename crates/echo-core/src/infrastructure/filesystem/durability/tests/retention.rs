@@ -231,7 +231,7 @@ fn assert_fresh_rebuild_keeps(
     directory: &std::path::Path,
     root: LibraryRootId,
     plane: RootControlPlane,
-    replay: &Arc<LibraryReplay>,
+    replay: &LibraryReplay,
     declared: [&str; 2],
 ) {
     let database_dir = tempfile::tempdir().unwrap();

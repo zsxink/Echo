@@ -1,15 +1,29 @@
 //! Portable control-plane filesystem adapter with bounded, root-constrained
 //! record IO. Read access never creates or acquires a write lock.
 
-mod access_guard;
 mod download;
-mod replay_flight;
 
 #[cfg(test)]
 use crate::application::ports::ControlPlaneInventoryPort as _;
-use access_guard::AccessGuard;
-use replay_flight::ReplayFlight;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+struct AccessGuard<'a> {
+    process: std::fs::File,
+    // Rust drops fields in declaration order. Even if explicit unlock fails,
+    // close the file before allowing another thread through the adapter gate.
+    _thread: MutexGuard<'a, ()>,
+}
+
+impl Drop for AccessGuard<'_> {
+    fn drop(&mut self) {
+        // Release the permit while the adapter mutex is still held. Closing
+        // just this handle can leave flock alive in a concurrently spawned
+        // child's inherited file description until its close-on-exec runs.
+        // Drop cannot report cleanup errors; closing the file remains the
+        // fallback and a failed unlock can only keep future writers excluded.
+        let _ = fs2::FileExt::unlock(&self.process);
+    }
+}
 
 use super::portable_migration as migration;
 use super::registry::RootRegistry;
@@ -29,14 +43,11 @@ struct DirectoryWriteSession<'a> {
 
 #[derive(Clone, Debug)]
 struct ReplayCacheEntry {
-    /// The whole-library replay, shared with every reader and with the write
-    /// session that extends it. A cache hit hands out a reference instead of
-    /// copying the library.
-    replay: Arc<crate::domain::library::durability::LibraryReplay>,
+    replay: crate::domain::library::durability::LibraryReplay,
     /// The materialization index a write session extends. Only a path that
     /// owns the durable state may supply one: a read path has no proof that
     /// its file map is the materialized tree.
-    files: Option<Arc<std::collections::BTreeMap<String, String>>>,
+    files: Option<std::collections::BTreeMap<String, String>>,
     transactions: Option<super::durability::TransactionsFingerprint>,
     /// The identity of the published coverage anchor. Compaction republishes
     /// the anchor before it removes the covered transactions, so the journal
@@ -45,8 +56,8 @@ struct ReplayCacheEntry {
 }
 
 type CachedReplay = (
-    Arc<crate::domain::library::durability::LibraryReplay>,
-    Option<Arc<std::collections::BTreeMap<String, String>>>,
+    crate::domain::library::durability::LibraryReplay,
+    Option<std::collections::BTreeMap<String, String>>,
 );
 
 /// The persisted facts that decide whether a cached replay is still current.
@@ -55,29 +66,9 @@ type JournalIdentity = (
     Option<String>,
 );
 
-impl Drop for DirectoryWriteSession<'_> {
-    fn drop(&mut self) {
-        // A session that never reached a commit leaves the journal exactly as
-        // it found it, and the writer guard is still held here, so the replay
-        // it owns is still current. Republishing it keeps the cache warm
-        // instead of forcing the next reader to rebuild the whole library.
-        // A session that did attempt a commit published its own result, or
-        // failed with journal evidence that may have moved: it never
-        // republishes a replay it cannot prove.
-        if self.state.commit_started() {
-            return;
-        }
-        let _ = self.plane.remember_replay(
-            self.root,
-            Arc::clone(self.state.replay_handle()),
-            Some(Arc::clone(self.state.files_handle())),
-        );
-    }
-}
-
 impl LibraryWriteSession for DirectoryWriteSession<'_> {
-    fn replay(&self) -> &Arc<crate::domain::library::durability::LibraryReplay> {
-        self.state.replay_handle()
+    fn replay(&self) -> &crate::domain::library::durability::LibraryReplay {
+        self.state.replay()
     }
 
     fn commit(
@@ -117,8 +108,8 @@ impl LibraryWriteSession for DirectoryWriteSession<'_> {
         // refreshed against the facts that are now on disk.
         let _ = self.plane.remember_replay(
             self.root,
-            Arc::clone(self.state.replay_handle()),
-            Some(Arc::clone(self.state.files_handle())),
+            self.state.replay().clone(),
+            Some(self.state.files().clone()),
         );
         Ok(outcome)
     }
@@ -130,14 +121,6 @@ pub struct RootControlPlane {
     registry: RootRegistry,
     access: Arc<Mutex<()>>,
     replay_cache: Arc<Mutex<std::collections::BTreeMap<LibraryRootId, ReplayCacheEntry>>>,
-    /// One single-flight gate per root. A cold read builds the replay once;
-    /// concurrent cold reads wait for that build and reuse its result.
-    replay_flights: Arc<Mutex<std::collections::BTreeMap<LibraryRootId, Arc<ReplayFlight>>>>,
-    /// The cold replay builds this plane performed.
-    ///
-    /// Test-only: it makes the single-flight gate observable from a test.
-    #[cfg(any(test, feature = "testkit"))]
-    replay_builds: Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(any(test, feature = "testkit"))]
     commit_hook: Option<CommitTestHook>,
     pub(super) validation_cache: Arc<super::durability::ValidationCache>,
@@ -207,21 +190,8 @@ impl RootControlPlane {
             commit_hook: None,
             access: Arc::new(Mutex::new(())),
             replay_cache: Arc::default(),
-            replay_flights: Arc::default(),
-            #[cfg(any(test, feature = "testkit"))]
-            replay_builds: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             validation_cache: Arc::default(),
         }
-    }
-
-    /// The cold replay builds this plane performed.
-    ///
-    /// Test-only: it makes the single-flight gate observable from a test.
-    #[cfg(any(test, feature = "testkit"))]
-    #[must_use]
-    pub fn replay_build_count(&self) -> usize {
-        self.replay_builds
-            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The persisted facts that decide whether a cached replay is still current.
@@ -232,29 +202,7 @@ impl RootControlPlane {
         ))
     }
 
-    /// The cached replay for `root`, if the journal facts still match.
-    ///
-    /// The result shares the cached contents: handing it out never copies the
-    /// whole library.
     fn cached_replay(&self, root: LibraryRootId) -> Result<Option<CachedReplay>, Error> {
-        self.cached_replay_inner(root, false)
-    }
-
-    /// Take the cached replay for `root` out of the cache and own it outright.
-    ///
-    /// Only the writer path may call this: it holds the exclusive writer
-    /// guard, so no other reader can observe the missing entry. Owning the
-    /// shared handles keeps their reference count at one, so extending the
-    /// replay or the file index never has to copy it.
-    fn take_cached_replay(&self, root: LibraryRootId) -> Result<Option<CachedReplay>, Error> {
-        self.cached_replay_inner(root, true)
-    }
-
-    fn cached_replay_inner(
-        &self,
-        root: LibraryRootId,
-        take: bool,
-    ) -> Result<Option<CachedReplay>, Error> {
         let started = std::time::Instant::now();
         let (current, coverage) = self.journal_identity(root)?;
         let mut cache = self
@@ -263,35 +211,25 @@ impl RootControlPlane {
             .map_err(|_| Error::InvariantViolation {
                 why: "journal replay cache poisoned".to_owned(),
             })?;
-        let usable = cache
-            .get(&root)
-            .is_some_and(|entry| entry.transactions == current && entry.coverage == coverage);
-        if !usable {
+        if let Some(entry) = cache.get(&root) {
+            if entry.transactions == current && entry.coverage == coverage {
+                let cached = (entry.replay.clone(), entry.files.clone());
+                drop(cache);
+                super::durability::trace_phase("replay_cache_hit", started);
+                return Ok(Some(cached));
+            }
             cache.remove(&root);
-            drop(cache);
-            super::durability::trace_phase("replay_cache_miss", started);
-            return Ok(None);
         }
-        if take {
-            let entry = cache
-                .remove(&root)
-                .expect("the usable entry was just found");
-            drop(cache);
-            super::durability::trace_phase("replay_cache_hit", started);
-            return Ok(Some((entry.replay, entry.files)));
-        }
-        let entry = cache.get(&root).expect("the usable entry was just found");
-        let cached = (Arc::clone(&entry.replay), entry.files.clone());
         drop(cache);
-        super::durability::trace_phase("replay_cache_hit", started);
-        Ok(Some(cached))
+        super::durability::trace_phase("replay_cache_miss", started);
+        Ok(None)
     }
 
     fn remember_replay(
         &self,
         root: LibraryRootId,
-        replay: Arc<crate::domain::library::durability::LibraryReplay>,
-        files: Option<Arc<std::collections::BTreeMap<String, String>>>,
+        replay: crate::domain::library::durability::LibraryReplay,
+        files: Option<std::collections::BTreeMap<String, String>>,
     ) -> Result<(), Error> {
         let (transactions, coverage) = self.journal_identity(root)?;
         self.replay_cache
@@ -311,41 +249,6 @@ impl RootControlPlane {
         Ok(())
     }
 
-    /// The single-flight gate for `root`.
-    fn replay_flight(&self, root: LibraryRootId) -> Arc<ReplayFlight> {
-        let mut flights = self
-            .replay_flights
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        Arc::clone(
-            flights
-                .entry(root)
-                .or_insert_with(|| Arc::new(ReplayFlight::default())),
-        )
-    }
-
-    /// Build the cold replay for `root` once, however many readers ask.
-    ///
-    /// The first caller builds; the others wait for that build and reuse its
-    /// published result instead of building a second copy of the library.
-    fn single_flight_replay(
-        &self,
-        root: LibraryRootId,
-        build: impl FnOnce(
-            &Self,
-        )
-            -> Result<Arc<crate::domain::library::durability::LibraryReplay>, Error>,
-    ) -> Result<Arc<crate::domain::library::durability::LibraryReplay>, Error> {
-        let flight = self.replay_flight(root);
-        flight.run(
-            // The builder published its result into the cache; a follower
-            // reuses it. A failed build leaves nothing to reuse, so the
-            // follower simply builds the replay itself.
-            || Ok(self.cached_replay(root)?.map(|(replay, _)| replay)),
-            || build(self),
-        )
-    }
-
     /// The verified replay result for `root`.
     ///
     /// The cached result is reused while the journal directory and the
@@ -355,32 +258,19 @@ impl RootControlPlane {
     fn replay_for_read(
         &self,
         root: LibraryRootId,
-    ) -> Result<Arc<crate::domain::library::durability::LibraryReplay>, Error> {
+    ) -> Result<crate::domain::library::durability::LibraryReplay, Error> {
         if let Some((replay, _)) = self.cached_replay(root)? {
             return Ok(replay);
         }
-        self.single_flight_replay(root, |plane| {
-            // A follower that waited for another build reuses its result.
-            if let Some((replay, _)) = plane.cached_replay(root)? {
-                return Ok(replay);
-            }
-            let before = plane.journal_identity(root)?;
-            #[cfg(any(test, feature = "testkit"))]
-            plane
-                .replay_builds
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let replay = Arc::new(super::durability::projection_replay(
-                &plane.registry,
-                &plane.validation_cache,
-                root,
-            )?);
-            if before == plane.journal_identity(root)? {
-                // A read path owns no materialization index. It only publishes the
-                // replay result it verified.
-                let _ = plane.remember_replay(root, Arc::clone(&replay), None);
-            }
-            Ok(replay)
-        })
+        let before = self.journal_identity(root)?;
+        let replay =
+            super::durability::projection_replay(&self.registry, &self.validation_cache, root)?;
+        if before == self.journal_identity(root)? {
+            // A read path owns no materialization index. It only publishes the
+            // replay result it verified.
+            let _ = self.remember_replay(root, replay.clone(), None);
+        }
+        Ok(replay)
     }
 
     fn prepare(
@@ -429,7 +319,10 @@ impl RootControlPlane {
             .map_err(|e| Error::io("acquire library write lock", e, &lock_path))?;
         // The guard must own the acquired lock before any fallible recovery or
         // validation, so every early return explicitly unlocks as well.
-        Ok(AccessGuard::new(file, guard))
+        Ok(AccessGuard {
+            process: file,
+            _thread: guard,
+        })
     }
 
     fn prepare_locked_write<'a>(
@@ -865,22 +758,22 @@ impl crate::application::ports::LibraryDurabilityPort for RootControlPlane {
     fn recover(
         &self,
         root: LibraryRootId,
-    ) -> Result<Arc<crate::domain::library::durability::LibraryReplay>, Error> {
+    ) -> Result<crate::domain::library::durability::LibraryReplay, Error> {
         let _guard = self.prepare(root, true)?;
         let replay = super::durability::recover(&self.registry, &self.validation_cache, root)?;
         let files = super::durability::materialization_files(&self.registry, root)?;
-        let _ = self.remember_replay(root, Arc::clone(&replay), Some(Arc::new(files)));
+        let _ = self.remember_replay(root, replay.clone(), Some(files));
         Ok(replay)
     }
     fn replay_projection(
         &self,
         root: LibraryRootId,
         mode: crate::application::ports::ProjectionReplayMode,
-    ) -> Result<Arc<crate::domain::library::durability::LibraryReplay>, Error> {
+    ) -> Result<crate::domain::library::durability::LibraryReplay, Error> {
         match mode {
             crate::application::ports::ProjectionReplayMode::Materialize => {
                 let _guard = self.prepare_write(root, false)?;
-                let cached_replay = self.take_cached_replay(root)?.map(|(replay, _)| replay);
+                let cached_replay = self.cached_replay(root)?.map(|(replay, _)| replay);
                 let replay = super::durability::catch_up_projection(
                     &self.registry,
                     &self.validation_cache,
@@ -889,7 +782,7 @@ impl crate::application::ports::LibraryDurabilityPort for RootControlPlane {
                     &mut |_, _| Ok(()),
                 )?;
                 let files = super::durability::materialization_files(&self.registry, root)?;
-                let _ = self.remember_replay(root, Arc::clone(&replay), Some(Arc::new(files)));
+                let _ = self.remember_replay(root, replay.clone(), Some(files));
                 Ok(replay)
             }
             crate::application::ports::ProjectionReplayMode::ReadOnly => self.replay_for_read(root),
@@ -929,7 +822,7 @@ impl crate::application::ports::LibraryWriteSessionPort for RootControlPlane {
         root: LibraryRootId,
     ) -> Result<Option<Box<dyn LibraryWriteSession + '_>>, Error> {
         let guard = self.prepare_write(root, false)?;
-        let (cached_replay, cached_files) = match self.take_cached_replay(root)? {
+        let (cached_replay, cached_files) = match self.cached_replay(root)? {
             Some((replay, files)) => (Some(replay), files),
             None => (None, None),
         };

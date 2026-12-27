@@ -20,14 +20,14 @@ use std::sync::Arc;
 fn chain(registry: &RootRegistry, root: LibraryRootId) -> Result<LibraryReplay, Error> {
     super::chain(registry, &ValidationCache::default(), root)
 }
-fn recover(registry: &RootRegistry, root: LibraryRootId) -> Result<Arc<LibraryReplay>, Error> {
+fn recover(registry: &RootRegistry, root: LibraryRootId) -> Result<LibraryReplay, Error> {
     super::recover(registry, &ValidationCache::default(), root)
 }
 fn recover_with_hook(
     registry: &RootRegistry,
     root: LibraryRootId,
     hook: &mut Hook<'_>,
-) -> Result<Arc<LibraryReplay>, Error> {
+) -> Result<LibraryReplay, Error> {
     super::recover_with_hook(registry, &ValidationCache::default(), root, hook)
 }
 fn commit(
@@ -523,12 +523,10 @@ mod fences;
 
 mod scoped_state;
 
-mod checkpoint_copies;
 mod gc_performance;
 mod materialization_batch;
 mod receipts;
 mod replay_cache;
 mod resources;
 mod retention;
-mod shared_replay;
 mod snapshot_gc;

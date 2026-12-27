@@ -597,7 +597,7 @@ impl TestClient {
             .to_owned()
     }
 
-    pub fn replay(&self) -> Arc<LibraryReplay> {
+    pub fn replay(&self) -> LibraryReplay {
         self.deps
             .control
             .durability()

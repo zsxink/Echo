@@ -100,7 +100,7 @@ mod tests {
 
     #[derive(Default)]
     struct Projection {
-        received: Mutex<Vec<std::sync::Arc<LibraryReplay>>>,
+        received: Mutex<Vec<LibraryReplay>>,
         fail: bool,
     }
 
@@ -120,12 +120,9 @@ mod tests {
         fn project_library_commits(
             &self,
             _: LibraryRootId,
-            replay: &std::sync::Arc<LibraryReplay>,
+            replay: &LibraryReplay,
         ) -> Result<(), Error> {
-            self.received
-                .lock()
-                .unwrap()
-                .push(std::sync::Arc::clone(replay));
+            self.received.lock().unwrap().push(replay.clone());
             if self.fail {
                 Err(Error::conflict("scripted projection failure"))
             } else {
@@ -138,7 +135,7 @@ mod tests {
         fn project_verified_library_suffix(
             &self,
             root: LibraryRootId,
-            replay: &std::sync::Arc<LibraryReplay>,
+            replay: &LibraryReplay,
         ) -> Result<(), Error> {
             self.project_library_commits(root, replay)
         }

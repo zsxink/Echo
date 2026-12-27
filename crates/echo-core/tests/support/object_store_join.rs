@@ -187,22 +187,22 @@ impl JoinControl {
         }
     }
 
-    fn replay(&self, full: bool) -> Arc<LibraryReplay> {
+    fn replay(&self, full: bool) -> LibraryReplay {
         let state = self.state.lock().unwrap();
-        Arc::new(LibraryReplay {
+        LibraryReplay {
             checkpoint: Some(self.checkpoint(&state, full)),
             commits: Vec::new(),
-        })
+        }
     }
 }
 
 pub struct JoinSession<'a> {
     control: &'a JoinControl,
-    replay: Arc<LibraryReplay>,
+    replay: LibraryReplay,
 }
 
 impl LibraryWriteSession for JoinSession<'_> {
-    fn replay(&self) -> &Arc<LibraryReplay> {
+    fn replay(&self) -> &LibraryReplay {
         &self.replay
     }
 
@@ -347,7 +347,7 @@ impl LibraryDurabilityPort for JoinControl {
         self.commit_batch(batch)
     }
 
-    fn recover(&self, _root: LibraryRootId) -> Result<Arc<LibraryReplay>, Error> {
+    fn recover(&self, _root: LibraryRootId) -> Result<LibraryReplay, Error> {
         Ok(self.replay(true))
     }
 
@@ -355,7 +355,7 @@ impl LibraryDurabilityPort for JoinControl {
         &self,
         _root: LibraryRootId,
         _mode: ProjectionReplayMode,
-    ) -> Result<Arc<LibraryReplay>, Error> {
+    ) -> Result<LibraryReplay, Error> {
         Ok(self.replay(false))
     }
 
@@ -387,7 +387,7 @@ impl LibraryProjectionVerifiedPort for JoinProjection {
     fn project_verified_library_suffix(
         &self,
         _root: LibraryRootId,
-        _replay: &Arc<LibraryReplay>,
+        _replay: &LibraryReplay,
     ) -> Result<(), Error> {
         Ok(())
     }
@@ -413,7 +413,7 @@ impl LibraryProjectionPort for JoinProjection {
     fn project_library_commits(
         &self,
         _root: LibraryRootId,
-        _replay: &Arc<LibraryReplay>,
+        _replay: &LibraryReplay,
     ) -> Result<(), Error> {
         Ok(())
     }

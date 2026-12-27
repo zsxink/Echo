@@ -219,7 +219,6 @@ fn replay_cache_published_coverage_anchor_invalidates_the_cached_replay() {
         .unwrap();
     let anchor = after
         .checkpoint
-        .as_ref()
         .expect("the published anchor is the new baseline");
     assert_eq!(anchor.library_commit_seq, 1);
     assert!(after.commits.is_empty());

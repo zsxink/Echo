@@ -26,7 +26,6 @@ use crate::domain::library::LibraryManifest;
 use crate::error::Error;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 type Hook<'a> = dyn FnMut(&str, usize) -> Result<(), Error> + 'a;
 const LIMIT: usize = 128 * 1024 * 1024;
@@ -319,7 +318,7 @@ pub(super) fn recover(
     registry: &RootRegistry,
     cache: &ValidationCache,
     root: LibraryRootId,
-) -> Result<Arc<LibraryReplay>, Error> {
+) -> Result<LibraryReplay, Error> {
     recover_with_hook(registry, cache, root, &mut |_, _| Ok(()))
 }
 
@@ -328,7 +327,7 @@ fn recover_with_hook(
     cache: &ValidationCache,
     root: LibraryRootId,
     hook: &mut Hook<'_>,
-) -> Result<Arc<LibraryReplay>, Error> {
+) -> Result<LibraryReplay, Error> {
     begin_edit(registry, cache, root, None, None, true, true, hook).map(|state| state.replay)
 }
 
@@ -336,9 +335,9 @@ pub(super) fn catch_up_projection(
     registry: &RootRegistry,
     cache: &ValidationCache,
     root: LibraryRootId,
-    cached_replay: Option<Arc<LibraryReplay>>,
+    cached_replay: Option<LibraryReplay>,
     hook: &mut Hook<'_>,
-) -> Result<Arc<LibraryReplay>, Error> {
+) -> Result<LibraryReplay, Error> {
     // The journal is authenticated and replayed in order. This path only
     // advances rebuildable files; strict recover still audits every existing
     // materialized byte before it can authorize startup or standalone writes.
@@ -362,10 +361,10 @@ pub(super) fn catch_up_projection(
         // equals a full journal re-read. The published image carries that
         // baseline; reading every coverage shard again would only restate it.
         if let Some(image) = checkpoint::compact(registry, cache, root, &state.replay, hook)? {
-            state.replay = Arc::new(LibraryReplay {
+            state.replay = LibraryReplay {
                 checkpoint: Some(image),
                 commits: Vec::new(),
-            });
+            };
         }
     }
     trace_phase("catch_up_projection", started);
@@ -458,37 +457,20 @@ pub(super) fn coverage_digest(
 // Every later writer call starts with a fresh recovery and fresh byte checks.
 pub(in crate::infrastructure::filesystem) struct WriteSessionState {
     root: LibraryRootId,
-    /// The whole-library replay, shared with the control plane's cache. The
-    /// writer path owns the only reference, so extending it never copies the
-    /// library.
-    replay: Arc<LibraryReplay>,
-    /// The materialization index the session extends. Shared the same way.
-    files: Arc<BTreeMap<String, String>>,
+    replay: LibraryReplay,
+    files: BTreeMap<String, String>,
     durable_snapshot: Option<snapshot::Snapshot>,
     materialize_commits: bool,
     consumed: bool,
 }
 
 impl WriteSessionState {
-    /// The shared handle to the replay. A caller that publishes the session's
-    /// result shares it instead of copying the library.
-    pub(in crate::infrastructure::filesystem) const fn replay_handle(&self) -> &Arc<LibraryReplay> {
+    pub(in crate::infrastructure::filesystem) const fn replay(&self) -> &LibraryReplay {
         &self.replay
     }
 
-    /// The shared handle to the materialization index.
-    pub(in crate::infrastructure::filesystem) const fn files_handle(
-        &self,
-    ) -> &Arc<BTreeMap<String, String>> {
+    pub(in crate::infrastructure::filesystem) const fn files(&self) -> &BTreeMap<String, String> {
         &self.files
-    }
-
-    /// Whether a commit already consumed this session.
-    ///
-    /// A consumed session published (or attempted) a commit, so its journal
-    /// facts may have moved: its replay must not be republished as current.
-    pub(in crate::infrastructure::filesystem) const fn commit_started(&self) -> bool {
-        self.consumed
     }
 }
 
@@ -499,15 +481,15 @@ pub(in crate::infrastructure::filesystem) fn begin_edit(
     registry: &RootRegistry,
     cache: &ValidationCache,
     root: LibraryRootId,
-    cached_replay: Option<Arc<LibraryReplay>>,
-    cached_files: Option<Arc<BTreeMap<String, String>>>,
+    cached_replay: Option<LibraryReplay>,
+    cached_files: Option<BTreeMap<String, String>>,
     verify_materialized_files: bool,
     materialize_commits: bool,
     hook: &mut Hook<'_>,
 ) -> Result<WriteSessionState, Error> {
     let mut replay = match cached_replay {
         Some(replay) => replay,
-        None => Arc::new(chain(registry, cache, root)?),
+        None => chain(registry, cache, root)?,
     };
     let force_materialize = replay.commits.len() >= MAX_ACTIVE - WINDOW;
     let materialize_commits = materialize_commits || force_materialize;
@@ -541,12 +523,9 @@ pub(in crate::infrastructure::filesystem) fn begin_edit(
     // been written to the materialized tree. Never use that logical overlay as
     // a durability checkpoint when this pass is about to publish files.
     let mut files = if materialize_commits {
-        Arc::new(checkpoint.files)
+        checkpoint.files
     } else {
-        match cached_files {
-            Some(files) => files,
-            None => Arc::new(checkpoint.files),
-        }
+        cached_files.unwrap_or(checkpoint.files)
     };
     let mut durable_snapshot = if checkpoint.seq > 0 {
         checkpoint.files_snapshot
@@ -576,7 +555,7 @@ pub(in crate::infrastructure::filesystem) fn begin_edit(
                 root,
                 &image.records,
                 &image.state,
-                Arc::make_mut(&mut files),
+                &mut files,
                 hook,
             )?;
             write_checkpoint(
@@ -625,7 +604,7 @@ pub(in crate::infrastructure::filesystem) fn begin_edit(
             root,
             &commit.batch.records,
             &commit.batch.state,
-            Arc::make_mut(&mut files),
+            &mut files,
             hook,
         )?;
         pending = Some((commit.library_commit_seq, Some(commit.digest.clone())));
@@ -663,10 +642,10 @@ pub(in crate::infrastructure::filesystem) fn begin_edit(
         // the baseline a full re-read returns. The materialization checkpoint
         // is already current: this pass published it.
         if let Some(image) = checkpoint::compact(registry, cache, root, &replay, hook)? {
-            replay = Arc::new(LibraryReplay {
+            replay = LibraryReplay {
                 checkpoint: Some(image),
                 commits: Vec::new(),
-            });
+            };
         }
     }
     Ok(WriteSessionState {

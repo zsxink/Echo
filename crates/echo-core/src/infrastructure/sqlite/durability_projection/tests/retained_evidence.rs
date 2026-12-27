@@ -26,12 +26,9 @@ fn library_durability_projection_reads_private_evidence_with_stable_typed_keys()
             serde_json::json!({"schema":"echo.sync.mutation.v1","payload":{"name":"B"},"predecessor":null,"status":"sent"}),
         ),
     ];
-    let mut replay = std::sync::Arc::new(LibraryReplay::default());
-    append(std::sync::Arc::make_mut(&mut replay), library, vec![]);
-    let commit = std::sync::Arc::make_mut(&mut replay)
-        .commits
-        .last_mut()
-        .unwrap();
+    let mut replay = LibraryReplay::default();
+    append(&mut replay, library, vec![]);
+    let commit = replay.commits.last_mut().unwrap();
     commit.batch.state.clone_from(&states);
     commit.digest = LibraryCommit::calculate_digest(&commit.batch, 1, None).unwrap();
     db.project_library_commits(root, &replay).unwrap();
@@ -88,12 +85,9 @@ fn library_durability_projection_scoped_same_object_history_has_complete_stable_
         binding.epoch = Epoch::from_u64(epoch);
         states.push(DurableStateChange::scoped(StateKey { namespace:StateNamespace::Bound { binding },target:StateTarget::Confirmed { object:ObjectKey::Song(object) } },serde_json::json!({"object_type":"song","object_uuid":object,"payload":{"title":format!("epoch {epoch}")}})).unwrap());
     }
-    let mut replay = std::sync::Arc::new(LibraryReplay::default());
-    append(std::sync::Arc::make_mut(&mut replay), library, vec![]);
-    let commit = std::sync::Arc::make_mut(&mut replay)
-        .commits
-        .last_mut()
-        .unwrap();
+    let mut replay = LibraryReplay::default();
+    append(&mut replay, library, vec![]);
+    let commit = replay.commits.last_mut().unwrap();
     commit.batch.state = states.clone();
     commit.digest = LibraryCommit::calculate_digest(&commit.batch, 1, None).unwrap();
     db.project_library_commits(root, &replay).unwrap();
@@ -136,14 +130,14 @@ fn library_durability_on_demand_retained_read_matches_the_full_read() {
     let fixture = Issue72Fixture::with_database_evidence();
     // A first commit leaves the relations pending (their songs are not
     // projected yet), so the catalog holds both pending and resolved rows.
-    let mut replay = std::sync::Arc::new(LibraryReplay::default());
+    let mut replay = LibraryReplay::default();
     let relations: Vec<_> = fixture
         .database
         .iter()
         .filter(|record| !matches!(record, PortableRecord::Song(_)))
         .cloned()
         .collect();
-    append(std::sync::Arc::make_mut(&mut replay), library, relations);
+    append(&mut replay, library, relations);
     db.project_library_commits(root, &replay).unwrap();
     // A second commit projects the songs, resolving most of the catalog. It
     // also carries **state** and **resource** rows: the narrowed read reaches
@@ -155,12 +149,9 @@ fn library_durability_on_demand_retained_read_matches_the_full_read() {
         .filter(|record| matches!(record, PortableRecord::Song(_)))
         .cloned()
         .collect();
-    append(std::sync::Arc::make_mut(&mut replay), library, songs);
+    append(&mut replay, library, songs);
     let predecessor = replay.commits[0].digest.clone();
-    let commit = std::sync::Arc::make_mut(&mut replay)
-        .commits
-        .last_mut()
-        .unwrap();
+    let commit = replay.commits.last_mut().unwrap();
     commit.batch.state = vec![
         DurableStateChange::new(
             StateKind::Pending,
