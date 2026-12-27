@@ -1,5 +1,5 @@
 //! Stable private-fact identities. Evidence of an old context never authorizes it.
-use super::{valid_digest, StateKind, StatePayload};
+use super::{valid_digest, StateKind};
 use crate::domain::{
     ids::{LibraryRootId, PlaylistId, PlaylistItemId, SongId},
     library::{LibraryId, PortableSerialize},
@@ -7,6 +7,7 @@ use crate::domain::{
 };
 use crate::error::Error;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
 /// A real freeze-time scope, or explicitly unproven historical provenance.
@@ -237,8 +238,8 @@ pub(super) fn digest_valid(value: &str) -> Result<(), Error> {
     }
 }
 
-pub(super) fn validate_payload(key: &StateKey, payload: &StatePayload) -> Result<(), Error> {
-    let value = payload.value();
+pub(super) fn validate_payload(key: &StateKey, payload: &Value) -> Result<(), Error> {
+    let value = payload;
     if value
         .get("schema")
         .and_then(serde_json::Value::as_str)
@@ -249,16 +250,16 @@ pub(super) fn validate_payload(key: &StateKey, payload: &StatePayload) -> Result
             )
         })
     {
-        super::publication::validate(key, &value)?;
+        super::publication::validate(key, value)?;
     }
     if value.get("schema").and_then(serde_json::Value::as_str) == Some("echo.sync.confirmed.v2") {
-        super::confirmed::validate(key, &value)?;
+        super::confirmed::validate(key, value)?;
     }
     if value.get("schema").and_then(serde_json::Value::as_str) == Some("echo.sync.receipt.v2") {
-        super::receipt::validate(key, &value)?;
+        super::receipt::validate(key, value)?;
     }
     if value.get("schema").and_then(serde_json::Value::as_str) == Some("echo.sync.adoption.v1") {
-        super::adoption::validate(key, payload)?;
+        super::adoption::validate(key, value)?;
     }
     let uuid = |field: &str| -> Result<Uuid, Error> {
         value

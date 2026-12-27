@@ -133,9 +133,6 @@ fn number(value: &Value, name: &str) -> Result<u64, Error> {
 fn body(value: &Value, name: &str) -> Result<String, Error> {
     serde_json::to_string(&value[name]).map_err(storage)
 }
-fn schema(state: &DurableStateChange, expected: &str) -> bool {
-    state
-        .payload
-        .get("schema")
-        .is_some_and(|schema| schema.as_str() == Some(expected))
+fn schema(payload: &Value, expected: &str) -> bool {
+    payload.get("schema").and_then(Value::as_str) == Some(expected)
 }

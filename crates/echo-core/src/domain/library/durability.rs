@@ -157,27 +157,35 @@ impl DurableStateChange {
         let Some(key) = &self.key else {
             return Ok(());
         };
+        // One parse serves every rule below: the payload is read as often as
+        // the rules need it, not once per rule.
+        let payload = self.payload.value();
         if self.id != key.storage_id()?
             || self.kind != key.target.kind()
-            || self.payload.get("state_key")
-                != Some(serde_json::to_value(key).map_err(state::encode)?)
+            || payload.get("state_key") != Some(&serde_json::to_value(key).map_err(state::encode)?)
         {
             return Err(Error::conflict("durable state key/id/payload mismatch"));
         }
         match key.target {
-            StateTarget::Mutation { .. } => self
-                .payload
-                .decode_field::<FrozenMutation>("frozen")
+            StateTarget::Mutation { .. } => serde_json::from_value::<FrozenMutation>(
+                payload
+                    .get("frozen")
+                    .cloned()
+                    .ok_or_else(|| Error::conflict("missing frozen mutation body"))?,
+            )
+            .map_err(state::encode)?
+            .validate(key)?,
+            StateTarget::MutationDisposition { .. } => {
+                serde_json::from_value::<MutationDisposition>(
+                    payload
+                        .get("disposition")
+                        .cloned()
+                        .ok_or_else(|| Error::conflict("missing mutation disposition"))?,
+                )
                 .map_err(state::encode)?
-                .ok_or_else(|| Error::conflict("missing frozen mutation body"))?
-                .validate(key)?,
-            StateTarget::MutationDisposition { .. } => self
-                .payload
-                .decode_field::<MutationDisposition>("disposition")
-                .map_err(state::encode)?
-                .ok_or_else(|| Error::conflict("missing mutation disposition"))?
-                .validate(key)?,
-            _ => state::validate_payload(key, &self.payload)?,
+                .validate(key)?;
+            }
+            _ => state::validate_payload(key, &payload)?,
         }
         Ok(())
     }

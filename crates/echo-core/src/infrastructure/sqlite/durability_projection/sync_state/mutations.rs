@@ -35,8 +35,10 @@ pub(super) fn project(
     }
     let Some(frozen_state)=states.iter().find(|s|matches!(s.key.as_ref().map(|k|&k.target),Some(StateTarget::Mutation {author:a,mutation_id:i,body_digest:d}) if *a==author && *i==id && d==digest)) else {return Ok(Some(Reason::MissingSyncDependency));};
     let Some(disposition_state)=states.iter().find(|s|matches!(s.key.as_ref().map(|k|&k.target),Some(StateTarget::MutationDisposition {author:a,mutation_id:i,body_digest:d}) if *a==author && *i==id && d==digest)) else {return Ok(Some(Reason::MissingSyncDependency));};
-    if !schema(frozen_state, "echo.sync.frozen-mutation.v2")
-        || !schema(disposition_state, "echo.sync.mutation-disposition.v2")
+    let frozen_payload = frozen_state.payload.value();
+    let disposition_payload = disposition_state.payload.value();
+    if !schema(&frozen_payload, "echo.sync.frozen-mutation.v2")
+        || !schema(&disposition_payload, "echo.sync.mutation-disposition.v2")
     {
         return Ok(Some(Reason::InvalidStateFact));
     }

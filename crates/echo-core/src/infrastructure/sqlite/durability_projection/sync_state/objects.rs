@@ -85,7 +85,8 @@ pub(super) fn confirmed(
     state: &DurableStateChange,
     ledger: &ledger::Verified,
 ) -> Result<Option<Reason>, Error> {
-    if !schema(state, "echo.sync.confirmed.v1") && !schema(state, "echo.sync.confirmed.v2") {
+    let p = state.payload.value();
+    if !schema(&p, "echo.sync.confirmed.v1") && !schema(&p, "echo.sync.confirmed.v2") {
         return Ok(Some(Reason::InvalidStateFact));
     }
     let StateTarget::Confirmed { object } = state
@@ -96,13 +97,12 @@ pub(super) fn confirmed(
     else {
         return Ok(Some(Reason::InvalidStateFact));
     };
-    let p = state.payload.value();
     let sequence = number(&p, "sequence")?;
     let version = number(&p, "version")?;
     let Some(commit) = ledger.commits.get(&sequence) else {
         return Ok(Some(Reason::MissingSyncDependency));
     };
-    if schema(state, "echo.sync.confirmed.v2")
+    if schema(&p, "echo.sync.confirmed.v2")
         && (p["original_body"].as_str() != Some(commit.canonical_json.as_str())
             || p["digest"].as_str()
                 != Some(blake3::Hash::from_bytes(commit.digest).to_hex().as_str())
@@ -122,7 +122,7 @@ pub(super) fn confirmed(
     // Historical SQL exports represented a deletion baseline as JSON null.
     // Only a verified ledger tombstone can prove that legacy representation;
     // live null payloads and v2 marker omissions still fail the exact check.
-    let legacy_null_tombstone = schema(state, "echo.sync.confirmed.v1")
+    let legacy_null_tombstone = schema(&p, "echo.sync.confirmed.v1")
         && tombstone
         && p.get("payload") == Some(&Value::Null)
         && commit.is_tombstone;

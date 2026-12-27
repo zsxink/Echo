@@ -44,7 +44,7 @@ fn receipt(
     };
     let p = state.payload.value();
 
-    if !schema(state, "echo.sync.receipt.v1") && !schema(state, "echo.sync.receipt.v2") {
+    if !schema(&p, "echo.sync.receipt.v1") && !schema(&p, "echo.sync.receipt.v2") {
         return Ok(Some(Reason::InvalidStateFact));
     }
     let Some(seq) = p.get("sequence").and_then(Value::as_u64) else {
@@ -103,7 +103,7 @@ fn song_alias(
     };
     let p = state.payload.value();
 
-    if !schema(state, "echo.sync.song-alias.v1") {
+    if !schema(&p, "echo.sync.song-alias.v1") {
         return Ok(Some(Reason::InvalidStateFact));
     }
     let Some(commit) = ledger.commits.get(&number(&p, "sequence")?) else {
@@ -167,7 +167,7 @@ fn member_alias(
     };
     let p = state.payload.value();
 
-    if !schema(state, "echo.sync.member-alias.v1") {
+    if !schema(&p, "echo.sync.member-alias.v1") {
         return Ok(Some(Reason::InvalidStateFact));
     }
     let Some(commit) = ledger.commits.get(&number(&p, "sequence")?) else {
@@ -215,7 +215,7 @@ fn origin_cursor(
     };
     let p = state.payload.value();
 
-    if !schema(state, "echo.sync.origin-cursor.v1") {
+    if !schema(&p, "echo.sync.origin-cursor.v1") {
         return Ok(Some(Reason::InvalidStateFact));
     }
     let id: MutationId = serde_json::from_value(p["mutation_id"].clone()).map_err(storage)?;
@@ -253,10 +253,10 @@ fn conflict(
     state: &DurableStateChange,
     ledger: &ledger::Verified,
 ) -> Result<Option<Reason>, Error> {
-    if !schema(state, "echo.sync.conflict.v1") {
+    let p = state.payload.value();
+    if !schema(&p, "echo.sync.conflict.v1") {
         return Ok(Some(Reason::InvalidStateFact));
     }
-    let p = state.payload.value();
     let replaced = number(&p, "replaced_version")?;
     let accepted = number(&p, "accepted_version")?;
     let (Some(before), Some(after)) =

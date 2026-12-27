@@ -30,13 +30,20 @@ const SCHEMA: &str = "echo.object-store.local.v1";
 /// The object-store fact name carried by a payload.
 ///
 /// Every object-store fact names itself in `body.fact`; the name decides which
-/// typed body the fact carries.
+/// typed body the fact carries. Only that name is read: the rest of the
+/// document is skipped instead of being parsed into a tree.
 pub(crate) fn fact_name(payload: &StatePayload) -> Option<String> {
-    payload.get("body").and_then(|body| {
-        body.get("fact")
-            .and_then(serde_json::Value::as_str)
-            .map(ToOwned::to_owned)
-    })
+    #[derive(Deserialize)]
+    struct Named {
+        body: NamedBody,
+    }
+    #[derive(Deserialize)]
+    struct NamedBody {
+        fact: String,
+    }
+    serde_json::from_str::<Named>(payload.as_str())
+        .ok()
+        .map(|named| named.body.fact)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

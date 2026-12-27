@@ -96,12 +96,14 @@ pub(super) fn restore_indexed(
     else {
         return Ok(Some(Reason::MissingSyncDependency));
     };
-    let frozen_schema = frozen_state.payload.get("schema");
-    let disposition_schema = disposition_state.payload.get("schema");
-    if frozen_schema.as_ref().and_then(serde_json::Value::as_str)
+    let frozen_payload = frozen_state.payload.value();
+    let disposition_payload = disposition_state.payload.value();
+    if frozen_payload
+        .get("schema")
+        .and_then(serde_json::Value::as_str)
         != Some("echo.sync.frozen-mutation.v2")
-        || disposition_schema
-            .as_ref()
+        || disposition_payload
+            .get("schema")
             .and_then(serde_json::Value::as_str)
             != Some("echo.sync.mutation-disposition.v2")
     {
