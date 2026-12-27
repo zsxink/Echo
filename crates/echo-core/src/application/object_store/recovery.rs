@@ -217,11 +217,7 @@ impl Journal<'_> {
             s.kind == crate::domain::library::durability::StateKind::ObjectStore
                 && crate::domain::object_store::journal::fact_name(&s.payload).as_deref()
                     == Some("binding")
-                && s.payload
-                    .get("body")
-                    .and_then(|body| body.get("enabled").cloned())
-                    .and_then(|enabled| enabled.as_bool())
-                    == Some(true)
+                && binding_enabled(&s.payload)
         }) {
             first = batch.clone();
             crate::domain::object_store::journal::ArtistEdit::initial(
@@ -276,4 +272,20 @@ fn unavailable() -> Error {
         "object store journal",
         "exclusive directory authority required",
     )
+}
+
+/// Whether an object-store binding fact is enabled.
+///
+/// Only that one flag is read: the fact body carries the whole binding, and
+/// copying it for every retained fact would cost more than the answer.
+fn binding_enabled(payload: &crate::domain::library::durability::StatePayload) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Enabled {
+        enabled: bool,
+    }
+    payload
+        .decode_field::<Enabled>("body")
+        .ok()
+        .flatten()
+        .is_some_and(|body| body.enabled)
 }

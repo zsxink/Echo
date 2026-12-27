@@ -36,7 +36,7 @@ pub(super) fn project(
     let Some(key) = state.key.as_ref() else {
         return Ok(Some(Reason::InvalidStateFact));
     };
-    let payload = state.payload.value();
+    let payload = state.payload.try_value()?;
     if !schema(&payload, "echo.sync.adoption.v1")
         || !matches!(key.target, StateTarget::Adoption { .. })
     {

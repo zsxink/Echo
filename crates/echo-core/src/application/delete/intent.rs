@@ -262,7 +262,7 @@ pub fn finalize(
         let has_finalized_intent = committed.batch.state.iter().any(|state| {
             state.kind == StateKind::DeleteIntent
                 && state.id == operation.as_uuid()
-                && state.payload.value() == terminal_payload
+                && state.payload.try_value().ok().as_ref() == Some(&terminal_payload)
         });
         let has_tombstone = committed.batch.records.iter().any(|envelope| {
             matches!(envelope.record(), crate::domain::library::PortableRecord::Tombstone(record)

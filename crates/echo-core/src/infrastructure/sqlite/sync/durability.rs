@@ -17,7 +17,8 @@ use uuid::Uuid;
 use super::super::support::storage;
 use crate::domain::ids::LibraryRootId;
 use crate::domain::library::durability::{
-    DurableStateChange, LibraryBatch, StateKey, StateKind, StateNamespace, StateTarget,
+    DurableStateChange, LibraryBatch, StateKey, StateKind, StateNamespace, StatePayload,
+    StateTarget,
 };
 use crate::domain::sync::{DeviceId, MutationId};
 use crate::error::Error;
@@ -569,14 +570,16 @@ fn complete_confirmations(states: &mut [DurableStateChange]) -> Result<(), Error
         .iter()
         .filter(|state| state.kind == StateKind::SyncLedger)
         .map(|state| {
-            let payload = state.payload.value();
             Ok((
                 (
                     serde_json::to_string(&state.key.as_ref().map(|key| &key.namespace))
                         .map_err(storage)?,
-                    payload["sequence"].as_u64(),
+                    sequence(&state.payload),
                 ),
-                payload,
+                // The ledger stays in its stored bytes. A parsed tree of every
+                // ledger would hold the whole page in memory just to copy five
+                // fields out of it.
+                state.payload.clone(),
             ))
         })
         .collect::<Result<_, Error>>()?;
@@ -588,8 +591,7 @@ fn complete_confirmations(states: &mut [DurableStateChange]) -> Result<(), Error
             continue;
         };
         let namespace = serde_json::to_string(&Some(&key.namespace)).map_err(storage)?;
-        let current = state.payload.value();
-        let Some(ledger) = ledgers.get(&(namespace, current["sequence"].as_u64())) else {
+        let Some(ledger) = ledgers.get(&(namespace, sequence(&state.payload))) else {
             continue;
         };
         let Ok(payload) = state.payload.clone().mutate(|payload| {
@@ -604,7 +606,7 @@ fn complete_confirmations(states: &mut [DurableStateChange]) -> Result<(), Error
                 "previous_digest",
                 "digest",
             ] {
-                payload[field] = ledger[field].clone();
+                payload[field] = inherited(ledger, field);
             }
             Ok(())
         }) else {
@@ -617,6 +619,20 @@ fn complete_confirmations(states: &mut [DurableStateChange]) -> Result<(), Error
         }
     }
     Ok(())
+}
+
+/// The sequence a ledger or confirmation payload names.
+fn sequence(payload: &StatePayload) -> Option<u64> {
+    payload.decode_field::<u64>("sequence").ok().flatten()
+}
+
+/// One field a confirmation inherits from the ledger it belongs to.
+fn inherited(ledger: &StatePayload, field: &str) -> Value {
+    ledger
+        .decode_field::<Value>(field)
+        .ok()
+        .flatten()
+        .unwrap_or(Value::Null)
 }
 
 pub(crate) use commit::{

@@ -117,7 +117,7 @@ impl<'a> PlanImport<'a> {
                 if state.kind != crate::domain::library::durability::StateKind::Claim {
                     continue;
                 }
-                let payload = state.payload.value();
+                let payload = state.payload.try_value()?;
                 if payload["kind"] == "ingestion" {
                     claims.insert(state.id, payload);
                 }

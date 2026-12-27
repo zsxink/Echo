@@ -68,7 +68,7 @@ pub fn mutations(
         .filter(|state| state.kind == crate::domain::library::durability::StateKind::Pending)
         .map(|state| {
             serde_json::from_value::<crate::domain::library::durability::FrozenMutation>(
-                state.payload.value()["frozen"].clone(),
+                state.payload.try_value().expect("payload")["frozen"].clone(),
             )
             .unwrap()
             .candidate

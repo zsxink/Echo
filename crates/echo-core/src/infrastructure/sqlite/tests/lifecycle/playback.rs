@@ -101,7 +101,8 @@ fn library_durability_new_author_playback_preserves_old_pending_bucket_without_c
         .find(|state| state.kind == StateKind::Pending)
         .unwrap();
     let frozen: FrozenMutation =
-        serde_json::from_value(state.payload.value()["frozen"].clone()).unwrap();
+        serde_json::from_value(state.payload.try_value().expect("payload")["frozen"].clone())
+            .unwrap();
     assert_eq!(
         frozen.candidate.payload["by_device"][old_author.to_string()],
         serde_json::Value::Null
@@ -257,8 +258,10 @@ fn library_durability_playback_later_session_catches_up_and_rebuild_has_no_echo(
             .iter()
             .find(|state| state.kind == StateKind::Pending)
             .unwrap();
-        let mutation: FrozenMutation =
-            serde_json::from_value(mutation.payload.value()["frozen"].clone()).unwrap();
+        let mutation: FrozenMutation = serde_json::from_value(
+            mutation.payload.try_value().expect("payload")["frozen"].clone(),
+        )
+        .unwrap();
         for private_session in [first, second] {
             assert!(!serde_json::to_string(&mutation.candidate.payload)
                 .unwrap()

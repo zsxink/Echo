@@ -91,7 +91,7 @@ export const SCENARIOS = {
 "LD-R18-S02": { command: CORE_ALL, evidence: [rust("library_durability_a_fact_read_back_from_disk_keeps_its_bytes"), rust("library_durability_a_reused_operation_with_a_different_payload_is_not_equal")], },
 "LD-R18-S03": { command: CORE_ALL, evidence: [rust("library_durability_a_fact_resides_in_its_canonical_bytes"), rust("library_durability_a_checkpoint_read_back_resides_in_its_canonical_bytes")], },
 "LD-R18-S04": { command: CORE_ALL, evidence: [rust("library_durability_only_the_needed_fact_is_parsed"), rust("a_typed_field_is_decoded_without_the_whole_payload")], },
-"LD-R18-S05": { command: CORE_ALL, evidence: [rust("library_durability_text_that_is_not_json_is_rejected"), rust("library_durability_a_fact_with_an_unusable_payload_is_reported_not_dropped"), rust("invalid_json_is_rejected")], },
+"LD-R18-S05": { command: CORE_ALL, evidence: [rust("library_durability_text_that_is_not_json_is_rejected"), rust("library_durability_a_fact_with_an_unusable_payload_is_reported_not_dropped"), rust("library_durability_a_payload_deeper_than_the_reader_accepts_is_reported"), rust("invalid_json_is_rejected")], },
   // local-library
 "LL-R01-S01": { command: CORE_ALL, evidence: [rust("root_switch::")], },
 "LL-R01-S02": { command: CORE_ALL, evidence: [rust("root_switch::")], },

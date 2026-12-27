@@ -35,7 +35,7 @@ pub(super) fn capture(
     }
     let stage = identity(
         "host-confirmation",
-        super::text(&current.payload.value(), "mutation_id")?,
+        super::text(&current.payload.try_value()?, "mutation_id")?,
     );
     // NotSaved preparations are not authoritative. Missing/legacy evidence
     // requires the original complete capture, including any DB-only history.
@@ -135,7 +135,7 @@ fn matches_staged(
         return Ok(false);
     }
     previous.validate()?;
-    let publication = current.payload.value()["publication"].clone();
+    let publication = current.payload.try_value()?["publication"].clone();
     let mut expected = previous.clone();
     expected.payload = expected.payload.clone().mutate(|payload| {
         payload["publication"] = publication.clone();
@@ -147,7 +147,7 @@ fn matches_staged(
 }
 
 fn verify_ledger(state: &DurableStateChange, checkpoint: CommitCheckpoint) -> Result<(), Error> {
-    let payload = state.payload.value();
+    let payload = state.payload.try_value()?;
     let raw = super::text(&payload, "original_body")?;
     let body: Value = serde_json::from_str(raw).map_err(storage)?;
     if body != payload["body"] || payload["publication"] != "published" {

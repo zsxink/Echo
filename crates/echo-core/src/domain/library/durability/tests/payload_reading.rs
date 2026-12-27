@@ -35,11 +35,32 @@ fn library_durability_a_fact_with_an_unusable_payload_is_reported_not_dropped() 
     assert_eq!(read_back.state[0].payload.as_str(), "42");
 
     let error = read_back.state[0].validate().expect_err("unusable payload");
-    let source = std::error::Error::source(&error)
-        .map(ToString::to_string)
-        .unwrap_or_default();
+    // A payload that is not a JSON object cannot carry a scoped key, so the
+    // fact is refused permanently — never reported as a transient failure
+    // that a retry could resolve.
     assert!(
-        error.to_string().contains("durable state") && source.contains("expected a JSON object"),
-        "{error} / {source}"
+        matches!(&error, crate::error::Error::Conflict { .. })
+            && error.to_string().contains("durable state"),
+        "{error}"
     );
+}
+
+#[test]
+fn library_durability_a_payload_deeper_than_the_reader_accepts_is_reported() {
+    // The JSON reader refuses documents nested deeper than it accepts. Such a
+    // payload is a defect of the fact: reading it reports the refusal instead
+    // of aborting the process.
+    let mut deep = serde_json::Value::Null;
+    for _ in 0..200 {
+        deep = serde_json::json!({ "a": deep });
+    }
+    let payload = StatePayload::from_value(&deep);
+
+    let error = payload.try_value().expect_err("too deep to read back");
+    assert!(
+        matches!(&error, crate::error::Error::Conflict { .. }),
+        "{error}"
+    );
+    // Editing such a payload reports the same refusal rather than aborting.
+    assert!(payload.mutate(|_| Ok(())).is_err());
 }

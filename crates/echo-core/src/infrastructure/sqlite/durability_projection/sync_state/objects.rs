@@ -85,7 +85,7 @@ pub(super) fn confirmed(
     state: &DurableStateChange,
     ledger: &ledger::Verified,
 ) -> Result<Option<Reason>, Error> {
-    let p = state.payload.value();
+    let p = state.payload.try_value()?;
     if !schema(&p, "echo.sync.confirmed.v1") && !schema(&p, "echo.sync.confirmed.v2") {
         return Ok(Some(Reason::InvalidStateFact));
     }

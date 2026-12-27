@@ -103,21 +103,28 @@ fn library_durability_publication_export_preserves_original_managed_declaration_
             .find(|s| s.kind == crate::domain::library::durability::StateKind::ResourceLocation)
             .unwrap();
         assert_eq!(
-            state.payload.value()["schema"],
+            state.payload.try_value().expect("payload")["schema"],
             "echo.sync.resource-publication.v2"
         );
-        assert_eq!(state.payload.value()["original_body"], raw);
-        assert_eq!(state.payload.value()["completed"], completed);
         assert_eq!(
-            state.payload.value()["publication"]["object"],
+            state.payload.try_value().expect("payload")["original_body"],
+            raw
+        );
+        assert_eq!(
+            state.payload.try_value().expect("payload")["completed"],
+            completed
+        );
+        assert_eq!(
+            state.payload.try_value().expect("payload")["publication"]["object"],
             serde_json::to_value(object).unwrap()
         );
         assert_eq!(
-            state.payload.value()["publication"]["items"][0]["local_path"],
+            state.payload.try_value().expect("payload")["publication"]["items"][0]["local_path"],
             published.items[0].local_path
         );
         assert_eq!(
-            state.payload.value()["publication"]["items"][0]["target"]["manifest"],
+            state.payload.try_value().expect("payload")["publication"]["items"][0]["target"]
+                ["manifest"],
             serde_json::to_value(&manifest).unwrap()
         );
         state.validate().unwrap();

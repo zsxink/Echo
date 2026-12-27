@@ -42,7 +42,8 @@ fn active_scope(state: &ControlState) -> Result<Option<Scope>, Error> {
         .filter_map(|key| state.state.get(key))
     {
         if change.kind == StateKind::ObjectStore
-            && change.payload.value()["body"]["fact"].as_str() == Some("binding")
+            && change.payload.try_value().expect("payload")["body"]["fact"].as_str()
+                == Some("binding")
         {
             let fact = Fact::decode(change)?;
             if let Body::Binding { enabled } = fact.body {
@@ -79,7 +80,8 @@ fn capture_candidates(
         .filter_map(|key| state.state.get(key))
     {
         if change.kind == StateKind::ObjectStore
-            && change.payload.value()["body"]["fact"].as_str() == Some("candidate")
+            && change.payload.try_value().expect("payload")["body"]["fact"].as_str()
+                == Some("candidate")
         {
             let fact = Fact::decode(change)?;
             if fact.scope == scope {

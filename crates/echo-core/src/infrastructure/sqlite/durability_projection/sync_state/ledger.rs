@@ -19,7 +19,7 @@ pub(super) fn verified(
     let anchor = context.verified_checkpoint;
     let mut commits = BTreeMap::new();
     for state in states {
-        let payload = state.payload.value();
+        let payload = state.payload.try_value()?;
         if !schema(&payload, "echo.sync.commit.v1") {
             continue;
         }
@@ -145,7 +145,7 @@ pub(super) fn project(
     state: &DurableStateChange,
     verified: &Verified,
 ) -> Result<Option<Reason>, Error> {
-    let p = state.payload.value();
+    let p = state.payload.try_value()?;
     if !schema(&p, "echo.sync.commit.v1") {
         return Ok(Some(Reason::InvalidStateFact));
     }

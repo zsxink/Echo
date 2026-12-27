@@ -99,9 +99,8 @@ impl<'a> AllocationIndex<'a> {
         if let std::collections::btree_map::Entry::Vacant(entry) = self.decoded.entry(state.id) {
             let frozen = state
                 .payload
-                .decode_field::<FrozenMutation>("frozen")
-                .map_err(storage)?
-                .ok_or_else(|| Error::conflict("frozen mutation has no body"))?;
+                .decode_required_field::<FrozenMutation>("frozen")
+                .map_err(storage)?;
             entry.insert(Arc::new(frozen));
         }
         Ok(Arc::clone(&self.decoded[&state.id]))

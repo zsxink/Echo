@@ -5866,6 +5866,10 @@
         },
         {
           "kind": "rust",
+          "target": "library_durability_a_payload_deeper_than_the_reader_accepts_is_reported"
+        },
+        {
+          "kind": "rust",
           "target": "invalid_json_is_rejected"
         }
       ],

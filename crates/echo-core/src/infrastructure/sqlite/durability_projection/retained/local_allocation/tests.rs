@@ -62,7 +62,8 @@ fn library_durability_local_allocation_unproven_predecessor_never_advances_fence
     let author = DeviceId::from_uuid(db.device_id.as_uuid());
     let states = pair(library, author);
     let mut frozen: FrozenMutation =
-        serde_json::from_value(states[0].payload.value()["frozen"].clone()).unwrap();
+        serde_json::from_value(states[0].payload.try_value().expect("payload")["frozen"].clone())
+            .unwrap();
     frozen.candidate.origin_seq = 2;
     frozen.candidate.previous_mutation_id = Some(MutationId::new());
     let digest = frozen.content_hash().unwrap();
@@ -70,7 +71,7 @@ fn library_durability_local_allocation_unproven_predecessor_never_advances_fence
         .into_iter()
         .map(|state| {
             let mut key = state.key.unwrap();
-            let mut payload = state.payload.value();
+            let mut payload = state.payload.try_value().expect("payload");
             match &mut key.target {
                 StateTarget::Mutation { body_digest, .. } => {
                     body_digest.clone_from(&digest);
@@ -105,7 +106,8 @@ fn library_durability_local_allocation_resource_evidence_remains_unresolved() {
     let author = DeviceId::from_uuid(db.device_id.as_uuid());
     let original = pair(library, author);
     let mut frozen: FrozenMutation =
-        serde_json::from_value(original[0].payload.value()["frozen"].clone()).unwrap();
+        serde_json::from_value(original[0].payload.try_value().expect("payload")["frozen"].clone())
+            .unwrap();
     frozen.candidate.resource_refs.push(
         SharedResourceManifest::new(
             SharedResourceKind::PlaylistCover,
@@ -122,7 +124,7 @@ fn library_durability_local_allocation_resource_evidence_remains_unresolved() {
     // Resource recovery does not use other allocations as proof. A corrupt
     // unrelated allocation must therefore not bypass this early disposition.
     let mut unrelated = pair(library, author).remove(0);
-    let mut payload = unrelated.payload.value();
+    let mut payload = unrelated.payload.try_value().expect("payload");
     payload["frozen"]["payload_digest"] = json!("invalid");
     unrelated.payload = payload.into();
     states.push(unrelated);
@@ -162,7 +164,8 @@ fn library_durability_local_allocation_ambiguous_frozen_body_never_advances_fenc
     let author = DeviceId::from_uuid(db.device_id.as_uuid());
     let mut states = pair(library, author);
     let mut changed: FrozenMutation =
-        serde_json::from_value(states[0].payload.value()["frozen"].clone()).unwrap();
+        serde_json::from_value(states[0].payload.try_value().expect("payload")["frozen"].clone())
+            .unwrap();
     changed.candidate.payload["display_name"] = json!("different frozen body");
     changed.original_body = changed.candidate.payload.to_string();
     states.extend(frozen_pair(library, &changed));
@@ -209,7 +212,8 @@ fn library_durability_local_allocation_reuses_one_index_for_long_history() {
     let author = DeviceId::from_uuid(db.device_id.as_uuid());
     let original = pair(library, author);
     let template: FrozenMutation =
-        serde_json::from_value(original[0].payload.value()["frozen"].clone()).unwrap();
+        serde_json::from_value(original[0].payload.try_value().expect("payload")["frozen"].clone())
+            .unwrap();
     let mut states = Vec::new();
     let mut previous = None;
     for sequence in 1..=128 {

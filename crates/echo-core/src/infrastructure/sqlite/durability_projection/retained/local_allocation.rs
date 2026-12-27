@@ -6,7 +6,9 @@ use super::{storage, Reason};
 use crate::domain::{
     ids::LibraryRootId,
     library::{
-        durability::{DurableStateChange, FrozenMutation, StateKey, StateNamespace, StateTarget},
+        durability::{
+            DurableStateChange, FrozenMutation, StateKey, StateNamespace, StatePayload, StateTarget,
+        },
         LibraryId,
     },
 };
@@ -96,15 +98,11 @@ pub(super) fn restore_indexed(
     else {
         return Ok(Some(Reason::MissingSyncDependency));
     };
-    let frozen_payload = frozen_state.payload.value();
-    let disposition_payload = disposition_state.payload.value();
-    if frozen_payload
-        .get("schema")
-        .and_then(serde_json::Value::as_str)
-        != Some("echo.sync.frozen-mutation.v2")
-        || disposition_payload
-            .get("schema")
-            .and_then(serde_json::Value::as_str)
+    // Only the schema is read here: the frozen body carries the whole
+    // original body, and parsing it just to name its schema would copy that
+    // body for every retained mutation.
+    if schema_of(&frozen_state.payload).as_deref() != Some("echo.sync.frozen-mutation.v2")
+        || schema_of(&disposition_state.payload).as_deref()
             != Some("echo.sync.mutation-disposition.v2")
     {
         return Ok(Some(Reason::InvalidStateFact));
@@ -178,4 +176,11 @@ fn restore_fences(
         params![root.to_string(),local_author,sequence,mutation],
     ).map_err(storage)?;
     Ok(None)
+}
+
+/// The schema a payload declares.
+///
+/// Only that field is read, so the rest of the document is skipped.
+fn schema_of(payload: &StatePayload) -> Option<String> {
+    payload.decode_field::<String>("schema").ok().flatten()
 }

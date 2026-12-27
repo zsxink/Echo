@@ -58,7 +58,7 @@ fn library_durability_distinct_directory_and_sync_ids_survive_recovery_and_fresh
         first
     );
     let mut rewritten = change.clone();
-    let mut payload = rewritten.state[0].payload.value();
+    let mut payload = rewritten.state[0].payload.try_value().expect("payload");
     payload["binding"] = serde_json::to_value(replacement).unwrap();
     rewritten.state[0].payload = payload.into();
     assert!(LibraryDurabilityPort::commit(&plane, root, &rewritten).is_err());

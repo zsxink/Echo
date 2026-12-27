@@ -39,18 +39,7 @@ impl LibrarySyncRecoveryPort for SqliteDatabase {
                 match target {
                     Some(StateTarget::Ledger { .. }) => (0, 0),
                     Some(StateTarget::Confirmed { .. }) => (1, 0),
-                    Some(StateTarget::Mutation { .. }) => (
-                        3,
-                        state
-                            .payload
-                            .get("frozen")
-                            .and_then(|frozen| {
-                                frozen
-                                    .pointer("/candidate/origin_seq")
-                                    .and_then(Value::as_u64)
-                            })
-                            .unwrap_or(0),
-                    ),
+                    Some(StateTarget::Mutation { .. }) => (3, origin_sequence(state)),
                     Some(StateTarget::MutationDisposition { .. }) => (4, 0),
                     _ => (2, 0),
                 }
@@ -135,4 +124,26 @@ fn body(value: &Value, name: &str) -> Result<String, Error> {
 }
 fn schema(payload: &Value, expected: &str) -> bool {
     payload.get("schema").and_then(Value::as_str) == Some(expected)
+}
+
+/// The origin sequence a mutation was frozen at.
+///
+/// Only that number is read: the frozen body carries the whole original
+/// body, and copying it for every retained mutation would cost more than
+/// the ordering it feeds.
+fn origin_sequence(state: &DurableStateChange) -> u64 {
+    #[derive(serde::Deserialize)]
+    struct FrozenBody {
+        candidate: Candidate,
+    }
+    #[derive(serde::Deserialize)]
+    struct Candidate {
+        origin_seq: u64,
+    }
+    state
+        .payload
+        .decode_field::<FrozenBody>("frozen")
+        .ok()
+        .flatten()
+        .map_or(0, |frozen| frozen.candidate.origin_seq)
 }

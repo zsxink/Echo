@@ -20,7 +20,7 @@
 //!   of a document this type produced.
 
 use serde::de::DeserializeOwned;
-use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor};
+use serde::de::{DeserializeSeed, Error as _, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
 use serde_json::Value;
@@ -38,14 +38,16 @@ pub struct StatePayload {
 impl StatePayload {
     /// Canonicalize a parsed payload.
     ///
+    /// The text is produced by the JSON serializer itself, so it is valid
+    /// JSON by construction and needs no second validation pass.
+    ///
     /// # Panics
     ///
     /// Never. A `serde_json::Value` always serializes into one valid JSON
     /// document: its object keys are strings and its numbers are finite.
     #[must_use]
     pub fn from_value(value: &Value) -> Self {
-        let text = serde_json::to_string(value).expect("a JSON value always serializes");
-        let raw = RawValue::from_string(text).expect("canonical JSON text is one valid document");
+        let raw = serde_json::value::to_raw_value(value).expect("a JSON value always serializes");
         Self { raw }
     }
 
@@ -67,19 +69,22 @@ impl StatePayload {
 
     /// The parsed payload.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Never. Every construction path stores the canonical text of a parsed
-    /// document, and that text always reads back into the same document.
-    #[must_use]
-    pub fn value(&self) -> Value {
-        serde_json::from_str(self.as_str()).expect("canonical durable state payload")
+    /// Reports a payload the JSON reader refuses. The text is always valid
+    /// JSON, so the only refusal left is a document nested deeper than the
+    /// reader accepts — a defect of the fact, reported rather than aborted.
+    pub fn try_value(&self) -> Result<Value, Error> {
+        serde_json::from_str(self.as_str()).map_err(|error| unreadable(&error))
     }
 
     /// Read one field of the payload.
+    ///
+    /// The rest of the document is skipped, so reading one field does not
+    /// build a tree of the whole payload.
     #[must_use]
     pub fn get(&self, field: &str) -> Option<Value> {
-        self.value().get(field).cloned()
+        self.decode_field::<Value>(field).ok().flatten()
     }
 
     /// Decode the payload into a typed fact.
@@ -114,6 +119,23 @@ impl StatePayload {
         .deserialize(&mut deserializer)
     }
 
+    /// Decode one field the fact requires.
+    ///
+    /// A payload that does not carry the field is defective. The failure
+    /// reads like a decode failure, so a caller reports it with the same
+    /// class it uses for a malformed body.
+    ///
+    /// # Errors
+    ///
+    /// Reports a missing field or a payload decoding failure.
+    pub fn decode_required_field<T: DeserializeOwned>(
+        &self,
+        field: &str,
+    ) -> Result<T, serde_json::Error> {
+        self.decode_field(field)?
+            .ok_or_else(|| serde_json::Error::custom(format!("missing field `{field}`")))
+    }
+
     /// Change the payload and canonicalize the result.
     ///
     /// This is the only way to edit a payload: the edited document is
@@ -127,7 +149,7 @@ impl StatePayload {
     where
         F: FnOnce(&mut Value) -> Result<(), Error>,
     {
-        let mut value = self.value();
+        let mut value = self.try_value()?;
         edit(&mut value)?;
         Ok(Self::from_value(&value))
     }
@@ -165,15 +187,24 @@ impl<'de> Deserialize<'de> for StatePayload {
         D: Deserializer<'de>,
     {
         let value = Value::deserialize(deserializer)?;
-        let text = serde_json::to_string(&value).map_err(serde::de::Error::custom)?;
-        Ok(Self {
-            raw: RawValue::from_string(text).map_err(serde::de::Error::custom)?,
-        })
+        let raw = serde_json::value::to_raw_value(&value).map_err(serde::de::Error::custom)?;
+        Ok(Self { raw })
     }
 }
 
 fn decode(error: serde_json::Error) -> Error {
     Error::unavailable_with_source("durable state", "cannot decode typed fact", error)
+}
+
+/// A payload the JSON reader refuses to read back.
+///
+/// The stored text is valid JSON by construction, so the only refusal left is
+/// a document nested deeper than the reader accepts. That is a defect of the
+/// fact, not a transient condition: it is reported as a permanent conflict.
+fn unreadable(error: &serde_json::Error) -> Error {
+    Error::conflict(format!(
+        "durable state payload cannot be read back: {error}"
+    ))
 }
 
 /// Reads one named field of a JSON object into a typed value.
@@ -309,7 +340,7 @@ mod tests {
     #[test]
     fn reading_the_payload_back_returns_the_same_document() {
         let payload = StatePayload::from_value(&value());
-        assert_eq!(payload.value(), value());
+        assert_eq!(payload.try_value().expect("payload"), value());
         assert_eq!(payload.get("schema"), Some(json!("echo.sync.receipt.v2")));
         assert_eq!(payload.get("missing"), None);
     }

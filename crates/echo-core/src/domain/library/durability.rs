@@ -185,7 +185,7 @@ impl DurableStateChange {
             _ => {
                 // One parse serves every rule below: the payload is read as
                 // often as the rules need it, not once per rule.
-                let payload = self.payload.value();
+                let payload = self.payload.try_value()?;
                 if payload.get("state_key") != Some(&expected_key) {
                     return Err(Error::conflict("durable state key/id/payload mismatch"));
                 }
@@ -196,10 +196,12 @@ impl DurableStateChange {
     }
     /// The scoped payload must carry the very key it is filed under.
     fn require_state_key(&self, expected: &serde_json::Value) -> Result<(), Error> {
+        // A payload that is not a JSON object carries no key at all, so it is
+        // the same mismatch as a missing or a different key.
         let found = self
             .payload
             .decode_field::<serde_json::Value>("state_key")
-            .map_err(state::encode)?;
+            .map_err(|_| Error::conflict("durable state key/id/payload mismatch"))?;
         if found.as_ref() != Some(expected) {
             return Err(Error::conflict("durable state key/id/payload mismatch"));
         }

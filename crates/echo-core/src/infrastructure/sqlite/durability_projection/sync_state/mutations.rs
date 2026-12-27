@@ -35,8 +35,8 @@ pub(super) fn project(
     }
     let Some(frozen_state)=states.iter().find(|s|matches!(s.key.as_ref().map(|k|&k.target),Some(StateTarget::Mutation {author:a,mutation_id:i,body_digest:d}) if *a==author && *i==id && d==digest)) else {return Ok(Some(Reason::MissingSyncDependency));};
     let Some(disposition_state)=states.iter().find(|s|matches!(s.key.as_ref().map(|k|&k.target),Some(StateTarget::MutationDisposition {author:a,mutation_id:i,body_digest:d}) if *a==author && *i==id && d==digest)) else {return Ok(Some(Reason::MissingSyncDependency));};
-    let frozen_payload = frozen_state.payload.value();
-    let disposition_payload = disposition_state.payload.value();
+    let frozen_payload = frozen_state.payload.try_value()?;
+    let disposition_payload = disposition_state.payload.try_value()?;
     if !schema(&frozen_payload, "echo.sync.frozen-mutation.v2")
         || !schema(&disposition_payload, "echo.sync.mutation-disposition.v2")
     {
@@ -46,14 +46,12 @@ pub(super) fn project(
     disposition_state.validate()?;
     let frozen: FrozenMutation = frozen_state
         .payload
-        .decode_field::<FrozenMutation>("frozen")
-        .map_err(storage)?
-        .ok_or_else(|| Error::conflict("frozen mutation has no body"))?;
+        .decode_required_field::<FrozenMutation>("frozen")
+        .map_err(storage)?;
     let disposition: MutationDisposition = disposition_state
         .payload
-        .decode_field::<MutationDisposition>("disposition")
-        .map_err(storage)?
-        .ok_or_else(|| Error::conflict("mutation disposition has no body"))?;
+        .decode_required_field::<MutationDisposition>("disposition")
+        .map_err(storage)?;
     let candidate = &frozen.candidate;
     let (kind, object) =
         crate::infrastructure::sqlite::sync::apply::object_identity(candidate.object);

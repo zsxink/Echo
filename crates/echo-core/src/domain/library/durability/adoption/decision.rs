@@ -554,16 +554,18 @@ mod tests {
 
         let state = reconciliation.state_change(&old, true).unwrap();
         assert_eq!(
-            state.payload.value()["adoption"],
+            state.payload.try_value().expect("payload")["adoption"],
             serde_json::to_value(first).unwrap()
         );
-        let persisted = super::super::adoption(&state.payload.value()).unwrap();
+        let persisted =
+            super::super::adoption(&state.payload.try_value().expect("payload")).unwrap();
         assert_eq!(persisted.old_object_uuid, song.as_uuid());
         assert_eq!(persisted.new_author, new_author);
         assert_eq!(persisted.new_mutation_id, None);
 
         let not_kept = reconciliation.state_change(&old, false).unwrap();
-        let not_kept = super::super::adoption(&not_kept.payload.value()).unwrap();
+        let not_kept =
+            super::super::adoption(&not_kept.payload.try_value().expect("payload")).unwrap();
         assert!(!not_kept.user_kept_intent);
         assert_eq!(not_kept.new_mutation_id, None);
     }

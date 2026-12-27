@@ -410,7 +410,7 @@ pub(super) fn retry(
         if !pending.contains(&key) {
             continue;
         }
-        let payload = state.payload.value();
+        let payload = state.payload.try_value()?;
         let unresolved = if state.kind == StateKind::Claim
             && payload["version"] == 1
             && payload["kind"] == "ingestion"

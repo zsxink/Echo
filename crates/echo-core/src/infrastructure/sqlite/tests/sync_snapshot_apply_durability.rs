@@ -368,8 +368,9 @@ fn snapshot_publishes_the_visible_set_only_through_the_directory() {
     let batch = &replay.commits[0].batch;
     assert!(batch.state.iter().any(|state| {
         state.kind == StateKind::Cursor
-            && state.payload.value()["schema"] == serde_json::json!("echo.sync.peer-cursor.v1")
-            && state.payload.value()["sequence"] == serde_json::json!(12)
+            && state.payload.try_value().expect("payload")["schema"]
+                == serde_json::json!("echo.sync.peer-cursor.v1")
+            && state.payload.try_value().expect("payload")["sequence"] == serde_json::json!(12)
     }));
 
     let (fresh, rebuilt) = rebuild(&replica, &replay);
@@ -556,7 +557,8 @@ fn snapshot_keeps_metadata_only_favorite_and_empty_playlist_through_the_director
     // Aliases are retained as typed state, not inferred from the visible value.
     assert!(batch.state.iter().any(|state| {
         state.kind == StateKind::Alias
-            && state.payload.value()["alias"] == serde_json::json!(alias.to_string())
+            && state.payload.try_value().expect("payload")["alias"]
+                == serde_json::json!(alias.to_string())
     }));
 }
 

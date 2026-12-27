@@ -46,7 +46,7 @@ impl RuntimeFixture {
                 state.kind == echo_core::domain::library::durability::StateKind::ObjectStore
             })
             .filter_map(|state| {
-                state.payload.value()["body"]["fact"]
+                state.payload.try_value().expect("payload")["body"]["fact"]
                     .as_str()
                     .map(str::to_owned)
             })
@@ -81,9 +81,9 @@ impl RuntimeFixture {
         let mut frozen = false;
         for state in replay.states() {
             if state.kind == echo_core::domain::library::durability::StateKind::ObjectStore
-                && state.payload.value()["body"]["fact"] == "frozen"
+                && state.payload.try_value().expect("payload")["body"]["fact"] == "frozen"
             {
-                frozen = !state.payload.value()["body"]["batch"].is_null();
+                frozen = !state.payload.try_value().expect("payload")["body"]["batch"].is_null();
             }
         }
         frozen
@@ -103,7 +103,7 @@ impl RuntimeFixture {
         let found = replay.states().any(|state| {
             state.kind == echo_core::domain::library::durability::StateKind::ObjectStore
                 && matches!(
-                    state.payload.value()["body"]["fact"].as_str(),
+                    state.payload.try_value().expect("payload")["body"]["fact"].as_str(),
                     Some("pending" | "candidate" | "frozen")
                 )
         });

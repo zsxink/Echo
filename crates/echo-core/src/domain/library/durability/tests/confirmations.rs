@@ -21,7 +21,8 @@ fn confirmation() -> (StateKey, Value, Value) {
         unreachable!()
     };
     let original = frozen(namespace.clone());
-    let mut mutation = original.payload.value()["frozen"]["candidate"].clone();
+    let mut mutation =
+        original.payload.try_value().expect("payload")["frozen"]["candidate"].clone();
     mutation["protocol_version"] = json!(PROTOCOL_VERSION);
     mutation["binding"] = json!(binding);
     let object = serde_json::from_value(mutation["object"].clone()).unwrap();
@@ -46,7 +47,7 @@ fn library_durability_confirmed_v2_round_trips_alias_base_predecessor_and_exact_
         serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
     decoded.validate().unwrap();
     assert_eq!(decoded, state);
-    let payload = decoded.payload.value();
+    let payload = decoded.payload.try_value().expect("payload");
     let raw = payload["original_body"].as_str().unwrap();
     assert_eq!(serde_json::from_str::<Value>(raw).unwrap(), body);
     assert!(raw.contains('\n'));

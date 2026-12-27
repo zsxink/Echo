@@ -72,7 +72,7 @@ pub fn song_snapshot(deps: &ScanDeps, root: LibraryRootId) -> Result<Vec<Song>, 
         if state.kind != StateKind::Claim {
             continue;
         }
-        let payload = state.payload.value();
+        let payload = state.payload.try_value()?;
         if payload["kind"] == "ingestion" {
             claims.insert(state.id, payload);
         }

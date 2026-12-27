@@ -800,7 +800,7 @@ fn library_durability_trusted_sync_retry_restores_song_alias_after_canonical_rec
         .unwrap();
     assert!(state
         .iter()
-        .any(|s| s.payload.value()["schema"] == "echo.sync.song-alias.v1"));
+        .any(|s| s.payload.try_value().expect("payload")["schema"] == "echo.sync.song-alias.v1"));
     let mut batch = LibraryBatch::new(
         uuid::Uuid::new_v4(),
         f.context.local_library_id,

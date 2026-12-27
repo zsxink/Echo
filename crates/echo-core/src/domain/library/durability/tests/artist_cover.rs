@@ -26,7 +26,7 @@ fn library_durability_artist_cover_validates_stable_identity_library_and_origina
         change.id
     );
     let mut invalid = change.clone();
-    let mut payload = invalid.payload.value();
+    let mut payload = invalid.payload.try_value().expect("payload");
     payload["artist_key"] = json!("another artist");
     invalid.payload = payload.into();
     assert!(invalid.validate().is_err());

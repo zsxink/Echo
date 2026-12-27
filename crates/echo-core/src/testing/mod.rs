@@ -5,4 +5,4 @@
 //! place in Core that needs `unsafe`, and the guard exempts test sources from
 //! the production-unsafe rule.
 #[cfg(test)]
-pub(crate) mod heap_probe;
+pub mod heap_probe;

@@ -42,7 +42,7 @@ fn receipt(
     else {
         return Ok(Some(Reason::InvalidStateFact));
     };
-    let p = state.payload.value();
+    let p = state.payload.try_value()?;
 
     if !schema(&p, "echo.sync.receipt.v1") && !schema(&p, "echo.sync.receipt.v2") {
         return Ok(Some(Reason::InvalidStateFact));
@@ -101,7 +101,7 @@ fn song_alias(
     else {
         return Ok(Some(Reason::InvalidStateFact));
     };
-    let p = state.payload.value();
+    let p = state.payload.try_value()?;
 
     if !schema(&p, "echo.sync.song-alias.v1") {
         return Ok(Some(Reason::InvalidStateFact));
@@ -165,7 +165,7 @@ fn member_alias(
     else {
         return Ok(Some(Reason::InvalidStateFact));
     };
-    let p = state.payload.value();
+    let p = state.payload.try_value()?;
 
     if !schema(&p, "echo.sync.member-alias.v1") {
         return Ok(Some(Reason::InvalidStateFact));
@@ -213,7 +213,7 @@ fn origin_cursor(
     else {
         return Ok(Some(Reason::InvalidStateFact));
     };
-    let p = state.payload.value();
+    let p = state.payload.try_value()?;
 
     if !schema(&p, "echo.sync.origin-cursor.v1") {
         return Ok(Some(Reason::InvalidStateFact));
@@ -253,7 +253,7 @@ fn conflict(
     state: &DurableStateChange,
     ledger: &ledger::Verified,
 ) -> Result<Option<Reason>, Error> {
-    let p = state.payload.value();
+    let p = state.payload.try_value()?;
     if !schema(&p, "echo.sync.conflict.v1") {
         return Ok(Some(Reason::InvalidStateFact));
     }

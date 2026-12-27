@@ -164,7 +164,7 @@ fn snapshot_receipts_release_only_the_replayed_head_and_reveal_the_latest_versio
         let replay = peer.plane.durability().unwrap().recover(peer.root).unwrap();
         let last = replay.commits.last().unwrap();
         assert!(last.batch.state.iter().any(|state| {
-            let disposition = &state.payload.value()["disposition"];
+            let disposition = &state.payload.try_value().expect("payload")["disposition"];
             disposition["status"] == "confirmed"
                 && disposition["mutation_id"] == serde_json::json!(before[0].candidate.mutation_id)
         }));

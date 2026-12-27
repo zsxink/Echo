@@ -21,10 +21,12 @@ fn library_durability_adoption_replays_directory_commit_once_after_projection_in
         new_author,
     };
     let adoption = reconciliation.state_change(&old_intent, true).unwrap();
-    let new_mutation_id = crate::domain::library::durability::adoption(&adoption.payload.value())
-        .unwrap()
-        .new_mutation_id
-        .unwrap();
+    let new_mutation_id = crate::domain::library::durability::adoption(
+        &adoption.payload.try_value().expect("payload"),
+    )
+    .unwrap()
+    .new_mutation_id
+    .unwrap();
     let mut batch = LibraryBatch::new(
         uuid::Uuid::new_v4(),
         f.context.local_library_id,

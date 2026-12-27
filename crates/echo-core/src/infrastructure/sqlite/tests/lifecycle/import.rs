@@ -162,7 +162,9 @@ fn library_durability_import_recovery_rebuilds_reserved_identity_in_a_fresh_data
                     == Some(reserved.as_uuid().to_string())
         })
         .expect("the ingestion claim is in the replay");
-    let claim_added_at = claim.payload.value()["added_at"].as_u64().unwrap();
+    let claim_added_at = claim.payload.try_value().expect("payload")["added_at"]
+        .as_u64()
+        .unwrap();
     assert_eq!(
         songs[0].added_at(),
         claim_added_at,

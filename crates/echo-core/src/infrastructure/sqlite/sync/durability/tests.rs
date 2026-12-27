@@ -20,6 +20,11 @@ struct Fixture {
     a_binding: SyncBinding,
     b_binding: SyncBinding,
 }
+/// The parsed payload of a state, for assertions.
+fn payload_of(state: &DurableStateChange) -> serde_json::Value {
+    state.payload.try_value().expect("payload")
+}
+
 fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let db = SqliteDatabase::open(dir.path().join("scope.sqlite")).unwrap();
@@ -78,8 +83,8 @@ fn library_durability_sync_export_keeps_target_active_and_archived_binding() {
         StateNamespace::Bound { binding: b_binding }
     );
     assert_ne!(a_state.id, b_state.id);
-    assert_eq!(a_state.payload.value()["payload"]["title"], "A");
-    assert_eq!(b_state.payload.value()["payload"]["title"], "B");
+    assert_eq!(payload_of(a_state)["payload"]["title"], "A");
+    assert_eq!(payload_of(b_state)["payload"]["title"], "B");
     db.writer
         .run(move |c| {
             c.execute("UPDATE sync_binding SET epoch=2", [])
@@ -134,11 +139,11 @@ fn library_durability_sync_export_versions_legacy_reanchor_without_changing_even
     ));
     assert_ne!(frozen.id, mutation);
     assert_eq!(
-        frozen.payload.value()["frozen"]["original_body"],
+        payload_of(frozen)["frozen"]["original_body"],
         "{ \"title\" : \"original\" }"
     );
     assert_eq!(
-        frozen.payload.value()["frozen"]["candidate"]["mutation_id"],
+        payload_of(frozen)["frozen"]["candidate"]["mutation_id"],
         json!(mutation)
     );
     // The real queue rebase remains legal. It creates a new immutable evidence
@@ -159,15 +164,15 @@ fn library_durability_sync_export_versions_legacy_reanchor_without_changing_even
         .unwrap();
     assert_ne!(frozen.id, rebased_frozen.id);
     assert_eq!(
-        rebased_frozen.payload.value()["frozen"]["candidate"]["mutation_id"],
+        payload_of(rebased_frozen)["frozen"]["candidate"]["mutation_id"],
         json!(mutation)
     );
     assert_eq!(
-        rebased_frozen.payload.value()["frozen"]["candidate"]["origin_seq"],
+        payload_of(rebased_frozen)["frozen"]["candidate"]["origin_seq"],
         71
     );
     assert_eq!(
-        rebased_frozen.payload.value()["frozen"]["candidate"]["previous_mutation_id"],
+        payload_of(rebased_frozen)["frozen"]["candidate"]["previous_mutation_id"],
         json!(predecessor)
     );
     let history = crate::domain::library::durability::LibraryReplay {
@@ -228,11 +233,11 @@ fn library_durability_sync_export_preserves_incomplete_replica_receipts() {
         .iter()
         .find(|state| state.kind == StateKind::Receipt)
         .unwrap();
-    assert_eq!(receipt.payload.value()["schema"], "echo.sync.receipt.v1");
-    assert_eq!(receipt.payload.value()["original_outcome"], raw);
-    assert_eq!(receipt.payload.value()["outcome"], json!({"applied":true}));
-    assert_eq!(receipt.payload.value()["received_at"], 42);
-    assert_eq!(receipt.payload.value()["sequence"], 1);
+    assert_eq!(payload_of(receipt)["schema"], "echo.sync.receipt.v1");
+    assert_eq!(payload_of(receipt)["original_outcome"], raw);
+    assert_eq!(payload_of(receipt)["outcome"], json!({"applied":true}));
+    assert_eq!(payload_of(receipt)["received_at"], 42);
+    assert_eq!(payload_of(receipt)["sequence"], 1);
     receipt.validate().unwrap();
 }
 
@@ -282,11 +287,11 @@ fn library_durability_enrich_preserves_first_match_scope_order_and_canonical_dig
             .unwrap()
             .clone();
         let mut stale = target.clone();
-        let mut payload = stale.payload.value();
+        let mut payload = payload_of(&stale);
         payload["payload"]["title"] = json!("old in batch");
         stale.payload = payload.into();
         let mut duplicate = stale.clone();
-        let mut payload = duplicate.payload.value();
+        let mut payload = payload_of(&duplicate);
         payload["payload"]["title"] = json!("second match stays untouched");
         duplicate.payload = payload.into();
         let same_id_other_kind =
