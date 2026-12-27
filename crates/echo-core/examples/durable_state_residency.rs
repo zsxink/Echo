@@ -151,31 +151,8 @@ struct Measurement {
     elapsed: std::time::Duration,
 }
 
-fn measure<T>(build: impl FnOnce() -> T) -> (T, Measurement) {
-    allocator::reset();
-    allocator::start();
-    let started = Instant::now();
-    let value = build();
-    let elapsed = started.elapsed();
-    allocator::stop();
-    let live_bytes = allocator::live() as u64;
-    (
-        value,
-        Measurement {
-            live_bytes,
-            elapsed,
-        },
-    )
-}
-
-fn main() {
-    let mut arguments = std::env::args().skip(1);
-    let Some(root) = arguments.next() else {
-        eprintln!("usage: durable_state_residency <library-root>");
-        eprintln!("  the library root holds state/coverage-checkpoint.json");
-        std::process::exit(2);
-    };
-    let root = std::path::PathBuf::from(root);
+/// Read the state snapshot leaves a published coverage anchor names.
+fn read_shards(root: &std::path::Path) -> Vec<Vec<u8>> {
     let anchor_path = root.join("state/coverage-checkpoint.json");
     let anchor_bytes = match std::fs::read(&anchor_path) {
         Ok(bytes) => bytes,
@@ -197,19 +174,78 @@ fn main() {
     };
     let directory = root.join("state/checkpoint-chunks");
     let mut shards = Vec::new();
-    let mut disk_bytes = 0_u64;
     for digest in leaves.shards.values() {
         let path = directory.join(format!("{digest}.json"));
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
+        match std::fs::read(&path) {
+            Ok(bytes) => shards.push(bytes),
             Err(error) => {
                 eprintln!("cannot read {}: {error}", path.display());
                 std::process::exit(1);
             }
-        };
-        disk_bytes += bytes.len() as u64;
-        shards.push(bytes);
+        }
     }
+    shards
+}
+
+/// Build leaves in the published format without touching a library.
+///
+/// The tool has to run on a machine that has no library, so it carries a
+/// fixture shaped like the real one: many facts, each with a nested payload.
+fn synthetic_shards() -> Vec<Vec<u8>> {
+    const FACTS: usize = 2_000;
+    const PER_SHARD: usize = 125;
+    let mut shards = Vec::new();
+    for shard in 0..FACTS / PER_SHARD {
+        let mut leaf = BTreeMap::new();
+        for index in 0..PER_SHARD {
+            let id = uuid::Uuid::from_u128(0x9000_0000_0000_0000 + (shard * PER_SHARD + index) as u128);
+            let change = DurableStateChange::new(
+                StateKind::PlaybackEvent,
+                id,
+                serde_json::json!({
+                    "kind": "playback",
+                    "song": id.to_string(),
+                    "tags": ["alpha", "beta", "gamma"],
+                    "nested": {"played_at": 1_700_000_000_u64, "source": "local"},
+                }),
+            );
+            leaf.insert(change.storage_key().expect("storage key"), change);
+        }
+        shards.push(serde_json::to_vec(&leaf).expect("leaf"));
+    }
+    shards
+}
+
+fn measure<T>(build: impl FnOnce() -> T) -> (T, Measurement) {
+    allocator::reset();
+    allocator::start();
+    let started = Instant::now();
+    let value = build();
+    let elapsed = started.elapsed();
+    allocator::stop();
+    let live_bytes = allocator::live() as u64;
+    (
+        value,
+        Measurement {
+            live_bytes,
+            elapsed,
+        },
+    )
+}
+
+fn main() {
+    let mut arguments = std::env::args().skip(1);
+    let shards = match arguments.next() {
+        Some(root) => {
+            let root = std::path::PathBuf::from(root);
+            read_shards(&root)
+        }
+        None => {
+            eprintln!("no library root given: measuring a built-in fixture instead");
+            synthetic_shards()
+        }
+    };
+    let disk_bytes = shards.iter().map(|bytes| bytes.len() as u64).sum();
 
     let ((parsed_leaves, parsed_entries), parsed) = measure(|| {
         let mut all = Vec::with_capacity(shards.len());

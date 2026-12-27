@@ -1332,6 +1332,24 @@
           "cmd": "node scripts/release/generate-third-party-notices.mjs --check"
         }
       ]
+    },
+    {
+      "id": "213.1",
+      "title": "持久状态常驻量的可复现测量（issue #213）：读入覆盖检查点并比较「解析态 / 规范字节 / 原始字节」三种持有形态的存活堆与耗时，确认常驻量与序列化字节同量级、整库内容摘要在改造前后逐字节相同",
+      "commands": [
+        {
+          "desc": "durable state residency tool on its built-in fixture; pass a library root to measure a real one: cargo run --release -p echo-core --example durable_state_residency -- <library-root>",
+          "cmd": "cargo run --release -p echo-core --example durable_state_residency"
+        },
+        {
+          "desc": "residency regressions: resident bytes match the canonical bytes and only the needed fact is parsed",
+          "cmd": "cargo test -p echo-core --lib domain::library::durability::tests::residency"
+        },
+        {
+          "desc": "digest and equality regressions against the pre-change implementation",
+          "cmd": "cargo test -p echo-core --lib domain::library::durability::tests::digest_baseline"
+        }
+      ]
     }
   ],
   "scenarios": [
