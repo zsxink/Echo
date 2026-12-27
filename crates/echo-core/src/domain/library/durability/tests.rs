@@ -12,9 +12,12 @@ use serde_json::json;
 mod artist_cover;
 mod change_set;
 mod confirmations;
+mod digest_baseline;
+mod payload_reading;
 mod portable_fields;
 mod publications;
 mod receipts;
+mod residency;
 
 fn namespace(epoch: u64) -> StateNamespace {
     StateNamespace::Bound {
@@ -72,7 +75,10 @@ fn library_durability_scoped_key_retains_same_event_across_bindings_and_epochs()
     assert_ne!(first.id, second.id);
     assert_ne!(first.id, third.id);
     assert_ne!(first.storage_key().unwrap(), second.storage_key().unwrap());
-    assert_eq!(first.payload["frozen"], second.payload["frozen"]);
+    assert_eq!(
+        first.payload.try_value().expect("payload")["frozen"],
+        second.payload.try_value().expect("payload")["frozen"]
+    );
     let mut batch = LibraryBatch::new(
         uuid::Uuid::new_v4(),
         LibraryId::from_uuid(uuid::Uuid::new_v4()),
@@ -90,10 +96,20 @@ fn library_durability_scoped_key_rejects_changed_id_key_payload_or_frozen_identi
         match field {
             "id" => state.id = uuid::Uuid::new_v4(),
             "key" => state.key.as_mut().unwrap().namespace = namespace(2),
-            "payload_key" => state.payload["state_key"]["namespace"] = json!(namespace(2)),
-            "body" => state.payload["frozen"]["original_body"] = json!("{}"),
+            "payload_key" => {
+                let mut payload = state.payload.try_value().expect("payload");
+                payload["state_key"]["namespace"] = json!(namespace(2));
+                state.payload = payload.into();
+            }
+            "body" => {
+                let mut payload = state.payload.try_value().expect("payload");
+                payload["frozen"]["original_body"] = json!("{}");
+                state.payload = payload.into();
+            }
             "author" => {
-                state.payload["frozen"]["candidate"]["origin_device_id"] = json!(DeviceId::new());
+                let mut payload = state.payload.try_value().expect("payload");
+                payload["frozen"]["candidate"]["origin_device_id"] = json!(DeviceId::new());
+                state.payload = payload.into();
             }
             _ => unreachable!(),
         }
@@ -163,11 +179,13 @@ fn library_durability_frozen_body_is_separate_from_mutable_disposition() {
         .validate_state_extension(&[first.clone(), confirmed])
         .unwrap();
     let mut rewritten = first.clone();
-    rewritten.payload["frozen"]["frozen_at_ms"] = json!(9999);
+    let mut payload = rewritten.payload.try_value().expect("payload");
+    payload["frozen"]["frozen_at_ms"] = json!(9999);
+    rewritten.payload = payload.into();
     assert!(rewritten.validate().is_err());
     assert!(replay.validate_state_extension(&[rewritten]).is_err());
     assert_eq!(
-        first.payload["frozen"]["original_body"],
+        first.payload.try_value().expect("payload")["frozen"]["original_body"],
         "{ \"title\" : \"value\" }"
     );
 }
@@ -289,7 +307,9 @@ fn library_durability_legacy_scope_is_explicit_and_local_unbound_never_invents_b
 fn library_durability_frozen_resource_body_must_match_all_typed_manifests() {
     use crate::domain::sync::{ResourceDigest, SharedResourceKind, SharedResourceManifest};
     let state = frozen(namespace(1));
-    let mut body: FrozenMutation = serde_json::from_value(state.payload["frozen"].clone()).unwrap();
+    let mut body: FrozenMutation =
+        serde_json::from_value(state.payload.try_value().expect("payload")["frozen"].clone())
+            .unwrap();
     let resource = SharedResourceManifest::new(
         SharedResourceKind::Audio,
         ResourceDigest::from_bytes([4; 32]),

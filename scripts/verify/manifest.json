@@ -1332,6 +1332,24 @@
           "cmd": "node scripts/release/generate-third-party-notices.mjs --check"
         }
       ]
+    },
+    {
+      "id": "213.1",
+      "title": "持久状态常驻量的可复现测量（issue #213）：读入覆盖检查点并比较「解析态 / 规范字节 / 原始字节」三种持有形态的存活堆与耗时，确认常驻量与序列化字节同量级、整库内容摘要在改造前后逐字节相同",
+      "commands": [
+        {
+          "desc": "durable state residency tool on its built-in fixture; pass a library root to measure a real one: cargo run --release -p echo-core --example durable_state_residency -- <library-root>",
+          "cmd": "cargo run --release -p echo-core --example durable_state_residency"
+        },
+        {
+          "desc": "residency regressions: resident bytes match the canonical bytes and only the needed fact is parsed",
+          "cmd": "cargo test -p echo-core --lib domain::library::durability::tests::residency"
+        },
+        {
+          "desc": "digest and equality regressions against the pre-change implementation",
+          "cmd": "cargo test -p echo-core --lib domain::library::durability::tests::digest_baseline"
+        }
+      ]
     }
   ],
   "scenarios": [
@@ -5646,6 +5664,38 @@
       "delegatedTo": "workspace-test"
     },
     {
+      "id": "LD-R15-S04",
+      "title": "提交前的容量预检不整库克隆",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "library_durability_capacity_preflight_does_not_allocate_the_whole_library"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R15-S05",
+      "title": "容量预检的限额判定不变",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "library_durability_capacity_preflight_refuses_an_oversized_leaf"
+        },
+        {
+          "kind": "rust",
+          "target": "the_leaf_limit_fails_the_same_way_when_publishing_and_when_measuring"
+        },
+        {
+          "kind": "rust",
+          "target": "the_aggregate_limit_fails_the_same_way_when_publishing_and_when_measuring"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
       "id": "LD-R16-S01",
       "title": "常规恢复发现已回收前缀",
       "command": "cargo test -p echo-core --all-features",
@@ -5729,6 +5779,98 @@
         {
           "kind": "rust",
           "target": "receipt_conversion_is_opt_in_idempotent_and_reversible"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R18-S01",
+      "title": "既有检查点的摘要不变",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "library_durability_batch_digest_matches_the_parsed_payload_baseline"
+        },
+        {
+          "kind": "rust",
+          "target": "library_durability_checkpoint_content_hash_matches_the_parsed_payload_baseline"
+        },
+        {
+          "kind": "rust",
+          "target": "library_durability_commit_digest_matches_the_parsed_payload_baseline"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R18-S02",
+      "title": "提交的载荷字节不变",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "library_durability_a_fact_read_back_from_disk_keeps_its_bytes"
+        },
+        {
+          "kind": "rust",
+          "target": "library_durability_a_reused_operation_with_a_different_payload_is_not_equal"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R18-S03",
+      "title": "常驻占用与序列化字节同量级",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "library_durability_a_fact_resides_in_its_canonical_bytes"
+        },
+        {
+          "kind": "rust",
+          "target": "library_durability_a_checkpoint_read_back_resides_in_its_canonical_bytes"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R18-S04",
+      "title": "需要结构时按需解析",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "library_durability_only_the_needed_fact_is_parsed"
+        },
+        {
+          "kind": "rust",
+          "target": "a_typed_field_is_decoded_without_the_whole_payload"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R18-S05",
+      "title": "非法载荷可诊断失败",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "library_durability_text_that_is_not_json_is_rejected"
+        },
+        {
+          "kind": "rust",
+          "target": "library_durability_a_fact_with_an_unusable_payload_is_reported_not_dropped"
+        },
+        {
+          "kind": "rust",
+          "target": "library_durability_a_payload_deeper_than_the_reader_accepts_is_reported"
+        },
+        {
+          "kind": "rust",
+          "target": "invalid_json_is_rejected"
         }
       ],
       "delegatedTo": "workspace-test"

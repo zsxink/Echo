@@ -437,10 +437,10 @@ impl Journal<'_> {
             || batch.library_id != self.scope.local
             || &preview.evidence != evidence
             || choices.is_empty()
-            || batch
-                .state
-                .iter()
-                .any(|s| s.payload["body"]["fact"] == "identity")
+            || batch.state.iter().any(|s| {
+                crate::domain::object_store::journal::fact_name(&s.payload).as_deref()
+                    == Some("identity")
+            })
         {
             return Err(conflict());
         }

@@ -511,6 +511,7 @@ fn library_durability_empty_and_old_sqlite_watermarks_rebuild_after_compaction()
     fresh.project_library_commits(root, &replay).unwrap();
 }
 
+mod capacity;
 mod faults;
 mod identity;
 

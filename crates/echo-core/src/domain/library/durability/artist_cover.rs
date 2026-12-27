@@ -88,8 +88,7 @@ impl ArtistCoverState {
         if change.kind != StateKind::ArtistCover || change.key.is_some() {
             return Err(Error::conflict("artist artwork requires local typed state"));
         }
-        let state: Self =
-            serde_json::from_value(change.payload.clone()).map_err(super::state::encode)?;
+        let state: Self = change.payload.decode().map_err(super::state::encode)?;
         state.validate()?;
         if state.id() != change.id {
             return Err(Error::conflict(

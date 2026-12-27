@@ -410,10 +410,11 @@ pub(super) fn retry(
         if !pending.contains(&key) {
             continue;
         }
+        let payload = state.payload.try_value()?;
         let unresolved = if state.kind == StateKind::Claim
-            && state.payload["version"] == 1
-            && state.payload["kind"] == "ingestion"
-            && state.payload["active"] == false
+            && payload["version"] == 1
+            && payload["kind"] == "ingestion"
+            && payload["active"] == false
         {
             // Completed import/scan claims are retained as immutable recovery
             // evidence, but they no longer represent work to recover. Keeping
@@ -425,8 +426,7 @@ pub(super) fn retry(
         } else if state.kind == StateKind::ArtistCover {
             artist_cover::project(c, root, library, state)?
         } else if state.kind == StateKind::PlaybackEvent {
-            let event: PlaybackEvent =
-                serde_json::from_value(state.payload.clone()).map_err(storage)?;
+            let event: PlaybackEvent = state.payload.decode().map_err(storage)?;
             let dependency = dependencies::song(c, root, event.song_uuid, &retained.records)?;
             if dependency.is_none() {
                 let existing: Option<String> = c.query_row("SELECT song_uuid FROM recorded_play_sessions WHERE playback_session_uuid=?1",[state.id.to_string()], |r| r.get(0)).optional().map_err(storage)?;

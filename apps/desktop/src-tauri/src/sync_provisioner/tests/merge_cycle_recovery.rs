@@ -63,8 +63,7 @@ async fn confirmed_remote_tombstone_supersedes_local_delete_intent() {
         })
         .last()
         .expect("local intent remains durably recorded");
-    let intent: echo_core::domain::sync::LocalDeleteIntent =
-        serde_json::from_value(state.payload.clone()).unwrap();
+    let intent: echo_core::domain::sync::LocalDeleteIntent = state.payload.decode().unwrap();
     assert_eq!(
         intent.state,
         echo_core::domain::sync::DeleteIntentState::SupersededByRemoteTombstone

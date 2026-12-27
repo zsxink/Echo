@@ -15,7 +15,7 @@ mod replay;
 use super::writer::{FrozenBatch, Intent, WriterCursor, WriterState};
 use super::{Digest, Document, Head, Kind, ObjectKey, PageRange, Record, MAX_PAGE_BYTES};
 use crate::domain::library::{
-    durability::{DurableStateChange, StateKind},
+    durability::{DurableStateChange, StateKind, StatePayload},
     LibraryId, PortableRecord, RecordKind,
 };
 use crate::error::Error;
@@ -26,6 +26,25 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 const SCHEMA: &str = "echo.object-store.local.v1";
+
+/// The object-store fact name carried by a payload.
+///
+/// Every object-store fact names itself in `body.fact`; the name decides which
+/// typed body the fact carries. Only that name is read: the rest of the
+/// document is skipped instead of being parsed into a tree.
+pub(crate) fn fact_name(payload: &StatePayload) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Named {
+        body: NamedBody,
+    }
+    #[derive(Deserialize)]
+    struct NamedBody {
+        fact: String,
+    }
+    serde_json::from_str::<Named>(payload.as_str())
+        .ok()
+        .map(|named| named.body.fact)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -257,7 +276,7 @@ impl Fact {
     /// # Errors
     /// Requires exact typed storage identity, payload schema and scope.
     pub fn decode(change: &DurableStateChange) -> Result<Self, Error> {
-        let fact: Self = serde_json::from_value(change.payload.clone()).map_err(encode)?;
+        let fact: Self = change.payload.decode().map_err(encode)?;
         if change.key.is_some() || change.kind != StateKind::ObjectStore || fact.id()? != change.id
         {
             return Err(invalid());

@@ -7,7 +7,7 @@
 
 use super::{AdoptionEvidence, AdoptionEvidenceKind, AdoptionState, IntentVerdict};
 use crate::domain::library::durability::{
-    DurableStateChange, FrozenMutation, StateKey, StateNamespace, StateTarget,
+    DurableStateChange, FrozenMutation, StateKey, StateNamespace, StatePayload, StateTarget,
 };
 use crate::domain::sync::{DeviceId, MutationId, SyncBinding};
 use crate::error::Error;
@@ -41,12 +41,21 @@ impl HistoricalIntent {
             return Ok(None);
         }
         state.validate()?;
-        let frozen: FrozenMutation = serde_json::from_value(state.payload["frozen"].clone())
+        let frozen: FrozenMutation = state
+            .payload
+            .decode_field::<FrozenMutation>("frozen")
             .map_err(|error| {
                 Error::unavailable_with_source(
                     "adoption decision",
                     "historical intent has no frozen body",
                     error,
+                )
+            })?
+            .ok_or_else(|| {
+                Error::unavailable_with_source(
+                    "adoption decision",
+                    "historical intent has no frozen body",
+                    Error::conflict("historical intent has no frozen body"),
                 )
             })?;
         Ok(Some(Self { key, frozen }))
@@ -141,7 +150,11 @@ impl Reconciliation<'_> {
             {
                 continue;
             }
-            let Some(sequence) = state.payload.get("sequence").and_then(Value::as_u64) else {
+            let Some(sequence) = state
+                .payload
+                .get("sequence")
+                .and_then(|value| value.as_u64())
+            else {
                 // A negative receipt legitimately carries no sequence; anything
                 // else is incomplete and therefore not proof.
                 if rejected(&state.payload) {
@@ -255,7 +268,10 @@ impl Reconciliation<'_> {
             match &key.target {
                 StateTarget::Confirmed { object: confirmed }
                     if *confirmed == object
-                        && state.payload.get("tombstone").and_then(Value::as_bool)
+                        && state
+                            .payload
+                            .get("tombstone")
+                            .and_then(|value| value.as_bool())
                             == Some(true) =>
                 {
                     return Err(Error::conflict(
@@ -300,14 +316,17 @@ impl Reconciliation<'_> {
     }
 }
 
-fn rejected(payload: &Value) -> bool {
-    payload
-        .get("outcome")
-        .and_then(|outcome| outcome.get("outcome_json"))
-        .and_then(Value::as_str)
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .and_then(|outcome| outcome.get("accepted").and_then(Value::as_bool))
-        == Some(false)
+fn rejected(payload: &StatePayload) -> bool {
+    let Some(outcome) = payload.get("outcome") else {
+        return false;
+    };
+    let Some(raw) = outcome.get("outcome_json").and_then(Value::as_str) else {
+        return false;
+    };
+    let Ok(outcome) = serde_json::from_str::<Value>(raw) else {
+        return false;
+    };
+    outcome.get("accepted").and_then(Value::as_bool) == Some(false)
 }
 
 /// The stable key of the adoption record for one old event under a new binding.
@@ -535,16 +554,18 @@ mod tests {
 
         let state = reconciliation.state_change(&old, true).unwrap();
         assert_eq!(
-            state.payload["adoption"],
+            state.payload.try_value().expect("payload")["adoption"],
             serde_json::to_value(first).unwrap()
         );
-        let persisted = super::super::adoption(&state.payload).unwrap();
+        let persisted =
+            super::super::adoption(&state.payload.try_value().expect("payload")).unwrap();
         assert_eq!(persisted.old_object_uuid, song.as_uuid());
         assert_eq!(persisted.new_author, new_author);
         assert_eq!(persisted.new_mutation_id, None);
 
         let not_kept = reconciliation.state_change(&old, false).unwrap();
-        let not_kept = super::super::adoption(&not_kept.payload).unwrap();
+        let not_kept =
+            super::super::adoption(&not_kept.payload.try_value().expect("payload")).unwrap();
         assert!(!not_kept.user_kept_intent);
         assert_eq!(not_kept.new_mutation_id, None);
     }

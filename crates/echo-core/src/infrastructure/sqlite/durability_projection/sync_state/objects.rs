@@ -85,7 +85,8 @@ pub(super) fn confirmed(
     state: &DurableStateChange,
     ledger: &ledger::Verified,
 ) -> Result<Option<Reason>, Error> {
-    if !schema(state, "echo.sync.confirmed.v1") && !schema(state, "echo.sync.confirmed.v2") {
+    let p = state.payload.try_value()?;
+    if !schema(&p, "echo.sync.confirmed.v1") && !schema(&p, "echo.sync.confirmed.v2") {
         return Ok(Some(Reason::InvalidStateFact));
     }
     let StateTarget::Confirmed { object } = state
@@ -96,13 +97,12 @@ pub(super) fn confirmed(
     else {
         return Ok(Some(Reason::InvalidStateFact));
     };
-    let p = &state.payload;
-    let sequence = number(p, "sequence")?;
-    let version = number(p, "version")?;
+    let sequence = number(&p, "sequence")?;
+    let version = number(&p, "version")?;
     let Some(commit) = ledger.commits.get(&sequence) else {
         return Ok(Some(Reason::MissingSyncDependency));
     };
-    if schema(state, "echo.sync.confirmed.v2")
+    if schema(&p, "echo.sync.confirmed.v2")
         && (p["original_body"].as_str() != Some(commit.canonical_json.as_str())
             || p["digest"].as_str()
                 != Some(blake3::Hash::from_bytes(commit.digest).to_hex().as_str())
@@ -122,14 +122,14 @@ pub(super) fn confirmed(
     // Historical SQL exports represented a deletion baseline as JSON null.
     // Only a verified ledger tombstone can prove that legacy representation;
     // live null payloads and v2 marker omissions still fail the exact check.
-    let legacy_null_tombstone = schema(state, "echo.sync.confirmed.v1")
+    let legacy_null_tombstone = schema(&p, "echo.sync.confirmed.v1")
         && tombstone
         && p.get("payload") == Some(&Value::Null)
         && commit.is_tombstone;
     let payload = if legacy_null_tombstone {
         serde_json::to_string(&serde_json::json!({"tombstone":true})).map_err(storage)?
     } else {
-        body(p, "payload")?
+        body(&p, "payload")?
     };
     if commit.object != object
         || commit.payload_json != payload
@@ -153,14 +153,14 @@ pub(super) fn confirmed(
         if old_version == version {
             let same = old_body.as_deref() == stored
                 && old_deleted == tombstone
-                && old_changed == number(p, "changed_at_ms")?;
+                && old_changed == number(&p, "changed_at_ms")?;
             return Ok((!same).then_some(Reason::IdentityConflict));
         }
         if old_deleted && !tombstone {
             return Ok(Some(Reason::TombstonedDependency));
         }
     }
-    c.execute("INSERT INTO sync_object_versions(object_type,object_uuid,object_version,commit_seq,payload_json,is_tombstone,changed_at_ms) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(object_type,object_uuid) DO UPDATE SET object_version=excluded.object_version,commit_seq=excluded.commit_seq,payload_json=excluded.payload_json,is_tombstone=excluded.is_tombstone,changed_at_ms=excluded.changed_at_ms",params![kind,id,version,sequence,stored,tombstone,number(p,"changed_at_ms")?]).map_err(storage)?;
+    c.execute("INSERT INTO sync_object_versions(object_type,object_uuid,object_version,commit_seq,payload_json,is_tombstone,changed_at_ms) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(object_type,object_uuid) DO UPDATE SET object_version=excluded.object_version,commit_seq=excluded.commit_seq,payload_json=excluded.payload_json,is_tombstone=excluded.is_tombstone,changed_at_ms=excluded.changed_at_ms",params![kind,id,version,sequence,stored,tombstone,number(&p,"changed_at_ms")?]).map_err(storage)?;
     // A retained frozen/disposition pair may be missing or not match the
     // existing queue. Confirmed progress must not erase its effective resources
     // and rely on a later mutation projection to put them back.

@@ -110,8 +110,11 @@ mod cases {
                 )
             })
             .unwrap();
-        let frozen: FrozenMutation =
-            serde_json::from_value(state.payload["frozen"].clone()).unwrap();
+        let frozen: FrozenMutation = state
+            .payload
+            .decode_field::<FrozenMutation>("frozen")
+            .unwrap()
+            .unwrap();
         assert_eq!(frozen.candidate.object, ObjectKey::Playlist(playlist));
         provisioner.sync_now(SyncRole::Host).unwrap();
         let commits = app

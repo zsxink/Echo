@@ -42,10 +42,7 @@ fn active_scope(state: &ControlState) -> Result<Option<Scope>, Error> {
         .filter_map(|key| state.state.get(key))
     {
         if change.kind == StateKind::ObjectStore
-            && change
-                .payload
-                .pointer("/body/fact")
-                .and_then(serde_json::Value::as_str)
+            && change.payload.try_value().expect("payload")["body"]["fact"].as_str()
                 == Some("binding")
         {
             let fact = Fact::decode(change)?;
@@ -83,10 +80,7 @@ fn capture_candidates(
         .filter_map(|key| state.state.get(key))
     {
         if change.kind == StateKind::ObjectStore
-            && change
-                .payload
-                .pointer("/body/fact")
-                .and_then(serde_json::Value::as_str)
+            && change.payload.try_value().expect("payload")["body"]["fact"].as_str()
                 == Some("candidate")
         {
             let fact = Fact::decode(change)?;
@@ -188,7 +182,9 @@ impl LocalControl {
             .values()
             .filter(|change| change.kind == StateKind::PlaybackEvent)
             .filter(|change| {
-                serde_json::from_value::<PlaybackEvent>(change.payload.clone())
+                change
+                    .payload
+                    .decode::<PlaybackEvent>()
                     .is_ok_and(|event| event.song_uuid == song)
             })
             .count()
@@ -216,7 +212,9 @@ impl LocalControl {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for change in state.state.values() {
             if change.kind == StateKind::PlaybackEvent && change.id == session {
-                let event: PlaybackEvent = serde_json::from_value(change.payload.clone())
+                let event: PlaybackEvent = change
+                    .payload
+                    .decode()
                     .map_err(|_| Error::conflict("invalid playback event"))?;
                 if event.song_uuid != song {
                     return Err(Error::conflict("playback session belongs to another song"));

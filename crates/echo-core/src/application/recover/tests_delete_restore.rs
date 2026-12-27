@@ -23,8 +23,7 @@ fn assert_delete_intent_state(
         })
         .last()
         .expect("delete intent remains in the directory");
-    let intent: crate::domain::sync::LocalDeleteIntent =
-        serde_json::from_value(state.payload.clone()).unwrap();
+    let intent: crate::domain::sync::LocalDeleteIntent = state.payload.decode().unwrap();
     assert_eq!(intent.state, expected);
 }
 

@@ -6,6 +6,7 @@ mod artist_cover;
 mod change_set;
 mod confirmed;
 mod frozen;
+mod payload;
 pub mod projection;
 mod publication;
 mod receipt;
@@ -19,6 +20,7 @@ pub use adoption::{
 };
 pub use artist_cover::ArtistCoverState;
 pub use frozen::{FrozenMutation, MutationDisposition, MutationOperation, MutationStatus};
+pub use payload::StatePayload;
 pub use projection::{
     LibraryProjectionStatus, LibraryRecoveryRecords, ProjectionTarget, ProjectionUnresolvedReason,
     UnresolvedProjectionRecord,
@@ -98,7 +100,10 @@ impl StateKind {
 pub struct DurableStateChange {
     pub kind: StateKind,
     pub id: uuid::Uuid,
-    pub payload: serde_json::Value,
+    /// The canonical JSON text of the fact. Keeping the text instead of a
+    /// parsed tree is what lets a whole-library replay stay small; the parsed
+    /// form is rebuilt on demand by the rules that need a field.
+    pub payload: StatePayload,
     /// Absence denotes the original unscoped evidence format. Omission on
     /// serialization is essential: old committed canonical digests stay valid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,11 +111,11 @@ pub struct DurableStateChange {
 }
 impl DurableStateChange {
     #[must_use]
-    pub const fn new(kind: StateKind, id: uuid::Uuid, payload: serde_json::Value) -> Self {
+    pub fn new<P: Into<StatePayload>>(kind: StateKind, id: uuid::Uuid, payload: P) -> Self {
         Self {
             kind,
             id,
-            payload,
+            payload: payload.into(),
             key: None,
         }
     }
@@ -118,15 +123,16 @@ impl DurableStateChange {
     ///
     /// # Errors
     /// Rejects invalid keys, non-object payloads, and mismatched typed bodies.
-    pub fn scoped(key: StateKey, mut payload: serde_json::Value) -> Result<Self, Error> {
+    pub fn scoped<P: Into<StatePayload>>(key: StateKey, payload: P) -> Result<Self, Error> {
         let id = key.storage_id()?;
-        payload
-            .as_object_mut()
-            .ok_or_else(|| Error::conflict("scoped state payload is not an object"))?
-            .insert(
-                "state_key".to_owned(),
-                serde_json::to_value(&key).map_err(state::encode)?,
-            );
+        let state_key = serde_json::to_value(&key).map_err(state::encode)?;
+        let payload = payload.into().mutate(|payload| {
+            payload
+                .as_object_mut()
+                .ok_or_else(|| Error::conflict("scoped state payload is not an object"))?
+                .insert("state_key".to_owned(), state_key);
+            Ok(())
+        })?;
         let result = Self {
             kind: key.target.kind(),
             id,
@@ -151,33 +157,53 @@ impl DurableStateChange {
         let Some(key) = &self.key else {
             return Ok(());
         };
-        if self.id != key.storage_id()?
-            || self.kind != key.target.kind()
-            || self.payload.get("state_key")
-                != Some(&serde_json::to_value(key).map_err(state::encode)?)
-        {
+        if self.id != key.storage_id()? || self.kind != key.target.kind() {
             return Err(Error::conflict("durable state key/id/payload mismatch"));
         }
+        let expected_key = serde_json::to_value(key).map_err(state::encode)?;
         match key.target {
-            StateTarget::Mutation { .. } => serde_json::from_value::<FrozenMutation>(
-                self.payload
-                    .get("frozen")
-                    .cloned()
-                    .ok_or_else(|| Error::conflict("missing frozen mutation body"))?,
-            )
-            .map_err(state::encode)?
-            .validate(key)?,
-            StateTarget::MutationDisposition { .. } => {
-                serde_json::from_value::<MutationDisposition>(
-                    self.payload
-                        .get("disposition")
-                        .cloned()
-                        .ok_or_else(|| Error::conflict("missing mutation disposition"))?,
-                )
-                .map_err(state::encode)?
-                .validate(key)?;
+            // The typed bodies are read straight out of the stored bytes: a
+            // parsed tree of the whole payload is never built for them.
+            StateTarget::Mutation { .. } => {
+                self.require_state_key(&expected_key)?;
+                let frozen = self
+                    .payload
+                    .decode_field::<FrozenMutation>("frozen")
+                    .map_err(state::encode)?
+                    .ok_or_else(|| Error::conflict("missing frozen mutation body"))?;
+                frozen.validate(key)?;
             }
-            _ => state::validate_payload(key, &self.payload)?,
+            StateTarget::MutationDisposition { .. } => {
+                self.require_state_key(&expected_key)?;
+                let disposition = self
+                    .payload
+                    .decode_field::<MutationDisposition>("disposition")
+                    .map_err(state::encode)?
+                    .ok_or_else(|| Error::conflict("missing mutation disposition"))?;
+                disposition.validate(key)?;
+            }
+            _ => {
+                // One parse serves every rule below: the payload is read as
+                // often as the rules need it, not once per rule.
+                let payload = self.payload.try_value()?;
+                if payload.get("state_key") != Some(&expected_key) {
+                    return Err(Error::conflict("durable state key/id/payload mismatch"));
+                }
+                state::validate_payload(key, &payload)?;
+            }
+        }
+        Ok(())
+    }
+    /// The scoped payload must carry the very key it is filed under.
+    fn require_state_key(&self, expected: &serde_json::Value) -> Result<(), Error> {
+        // A payload that is not a JSON object carries no key at all, so it is
+        // the same mismatch as a missing or a different key.
+        let found = self
+            .payload
+            .decode_field::<serde_json::Value>("state_key")
+            .map_err(|_| Error::conflict("durable state key/id/payload mismatch"))?;
+        if found.as_ref() != Some(expected) {
+            return Err(Error::conflict("durable state key/id/payload mismatch"));
         }
         Ok(())
     }

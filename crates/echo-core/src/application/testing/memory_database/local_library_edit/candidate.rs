@@ -51,8 +51,11 @@ pub(super) fn freeze_planned(
             continue;
         }
         state.validate()?;
-        let frozen: FrozenMutation =
-            serde_json::from_value(state.payload["frozen"].clone()).map_err(encode)?;
+        let frozen: FrozenMutation = state
+            .payload
+            .decode_field::<FrozenMutation>("frozen")
+            .map_err(encode)?
+            .ok_or_else(|| Error::conflict("frozen mutation has no body"))?;
         if previous
             .as_ref()
             .is_none_or(|old| old.origin_seq < frozen.candidate.origin_seq)

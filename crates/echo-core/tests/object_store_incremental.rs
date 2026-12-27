@@ -62,7 +62,7 @@ fn jumps_v100_to_v105_after_old_member_pages_are_collected() {
         .batch
         .state
         .iter()
-        .filter(|s| s.payload["body"]["fact"] == "playlist_view")
+        .filter(|s| s.payload.try_value().expect("payload")["body"]["fact"] == "playlist_view")
         .count();
     assert_eq!(views, 1);
     assert_eq!(pass.state().playlists[&LIST].hidden.len(), 5);

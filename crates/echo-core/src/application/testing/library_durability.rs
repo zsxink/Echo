@@ -429,13 +429,17 @@ mod tests {
             );
         }
         let mut changed_state = state.clone();
-        changed_state[0].payload["predecessor"] = serde_json::json!("different");
+        let mut payload = changed_state[0].payload.try_value().expect("payload");
+        payload["predecessor"] = serde_json::json!("different");
+        changed_state[0].payload = payload.into();
         assert_ne!(
             expected,
             CanonicalLibraryState::from_parts(&envelopes, &changed_state, &resources)
         );
         changed_state = state.clone();
-        changed_state[1].payload["canonical"] = serde_json::json!(song);
+        let mut payload = changed_state[1].payload.try_value().expect("payload");
+        payload["canonical"] = serde_json::json!(song);
+        changed_state[1].payload = payload.into();
         assert_ne!(
             expected,
             CanonicalLibraryState::from_parts(&envelopes, &changed_state, &resources)

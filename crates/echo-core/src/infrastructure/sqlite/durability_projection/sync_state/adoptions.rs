@@ -36,12 +36,13 @@ pub(super) fn project(
     let Some(key) = state.key.as_ref() else {
         return Ok(Some(Reason::InvalidStateFact));
     };
-    if !schema(state, "echo.sync.adoption.v1")
+    let payload = state.payload.try_value()?;
+    if !schema(&payload, "echo.sync.adoption.v1")
         || !matches!(key.target, StateTarget::Adoption { .. })
     {
         return Ok(Some(Reason::InvalidStateFact));
     }
-    let record = adoption(&state.payload)?;
+    let record = adoption(&payload)?;
     record.validate(key)?;
     if !record.verdict.replaces_intent() {
         // Acceptance (or a terminal rejection) is proven under this binding.

@@ -57,10 +57,22 @@ fn library_durability_confirmed_export_same_sequence_never_crosses_active_archiv
                 })
             })
             .unwrap();
-        assert_eq!(confirmed.payload["schema"], "echo.sync.confirmed.v2");
-        assert_eq!(confirmed.payload["sequence"], 1);
-        assert_eq!(confirmed.payload["payload"]["display_name"], name);
-        assert_eq!(confirmed.payload["original_body"], raw);
+        assert_eq!(
+            confirmed.payload.try_value().expect("payload")["schema"],
+            "echo.sync.confirmed.v2"
+        );
+        assert_eq!(
+            confirmed.payload.try_value().expect("payload")["sequence"],
+            1
+        );
+        assert_eq!(
+            confirmed.payload.try_value().expect("payload")["payload"]["display_name"],
+            name
+        );
+        assert_eq!(
+            confirmed.payload.try_value().expect("payload")["original_body"],
+            raw
+        );
         assert_eq!(
             confirmed.key.as_ref().unwrap().namespace,
             StateNamespace::Bound { binding }
@@ -81,7 +93,10 @@ fn library_durability_confirmed_export_same_sequence_never_crosses_active_archiv
                 })
             })
             .unwrap();
-        assert_eq!(historical.payload["schema"], "echo.sync.confirmed.v1");
+        assert_eq!(
+            historical.payload.try_value().expect("payload")["schema"],
+            "echo.sync.confirmed.v1"
+        );
         assert!(historical.payload.get("original_body").is_none());
     }
 }
@@ -95,7 +110,7 @@ fn library_durability_confirmed_export_missing_ledger_preserves_v1_bytes() {
     assert!(states
         .iter()
         .filter(|s| s.kind == StateKind::Confirmed)
-        .all(|s| s.payload["schema"] == "echo.sync.confirmed.v1"));
+        .all(|s| s.payload.try_value().expect("payload")["schema"] == "echo.sync.confirmed.v1"));
     complete_confirmations(&mut states).unwrap();
     assert_eq!(serde_json::to_string(&states).unwrap(), before);
 }
@@ -138,9 +153,16 @@ fn library_durability_confirmed_export_keeps_real_host_typed_song_alias() {
             })
         })
         .unwrap();
-    assert_eq!(confirmed.payload["schema"], "echo.sync.confirmed.v2");
-    let raw: Value =
-        serde_json::from_str(confirmed.payload["original_body"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        confirmed.payload.try_value().expect("payload")["schema"],
+        "echo.sync.confirmed.v2"
+    );
+    let raw: Value = serde_json::from_str(
+        confirmed.payload.try_value().expect("payload")["original_body"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         raw["aliases"],
         json!([{"kind":"song","alias":{"alias":alias,"canonical":canonical}}])
@@ -148,7 +170,9 @@ fn library_durability_confirmed_export_keeps_real_host_typed_song_alias() {
     confirmed.validate().unwrap();
     assert!(states
         .iter()
-        .any(|s| s.payload["schema"] == "echo.sync.song-alias.v1"
-            && s.payload["alias"] == json!(alias)
-            && s.payload["canonical"] == json!(canonical)));
+        .any(
+            |s| s.payload.try_value().expect("payload")["schema"] == "echo.sync.song-alias.v1"
+                && s.payload.try_value().expect("payload")["alias"] == json!(alias)
+                && s.payload.try_value().expect("payload")["canonical"] == json!(canonical)
+        ));
 }

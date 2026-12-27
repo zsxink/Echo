@@ -145,7 +145,7 @@ fn lose_response(f: &Fixture, store: &MemoryStore, result: Outcome) -> Uuid {
     for missing in ["writer", "frozen", "pending"] {
         let incomplete = replay
             .states()
-            .filter(|s| s.payload["body"]["fact"] != missing);
+            .filter(|s| s.payload.try_value().expect("payload")["body"]["fact"] != missing);
         assert!(Recovery::read(f.scope, incomplete).is_err());
     }
     operation_id

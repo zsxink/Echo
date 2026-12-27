@@ -43,7 +43,7 @@ impl Recovery {
             // The directory already verified these typed facts. The catalog
             // reconstructs them once on cold open, not on every writer save.
             if matches!(
-                change.payload["body"]["fact"].as_str(),
+                super::fact_name(&change.payload).as_deref(),
                 Some("anchor" | "confirmed")
             ) {
                 continue;
@@ -130,8 +130,14 @@ pub fn validate_binding(
     state: &[DurableStateChange],
 ) -> Result<(), Error> {
     super::super::identity::validate_extension(root, replay, state)?;
-    let mut private = state.iter().filter(|s| s.kind == StateKind::ObjectStore);
-    let Some(binding) = private.find(|s| s.payload["body"]["fact"] == "binding") else {
+    let mut binding = None;
+    for candidate in state.iter().filter(|s| s.kind == StateKind::ObjectStore) {
+        if super::fact_name(&candidate.payload).as_deref() == Some("binding") {
+            binding = Some(candidate);
+            break;
+        }
+    }
+    let Some(binding) = binding else {
         return Ok(());
     };
     let fact = Fact::decode(binding)?;
@@ -160,10 +166,10 @@ pub fn validate_binding(
             return Err(invalid());
         }
         // Suspending before rejoining must not silently orphan pending work.
-        for raw in replay
-            .states()
-            .filter(|s| s.kind == StateKind::ObjectStore && s.payload["body"]["fact"] == "writer")
-        {
+        for raw in replay.states().filter(|s| s.kind == StateKind::ObjectStore) {
+            if super::fact_name(&raw.payload).as_deref() != Some("writer") {
+                continue;
+            }
             let prior = Fact::decode(raw)?.scope;
             if prior.shared == next.scope.shared
                 && prior.generation == next.scope.generation

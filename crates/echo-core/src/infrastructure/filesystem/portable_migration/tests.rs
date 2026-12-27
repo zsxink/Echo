@@ -156,3 +156,44 @@ fn record_symlink_escape_is_refused_before_any_write() {
         1
     );
 }
+
+/// The documents a capacity check has to count exactly.
+fn counted_documents() -> Vec<serde_json::Value> {
+    vec![
+        serde_json::json!({}),
+        serde_json::json!([]),
+        serde_json::json!(null),
+        serde_json::json!(""),
+        serde_json::json!(0),
+        serde_json::json!(-1),
+        serde_json::json!(1.5),
+        serde_json::json!(true),
+        serde_json::json!({"a": 1, "b": [1, 2, {"c": true}], "d": null}),
+        serde_json::json!({"unicode": "周杰伦", "escaped": "quote \" slash \\ newline \n"}),
+        serde_json::json!({
+            "nested": {"deep": {"deeper": [{"x": 1}, {"y": [true, false, null]}]}}
+        }),
+    ]
+}
+
+#[test]
+fn measure_counts_exactly_the_bytes_encode_writes() {
+    for document in counted_documents() {
+        let bytes = encode(&document, 1024 * 1024).unwrap();
+        let counted = measure(&document, 1024 * 1024).unwrap();
+        assert_eq!(counted, bytes.len(), "{document}");
+    }
+}
+
+#[test]
+fn measure_fails_with_the_same_error_as_encode_at_the_same_limit() {
+    let document = serde_json::json!({"payload": "x".repeat(100)});
+    let bytes = encode(&document, 1024 * 1024).unwrap();
+    for limit in [0, 1, bytes.len() - 1] {
+        let encoded = encode(&document, limit).unwrap_err();
+        let measured = measure(&document, limit).unwrap_err();
+        assert_eq!(encoded.to_string(), measured.to_string(), "limit {limit}");
+    }
+    assert!(encode(&document, bytes.len()).is_ok());
+    assert!(measure(&document, bytes.len()).is_ok());
+}

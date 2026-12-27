@@ -517,7 +517,10 @@ fn library_durability_bound_edits_reserve_distinct_sequences_before_sync() {
                 Some(StateTarget::Mutation { .. })
             )
         })
-        .map(|state| serde_json::from_value(state.payload["frozen"].clone()).unwrap())
+        .map(|state| {
+            serde_json::from_value(state.payload.try_value().expect("payload")["frozen"].clone())
+                .unwrap()
+        })
         .collect();
     assert_eq!(mutations.len(), 2);
     assert_eq!(mutations[0].candidate.origin_seq, 1);

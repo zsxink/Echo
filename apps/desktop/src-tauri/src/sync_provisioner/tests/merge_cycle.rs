@@ -5,6 +5,33 @@
 #[allow(clippy::wildcard_imports)]
 use super::tests::*;
 
+/// Frozen mutation bodies replayed from the recovered durable state, in order.
+fn replayed_frozen_mutations(
+    deps: &echo_core::application::scan::ScanDeps,
+    root: echo_core::domain::ids::LibraryRootId,
+) -> Vec<echo_core::domain::library::durability::FrozenMutation> {
+    deps.control
+        .durability()
+        .unwrap()
+        .recover(root)
+        .unwrap()
+        .states()
+        .filter(|state| {
+            matches!(
+                state.key.as_ref().map(|key| &key.target),
+                Some(echo_core::domain::library::durability::StateTarget::Mutation { .. })
+            )
+        })
+        .map(|state| {
+            state
+                .payload
+                .decode_field::<echo_core::domain::library::durability::FrozenMutation>("frozen")
+                .unwrap()
+                .unwrap()
+        })
+        .collect()
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn native_merge_pulls_host_before_uploading_and_preserves_local_song() {
@@ -231,22 +258,8 @@ async fn library_durability_replica_cycle_sends_original_saved_playlist() {
     let second = edits
         .create_playlist(fixture.root, "second saved replica playlist")
         .unwrap();
-    let replay = deps
-        .control
-        .durability()
-        .unwrap()
-        .recover(fixture.root)
-        .unwrap();
-    let frozen: Vec<echo_core::domain::library::durability::FrozenMutation> = replay
-        .states()
-        .filter(|state| {
-            matches!(
-                state.key.as_ref().map(|key| &key.target),
-                Some(echo_core::domain::library::durability::StateTarget::Mutation { .. })
-            )
-        })
-        .map(|state| serde_json::from_value(state.payload["frozen"].clone()).unwrap())
-        .collect();
+    let frozen: Vec<echo_core::domain::library::durability::FrozenMutation> =
+        replayed_frozen_mutations(deps, fixture.root);
     assert_eq!(frozen.len(), 2);
     assert_eq!(
         frozen[1].candidate.origin_seq,

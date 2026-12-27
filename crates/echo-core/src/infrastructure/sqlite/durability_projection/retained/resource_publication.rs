@@ -25,30 +25,13 @@ pub(super) fn project(
     let StateNamespace::Library { library_id } = key.namespace else {
         // Completed operation receipts remain immutable history. A verified
         // current pointer for this owner supersedes their association role.
-        if state.payload["schema"] == "echo.sync.resource-publication.v2"
-            && state.payload["completed"] == true
-        {
-            state.validate()?;
-            let object = &state.payload["publication"]["object"];
-            for current in &retained.state {
-                if current.payload["schema"] == "echo.library.resource-location.v1"
-                    && &current.payload["publication"]["object"] == object
-                    && matches!(current.key.as_ref().map(|key| &key.namespace), Some(StateNamespace::Library { library_id }) if Some(*library_id)==library)
-                {
-                    current.validate()?;
-                    let current: RemoteResourcePublication =
-                        serde_json::from_value(current.payload["publication"].clone())
-                            .map_err(storage)?;
-                    if complete_resources(&current, retained) {
-                        return Ok(None);
-                    }
-                }
-            }
+        if receipt_has_current_location(state, library, retained)? {
+            return Ok(None);
         }
         return Ok(Some(Reason::RequiresStateRecovery));
     };
-    if Some(library_id) != library || state.payload["schema"] != "echo.library.resource-location.v1"
-    {
+    let payload = state.payload.try_value()?;
+    if Some(library_id) != library || payload["schema"] != "echo.library.resource-location.v1" {
         return Ok(Some(Reason::InvalidStateFact));
     }
     state.validate()?;
@@ -56,7 +39,7 @@ pub(super) fn project(
         return Ok(Some(Reason::InvalidStateFact));
     };
     let mut publication: RemoteResourcePublication =
-        serde_json::from_value(state.payload["publication"].clone()).map_err(storage)?;
+        serde_json::from_value(payload["publication"].clone()).map_err(storage)?;
     let dependency = match object {
         ObjectKey::Playlist(id) => {
             dependencies::playlist(c, root, id.as_uuid(), &retained.records)?
@@ -157,4 +140,78 @@ fn complete_resources(
                 && resource.byte_length == item.target.manifest.length
         })
     })
+}
+
+/// The object a publication receipt is about.
+#[derive(serde::Deserialize)]
+struct PublicationObject {
+    object: ObjectKey,
+}
+
+/// Whether a completed publication receipt still has a complete location.
+///
+/// The receipt names the object it published. Reading that name once lets the
+/// retained set be narrowed by the key alone, so the payload of a retained
+/// state is read only when its key can match this receipt.
+fn receipt_has_current_location(
+    state: &DurableStateChange,
+    library: Option<LibraryId>,
+    retained: &LibraryRecoveryRecords,
+) -> Result<bool, Error> {
+    let payload = state.payload.try_value()?;
+    if payload["schema"] != "echo.sync.resource-publication.v2" || payload["completed"] != true {
+        return Ok(false);
+    }
+    state.validate()?;
+    let object = &payload["publication"]["object"];
+    let receipt_object: Option<ObjectKey> = state
+        .payload
+        .decode_field::<PublicationObject>("publication")
+        .ok()
+        .flatten()
+        .map(|publication| publication.object);
+    for current in &retained.state {
+        if !names_object(current, library, receipt_object.as_ref()) {
+            continue;
+        }
+        let current_payload = current.payload.try_value()?;
+        if current_payload["schema"] == "echo.library.resource-location.v1"
+            && &current_payload["publication"]["object"] == object
+        {
+            current.validate()?;
+            let current: RemoteResourcePublication =
+                serde_json::from_value(current_payload["publication"].clone()).map_err(storage)?;
+            if complete_resources(&current, retained) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a retained state can be the location a receipt is about.
+///
+/// The key names both the owner and the object, so the retained set is
+/// narrowed without reading a payload. A receipt whose own object could not
+/// be read keeps the old, wider search.
+fn names_object(
+    state: &DurableStateChange,
+    library: Option<LibraryId>,
+    receipt_object: Option<&ObjectKey>,
+) -> bool {
+    let Some(StateNamespace::Library { library_id }) = state.key.as_ref().map(|key| &key.namespace)
+    else {
+        return false;
+    };
+    if Some(*library_id) != library {
+        return false;
+    }
+    let Some(receipt_object) = receipt_object else {
+        return true;
+    };
+    let Some(StateTarget::ResourceLocation { object }) = state.key.as_ref().map(|key| &key.target)
+    else {
+        return false;
+    };
+    object == receipt_object
 }

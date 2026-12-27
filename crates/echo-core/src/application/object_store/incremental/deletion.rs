@@ -83,7 +83,7 @@ impl Incremental {
             let mapping = self.identities.by_local(key.id).ok_or(Error::Pending)?;
             let terminal = receipt.state.iter().any(|s| {
                 if s.kind != StateKind::DeleteIntent || s.id != d.intent {return false;}
-                let Ok(intent) = serde_json::from_value::<LocalDeleteIntent>(s.payload.clone()) else {return false;};
+                let Ok(intent) = s.payload.decode::<LocalDeleteIntent>() else {return false;};
                 intent.state == DeleteIntentState::Finalized &&
                     matches!(intent.object,crate::domain::sync::ObjectKey::Song(song) if song.as_uuid()==key.id)
             });

@@ -101,8 +101,10 @@ pub(crate) fn conflict() -> Error {
     Error::conflict("object store identity needs review")
 }
 
+/// Whether a state carries an object-store identity mapping fact.
 fn identity_fact(state: &DurableStateChange) -> bool {
-    state.kind == StateKind::ObjectStore && state.payload["body"]["fact"] == "identity"
+    state.kind == StateKind::ObjectStore
+        && super::journal::fact_name(&state.payload).as_deref() == Some("identity")
 }
 
 impl IdentityMap {
@@ -124,7 +126,8 @@ impl IdentityMap {
             .into_iter()
             .filter(|s| s.kind == StateKind::ObjectStore)
         {
-            if identity_fact(state) {
+            let name = super::journal::fact_name(&state.payload);
+            if name.as_deref() == Some("identity") {
                 let fact = Fact::decode(state)?;
                 if fact.scope.local == scope.local
                     && fact.scope.shared == scope.shared
@@ -135,7 +138,7 @@ impl IdentityMap {
                     };
                     map.add(mapping)?;
                 }
-            } else if state.payload["body"]["fact"] == "binding" {
+            } else if name.as_deref() == Some("binding") {
                 let fact = Fact::decode(state)?;
                 active = matches!(fact.body, Body::Binding { enabled: true }).then_some(fact.scope);
             }
@@ -257,8 +260,13 @@ pub(crate) fn validate_extension(
     replay: &LibraryReplay,
     state: &[DurableStateChange],
 ) -> Result<(), Error> {
-    let mut identities = state.iter().filter(|s| identity_fact(s)).peekable();
-    let Some(first) = identities.peek() else {
+    let mut identities: Vec<&DurableStateChange> = Vec::new();
+    for change in state {
+        if identity_fact(change) {
+            identities.push(change);
+        }
+    }
+    let Some(first) = identities.first().copied() else {
         return Ok(());
     };
     let scope = Fact::decode(first)?.scope;

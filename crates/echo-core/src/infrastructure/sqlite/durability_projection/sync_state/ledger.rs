@@ -18,8 +18,12 @@ pub(super) fn verified(
 ) -> Result<Verified, Error> {
     let anchor = context.verified_checkpoint;
     let mut commits = BTreeMap::new();
-    for state in states.iter().filter(|s| schema(s, "echo.sync.commit.v1")) {
-        if let Some(commit) = retained_commit(state, context)? {
+    for state in states {
+        let payload = state.payload.try_value()?;
+        if !schema(&payload, "echo.sync.commit.v1") {
+            continue;
+        }
+        if let Some(commit) = retained_commit(context, &payload)? {
             if commits.insert(commit.sequence.as_u64(), commit).is_some() {
                 return Err(Error::conflict("duplicate retained ledger sequence"));
             }
@@ -92,11 +96,7 @@ pub(super) fn verified(
     Ok(Verified { commits })
 }
 
-fn retained_commit(
-    state: &DurableStateChange,
-    context: SyncRecoveryContext,
-) -> Result<Option<RemoteCommit>, Error> {
-    let p = &state.payload;
+fn retained_commit(context: SyncRecoveryContext, p: &Value) -> Result<Option<RemoteCommit>, Error> {
     // Older exports lack canonical bytes. Re-encoding JSON cannot prove the
     // original digest and is deliberately left unresolved.
     if p.get("original_body").and_then(Value::as_str).is_none() {
@@ -145,11 +145,11 @@ pub(super) fn project(
     state: &DurableStateChange,
     verified: &Verified,
 ) -> Result<Option<Reason>, Error> {
-    if !schema(state, "echo.sync.commit.v1") {
+    let p = state.payload.try_value()?;
+    if !schema(&p, "echo.sync.commit.v1") {
         return Ok(Some(Reason::InvalidStateFact));
     }
-    let p = &state.payload;
-    let Some(commit) = verified.commits.get(&number(p, "sequence")?) else {
+    let Some(commit) = verified.commits.get(&number(&p, "sequence")?) else {
         return Ok(Some(Reason::MissingSyncDependency));
     };
     // Loss of created_at is historical evidence loss, not permission to invent a clock.

@@ -10,13 +10,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 fn active(replay: &LibraryReplay) -> Result<Option<Scope>, Error> {
     let mut scope = None;
-    for state in replay.states().filter(|s| {
-        s.kind == StateKind::ObjectStore
-            && s.payload
-                .pointer("/body/fact")
-                .and_then(serde_json::Value::as_str)
-                == Some("binding")
-    }) {
+    for state in replay.states().filter(|s| s.kind == StateKind::ObjectStore) {
+        if super::fact_name(&state.payload).as_deref() != Some("binding") {
+            continue;
+        }
         let fact = Fact::decode(state)?;
         if let Body::Binding { enabled } = fact.body {
             scope = enabled.then_some(fact.scope);
@@ -63,13 +60,10 @@ pub fn capture(
         .map(|r| LocalKey::of(r.record()))
         .collect();
     let mut existing = BTreeMap::new();
-    for state in replay.states().filter(|s| {
-        s.kind == StateKind::ObjectStore
-            && s.payload
-                .pointer("/body/fact")
-                .and_then(serde_json::Value::as_str)
-                == Some("candidate")
-    }) {
+    for state in replay.states().filter(|s| s.kind == StateKind::ObjectStore) {
+        if super::fact_name(&state.payload).as_deref() != Some("candidate") {
+            continue;
+        }
         let fact = Fact::decode(state)?;
         if fact.scope == scope {
             if let Body::Candidate { key, operation } = fact.body {
@@ -189,8 +183,7 @@ pub fn equivalent_request(saved: &LibraryBatch, request: &LibraryBatch) -> bool 
                     {
                         return false;
                     }
-                    let Ok(intent) = serde_json::from_value::<LocalDeleteIntent>(s.payload.clone())
-                    else {
+                    let Ok(intent) = s.payload.decode::<LocalDeleteIntent>() else {
                         return false;
                     };
                     matches!(intent.object, ObjectKey::Song(song) if song.as_uuid() == key.id)

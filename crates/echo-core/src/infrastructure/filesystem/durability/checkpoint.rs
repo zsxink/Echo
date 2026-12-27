@@ -11,6 +11,7 @@ use crate::domain::library::{PortableRecordEnvelope, PortableSerialize};
 use crate::error::Error;
 use crate::infrastructure::filesystem::RootRegistry;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize, Deserialize)]
@@ -339,9 +340,21 @@ pub(super) fn compact(
         library_id: format.library_id,
         library_commit_seq: seq,
         head_digest: head.to_owned(),
-        records: contents.records.values().cloned().collect(),
-        state: contents.states.values().cloned().collect(),
-        resources: contents.resources.values().cloned().collect(),
+        records: contents
+            .records
+            .values()
+            .map(|record| (*record).clone())
+            .collect(),
+        state: contents
+            .states
+            .values()
+            .map(|state| (*state).clone())
+            .collect(),
+        resources: contents
+            .resources
+            .values()
+            .map(|resource| (*resource).clone())
+            .collect(),
     };
     let digest = merged.content_hash()?;
     // Reuse every leaf the previous anchor already published; only shards whose
@@ -427,14 +440,18 @@ pub(super) fn compact(
     Ok(Some(merged))
 }
 
+/// The merged view of everything a coverage image would publish.
+///
+/// The values are borrowed: a merge is a read of the replay, and the caller
+/// decides whether it publishes the merged values or only measures them.
 #[derive(Default)]
-struct Contents {
-    records: BTreeMap<String, PortableRecordEnvelope>,
-    states: BTreeMap<String, DurableStateChange>,
-    resources: BTreeMap<String, DurableResource>,
+struct Contents<'a> {
+    records: BTreeMap<String, &'a PortableRecordEnvelope>,
+    states: BTreeMap<String, &'a DurableStateChange>,
+    resources: BTreeMap<String, &'a DurableResource>,
 }
-impl Contents {
-    fn merge(replay: &LibraryReplay, extra: Option<&LibraryBatch>) -> Result<Self, Error> {
+impl<'a> Contents<'a> {
+    fn merge(replay: &'a LibraryReplay, extra: Option<&'a LibraryBatch>) -> Result<Self, Error> {
         let mut result = Self::default();
         if let Some(image) = &replay.checkpoint {
             for record in &image.records {
@@ -446,16 +463,16 @@ impl Contents {
                             e,
                         )
                     })?,
-                    record.clone(),
+                    record,
                 );
             }
             for state in &image.state {
-                result.states.insert(state.storage_key()?, state.clone());
+                result.states.insert(state.storage_key()?, state);
             }
             for resource in &image.resources {
                 result
                     .resources
-                    .insert(resource.relative_path.clone(), resource.clone());
+                    .insert(resource.relative_path.clone(), resource);
             }
         }
         for batch in replay
@@ -473,16 +490,16 @@ impl Contents {
                             e,
                         )
                     })?,
-                    record.clone(),
+                    record,
                 );
             }
             for state in &batch.state {
-                result.states.insert(state.storage_key()?, state.clone());
+                result.states.insert(state.storage_key()?, state);
             }
             for resource in &batch.resources {
                 result
                     .resources
-                    .insert(resource.relative_path.clone(), resource.clone());
+                    .insert(resource.relative_path.clone(), resource);
             }
         }
         Ok(result)
@@ -494,8 +511,10 @@ pub(super) fn preflight_capacity(
     materialized_files: &BTreeMap<String, String>,
     batch: &LibraryBatch,
 ) -> Result<(), Error> {
+    // The merged view borrows the replay and the batch: a capacity check must
+    // not copy the library it is checking.
     let contents = Contents::merge(replay, Some(batch))?;
-    portable::encode(
+    portable::measure(
         &(&contents.records, &contents.states, &contents.resources),
         LIMIT,
     )
@@ -503,12 +522,20 @@ pub(super) fn preflight_capacity(
     snapshot::preflight(&contents.states)?;
     snapshot::preflight(&contents.records)?;
     snapshot::preflight(&contents.resources)?;
-    let mut files = materialized_files.clone();
+    // The materialization index is borrowed as well: only this batch's own
+    // entries are new, and they are counted next to the existing ones.
+    let mut files: BTreeMap<Cow<'_, str>, Cow<'_, str>> = materialized_files
+        .iter()
+        .map(|(path, digest)| (Cow::Borrowed(path.as_str()), Cow::Borrowed(digest.as_str())))
+        .collect();
     for record in &batch.records {
-        files.insert(portable::record_relative(record.record())?, "0".repeat(64));
+        files.insert(
+            Cow::Owned(portable::record_relative(record.record())?),
+            Cow::Owned("0".repeat(64)),
+        );
     }
     for state in &batch.state {
-        files.insert(state_path(state), "0".repeat(64));
+        files.insert(Cow::Owned(state_path(state)), Cow::Owned("0".repeat(64)));
     }
     snapshot::preflight(&files)
 }

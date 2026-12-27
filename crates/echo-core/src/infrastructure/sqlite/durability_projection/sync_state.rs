@@ -34,19 +34,12 @@ impl LibrarySyncRecoveryPort for SqliteDatabase {
                 .collect();
             let ledger = ledger::verified(&tx, context, &scoped)?;
             let mut ordered: Vec<_> = retained.state.iter().collect();
-            ordered.sort_by_key(|state| {
+            ordered.sort_by_cached_key(|state| {
                 let target = state.key.as_ref().map(|key| &key.target);
                 match target {
                     Some(StateTarget::Ledger { .. }) => (0, 0),
                     Some(StateTarget::Confirmed { .. }) => (1, 0),
-                    Some(StateTarget::Mutation { .. }) => (
-                        3,
-                        state
-                            .payload
-                            .pointer("/frozen/candidate/origin_seq")
-                            .and_then(Value::as_u64)
-                            .unwrap_or(0),
-                    ),
+                    Some(StateTarget::Mutation { .. }) => (3, origin_sequence(state)),
                     Some(StateTarget::MutationDisposition { .. }) => (4, 0),
                     _ => (2, 0),
                 }
@@ -129,6 +122,28 @@ fn number(value: &Value, name: &str) -> Result<u64, Error> {
 fn body(value: &Value, name: &str) -> Result<String, Error> {
     serde_json::to_string(&value[name]).map_err(storage)
 }
-fn schema(state: &DurableStateChange, expected: &str) -> bool {
-    state.payload.get("schema").and_then(Value::as_str) == Some(expected)
+fn schema(payload: &Value, expected: &str) -> bool {
+    payload.get("schema").and_then(Value::as_str) == Some(expected)
+}
+
+/// The origin sequence a mutation was frozen at.
+///
+/// Only that number is read: the frozen body carries the whole original
+/// body, and copying it for every retained mutation would cost more than
+/// the ordering it feeds.
+fn origin_sequence(state: &DurableStateChange) -> u64 {
+    #[derive(serde::Deserialize)]
+    struct FrozenBody {
+        candidate: Candidate,
+    }
+    #[derive(serde::Deserialize)]
+    struct Candidate {
+        origin_seq: u64,
+    }
+    state
+        .payload
+        .decode_field::<FrozenBody>("frozen")
+        .ok()
+        .flatten()
+        .map_or(0, |frozen| frozen.candidate.origin_seq)
 }

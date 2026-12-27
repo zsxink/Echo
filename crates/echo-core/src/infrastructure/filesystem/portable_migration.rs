@@ -173,6 +173,38 @@ pub(super) fn encode<T: Serialize>(value: &T, limit: usize) -> Result<Vec<u8>, E
     Ok(output.bytes)
 }
 
+/// Count the bytes the same document would occupy, without keeping them.
+///
+/// The count is exactly the length `encode` would have produced, and the
+/// limit is enforced the same way, so a caller that only needs the size does
+/// not have to hold the document.
+pub(super) fn measure<T: Serialize>(value: &T, limit: usize) -> Result<usize, Error> {
+    struct CountingJson {
+        bytes: usize,
+        limit: usize,
+    }
+    impl std::io::Write for CountingJson {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if bytes.len() > self.limit.saturating_sub(self.bytes) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "portable JSON exceeds size limit",
+                ));
+            }
+            self.bytes += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut output = CountingJson { bytes: 0, limit };
+    serde_json::to_writer(&mut output, value).map_err(|error| {
+        Error::unavailable_with_source("portable migration", "cannot encode bounded JSON", error)
+    })?;
+    Ok(output.bytes)
+}
+
 /// Enumerate only bounded, typed UUID record paths. Never follow a symlink,
 /// ignore an unreadable entry, or turn a malformed record into a lost object.
 pub(super) fn record_files(
