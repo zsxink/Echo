@@ -9,14 +9,18 @@
 定位（本 change 的前置调查，issue #213）确认了最大单项：**持久状态以解析态常驻内存**。
 真实资料库（484 首歌、1,984 条记录）的覆盖检查点里有 34,686 条 `DurableStateChange`，
 序列化文本合计 70.8MB，一旦反序列化成 `serde_json::Value` 就膨胀到 **315.3MB**
-（4.6×，5,212,235 次分配，均摊 9,089 B/条）。实测启动后的主进程 `leaks` 报
-**2,083,327 个节点 / 284,629 KB 存活**，`footprint` 的 `phys_footprint` 为 **440MB**（峰值 1,109MB）。
+（4.6×，5,212,235 次分配，均摊 9,089 B/条）。实测主进程 `leaks` 报
+**2,083,327 个节点 / 284,629 KB 存活**，且这个存活堆在逐分钟采样中几乎不变。
 这与曲库规模无关，只与历史编辑次数成正比：34,686 条里有 22,795 条（66%）是局域网同步留下的
 每-mutation 历史（pending 6,158、pending_disposition 6,158、receipt 5,684、sync_ledger 4,795）。
 
 同一份数据在提交路径上还要再付一次：每次提交前的容量预检会把整份重放克隆一遍、把整库 JSON
 序列化进一个 ~71MB 的缓冲，再逐分片重复编码一次。这既是常驻内存的来源，也是 #209 编辑延迟的
 来源。
+
+**顺带查清了一件事**：物理占用与存活堆是两个口径。同一进程、存活堆几乎不变时，
+`phys_footprint` 在两分钟内 76MB → 101MB → 316MB 地波动（启动瞬态峰值 1,109MB）。
+因此本 change 的收益以**存活堆**为主口径判定，物理占用只作辅助并记录波动区间。
 
 ## What Changes
 
@@ -55,20 +59,31 @@
 ## Impact
 
 - **代码**：
-  - `crates/echo-core/src/domain/library/durability.rs`：`DurableStateChange.payload` 的类型与
-    构造、校验入口；新增 payload 的按需解析访问面。
-  - `crates/echo-core/src/domain/library/durability/`（`state.rs`、`confirmed.rs`、`receipt.rs`、
-    `adoption.rs`、`publication.rs`、`artist_cover.rs`）：按需解析后的结构化校验。
-  - `crates/echo-core/src/domain/object_store/journal.rs`：`Fact::decode` 由 `from_value(payload.clone())`
-    改为对原始字节解码。
+  - `crates/echo-core/src/domain/library/durability/payload.rs`（新增）：`StatePayload` 领域包装。
+  - `crates/echo-core/src/domain/library/durability.rs` 与 `durability/` 下的
+    `state.rs`、`confirmed.rs`、`receipt.rs`、`adoption.rs`（含 `adoption/decision.rs`）、
+    `publication.rs`、`artist_cover.rs`、`frozen.rs`：payload 类型、构造、按需解析的校验，
+    以及相等性改按规范字节比较。
+  - `crates/echo-core/src/domain/object_store/`：`journal.rs` 的 `Fact::decode` 由
+    `from_value(payload.clone())` 改为对原始字节解码；`journal/{replay,artist,capture,deletion}.rs`
+    与 `identity.rs` 的取值改为按需解析。
+  - `crates/echo-core/src/infrastructure/sqlite/`：`durability_projection/**`
+    （`sync_state/**`、`retained/**`、`confirmation.rs`）与 `sync/durability.rs`、
+    `sync/durability/{publication,page}.rs`：投影侧取值改为按需解析；3 处**就地修改载荷**的
+    调用点改为「解析 → 修改 → 重新规范化」。
+  - `crates/echo-core/src/application/`：`scan/durable.rs`、`import/batch.rs`、`delete/intent.rs`、
+    `object_store/**`、`recover/mod.rs`、`trash.rs`。
+  - `crates/echo-desktop/src/runtime/player/recorder.rs`、`apps/desktop/src-tauri`、
+    `crates/echo-sync`、`crates/echo-object-store`：读取或构造 payload 的调用点。
   - `crates/echo-core/src/infrastructure/filesystem/durability/checkpoint.rs`：`Contents::merge` 改为
     按引用合并；`preflight_capacity` 改为只计数。
   - `crates/echo-core/src/infrastructure/filesystem/durability/snapshot.rs`：`leaves` / `preflight`
     增加只计数的分片测量。
   - `crates/echo-core/src/infrastructure/filesystem/portable_migration.rs`：新增只计数的 JSON 写入端。
+  - 合计约 **70+ 处生产调用点**（含测试替身），是本 change 的主要工作量。
 - **依赖**：工作区 `serde_json` 需显式开启 `raw_value` feature（当前只由 axum/tauri 传递开启，
-  `cargo test -p echo-core` 单独构建时没有）。不新增 crate，`Cargo.lock` 不变。
+  `cargo test -p echo-core` 单独构建时没有）。不新增 crate，`Cargo.lock` 不变（feature 不进锁文件）。
 - **协议与磁盘**：不变。既有资料库的检查点摘要、提交摘要、SQLite 投影都必须继续通过校验。
 - **测量**：`scripts/verify/runtime-footprint.mjs` 与
   `scripts/verify/runtime-footprint-thresholds.json` 的协议与阈值不变；本 change 的收益以
-  同一轮、同协议的 A/B 实测判定（引用 issue #213）。
+  同一轮、同协议的 A/B 实测判定，主口径为存活堆（引用 issue #213）。
