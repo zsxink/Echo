@@ -99,9 +99,10 @@ impl RemotePage<'_> {
             })
             .last()
             .is_some_and(|state| {
-                state.payload["schema"] == "echo.sync.peer-cursor.v1"
-                    && state.payload["sequence"].as_u64() == Some(self.anchor.sequence.as_u64())
-                    && state.payload["digest"].as_str()
+                let payload = state.payload.value();
+                payload["schema"] == "echo.sync.peer-cursor.v1"
+                    && payload["sequence"].as_u64() == Some(self.anchor.sequence.as_u64())
+                    && payload["digest"].as_str()
                         == Some(
                             blake3::Hash::from_bytes(self.anchor.digest)
                                 .to_hex()
@@ -211,7 +212,7 @@ impl RemotePage<'_> {
         super::complete_confirmations(&mut states)?;
         if states.iter().any(|state| {
             state.kind == crate::domain::library::durability::StateKind::Confirmed
-                && state.payload["schema"] != "echo.sync.confirmed.v2"
+                && state.payload.value()["schema"] != "echo.sync.confirmed.v2"
         }) {
             return Ok(None);
         }

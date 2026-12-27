@@ -100,7 +100,8 @@ fn library_durability_new_author_playback_preserves_old_pending_bucket_without_c
         .iter()
         .find(|state| state.kind == StateKind::Pending)
         .unwrap();
-    let frozen: FrozenMutation = serde_json::from_value(state.payload["frozen"].clone()).unwrap();
+    let frozen: FrozenMutation =
+        serde_json::from_value(state.payload.value()["frozen"].clone()).unwrap();
     assert_eq!(
         frozen.candidate.payload["by_device"][old_author.to_string()],
         serde_json::Value::Null
@@ -247,7 +248,7 @@ fn library_durability_playback_later_session_catches_up_and_rebuild_has_no_echo(
             .find(|state| state.kind == StateKind::PlaybackEvent)
             .unwrap();
         assert_eq!(event.id, session.as_uuid());
-        let event: PlaybackEvent = serde_json::from_value(event.payload.clone()).unwrap();
+        let event: PlaybackEvent = event.payload.decode().unwrap();
         assert_eq!(event.song_uuid, song.as_uuid());
         assert!(event.recorded_at > 0);
         let mutation = commit
@@ -257,7 +258,7 @@ fn library_durability_playback_later_session_catches_up_and_rebuild_has_no_echo(
             .find(|state| state.kind == StateKind::Pending)
             .unwrap();
         let mutation: FrozenMutation =
-            serde_json::from_value(mutation.payload["frozen"].clone()).unwrap();
+            serde_json::from_value(mutation.payload.value()["frozen"].clone()).unwrap();
         for private_session in [first, second] {
             assert!(!serde_json::to_string(&mutation.candidate.payload)
                 .unwrap()

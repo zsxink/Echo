@@ -504,7 +504,7 @@ fn save_at(
         || receipt.state.iter().any(|s| {
             s.kind == crate::domain::library::durability::StateKind::ObjectStore
                 && !matches!(
-                    s.payload["body"]["fact"].as_str(),
+                    crate::domain::object_store::journal::fact_name(&s.payload).as_deref(),
                     Some("anchor" | "confirmed")
                 )
         })

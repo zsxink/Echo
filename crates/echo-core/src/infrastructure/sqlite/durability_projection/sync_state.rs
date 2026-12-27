@@ -34,7 +34,7 @@ impl LibrarySyncRecoveryPort for SqliteDatabase {
                 .collect();
             let ledger = ledger::verified(&tx, context, &scoped)?;
             let mut ordered: Vec<_> = retained.state.iter().collect();
-            ordered.sort_by_key(|state| {
+            ordered.sort_by_cached_key(|state| {
                 let target = state.key.as_ref().map(|key| &key.target);
                 match target {
                     Some(StateTarget::Ledger { .. }) => (0, 0),
@@ -43,8 +43,12 @@ impl LibrarySyncRecoveryPort for SqliteDatabase {
                         3,
                         state
                             .payload
-                            .pointer("/frozen/candidate/origin_seq")
-                            .and_then(Value::as_u64)
+                            .get("frozen")
+                            .and_then(|frozen| {
+                                frozen
+                                    .pointer("/candidate/origin_seq")
+                                    .and_then(Value::as_u64)
+                            })
                             .unwrap_or(0),
                     ),
                     Some(StateTarget::MutationDisposition { .. }) => (4, 0),
@@ -130,5 +134,8 @@ fn body(value: &Value, name: &str) -> Result<String, Error> {
     serde_json::to_string(&value[name]).map_err(storage)
 }
 fn schema(state: &DurableStateChange, expected: &str) -> bool {
-    state.payload.get("schema").and_then(Value::as_str) == Some(expected)
+    state
+        .payload
+        .get("schema")
+        .is_some_and(|schema| schema.as_str() == Some(expected))
 }

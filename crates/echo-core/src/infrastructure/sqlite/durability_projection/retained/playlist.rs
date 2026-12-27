@@ -17,7 +17,8 @@ pub(super) fn prepare(
 ) -> Result<(), Error> {
     let mut affected = false;
     for state in states.iter().filter(|s| s.kind == StateKind::ObjectStore) {
-        let body = &state.payload["body"];
+        let payload = state.payload.value();
+        let body = &payload["body"];
         if body["fact"] == "confirmed" && body["key"]["kind"] == "member" {
             affected = true;
         }

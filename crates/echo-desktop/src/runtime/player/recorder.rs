@@ -212,7 +212,9 @@ impl CorePlaybackRecorder {
             replay.states().any(|state| {
                 state.kind == StateKind::PlaybackEvent
                     && state.id == entry.session.as_uuid()
-                    && serde_json::from_value::<PlaybackEvent>(state.payload.clone())
+                    && state
+                        .payload
+                        .decode::<PlaybackEvent>()
                         .is_ok_and(|event| event.song_uuid == entry.song.as_uuid())
             })
         };
@@ -324,7 +326,9 @@ impl CorePlaybackRecorder {
                     replay.states().any(|state| {
                         state.kind == StateKind::PlaybackEvent
                             && state.id == entry.session.as_uuid()
-                            && serde_json::from_value::<PlaybackEvent>(state.payload.clone())
+                            && state
+                                .payload
+                                .decode::<PlaybackEvent>()
                                 .is_ok_and(|event| event.song_uuid == entry.song.as_uuid())
                     })
                 });

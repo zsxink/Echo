@@ -114,10 +114,12 @@ impl<'a> PlanImport<'a> {
         if indexed_snapshot_current {
             let mut claims = std::collections::BTreeMap::new();
             for state in replay.states() {
-                if state.kind == crate::domain::library::durability::StateKind::Claim
-                    && state.payload["kind"] == "ingestion"
-                {
-                    claims.insert(state.id, state.payload.clone());
+                if state.kind != crate::domain::library::durability::StateKind::Claim {
+                    continue;
+                }
+                let payload = state.payload.value();
+                if payload["kind"] == "ingestion" {
+                    claims.insert(state.id, payload);
                 }
             }
             let mut claimed_songs = Vec::new();

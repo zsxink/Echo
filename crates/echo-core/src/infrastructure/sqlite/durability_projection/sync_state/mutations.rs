@@ -42,11 +42,16 @@ pub(super) fn project(
     }
     frozen_state.validate()?;
     disposition_state.validate()?;
-    let frozen: FrozenMutation =
-        serde_json::from_value(frozen_state.payload["frozen"].clone()).map_err(storage)?;
-    let disposition: MutationDisposition =
-        serde_json::from_value(disposition_state.payload["disposition"].clone())
-            .map_err(storage)?;
+    let frozen: FrozenMutation = frozen_state
+        .payload
+        .decode_field::<FrozenMutation>("frozen")
+        .map_err(storage)?
+        .ok_or_else(|| Error::conflict("frozen mutation has no body"))?;
+    let disposition: MutationDisposition = disposition_state
+        .payload
+        .decode_field::<MutationDisposition>("disposition")
+        .map_err(storage)?
+        .ok_or_else(|| Error::conflict("mutation disposition has no body"))?;
     let candidate = &frozen.candidate;
     let (kind, object) =
         crate::infrastructure::sqlite::sync::apply::object_identity(candidate.object);

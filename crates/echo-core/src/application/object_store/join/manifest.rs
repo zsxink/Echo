@@ -229,7 +229,9 @@ impl LocalManifest {
 pub fn active_scope(replay: &LibraryReplay) -> Result<Option<Scope>, JoinError> {
     let mut active = None;
     for state in replay.states().filter(|s| s.kind == StateKind::ObjectStore) {
-        if state.payload["body"]["fact"] != "binding" {
+        if crate::domain::object_store::journal::fact_name(&state.payload).as_deref()
+            != Some("binding")
+        {
             continue;
         }
         let fact = Fact::decode(state)?;

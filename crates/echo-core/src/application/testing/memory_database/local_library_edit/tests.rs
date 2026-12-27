@@ -34,7 +34,7 @@ fn library_durability_memory_playlist_freezes_sequential_candidates() {
         })
         .map(|state| {
             state.validate().unwrap();
-            serde_json::from_value(state.payload["frozen"].clone()).unwrap()
+            serde_json::from_value(state.payload.value()["frozen"].clone()).unwrap()
         })
         .collect();
     assert_eq!(frozen.len(), 2);
@@ -111,7 +111,8 @@ fn library_durability_memory_rename_keeps_durable_member_facts_in_candidate() {
             )
         })
         .unwrap();
-    let frozen: FrozenMutation = serde_json::from_value(state.payload["frozen"].clone()).unwrap();
+    let frozen: FrozenMutation =
+        serde_json::from_value(state.payload.value()["frozen"].clone()).unwrap();
     assert_eq!(
         frozen.candidate.payload["members"],
         serde_json::json!([{
@@ -156,7 +157,7 @@ fn library_durability_memory_failed_projection_reserves_the_saved_sequence() {
                 Some(StateTarget::Mutation { .. })
             )
         })
-        .map(|state| serde_json::from_value(state.payload["frozen"].clone()).unwrap())
+        .map(|state| serde_json::from_value(state.payload.value()["frozen"].clone()).unwrap())
         .collect();
     assert_eq!(frozen[1].candidate.origin_seq, 2);
     assert_eq!(

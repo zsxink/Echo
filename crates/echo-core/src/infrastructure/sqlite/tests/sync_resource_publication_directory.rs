@@ -149,20 +149,25 @@ fn library_durability_resource_transitions_capture_only_their_complete_after_ima
             .batch
             .state
             .iter()
-            .filter(|state| state.payload["schema"] == "echo.sync.resource-publication.v2")
+            .filter(|state| state.payload.value()["schema"] == "echo.sync.resource-publication.v2")
             .collect();
         assert_eq!(publications.len(), 1);
         let publication = publications[0];
         publication.validate().unwrap();
-        assert_eq!(publication.payload["operation"], operation.to_string());
+        assert_eq!(
+            publication.payload.value()["operation"],
+            operation.to_string()
+        );
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(
-                publication.payload["original_body"].as_str().unwrap()
+                publication.payload.value()["original_body"]
+                    .as_str()
+                    .unwrap()
             )
             .unwrap(),
-            publication.payload["publication"]
+            publication.payload.value()["publication"]
         );
-        let completed = publication.payload["completed"] == true;
+        let completed = publication.payload.value()["completed"] == true;
         assert_eq!(commit.batch.state.len(), if completed { 2 } else { 1 });
         assert_eq!(commit.batch.resources.len(), usize::from(completed));
     }
@@ -179,7 +184,7 @@ fn library_durability_resource_transitions_capture_only_their_complete_after_ima
         .unwrap();
     let final_batch = &replay.commits.last().unwrap().batch;
     let saved = final_batch.state.iter().find(|state| matches!(state.key.as_ref().map(|key| &key.target), Some(StateTarget::Publication { operation_id }) if *operation_id == operation.as_uuid())).unwrap();
-    assert_eq!(saved.payload["original_body"], raw);
+    assert_eq!(saved.payload.value()["original_body"], raw);
 
     // A fresh SQLite still receives the baseline Song and the focused physical
     // location, without restoring the old network binding or media readiness.
@@ -256,7 +261,7 @@ fn library_durability_resource_publication_rebuilds_media_and_managed_locations_
         let replay = f.plane.durability().unwrap().recover(f.root).unwrap();
         let pointer = replay.states().into_iter().find(|state| matches!(state.key.as_ref().map(|key| &key.target), Some(StateTarget::ResourceLocation { object }) if *object == f.object)).unwrap();
         pointer.validate().unwrap();
-        assert_eq!(pointer.payload["operation"], operation.to_string());
+        assert_eq!(pointer.payload.value()["operation"], operation.to_string());
         let fresh_dir = tempfile::tempdir().unwrap();
         let fresh = SqliteDatabase::open(fresh_dir.path().join("fresh.sqlite")).unwrap();
         let relocated_root = LibraryRootId::new();
@@ -354,7 +359,7 @@ fn library_durability_resource_completion_sql_failure_retains_the_same_directory
     let head = before.head().unwrap().0;
     assert!(before
         .states()
-        .any(|state| state.payload["schema"] == "echo.library.resource-location.v1"));
+        .any(|state| state.payload.value()["schema"] == "echo.library.resource-location.v1"));
     f.database
         .writer
         .run(|c| {
@@ -451,7 +456,7 @@ fn library_durability_resource_location_rejects_wrong_owner_scope_and_incomplete
     let replay = f.plane.durability().unwrap().recover(f.root).unwrap();
     let state = replay
         .states()
-        .find(|state| state.payload["schema"] == "echo.library.resource-location.v1")
+        .find(|state| state.payload.value()["schema"] == "echo.library.resource-location.v1")
         .unwrap()
         .clone();
     let library = f.plane.read_manifest(f.root).unwrap().unwrap().library_id;
@@ -489,7 +494,7 @@ fn library_durability_resource_location_rejects_wrong_owner_scope_and_incomplete
             "b".repeat(64)
         ),
     ] {
-        let mut payload = state.payload.clone();
+        let mut payload = state.payload.value();
         payload["publication"]["items"][0]["local_path"] = serde_json::json!(wrong_path);
         payload["original_body"] =
             serde_json::json!(serde_json::to_string(&payload["publication"]).unwrap());
@@ -608,8 +613,8 @@ fn prepare_refuses_a_binding_changed_after_the_directory_commit() {
         .iter()
         .flat_map(|commit| &commit.batch.state)
         .filter(|state| {
-            state.payload["schema"] == "echo.sync.resource-publication.v2"
-                && state.payload["operation"] == serde_json::json!(operation.to_string())
+            state.payload.value()["schema"] == "echo.sync.resource-publication.v2"
+                && state.payload.value()["operation"] == serde_json::json!(operation.to_string())
         })
         .count();
     assert_eq!(prepared, 1);
@@ -725,9 +730,9 @@ fn retry_after_a_sql_failure_reuses_the_same_directory_commit_and_projects_once(
         .iter()
         .flat_map(|commit| &commit.batch.state)
         .filter(|state| {
-            state.payload["schema"] == "echo.sync.resource-publication.v2"
-                && state.payload["operation"] == serde_json::json!(operation.to_string())
-                && state.payload["completed"] == serde_json::json!(false)
+            state.payload.value()["schema"] == "echo.sync.resource-publication.v2"
+                && state.payload.value()["operation"] == serde_json::json!(operation.to_string())
+                && state.payload.value()["completed"] == serde_json::json!(false)
         })
         .count();
     assert_eq!(
@@ -752,7 +757,7 @@ fn retry_after_a_sql_failure_reuses_the_same_directory_commit_and_projects_once(
         .commits
         .iter()
         .flat_map(|commit| &commit.batch.state)
-        .filter(|state| state.payload["schema"] == "echo.library.resource-location.v1")
+        .filter(|state| state.payload.value()["schema"] == "echo.library.resource-location.v1")
         .count();
     assert_eq!(locations, 1, "replay must not duplicate the location fact");
 }

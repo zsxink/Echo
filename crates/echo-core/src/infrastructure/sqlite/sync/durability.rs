@@ -569,13 +569,14 @@ fn complete_confirmations(states: &mut [DurableStateChange]) -> Result<(), Error
         .iter()
         .filter(|state| state.kind == StateKind::SyncLedger)
         .map(|state| {
+            let payload = state.payload.value();
             Ok((
                 (
                     serde_json::to_string(&state.key.as_ref().map(|key| &key.namespace))
                         .map_err(storage)?,
-                    state.payload["sequence"].as_u64(),
+                    payload["sequence"].as_u64(),
                 ),
-                state.payload.clone(),
+                payload,
             ))
         })
         .collect::<Result<_, Error>>()?;
@@ -587,23 +588,28 @@ fn complete_confirmations(states: &mut [DurableStateChange]) -> Result<(), Error
             continue;
         };
         let namespace = serde_json::to_string(&Some(&key.namespace)).map_err(storage)?;
-        let Some(ledger) = ledgers.get(&(namespace, state.payload["sequence"].as_u64())) else {
+        let current = state.payload.value();
+        let Some(ledger) = ledgers.get(&(namespace, current["sequence"].as_u64())) else {
             continue;
         };
-        let mut payload = state.payload.clone();
-        payload["schema"] = Value::from("echo.sync.confirmed.v2");
-        if payload["tombstone"] == Value::Bool(true) && payload["payload"].is_null() {
-            payload["payload"] = serde_json::json!({"tombstone":true});
-        }
-        for field in [
-            "author",
-            "mutation_id",
-            "original_body",
-            "previous_digest",
-            "digest",
-        ] {
-            payload[field] = ledger[field].clone();
-        }
+        let Ok(payload) = state.payload.clone().mutate(|payload| {
+            payload["schema"] = Value::from("echo.sync.confirmed.v2");
+            if payload["tombstone"] == Value::Bool(true) && payload["payload"].is_null() {
+                payload["payload"] = serde_json::json!({"tombstone":true});
+            }
+            for field in [
+                "author",
+                "mutation_id",
+                "original_body",
+                "previous_digest",
+                "digest",
+            ] {
+                payload[field] = ledger[field].clone();
+            }
+            Ok(())
+        }) else {
+            continue;
+        };
         // Incomplete or conflicting historical evidence stays v1, never gains
         // a guessed event body or today's identity. Already committed v1 stays intact.
         if let Ok(complete) = DurableStateChange::scoped(key, payload) {

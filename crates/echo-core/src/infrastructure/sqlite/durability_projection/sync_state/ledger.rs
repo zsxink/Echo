@@ -96,17 +96,17 @@ fn retained_commit(
     state: &DurableStateChange,
     context: SyncRecoveryContext,
 ) -> Result<Option<RemoteCommit>, Error> {
-    let p = &state.payload;
+    let p = state.payload.value();
     // Older exports lack canonical bytes. Re-encoding JSON cannot prove the
     // original digest and is deliberately left unresolved.
     if p.get("original_body").and_then(Value::as_str).is_none() {
         return Ok(None);
     }
-    let sequence = number(p, "sequence")?;
+    let sequence = number(&p, "sequence")?;
     if sequence > context.verified_checkpoint.sequence.as_u64() {
         return Ok(None);
     }
-    let raw = text(p, "original_body")?;
+    let raw = text(&p, "original_body")?;
     let canonical: Value = serde_json::from_str(raw).map_err(storage)?;
     if canonical != p["body"] {
         return Err(Error::conflict(
@@ -116,8 +116,8 @@ fn retained_commit(
     let candidate = &canonical["mutation"];
     let commit = RemoteCommit {
         sequence: CommitSeq::from_u64(sequence),
-        previous_digest: digest(text(p, "previous_digest")?)?,
-        digest: digest(text(p, "digest")?)?,
+        previous_digest: digest(text(&p, "previous_digest")?)?,
+        digest: digest(text(&p, "digest")?)?,
         origin_device_id: serde_json::from_value(candidate["origin_device_id"].clone())
             .map_err(storage)?,
         mutation_id: serde_json::from_value(candidate["mutation_id"].clone()).map_err(storage)?,
@@ -126,8 +126,8 @@ fn retained_commit(
         canonical_json: raw.to_owned(),
         is_tombstone: candidate["payload"] == serde_json::json!({"tombstone":true}),
     };
-    if commit.origin_device_id.as_uuid().to_string() != text(p, "author")?
-        || commit.mutation_id.as_uuid().to_string() != text(p, "mutation_id")?
+    if commit.origin_device_id.as_uuid().to_string() != text(&p, "author")?
+        || commit.mutation_id.as_uuid().to_string() != text(&p, "mutation_id")?
     {
         return Err(Error::conflict(
             "ledger target differs from canonical event",
@@ -148,8 +148,8 @@ pub(super) fn project(
     if !schema(state, "echo.sync.commit.v1") {
         return Ok(Some(Reason::InvalidStateFact));
     }
-    let p = &state.payload;
-    let Some(commit) = verified.commits.get(&number(p, "sequence")?) else {
+    let p = state.payload.value();
+    let Some(commit) = verified.commits.get(&number(&p, "sequence")?) else {
         return Ok(Some(Reason::MissingSyncDependency));
     };
     // Loss of created_at is historical evidence loss, not permission to invent a clock.

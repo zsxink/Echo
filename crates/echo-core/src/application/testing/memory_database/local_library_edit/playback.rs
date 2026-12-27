@@ -69,7 +69,9 @@ impl PlaybackEditPort for MemoryDatabase {
             if let Some(saved) = replay.states().find(|state| {
                 state.kind == StateKind::PlaybackEvent && state.id == session.as_uuid()
             }) {
-                let event: PlaybackEvent = serde_json::from_value(saved.payload.clone())
+                let event: PlaybackEvent = saved
+                    .payload
+                    .decode()
                     .map_err(|error| Error::unavailable("playback event", error.to_string()))?;
                 if event.song_uuid != song.as_uuid() {
                     return Err(Error::conflict("playback session belongs to another song"));

@@ -230,7 +230,7 @@ impl<'a> RecoverOperations<'a> {
             if let Some(added_at) = state
                 .payload
                 .get("added_at")
-                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| value.as_u64())
             {
                 claims.insert(state.id, added_at);
             }

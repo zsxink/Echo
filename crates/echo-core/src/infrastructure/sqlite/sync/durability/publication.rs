@@ -35,7 +35,7 @@ pub(super) fn capture(
     }
     let stage = identity(
         "host-confirmation",
-        super::text(&current.payload, "mutation_id")?,
+        super::text(&current.payload.value(), "mutation_id")?,
     );
     // NotSaved preparations are not authoritative. Missing/legacy evidence
     // requires the original complete capture, including any DB-only history.
@@ -135,16 +135,20 @@ fn matches_staged(
         return Ok(false);
     }
     previous.validate()?;
+    let publication = current.payload.value()["publication"].clone();
     let mut expected = previous.clone();
-    expected.payload["publication"] = current.payload["publication"].clone();
+    expected.payload = expected.payload.clone().mutate(|payload| {
+        payload["publication"] = publication.clone();
+        Ok(())
+    })?;
     // Exact equality covers original bytes/digest, sequence, author, resources,
     // predecessor and every other retained field, not SQL before/after equality.
     Ok(expected == *current)
 }
 
 fn verify_ledger(state: &DurableStateChange, checkpoint: CommitCheckpoint) -> Result<(), Error> {
-    let payload = &state.payload;
-    let raw = super::text(payload, "original_body")?;
+    let payload = state.payload.value();
+    let raw = super::text(&payload, "original_body")?;
     let body: Value = serde_json::from_str(raw).map_err(storage)?;
     if body != payload["body"] || payload["publication"] != "published" {
         return Err(Error::conflict(
@@ -153,7 +157,7 @@ fn verify_ledger(state: &DurableStateChange, checkpoint: CommitCheckpoint) -> Re
     }
     let commit = RemoteCommit {
         sequence: checkpoint.sequence,
-        previous_digest: *blake3::Hash::from_hex(super::text(payload, "previous_digest")?)
+        previous_digest: *blake3::Hash::from_hex(super::text(&payload, "previous_digest")?)
             .map_err(storage)?
             .as_bytes(),
         digest: checkpoint.digest,

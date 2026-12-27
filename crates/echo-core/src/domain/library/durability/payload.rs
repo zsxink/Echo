@@ -1,0 +1,276 @@
+//! Durable state payloads keep canonical JSON bytes instead of a parsed tree.
+//!
+//! A library replay holds every durable fact of the library at once. Keeping
+//! those facts as parsed `serde_json::Value` trees costs about 4.6x the bytes
+//! they were built from, so the replay carried hundreds of megabytes of JSON
+//! tree for a library whose own content is a fraction of that. The payload
+//! keeps the canonical JSON text instead and parses only when a rule needs a
+//! field.
+//!
+//! The bytes are always the canonical text of one parsed document — the output
+//! of `serde_json::to_string` on that document. Three consequences make this
+//! shape safe to persist:
+//!
+//! - a batch digest, a checkpoint digest and the stored bytes stay identical
+//!   to the parsed form, because the digest hashes the canonical text either
+//!   way;
+//! - equality stays equivalent to structural equality, because the canonical
+//!   text of two equal documents is the same text;
+//! - reading the bytes back cannot fail, because they are the canonical text
+//!   of a document this type produced.
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::value::RawValue;
+use serde_json::Value;
+
+use crate::error::Error;
+
+/// The canonical JSON text of one durable state payload.
+#[derive(Clone, Debug)]
+pub struct StatePayload {
+    raw: Box<RawValue>,
+}
+
+impl StatePayload {
+    /// Canonicalize a parsed payload.
+    ///
+    /// # Panics
+    ///
+    /// Never. A `serde_json::Value` always serializes into one valid JSON
+    /// document: its object keys are strings and its numbers are finite.
+    #[must_use]
+    pub fn from_value(value: &Value) -> Self {
+        let text = serde_json::to_string(value).expect("a JSON value always serializes");
+        let raw = RawValue::from_string(text).expect("canonical JSON text is one valid document");
+        Self { raw }
+    }
+
+    /// Adopt JSON text and canonicalize it.
+    ///
+    /// # Errors
+    ///
+    /// Rejects text that is not one complete JSON document.
+    pub fn from_raw(text: &str) -> Result<Self, Error> {
+        let value: Value = serde_json::from_str(text).map_err(decode)?;
+        Ok(Self::from_value(&value))
+    }
+
+    /// The canonical JSON text of this payload.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        self.raw.get()
+    }
+
+    /// The parsed payload.
+    ///
+    /// # Panics
+    ///
+    /// Never. Every construction path stores the canonical text of a parsed
+    /// document, and that text always reads back into the same document.
+    #[must_use]
+    pub fn value(&self) -> Value {
+        serde_json::from_str(self.as_str()).expect("canonical durable state payload")
+    }
+
+    /// Read one field of the payload.
+    #[must_use]
+    pub fn get(&self, field: &str) -> Option<Value> {
+        self.value().get(field).cloned()
+    }
+
+    /// Decode the payload into a typed fact.
+    ///
+    /// # Errors
+    ///
+    /// Reports a payload decoding failure.
+    pub fn decode<T: DeserializeOwned>(&self) -> Result<T, serde_json::Error> {
+        serde_json::from_str(self.as_str())
+    }
+
+    /// Decode one field of the payload into a typed fact.
+    ///
+    /// An absent field is not an error: the caller decides whether the fact
+    /// requires it.
+    ///
+    /// # Errors
+    ///
+    /// Reports a payload decoding failure.
+    pub fn decode_field<T: DeserializeOwned>(
+        &self,
+        field: &str,
+    ) -> Result<Option<T>, serde_json::Error> {
+        let Some(value) = self.value().get(field).cloned() else {
+            return Ok(None);
+        };
+        serde_json::from_value(value).map(Some)
+    }
+
+    /// Change the payload and canonicalize the result.
+    ///
+    /// This is the only way to edit a payload: the edited document is
+    /// re-serialized, so the stored bytes stay canonical and a digest over
+    /// them stays comparable with the pre-edit bytes.
+    ///
+    /// # Errors
+    ///
+    /// Reports a payload editing or serialization failure.
+    pub fn mutate<F>(self, edit: F) -> Result<Self, Error>
+    where
+        F: FnOnce(&mut Value) -> Result<(), Error>,
+    {
+        let mut value = self.value();
+        edit(&mut value)?;
+        Ok(Self::from_value(&value))
+    }
+}
+
+impl From<Value> for StatePayload {
+    fn from(value: Value) -> Self {
+        Self::from_value(&value)
+    }
+}
+
+impl PartialEq for StatePayload {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for StatePayload {}
+
+impl Serialize for StatePayload {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        self.raw.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for StatePayload {
+    /// Reads the payload as a parsed document and re-serializes it, so the
+    /// stored bytes are canonical no matter how the source document was
+    /// formatted.
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+        let text = serde_json::to_string(&value).map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            raw: RawValue::from_string(text).map_err(serde::de::Error::custom)?,
+        })
+    }
+}
+
+fn decode(error: serde_json::Error) -> Error {
+    Error::unavailable_with_source("durable state", "cannot decode typed fact", error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StatePayload;
+    use serde_json::json;
+
+    fn value() -> serde_json::Value {
+        json!({
+            "schema": "echo.sync.receipt.v2",
+            "sequence": 7,
+            "note": "unicode 周杰伦",
+            "empty_object": {},
+            "empty_array": [],
+            "nothing": null,
+            "nested": {"b": [1, 2, {"c": true}], "a": 1.5}
+        })
+    }
+
+    #[test]
+    fn canonical_bytes_match_the_serialized_value() {
+        let payload = StatePayload::from_value(&value());
+        assert_eq!(
+            payload.as_str(),
+            serde_json::to_string(&value()).expect("json")
+        );
+    }
+
+    #[test]
+    fn non_canonical_text_is_canonicalized() {
+        let raw = StatePayload::from_raw("{ \"b\" : 2, \"a\" : { \"d\" : 4, \"c\" : 3 } }")
+            .expect("payload");
+        assert_eq!(raw.as_str(), r#"{"a":{"c":3,"d":4},"b":2}"#);
+    }
+
+    #[test]
+    fn invalid_json_is_rejected() {
+        assert!(StatePayload::from_raw("{").is_err());
+    }
+
+    #[test]
+    fn equality_matches_structural_equality() {
+        let left = StatePayload::from_value(&json!({"a": 1, "b": [2, 3]}));
+        let right = StatePayload::from_raw(r#"{"b":[2,3],"a":1}"#).expect("right");
+        let other = StatePayload::from_value(&json!({"a": 1, "b": [2, 4]}));
+        assert_eq!(left, right);
+        assert_ne!(left, other);
+    }
+
+    #[test]
+    fn deserialization_canonicalizes_the_document() {
+        #[derive(serde::Deserialize, Debug, PartialEq)]
+        struct Body {
+            schema: String,
+            sequence: u64,
+        }
+        let payload: StatePayload =
+            serde_json::from_str(r#"{ "schema" : "x" , "sequence" : 7 }"#).expect("payload");
+        assert_eq!(payload.as_str(), r#"{"schema":"x","sequence":7}"#);
+        let body: Body = payload.decode().expect("body");
+        assert_eq!(
+            body,
+            Body {
+                schema: "x".to_owned(),
+                sequence: 7
+            }
+        );
+    }
+
+    #[test]
+    fn mutation_keeps_the_bytes_canonical() {
+        let payload = StatePayload::from_value(&json!({"a": 1}));
+        let edited = payload
+            .mutate(|value| {
+                value
+                    .as_object_mut()
+                    .ok_or_else(|| crate::error::Error::conflict("not an object"))?
+                    .insert("b".to_owned(), json!([1, 2]));
+                Ok(())
+            })
+            .expect("edited");
+        assert_eq!(edited.as_str(), r#"{"a":1,"b":[1,2]}"#);
+    }
+
+    #[test]
+    fn reading_the_payload_back_returns_the_same_document() {
+        let payload = StatePayload::from_value(&value());
+        assert_eq!(payload.value(), value());
+        assert_eq!(payload.get("schema"), Some(json!("echo.sync.receipt.v2")));
+        assert_eq!(payload.get("missing"), None);
+    }
+
+    #[test]
+    fn a_typed_field_is_decoded_without_the_whole_payload() {
+        #[derive(serde::Deserialize, Debug, PartialEq)]
+        struct Body {
+            sequence: u64,
+        }
+        let payload = StatePayload::from_value(&value());
+        assert_eq!(
+            payload.decode_field::<u64>("sequence").expect("field"),
+            Some(7)
+        );
+        assert_eq!(payload.decode_field::<u64>("missing").expect("field"), None);
+        assert!(payload.decode_field::<Body>("sequence").is_err());
+        assert!(payload.decode_field::<Body>("nested").is_err());
+    }
+}

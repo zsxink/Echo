@@ -77,7 +77,7 @@ fn library_durability_mark_published_captures_only_exact_retained_ledger() {
         let before = f.db.with_reader(|c| export_sync_state(c, f.b)).unwrap();
         let ledger = before
             .iter()
-            .find(|s| s.kind == StateKind::SyncLedger && s.payload["sequence"] == sequence)
+            .find(|s| s.kind == StateKind::SyncLedger && s.payload.value()["sequence"] == sequence)
             .unwrap();
         f.db.mark_published(checkpoint).unwrap();
         let commit = published(&plane, f.b, checkpoint);
@@ -101,7 +101,9 @@ fn library_durability_mark_published_captures_only_exact_retained_ledger() {
             "publication must not repeat unrelated historical facts"
         );
         let mut expected = ledger.clone();
-        expected.payload["publication"] = json!("published");
+        let mut payload = expected.payload.value();
+        payload["publication"] = json!("published");
+        expected.payload = payload.into();
         assert_eq!(commit.batch.state[0], expected);
         commit.batch.state[0].validate().unwrap();
         previous = Some(candidate.mutation_id);
@@ -293,19 +295,21 @@ fn library_durability_mark_published_keeps_exact_original_wire_resources_and_dig
     f.db.mark_published(checkpoint).unwrap();
     let publication = published(&plane, f.b, checkpoint);
     let mut expected = original.clone();
-    expected.payload["publication"] = json!("published");
+    let mut payload = expected.payload.value();
+    payload["publication"] = json!("published");
+    expected.payload = payload.into();
     assert_eq!(publication.batch.state, vec![expected]);
     assert!(publication.batch.records.is_empty());
     assert_eq!(
-        publication.batch.state[0].payload["original_body"],
-        original.payload["original_body"]
+        publication.batch.state[0].payload.value()["original_body"],
+        original.payload.value()["original_body"]
     );
     assert_eq!(
-        publication.batch.state[0].payload["body"]["resource_refs"][0]["content_hash"],
+        publication.batch.state[0].payload.value()["body"]["resource_refs"][0]["content_hash"],
         resource.digest.to_hex()
     );
     assert_eq!(
-        publication.batch.state[0].payload["digest"],
+        publication.batch.state[0].payload.value()["digest"],
         blake3::Hash::from_bytes(checkpoint.digest)
             .to_hex()
             .to_string()

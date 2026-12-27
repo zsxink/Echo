@@ -42,7 +42,7 @@ fn receipt(
     else {
         return Ok(Some(Reason::InvalidStateFact));
     };
-    let p = &state.payload;
+    let p = state.payload.value();
 
     if !schema(state, "echo.sync.receipt.v1") && !schema(state, "echo.sync.receipt.v2") {
         return Ok(Some(Reason::InvalidStateFact));
@@ -76,7 +76,7 @@ fn receipt(
         return Ok(Some(Reason::InvalidStateFact));
     }
     let old:Option<(String,String,Option<u64>)>=c.query_row("SELECT payload_digest,outcome_json,commit_seq FROM sync_inbox WHERE origin_device_id=?1 AND mutation_id=?2",params![author.as_uuid().to_string(),mutation_id.as_uuid().to_string()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(storage)?;
-    let digest = text(p, "payload_digest")?;
+    let digest = text(&p, "payload_digest")?;
     if old
         .as_ref()
         .is_some_and(|old| old != &(digest.to_owned(), raw.to_owned(), Some(seq)))
@@ -101,15 +101,15 @@ fn song_alias(
     else {
         return Ok(Some(Reason::InvalidStateFact));
     };
-    let p = &state.payload;
+    let p = state.payload.value();
 
     if !schema(state, "echo.sync.song-alias.v1") {
         return Ok(Some(Reason::InvalidStateFact));
     }
-    let Some(commit) = ledger.commits.get(&number(p, "sequence")?) else {
+    let Some(commit) = ledger.commits.get(&number(&p, "sequence")?) else {
         return Ok(Some(Reason::MissingSyncDependency));
     };
-    let canonical = text(p, "canonical")?;
+    let canonical = text(&p, "canonical")?;
     let raw: Value = serde_json::from_str(&commit.canonical_json).map_err(storage)?;
     let proof = raw["aliases"].as_array().is_some_and(|items| {
         items.iter().any(|item| {
@@ -165,15 +165,15 @@ fn member_alias(
     else {
         return Ok(Some(Reason::InvalidStateFact));
     };
-    let p = &state.payload;
+    let p = state.payload.value();
 
     if !schema(state, "echo.sync.member-alias.v1") {
         return Ok(Some(Reason::InvalidStateFact));
     }
-    let Some(commit) = ledger.commits.get(&number(p, "sequence")?) else {
+    let Some(commit) = ledger.commits.get(&number(&p, "sequence")?) else {
         return Ok(Some(Reason::MissingSyncDependency));
     };
-    let canonical = text(p, "canonical")?;
+    let canonical = text(&p, "canonical")?;
     let raw: Value = serde_json::from_str(&commit.canonical_json).map_err(storage)?;
     let proof = raw["aliases"].as_array().is_some_and(|items| {
         items.iter().any(|item| {
@@ -213,13 +213,13 @@ fn origin_cursor(
     else {
         return Ok(Some(Reason::InvalidStateFact));
     };
-    let p = &state.payload;
+    let p = state.payload.value();
 
     if !schema(state, "echo.sync.origin-cursor.v1") {
         return Ok(Some(Reason::InvalidStateFact));
     }
     let id: MutationId = serde_json::from_value(p["mutation_id"].clone()).map_err(storage)?;
-    let sequence = number(p, "sequence")?;
+    let sequence = number(&p, "sequence")?;
     let proof = ledger.commits.values().any(|commit| {
         commit.origin_device_id == *author
             && commit.mutation_id == id
@@ -256,9 +256,9 @@ fn conflict(
     if !schema(state, "echo.sync.conflict.v1") {
         return Ok(Some(Reason::InvalidStateFact));
     }
-    let p = &state.payload;
-    let replaced = number(p, "replaced_version")?;
-    let accepted = number(p, "accepted_version")?;
+    let p = state.payload.value();
+    let replaced = number(&p, "replaced_version")?;
+    let accepted = number(&p, "accepted_version")?;
     let (Some(before), Some(after)) =
         (ledger.commits.get(&replaced), ledger.commits.get(&accepted))
     else {
@@ -266,8 +266,8 @@ fn conflict(
     };
     let (kind, object) = crate::infrastructure::sqlite::sync::apply::object_identity(after.object);
     if before.object != after.object
-        || kind != text(p, "object_type")?
-        || object != text(p, "object_uuid")?
+        || kind != text(&p, "object_type")?
+        || object != text(&p, "object_uuid")?
         || serde_json::from_str::<Value>(&before.payload_json).map_err(storage)? != p["replaced"]
         || serde_json::from_str::<Value>(&after.payload_json).map_err(storage)? != p["accepted"]
     {
@@ -278,7 +278,7 @@ fn conflict(
     {
         return Ok(Some(reason));
     }
-    let old:Option<ConflictRow>=c.query_row("SELECT object_type,object_uuid,replaced_version,accepted_version,replaced_payload_json,accepted_payload_json,resolved_at FROM sync_conflicts WHERE conflict_id=?1",[text(p,"id")?],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).optional().map_err(storage)?;
+    let old:Option<ConflictRow>=c.query_row("SELECT object_type,object_uuid,replaced_version,accepted_version,replaced_payload_json,accepted_payload_json,resolved_at FROM sync_conflicts WHERE conflict_id=?1",[text(&p,"id")?],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).optional().map_err(storage)?;
     if let Some((
         old_kind,
         old_object,
@@ -305,8 +305,8 @@ fn conflict(
     let resolved = p
         .get("resolved_at")
         .filter(|v| !v.is_null())
-        .map(|_| number(p, "resolved_at"))
+        .map(|_| number(&p, "resolved_at"))
         .transpose()?;
-    c.execute("INSERT INTO sync_conflicts(conflict_id,object_type,object_uuid,replaced_version,accepted_version,replaced_payload_json,accepted_payload_json,resolved_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(conflict_id) DO UPDATE SET resolved_at=excluded.resolved_at",params![text(p,"id")?,kind,object,replaced,accepted,super::body(p,"replaced")?,super::body(p,"accepted")?,resolved]).map_err(storage)?;
+    c.execute("INSERT INTO sync_conflicts(conflict_id,object_type,object_uuid,replaced_version,accepted_version,replaced_payload_json,accepted_payload_json,resolved_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(conflict_id) DO UPDATE SET resolved_at=excluded.resolved_at",params![text(&p,"id")?,kind,object,replaced,accepted,super::body(&p,"replaced")?,super::body(&p,"accepted")?,resolved]).map_err(storage)?;
     Ok(None)
 }

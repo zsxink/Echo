@@ -1,7 +1,7 @@
 //! Complete local publication evidence; it never authorizes file availability.
 use super::{
     state::{encode, object_identity},
-    valid_digest, StateKey, StateNamespace, StateTarget,
+    valid_digest, StateKey, StateNamespace, StatePayload, StateTarget,
 };
 use crate::domain::{
     ids::{LibraryRootId, RelativeMediaPath},
@@ -161,10 +161,10 @@ pub(super) fn validate(key: &StateKey, payload: &Value) -> Result<(), Error> {
     Ok(())
 }
 pub(super) fn validate_resources(
-    payload: &Value,
+    payload: &StatePayload,
     resources: &[super::DurableResource],
 ) -> Result<(), Error> {
-    let fact: Fact = serde_json::from_value(payload.clone()).map_err(encode)?;
+    let fact: Fact = payload.decode().map_err(encode)?;
     if fact.publication.items.iter().any(|item| {
         !resources.iter().any(|resource| {
             resource.relative_path == item.local_path

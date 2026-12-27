@@ -69,8 +69,12 @@ pub fn song_snapshot(deps: &ScanDeps, root: LibraryRootId) -> Result<Vec<Song>, 
     }
     let mut claims = std::collections::BTreeMap::new();
     for state in commits.states() {
-        if state.kind == StateKind::Claim && state.payload["kind"] == "ingestion" {
-            claims.insert(state.id, state.payload.clone());
+        if state.kind != StateKind::Claim {
+            continue;
+        }
+        let payload = state.payload.value();
+        if payload["kind"] == "ingestion" {
+            claims.insert(state.id, payload);
         }
     }
     for claim in claims.into_values().filter(|claim| claim["active"] == true) {

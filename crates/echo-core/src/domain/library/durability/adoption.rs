@@ -13,7 +13,7 @@
 //! `new_mutation_id` instead of allocating a second event.
 mod decision;
 use super::frozen::MutationOperation;
-use super::{state::encode, valid_digest, StateKey, StateNamespace, StateTarget};
+use super::{state::encode, valid_digest, StateKey, StateNamespace, StatePayload, StateTarget};
 use crate::domain::sync::{DeviceId, MutationId, SyncBinding};
 use crate::error::Error;
 pub use decision::{adoption_key, HistoricalIntent, Reconciliation, VerifiedLedgerCommit};
@@ -169,7 +169,7 @@ impl AdoptionState {
     }
 }
 
-pub(super) fn validate(key: &StateKey, payload: &Value) -> Result<(), Error> {
+pub(super) fn validate(key: &StateKey, payload: &StatePayload) -> Result<(), Error> {
     adoption(payload)?.validate(key)
 }
 
@@ -177,12 +177,9 @@ pub(super) fn validate(key: &StateKey, payload: &Value) -> Result<(), Error> {
 ///
 /// # Errors
 /// Rejects a payload without a well-formed adoption mapping.
-pub fn adoption(payload: &Value) -> Result<AdoptionState, Error> {
-    serde_json::from_value(
-        payload
-            .get("adoption")
-            .cloned()
-            .ok_or_else(|| Error::conflict("missing adoption mapping"))?,
-    )
-    .map_err(encode)
+pub fn adoption(payload: &StatePayload) -> Result<AdoptionState, Error> {
+    payload
+        .decode_field::<AdoptionState>("adoption")
+        .map_err(encode)?
+        .ok_or_else(|| Error::conflict("missing adoption mapping"))
 }

@@ -245,7 +245,13 @@ async fn library_durability_replica_cycle_sends_original_saved_playlist() {
                 Some(echo_core::domain::library::durability::StateTarget::Mutation { .. })
             )
         })
-        .map(|state| serde_json::from_value(state.payload["frozen"].clone()).unwrap())
+        .map(|state| {
+            state
+                .payload
+                .decode_field::<echo_core::domain::library::durability::FrozenMutation>("frozen")
+                .unwrap()
+                .unwrap()
+        })
         .collect();
     assert_eq!(frozen.len(), 2);
     assert_eq!(

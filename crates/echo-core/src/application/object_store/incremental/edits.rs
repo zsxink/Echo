@@ -236,7 +236,8 @@ fn authored_play(value: &PlayStatsRecord, receipt: &LibraryBatch, device: Device
     value.updated_by_device_id == device
         && receipt.state.iter().any(|s| {
             s.kind == StateKind::PlaybackEvent
-                && serde_json::from_value::<PlaybackEvent>(s.payload.clone())
+                && s.payload
+                    .decode::<PlaybackEvent>()
                     .is_ok_and(|e| e.song_uuid == value.song_uuid)
         })
 }

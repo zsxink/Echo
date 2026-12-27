@@ -233,7 +233,7 @@ fn focused_favorite_page_is_bounded_and_rebuilds_like_full_capture() {
                     author: commit.origin_device_id,
                     mutation_id: commit.mutation_id
                 })
-                && state.payload["original_body"] == commit.canonical_json));
+                && state.payload.value()["original_body"] == commit.canonical_json));
     }
     let full = full_reference(&replica, &focused);
     assert_eq!(
@@ -398,14 +398,14 @@ fn focused_favorite_page_with_matching_mutation_keeps_the_terminal_disposition()
         .state
         .iter()
         .any(|state| state.kind == StateKind::PendingDisposition
-            && state.payload["disposition"]["mutation_id"]
+            && state.payload.value()["disposition"]["mutation_id"]
                 == serde_json::json!(favorite.mutation_id.as_uuid())
-            && state.payload["disposition"]["status"] == "confirmed"));
+            && state.payload.value()["disposition"]["status"] == "confirmed"));
     assert!(batch
         .state
         .iter()
         .any(|state| state.kind == StateKind::Pending
-            && state.payload["frozen"]["original_body"] == favorite.payload_json));
+            && state.payload.value()["frozen"]["original_body"] == favorite.payload_json));
     let full = full_reference(&replica, &image);
     let actual = rebuilt(&replica, &image, "disposition.sqlite");
     let expected = rebuilt(&replica, &full, "disposition-full.sqlite");

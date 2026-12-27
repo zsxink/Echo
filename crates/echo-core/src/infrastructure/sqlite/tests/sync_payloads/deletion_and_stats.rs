@@ -133,7 +133,7 @@ fn recording_a_play_enqueues_a_complete_play_stats_record_the_host_accepts() {
             assert_eq!(private.len(), 1);
             assert_eq!(private[0].id, session.as_uuid());
             assert_eq!(private[0].kind.directory(), "playback-events");
-            assert_eq!(private[0].payload["song_uuid"], song.id().to_string());
+            assert_eq!(private[0].payload.value()["song_uuid"], song.id().to_string());
             Ok(())
         })
         .unwrap();

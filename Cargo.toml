@@ -32,7 +32,11 @@ repository = "https://github.com/zsxink/Echo"
 # echo-core must never depend on Tauri, mpv, or any platform/UI crate.
 # Dependencies here are shared across crates; keep platform-specific crates out of echo-core.
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# `raw_value` lets a durable payload keep its canonical JSON bytes instead of a
+# parsed tree. It is currently enabled transitively by axum/tauri, but a
+# standalone `cargo test -p echo-core` does not build that tree, so Core must
+# declare the feature itself.
+serde_json = { version = "1", features = ["raw_value"] }
 thiserror = "2"
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
 tracing = "0.1"

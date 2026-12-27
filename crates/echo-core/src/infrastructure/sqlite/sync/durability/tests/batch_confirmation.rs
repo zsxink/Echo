@@ -498,7 +498,7 @@ fn recovering_single_confirmation_publishes_only_its_retained_ledger() {
     assert!(publication.batch.records.is_empty());
     assert_eq!(publication.batch.state.len(), 1);
     assert_eq!(
-        publication.batch.state[0].payload["publication"],
+        publication.batch.state[0].payload.value()["publication"],
         "published"
     );
     assert_eq!(*secure_checkpoint.0.lock().unwrap(), [checkpoint]);

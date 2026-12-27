@@ -107,15 +107,16 @@ fn load(
     for state in replay.states() {
         if state.kind == StateKind::DeleteIntent && state.id == operation.as_uuid() {
             latest = Some(
-                serde_json::from_value::<LocalDeleteIntent>(state.payload.clone()).map_err(
-                    |error| {
+                state
+                    .payload
+                    .decode::<LocalDeleteIntent>()
+                    .map_err(|error| {
                         Error::unavailable_with_source(
                             "delete intent",
                             "the committed intent payload is unreadable",
                             error,
                         )
-                    },
-                )?,
+                    })?,
             );
         }
     }
@@ -261,7 +262,7 @@ pub fn finalize(
         let has_finalized_intent = committed.batch.state.iter().any(|state| {
             state.kind == StateKind::DeleteIntent
                 && state.id == operation.as_uuid()
-                && state.payload == terminal_payload
+                && state.payload.value() == terminal_payload
         });
         let has_tombstone = committed.batch.records.iter().any(|envelope| {
             matches!(envelope.record(), crate::domain::library::PortableRecord::Tombstone(record)
@@ -374,15 +375,16 @@ pub fn supersede_object_on_remote_tombstone(
         if state.kind != StateKind::DeleteIntent {
             continue;
         }
-        let intent = serde_json::from_value::<LocalDeleteIntent>(state.payload.clone()).map_err(
-            |error| {
+        let intent = state
+            .payload
+            .decode::<LocalDeleteIntent>()
+            .map_err(|error| {
                 Error::unavailable_with_source(
                     "delete intent",
                     "the committed intent payload is unreadable",
                     error,
                 )
-            },
-        )?;
+            })?;
         latest.insert(state.id, intent);
     }
 

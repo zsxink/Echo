@@ -102,19 +102,22 @@ fn library_durability_publication_export_preserves_original_managed_declaration_
             .iter()
             .find(|s| s.kind == crate::domain::library::durability::StateKind::ResourceLocation)
             .unwrap();
-        assert_eq!(state.payload["schema"], "echo.sync.resource-publication.v2");
-        assert_eq!(state.payload["original_body"], raw);
-        assert_eq!(state.payload["completed"], completed);
         assert_eq!(
-            state.payload["publication"]["object"],
+            state.payload.value()["schema"],
+            "echo.sync.resource-publication.v2"
+        );
+        assert_eq!(state.payload.value()["original_body"], raw);
+        assert_eq!(state.payload.value()["completed"], completed);
+        assert_eq!(
+            state.payload.value()["publication"]["object"],
             serde_json::to_value(object).unwrap()
         );
         assert_eq!(
-            state.payload["publication"]["items"][0]["local_path"],
+            state.payload.value()["publication"]["items"][0]["local_path"],
             published.items[0].local_path
         );
         assert_eq!(
-            state.payload["publication"]["items"][0]["target"]["manifest"],
+            state.payload.value()["publication"]["items"][0]["target"]["manifest"],
             serde_json::to_value(&manifest).unwrap()
         );
         state.validate().unwrap();

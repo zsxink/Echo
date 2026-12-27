@@ -59,7 +59,8 @@ fn library_durability_resources_real_queue_exports_and_commits_exact_frozen_mani
         .iter()
         .find(|s| s.kind == StateKind::Pending)
         .unwrap();
-    let frozen: FrozenMutation = serde_json::from_value(state.payload["frozen"].clone()).unwrap();
+    let frozen: FrozenMutation =
+        serde_json::from_value(state.payload.value()["frozen"].clone()).unwrap();
     assert_eq!(frozen.original_resources_body, original);
     assert_eq!(frozen.candidate.resource_refs, resources);
     assert_eq!(frozen.candidate, pending[0]);
@@ -170,9 +171,13 @@ fn library_durability_confirmed_export_preserves_real_wire_resources_and_origin_
             })
         })
         .unwrap();
-    assert_eq!(confirmed.payload["schema"], "echo.sync.confirmed.v2");
+    assert_eq!(
+        confirmed.payload.value()["schema"],
+        "echo.sync.confirmed.v2"
+    );
     confirmed.validate().unwrap();
-    let original = confirmed.payload["original_body"].as_str().unwrap();
+    let confirmed_payload = confirmed.payload.value();
+    let original = confirmed_payload["original_body"].as_str().unwrap();
     let wire: Value = serde_json::from_str(original).unwrap();
     assert_eq!(
         wire["mutation"]["previous_mutation_id"],
@@ -188,7 +193,7 @@ fn library_durability_confirmed_export_preserves_real_wire_resources_and_origin_
         wire["resource_refs"][0]["content_hash"],
         candidate.resource_refs[0].digest.to_hex()
     );
-    assert_eq!(confirmed.payload["changed_at_ms"], 200);
+    assert_eq!(confirmed.payload.value()["changed_at_ms"], 200);
     let round_trip: DurableStateChange =
         serde_json::from_str(&serde_json::to_string(confirmed).unwrap()).unwrap();
     assert_eq!(round_trip, *confirmed);
@@ -201,7 +206,9 @@ fn library_durability_confirmed_export_preserves_real_wire_resources_and_origin_
         let mut changed = wire.clone();
         *changed.pointer_mut(pointer).unwrap() = json!("tampered");
         let mut invalid = confirmed.clone();
-        invalid.payload["original_body"] = json!(changed.to_string());
+        let mut payload = invalid.payload.value();
+        payload["original_body"] = json!(changed.to_string());
+        invalid.payload = payload.into();
         assert!(invalid.validate().is_err(), "accepted changed {pointer}");
     }
 }

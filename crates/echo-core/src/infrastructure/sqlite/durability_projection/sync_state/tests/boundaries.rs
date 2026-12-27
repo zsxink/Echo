@@ -185,7 +185,7 @@ fn library_durability_trusted_sync_retry_restores_receipt_from_anchored_commit()
     assert!(batch
         .state
         .iter()
-        .any(|s| s.payload.get("schema") == Some(&json!("echo.sync.receipt.v2"))));
+        .any(|s| s.payload.get("schema") == Some(json!("echo.sync.receipt.v2"))));
     batch.state.push(stray_receipt_fact(
         f.context.verified_checkpoint.binding,
         checkpoint.sequence.as_u64(),
@@ -474,7 +474,7 @@ fn library_durability_trusted_sync_retry_retains_resource_candidate_until_upload
         .unwrap()
         .state
         .iter()
-        .any(|s| s.payload.get("frozen") == Some(&serde_json::to_value(&with_cover).unwrap())));
+        .any(|s| s.payload.get("frozen") == Some(serde_json::to_value(&with_cover).unwrap())));
     assert_eq!(retry(&f), report);
 }
 
@@ -800,7 +800,7 @@ fn library_durability_trusted_sync_retry_restores_song_alias_after_canonical_rec
         .unwrap();
     assert!(state
         .iter()
-        .any(|s| s.payload["schema"] == "echo.sync.song-alias.v1"));
+        .any(|s| s.payload.value()["schema"] == "echo.sync.song-alias.v1"));
     let mut batch = LibraryBatch::new(
         uuid::Uuid::new_v4(),
         f.context.local_library_id,

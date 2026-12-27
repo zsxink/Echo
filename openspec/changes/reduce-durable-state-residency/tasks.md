@@ -29,34 +29,34 @@
 
 ## 2. L2：持久状态的常驻形态改为原始字节（RF-01）
 
-- [ ] 2.1 工作区 `Cargo.toml` 的 `serde_json` 显式开启 `raw_value`：
+- [x] 2.1 工作区 `Cargo.toml` 的 `serde_json` 显式开启 `raw_value`：
   `serde_json = { version = "1", features = ["raw_value"] }`。当前该 feature 只由
   axum/tauri 传递开启，`cargo test -p echo-core` 单独构建时不在那棵依赖树里，必须显式声明。
   验证：`cargo tree -e features -i serde_json` 能看到 `echo-core` 依赖 `serde_json feature "raw_value"`；
   `Cargo.lock` 不应变化（feature 不进锁文件），`git diff --stat Cargo.lock` 输出为空。
-- [ ] 2.2 新增 `crates/echo-core/src/domain/library/durability/payload.rs`：
+- [x] 2.2 新增 `crates/echo-core/src/domain/library/durability/payload.rs`：
   `StatePayload`（持规范化原始 JSON 字节），提供 `from_value` / `from_raw` / `value` /
   `decode::<T>` / `get` / 唯一的修改入口；实现 `Serialize`（原样输出字节）、`Deserialize`
   （**解析后重新规范化**，不原样捕获磁盘字节）、`Clone` / `Debug` / `PartialEq` / `Eq`。
   写明 design §4 D1 的 I1/I1'/I4 不变式。
   单测：字节等价于 `serde_json::to_string(&value)`；非规范键序 / 多余空白的输入被规范化为
   同一字节；非法 JSON 被拒绝；相等性等价于结构相等。
-- [ ] 2.3 `crates/echo-core/src/domain/library/durability.rs`：`DurableStateChange.payload`
+- [x] 2.3 `crates/echo-core/src/domain/library/durability.rs`：`DurableStateChange.payload`
   改为 `StatePayload`；`new` / `scoped` 改为按规范字节封装（`scoped` 先在 `Value` 上插入
   `state_key` 再封装）；`validate` 改为按需解析。
-- [ ] 2.4 领域校验改为按需解析：`durability/state.rs`、`confirmed.rs`、`receipt.rs`、
+- [x] 2.4 领域校验改为按需解析：`durability/state.rs`、`confirmed.rs`、`receipt.rs`、
   `adoption.rs`（含 `adoption/decision.rs`）、`publication.rs`、`artist_cover.rs`、`frozen.rs`；
   `domain/object_store/journal.rs`（`Fact::decode`）与 `journal/{replay,artist,capture,deletion}.rs`、
   `domain/object_store/identity.rs`。
   `from_value(payload.clone())` 一律改为 `payload.decode()`（去掉一次子树克隆）。
-- [ ] 2.5 投影与应用层改造：`infrastructure/sqlite/durability_projection/**`
+- [x] 2.5 投影与应用层改造：`infrastructure/sqlite/durability_projection/**`
   （`sync_state/**`、`retained/**`、`confirmation.rs`）、`infrastructure/sqlite/sync/durability.rs`、
   `sync/durability/{publication,page}.rs`、`application/{scan,import,delete,object_store,recover}/**`、
   `application/trash.rs`、`crates/echo-desktop/src/runtime/player/recorder.rs`、
   `apps/desktop/src-tauri`。
   **3 处就地修改载荷**（`durability.rs::scoped`、`sync/durability.rs::complete_confirmations`、
   `sync/durability/publication.rs::matches_staged`）统一走「解析 → 修改 → 重新规范化」。
-- [ ] 2.6 跨 crate 调用点收尾：`crates/echo-sync`、`crates/echo-object-store`、
+- [x] 2.6 跨 crate 调用点收尾：`crates/echo-sync`、`crates/echo-object-store`、
   `crates/echo-desktop`、`apps/desktop/src-tauri` 中构造或读取 `DurableStateChange.payload`
   的位置（含 `infrastructure/sqlite/sync/durability.rs` 的导出路径）。
   验证：`cargo clippy --workspace --all-targets --all-features -- -D warnings` 通过，

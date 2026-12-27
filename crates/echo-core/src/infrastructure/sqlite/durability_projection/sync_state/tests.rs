@@ -226,7 +226,10 @@ fn complete_receipt(state: &[DurableStateChange]) -> &DurableStateChange {
         })
         .collect();
     assert_eq!(receipts.len(), 1);
-    assert_eq!(receipts[0].payload["schema"], "echo.sync.receipt.v2");
+    assert_eq!(
+        receipts[0].payload.value()["schema"],
+        "echo.sync.receipt.v2"
+    );
     receipts[0].validate().unwrap();
     receipts[0]
 }
@@ -245,7 +248,10 @@ fn library_durability_trusted_sync_retry_restores_exact_baseline_and_pending_wit
             )
         })
         .unwrap();
-    assert_eq!(confirmed.payload["schema"], "echo.sync.confirmed.v2");
+    assert_eq!(
+        confirmed.payload.value()["schema"],
+        "echo.sync.confirmed.v2"
+    );
     confirmed.validate().unwrap();
     let exported_receipt = complete_receipt(&f.batch.state);
     let retry_api = RetryLibraryOperation::new(f.control.as_ref(), &f.db);
@@ -289,7 +295,7 @@ fn library_durability_trusted_sync_retry_restores_exact_baseline_and_pending_wit
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .map_err(storage)?;
-        let exported = &exported_receipt.payload;
+        let exported = exported_receipt.payload.value();
         assert_eq!(receipt.0, exported["payload_digest"].as_str().unwrap());
         assert_eq!(receipt.1, exported["original_outcome"].as_str().unwrap());
         assert_eq!(receipt.2, exported["sequence"].as_u64().unwrap());
@@ -569,7 +575,7 @@ fn library_durability_confirmed_v2_rejects_mismatched_original_confirmation() {
         .iter()
         .find(|s| s.kind == crate::domain::library::durability::StateKind::SyncLedger)
         .unwrap();
-    let mut payload = baseline.payload.clone();
+    let mut payload = baseline.payload.value();
     payload["schema"] = json!("echo.sync.confirmed.v2");
     for field in [
         "author",
@@ -578,7 +584,7 @@ fn library_durability_confirmed_v2_rejects_mismatched_original_confirmation() {
         "previous_digest",
         "digest",
     ] {
-        payload[field] = ledger.payload[field].clone();
+        payload[field] = ledger.payload.value()[field].clone();
     }
     let key = baseline.key.clone().unwrap();
     DurableStateChange::scoped(key.clone(), payload.clone()).unwrap();
@@ -621,6 +627,24 @@ fn library_durability_confirmed_v2_rejects_mismatched_original_confirmation() {
 #[test]
 fn library_durability_confirmed_tombstone_restores_sql_null_and_retries() {
     confirmed_tombstone_retry(true);
+}
+
+/// Rewrite one confirmed tombstone into the legacy v1 form without its event
+/// body, so the projection has to refuse to restore it.
+fn legacy_null_tombstone(tombstone: &mut DurableStateChange) {
+    let mut payload = tombstone.payload.value();
+    payload["schema"] = json!("echo.sync.confirmed.v1");
+    payload["payload"] = serde_json::Value::Null;
+    for field in [
+        "author",
+        "mutation_id",
+        "original_body",
+        "previous_digest",
+        "digest",
+    ] {
+        payload.as_object_mut().unwrap().remove(field);
+    }
+    tombstone.payload = crate::domain::library::durability::StatePayload::from_value(&payload);
 }
 
 #[test]
@@ -675,20 +699,16 @@ fn confirmed_tombstone_retry(complete: bool) {
             })
         })
         .unwrap();
-    assert_eq!(tombstone.payload["schema"], "echo.sync.confirmed.v2");
-    assert_eq!(tombstone.payload["payload"], json!({"tombstone":true}));
+    assert_eq!(
+        tombstone.payload.value()["schema"],
+        "echo.sync.confirmed.v2"
+    );
+    assert_eq!(
+        tombstone.payload.value()["payload"],
+        json!({"tombstone":true})
+    );
     if !complete {
-        tombstone.payload["schema"] = json!("echo.sync.confirmed.v1");
-        tombstone.payload["payload"] = serde_json::Value::Null;
-        for field in [
-            "author",
-            "mutation_id",
-            "original_body",
-            "previous_digest",
-            "digest",
-        ] {
-            tombstone.payload.as_object_mut().unwrap().remove(field);
-        }
+        legacy_null_tombstone(tombstone);
     }
     // The exporter deliberately does not claim the freeze-time pending scope,
     // so the projection fixture supplies that synthetic pending state.

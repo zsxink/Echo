@@ -110,13 +110,13 @@ fn observed(
 ) -> Result<Option<Deletion>, Error> {
     let mut shared = (key.kind != RecordKind::Song).then_some(key.id);
     let mut confirmed = BTreeMap::new();
-    for raw in replay.states().filter(|s| {
-        s.kind == StateKind::ObjectStore
-            && matches!(
-                s.payload["body"]["fact"].as_str(),
-                Some("confirmed" | "identity")
-            )
-    }) {
+    for raw in replay.states().filter(|s| s.kind == StateKind::ObjectStore) {
+        if !matches!(
+            super::fact_name(&raw.payload).as_deref(),
+            Some("confirmed" | "identity")
+        ) {
+            continue;
+        }
         let fact = Fact::decode(raw)?;
         match fact.body {
             Body::Identity { mapping }
@@ -181,8 +181,7 @@ pub(super) fn capture(
         .iter()
         .filter(|s| s.kind == StateKind::DeleteIntent)
     {
-        let intent: LocalDeleteIntent =
-            serde_json::from_value(raw.payload.clone()).map_err(super::encode)?;
+        let intent: LocalDeleteIntent = raw.payload.decode().map_err(super::encode)?;
         let SyncKey::Song(song) = intent.object else {
             continue;
         };
@@ -197,9 +196,10 @@ pub(super) fn capture(
             observed(replay, scope, key, raw.id, intent.state)?
         } else {
             let mut prior = None;
-            for item in replay.states().filter(|s| {
-                s.kind == StateKind::ObjectStore && s.payload["body"]["fact"] == "deletion"
-            }) {
+            for item in replay.states().filter(|s| s.kind == StateKind::ObjectStore) {
+                if super::fact_name(&item.payload).as_deref() != Some("deletion") {
+                    continue;
+                }
                 let fact = Fact::decode(item)?;
                 if let Body::Deletion { key: k, value } = fact.body {
                     if fact.scope == scope && k == key {

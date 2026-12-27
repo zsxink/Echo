@@ -25,19 +25,20 @@ pub(super) fn project(
     let StateNamespace::Library { library_id } = key.namespace else {
         // Completed operation receipts remain immutable history. A verified
         // current pointer for this owner supersedes their association role.
-        if state.payload["schema"] == "echo.sync.resource-publication.v2"
-            && state.payload["completed"] == true
+        let payload = state.payload.value();
+        if payload["schema"] == "echo.sync.resource-publication.v2" && payload["completed"] == true
         {
             state.validate()?;
-            let object = &state.payload["publication"]["object"];
+            let object = &payload["publication"]["object"];
             for current in &retained.state {
-                if current.payload["schema"] == "echo.library.resource-location.v1"
-                    && &current.payload["publication"]["object"] == object
+                let current_payload = current.payload.value();
+                if current_payload["schema"] == "echo.library.resource-location.v1"
+                    && &current_payload["publication"]["object"] == object
                     && matches!(current.key.as_ref().map(|key| &key.namespace), Some(StateNamespace::Library { library_id }) if Some(*library_id)==library)
                 {
                     current.validate()?;
                     let current: RemoteResourcePublication =
-                        serde_json::from_value(current.payload["publication"].clone())
+                        serde_json::from_value(current_payload["publication"].clone())
                             .map_err(storage)?;
                     if complete_resources(&current, retained) {
                         return Ok(None);
@@ -47,8 +48,8 @@ pub(super) fn project(
         }
         return Ok(Some(Reason::RequiresStateRecovery));
     };
-    if Some(library_id) != library || state.payload["schema"] != "echo.library.resource-location.v1"
-    {
+    let payload = state.payload.value();
+    if Some(library_id) != library || payload["schema"] != "echo.library.resource-location.v1" {
         return Ok(Some(Reason::InvalidStateFact));
     }
     state.validate()?;
@@ -56,7 +57,7 @@ pub(super) fn project(
         return Ok(Some(Reason::InvalidStateFact));
     };
     let mut publication: RemoteResourcePublication =
-        serde_json::from_value(state.payload["publication"].clone()).map_err(storage)?;
+        serde_json::from_value(payload["publication"].clone()).map_err(storage)?;
     let dependency = match object {
         ObjectKey::Playlist(id) => {
             dependencies::playlist(c, root, id.as_uuid(), &retained.records)?

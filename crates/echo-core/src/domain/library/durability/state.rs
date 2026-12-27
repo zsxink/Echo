@@ -1,5 +1,5 @@
 //! Stable private-fact identities. Evidence of an old context never authorizes it.
-use super::{valid_digest, StateKind};
+use super::{valid_digest, StateKind, StatePayload};
 use crate::domain::{
     ids::{LibraryRootId, PlaylistId, PlaylistItemId, SongId},
     library::{LibraryId, PortableSerialize},
@@ -237,8 +237,9 @@ pub(super) fn digest_valid(value: &str) -> Result<(), Error> {
     }
 }
 
-pub(super) fn validate_payload(key: &StateKey, payload: &serde_json::Value) -> Result<(), Error> {
-    if payload
+pub(super) fn validate_payload(key: &StateKey, payload: &StatePayload) -> Result<(), Error> {
+    let value = payload.value();
+    if value
         .get("schema")
         .and_then(serde_json::Value::as_str)
         .is_some_and(|schema| {
@@ -248,19 +249,19 @@ pub(super) fn validate_payload(key: &StateKey, payload: &serde_json::Value) -> R
             )
         })
     {
-        super::publication::validate(key, payload)?;
+        super::publication::validate(key, &value)?;
     }
-    if payload.get("schema").and_then(serde_json::Value::as_str) == Some("echo.sync.confirmed.v2") {
-        super::confirmed::validate(key, payload)?;
+    if value.get("schema").and_then(serde_json::Value::as_str) == Some("echo.sync.confirmed.v2") {
+        super::confirmed::validate(key, &value)?;
     }
-    if payload.get("schema").and_then(serde_json::Value::as_str) == Some("echo.sync.receipt.v2") {
-        super::receipt::validate(key, payload)?;
+    if value.get("schema").and_then(serde_json::Value::as_str) == Some("echo.sync.receipt.v2") {
+        super::receipt::validate(key, &value)?;
     }
-    if payload.get("schema").and_then(serde_json::Value::as_str) == Some("echo.sync.adoption.v1") {
+    if value.get("schema").and_then(serde_json::Value::as_str) == Some("echo.sync.adoption.v1") {
         super::adoption::validate(key, payload)?;
     }
     let uuid = |field: &str| -> Result<Uuid, Error> {
-        payload
+        value
             .get(field)
             .and_then(serde_json::Value::as_str)
             .and_then(|v| v.parse().ok())
@@ -269,10 +270,7 @@ pub(super) fn validate_payload(key: &StateKey, payload: &serde_json::Value) -> R
     let matches = match &key.target {
         StateTarget::Confirmed { object } => {
             let (kind, id) = object_identity(*object);
-            payload
-                .get("object_type")
-                .and_then(serde_json::Value::as_str)
-                == Some(kind)
+            value.get("object_type").and_then(serde_json::Value::as_str) == Some(kind)
                 && uuid("object_uuid")? == id
         }
         StateTarget::Receipt {
@@ -294,7 +292,7 @@ pub(super) fn validate_payload(key: &StateKey, payload: &serde_json::Value) -> R
         StateTarget::Conflict { conflict_id } => uuid("id")? == *conflict_id,
         StateTarget::Publication { operation_id } => uuid("operation")? == *operation_id,
         StateTarget::ResourceLocation { object } => {
-            payload.pointer("/publication/object")
+            value.pointer("/publication/object")
                 == Some(&serde_json::to_value(object).map_err(encode)?)
         }
         StateTarget::Mutation { .. } | StateTarget::MutationDisposition { .. } => false,
@@ -303,7 +301,7 @@ pub(super) fn validate_payload(key: &StateKey, payload: &serde_json::Value) -> R
             old_mutation_id,
         } => {
             let nested = |field: &str| -> Result<Uuid, Error> {
-                payload
+                value
                     .pointer(&format!("/adoption/{field}"))
                     .and_then(serde_json::Value::as_str)
                     .and_then(|value| value.parse().ok())
@@ -326,10 +324,10 @@ pub(super) fn validate_payload(key: &StateKey, payload: &serde_json::Value) -> R
         };
         if uuid("library")? != binding.library_id.as_uuid()
             || uuid("authority")? != binding.authority_id.as_uuid()
-            || payload.get("epoch").and_then(serde_json::Value::as_u64)
+            || value.get("epoch").and_then(serde_json::Value::as_u64)
                 != Some(binding.epoch.as_u64())
         {
-            return Err(Error::conflict("commit ledger payload crosses bindings"));
+            return Err(Error::conflict("commit ledger value crosses bindings"));
         }
     }
     Ok(())

@@ -26,7 +26,9 @@ fn library_durability_artist_cover_validates_stable_identity_library_and_origina
         change.id
     );
     let mut invalid = change.clone();
-    invalid.payload["artist_key"] = json!("another artist");
+    let mut payload = invalid.payload.value();
+    payload["artist_key"] = json!("another artist");
+    invalid.payload = payload.into();
     assert!(invalid.validate().is_err());
     assert!(ArtistCoverState::new(library, " ARTIST ".into(), None).is_err());
     let mut batch = LibraryBatch::new(

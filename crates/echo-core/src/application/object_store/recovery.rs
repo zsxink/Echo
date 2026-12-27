@@ -215,8 +215,13 @@ impl Journal<'_> {
         let mut first;
         let batch = if batch.state.iter().any(|s| {
             s.kind == crate::domain::library::durability::StateKind::ObjectStore
-                && s.payload["body"]["fact"] == "binding"
-                && s.payload["body"]["enabled"] == true
+                && crate::domain::object_store::journal::fact_name(&s.payload).as_deref()
+                    == Some("binding")
+                && s.payload
+                    .get("body")
+                    .and_then(|body| body.get("enabled").cloned())
+                    .and_then(|enabled| enabled.as_bool())
+                    == Some(true)
         }) {
             first = batch.clone();
             crate::domain::object_store::journal::ArtistEdit::initial(

@@ -334,10 +334,11 @@ impl Journal<'_> {
             }
             review.observe(head, &mut next)?;
         }
-        for raw in replay
-            .states()
-            .filter(|s| s.kind == StateKind::ObjectStore && s.payload["body"]["fact"] == "anchor")
-        {
+        for raw in replay.states().filter(|s| {
+            s.kind == StateKind::ObjectStore
+                && crate::domain::object_store::journal::fact_name(&s.payload).as_deref()
+                    == Some("anchor")
+        }) {
             let fact = Fact::decode(raw)?;
             if fact.scope == self.scope {
                 if let Body::Anchor { head: before, .. } = fact.body {

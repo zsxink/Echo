@@ -65,10 +65,11 @@ impl ArtistEdit {
         replay: &LibraryReplay,
         batch: &mut LibraryBatch,
     ) -> Result<(), Error> {
-        if replay
+        let has_writer = replay
             .states()
-            .any(|s| s.kind == StateKind::ObjectStore && s.payload["body"]["fact"] == "writer")
-        {
+            .filter(|s| s.kind == StateKind::ObjectStore)
+            .any(|s| super::fact_name(&s.payload).as_deref() == Some("writer"));
+        if has_writer {
             return Ok(());
         }
         let latest: BTreeMap<_, _> = replay
