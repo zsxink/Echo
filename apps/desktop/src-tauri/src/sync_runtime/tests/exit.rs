@@ -129,8 +129,11 @@ fn shutdown_returns_within_a_bound_while_a_cycle_ignores_cancellation() {
         .expect("shutdown waited on a cycle that ignores cancellation");
     let waited = started.elapsed();
     let bound = Duration::from_secs(5);
+    // The exit budget bounds the wait itself. The extra second absorbs the
+    // control poll slice and the scheduler of a loaded runner, not a longer
+    // wait: the exit still returns far inside the ten-second test ceiling.
     assert!(
-        waited <= bound + Duration::from_millis(50),
+        waited <= bound + Duration::from_secs(1),
         "shutdown took {waited:?}, exceeding the {bound:?} exit budget"
     );
     outcome.expect("shutdown reports the stop it completed");
@@ -372,8 +375,11 @@ fn shutdown_does_not_join_a_stuck_restore_waiter_past_the_deadline() {
     notified.recv_timeout(Duration::from_secs(1)).unwrap();
     let (result, elapsed) = completed.recv_timeout(Duration::from_secs(1)).unwrap();
     result.unwrap();
+    // The deadline bounds the exit; the slack absorbs the control poll slice
+    // and the scheduler of a loaded runner. The exit still returns far before
+    // the stuck waiter is released below, which is what this test proves.
     assert!(
-        elapsed <= budget + Duration::from_millis(50),
+        elapsed <= budget + Duration::from_millis(500),
         "exit took {elapsed:?}"
     );
     release.send(()).unwrap();

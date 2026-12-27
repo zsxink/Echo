@@ -345,7 +345,7 @@ pub const fn adoption_key(binding: SyncBinding, intent: &HistoricalIntent) -> St
 mod tests {
     use super::*;
     use crate::domain::{
-        ids::{Revision, SongId},
+        ids::{LibraryRootId, PlaylistId, PlaylistItemId, Revision, SongId},
         library::{durability::MutationOperation, PortableSerialize},
         sync::{AuthorityId, Epoch, LibraryId, ObjectKey},
     };
@@ -601,5 +601,246 @@ mod tests {
 
         assert!(reconciliation.record(&old, true).is_err());
         assert!(reconciliation.record(&old, false).is_ok());
+    }
+
+    /// A receipt that proves a rejected outcome and therefore carries no sequence.
+    fn negative_receipt(
+        intent: &HistoricalIntent,
+        namespace: StateNamespace,
+    ) -> DurableStateChange {
+        DurableStateChange::scoped(
+            StateKey {
+                namespace,
+                target: StateTarget::Receipt {
+                    author: intent.author(),
+                    mutation_id: intent.mutation_id(),
+                },
+            },
+            json!({
+                "author": intent.author().as_uuid().to_string(),
+                "mutation_id": intent.mutation_id().as_uuid().to_string(),
+                "outcome": {
+                    "mutation_id": intent.mutation_id().as_uuid().to_string(),
+                    "outcome_json": "{\"accepted\":false}",
+                },
+            }),
+        )
+        .expect("receipt")
+    }
+
+    #[test]
+    fn library_durability_adoption_ignores_a_fact_without_a_key() {
+        let state = DurableStateChange::new(
+            crate::domain::library::durability::StateKind::Pending,
+            uuid::Uuid::new_v4(),
+            json!({}),
+        );
+        assert!(
+            HistoricalIntent::from_state(&state).unwrap().is_none(),
+            "an unscoped fact is not a historical intent"
+        );
+    }
+
+    #[test]
+    fn library_durability_adoption_reports_a_body_digest_only_for_a_mutation_target() {
+        let old = intent(
+            StateNamespace::Bound {
+                binding: binding(AuthorityId::from_uuid(uuid::Uuid::from_u128(11))),
+            },
+            ObjectKey::Favorite(SongId::from_uuid(uuid::Uuid::from_u128(55))),
+        );
+        let mut renamed = old.clone();
+        renamed.key.target = StateTarget::Receipt {
+            author: old.author(),
+            mutation_id: old.mutation_id(),
+        };
+        assert!(
+            renamed.body_digest().is_none(),
+            "only a mutation target carries a body digest"
+        );
+    }
+
+    #[test]
+    fn library_durability_adoption_trusts_a_negative_receipt_without_a_sequence() {
+        let old_binding = binding(AuthorityId::from_uuid(uuid::Uuid::from_u128(11)));
+        let new_binding = binding(AuthorityId::from_uuid(uuid::Uuid::from_u128(12)));
+        let old = intent(
+            StateNamespace::Bound {
+                binding: old_binding,
+            },
+            ObjectKey::Favorite(SongId::from_uuid(uuid::Uuid::from_u128(55))),
+        );
+        let receipt = negative_receipt(
+            &old,
+            StateNamespace::Bound {
+                binding: old_binding,
+            },
+        );
+        let reconciliation = Reconciliation {
+            states: &[receipt],
+            authoritative_state: &[],
+            ledger: &[],
+            new_binding,
+            new_author: DeviceId::from_uuid(uuid::Uuid::from_u128(22)),
+        };
+        let (verdict, evidence) = reconciliation.verdict(&old).unwrap();
+        assert_eq!(verdict, IntentVerdict::Terminal);
+        let evidence = evidence.expect("evidence");
+        assert_eq!(evidence.kind, AdoptionEvidenceKind::Receipt);
+        assert!(
+            evidence.sequence.is_none(),
+            "a rejected outcome carries no sequence"
+        );
+    }
+
+    #[test]
+    fn library_durability_adoption_refuses_evidence_outside_the_frozen_binding() {
+        let old_binding = binding(AuthorityId::from_uuid(uuid::Uuid::from_u128(11)));
+        let new_binding = binding(AuthorityId::from_uuid(uuid::Uuid::from_u128(12)));
+        let old = intent(
+            StateNamespace::LegacyEvidence {
+                source_root: LibraryRootId::new(),
+            },
+            ObjectKey::Favorite(SongId::from_uuid(uuid::Uuid::from_u128(55))),
+        );
+        let receipt = negative_receipt(
+            &old,
+            StateNamespace::Bound {
+                binding: old_binding,
+            },
+        );
+        let reconciliation = Reconciliation {
+            states: &[receipt],
+            authoritative_state: &[],
+            ledger: &[VerifiedLedgerCommit {
+                binding: old_binding,
+                mutation_id: old.mutation_id(),
+                digest: [3; 32],
+                sequence: 4,
+            }],
+            new_binding,
+            new_author: DeviceId::from_uuid(uuid::Uuid::from_u128(22)),
+        };
+        assert_eq!(
+            reconciliation.verdict(&old).unwrap().0,
+            IntentVerdict::Unprovable,
+            "evidence without the original binding proves nothing"
+        );
+    }
+
+    #[test]
+    fn library_durability_adoption_refuses_an_authoritative_member_alias() {
+        let old_binding = binding(AuthorityId::from_uuid(uuid::Uuid::from_u128(11)));
+        let new_binding = binding(AuthorityId::from_uuid(uuid::Uuid::from_u128(12)));
+        let item = PlaylistItemId::from_uuid(uuid::Uuid::from_u128(77));
+        let playlist = PlaylistId::from_uuid(uuid::Uuid::from_u128(78));
+        let old = intent(
+            StateNamespace::Bound {
+                binding: old_binding,
+            },
+            ObjectKey::PlaylistItem(item),
+        );
+        let alias = DurableStateChange::scoped(
+            StateKey {
+                namespace: StateNamespace::Bound {
+                    binding: new_binding,
+                },
+                target: StateTarget::MemberAlias {
+                    playlist,
+                    alias: item,
+                },
+            },
+            json!({
+                "playlist": playlist.as_uuid().to_string(),
+                "alias": item.as_uuid().to_string(),
+            }),
+        )
+        .unwrap();
+        let reconciliation = Reconciliation {
+            states: &[],
+            authoritative_state: &[alias],
+            ledger: &[],
+            new_binding,
+            new_author: DeviceId::from_uuid(uuid::Uuid::from_u128(22)),
+        };
+
+        assert!(reconciliation.record(&old, true).is_err());
+        assert!(reconciliation.record(&old, false).is_ok());
+    }
+
+    #[test]
+    fn library_durability_adoption_ignores_an_unrelated_authoritative_fact() {
+        let old_binding = binding(AuthorityId::from_uuid(uuid::Uuid::from_u128(11)));
+        let new_binding = binding(AuthorityId::from_uuid(uuid::Uuid::from_u128(12)));
+        let song = SongId::from_uuid(uuid::Uuid::from_u128(55));
+        let old = intent(
+            StateNamespace::Bound {
+                binding: old_binding,
+            },
+            ObjectKey::Favorite(song),
+        );
+        // A fact outside the new binding says nothing about this intent.
+        let legacy = DurableStateChange::scoped(
+            StateKey {
+                namespace: StateNamespace::LegacyEvidence {
+                    source_root: LibraryRootId::new(),
+                },
+                target: StateTarget::Confirmed {
+                    object: ObjectKey::Favorite(song),
+                },
+            },
+            json!({
+                "object_type": "favorite",
+                "object_uuid": song.as_uuid().to_string(),
+            }),
+        )
+        .unwrap();
+        // A cursor of the new binding is authoritative, but it is not about
+        // this object.
+        let author = DeviceId::from_uuid(uuid::Uuid::from_u128(33));
+        let cursor = DurableStateChange::scoped(
+            StateKey {
+                namespace: StateNamespace::Bound {
+                    binding: new_binding,
+                },
+                target: StateTarget::OriginCursor { author },
+            },
+            json!({"author": author.as_uuid().to_string()}),
+        )
+        .unwrap();
+        let reconciliation = Reconciliation {
+            states: &[],
+            authoritative_state: &[legacy, cursor],
+            ledger: &[],
+            new_binding,
+            new_author: DeviceId::from_uuid(uuid::Uuid::from_u128(22)),
+        };
+
+        assert!(reconciliation.record(&old, true).is_ok());
+    }
+
+    #[test]
+    fn library_durability_adoption_reads_only_a_complete_negative_outcome() {
+        let outcome = |raw: &str| StatePayload::from(json!({"outcome": {"outcome_json": raw}}));
+        assert!(
+            !rejected(&StatePayload::from(json!({}))),
+            "an outcome without a receipt is not a rejection"
+        );
+        assert!(
+            !rejected(&StatePayload::from(json!({"outcome": {}}))),
+            "an outcome without a body is not a rejection"
+        );
+        assert!(
+            !rejected(&outcome("not json")),
+            "an unreadable outcome is not a rejection"
+        );
+        assert!(
+            !rejected(&outcome(r#"{"accepted":true}"#)),
+            "an accepted outcome is not a rejection"
+        );
+        assert!(
+            rejected(&outcome(r#"{"accepted":false}"#)),
+            "a rejected outcome is a rejection"
+        );
     }
 }

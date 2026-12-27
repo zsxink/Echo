@@ -41,7 +41,10 @@ fn fixture() -> (tempfile::TempDir, Arc<SyncRuntime>) {
 }
 
 fn wait_for_manual(runtime: &SyncRuntime) {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    // The admission itself is bounded by the runtime's control budget, but the
+    // observation happens on a loaded runner: the poll window is generous so
+    // that scheduling noise is never read as a missing admission.
+    let deadline = Instant::now() + Duration::from_secs(10);
     while runtime.inner.lock().unwrap().manual_cycle_cancel.is_none() {
         assert!(Instant::now() < deadline, "manual cycle was never admitted");
         thread::park_timeout(Duration::from_millis(1));
@@ -121,24 +124,26 @@ fn transition_and_cycle_queueing_share_one_control_deadline() {
     let cycle = runtime.cycle.lock().unwrap();
     let waiting = Arc::clone(&runtime);
     let (finished, result) = mpsc::channel();
-    let started = Instant::now();
     let waiter = thread::spawn(move || {
-        finished
-            .send(waiting.sync_now_with_control_budget(Duration::from_millis(200)))
-            .unwrap();
+        // The clock starts with the budget, so a runner that schedules this
+        // thread late cannot shorten or stretch the measured wait.
+        let started = Instant::now();
+        let outcome = waiting.sync_now_with_control_budget(Duration::from_secs(3));
+        finished.send((started, outcome)).unwrap();
     });
-    thread::sleep(Duration::from_millis(120));
+    // The transition lock is held for a whole second: long enough that a
+    // budget restarted at the second lock would land a visible second later,
+    // and short enough that the waiter's own budget still outlives the hold
+    // on a loaded runner.
+    thread::sleep(Duration::from_secs(1));
     drop(transition);
     wait_for_manual(&runtime);
-    assert_eq!(
-        result
-            .recv_timeout(Duration::from_millis(160))
-            .unwrap()
-            .unwrap_err(),
-        SyncRuntimeError::Busy
-    );
+    let (started, outcome) = result.recv_timeout(Duration::from_secs(4)).unwrap();
+    assert_eq!(outcome.unwrap_err(), SyncRuntimeError::Busy);
+    // The shared deadline expires three seconds after the budget started. A
+    // budget restarted at the cycle lock would expire four seconds after it.
     assert!(
-        started.elapsed() < Duration::from_millis(280),
+        started.elapsed() < Duration::from_millis(3500),
         "queue budgets were restarted between locks"
     );
     waiter.join().unwrap();

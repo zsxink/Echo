@@ -13,6 +13,7 @@ mod artist_cover;
 mod change_set;
 mod confirmations;
 mod digest_baseline;
+mod library_batch;
 mod payload_reading;
 mod portable_fields;
 mod publications;
