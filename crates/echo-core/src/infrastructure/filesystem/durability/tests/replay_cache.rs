@@ -81,7 +81,7 @@ fn replay_cache_compaction_publishes_the_baseline_a_full_reread_returns() {
 
     // The published image is exactly what a full journal re-read produces.
     let reread = chain(&registry, root).unwrap();
-    assert_eq!(Some(image), reread.checkpoint);
+    assert_eq!(Some(&image), reread.checkpoint.as_deref());
     assert!(reread.commits.is_empty());
 }
 
@@ -114,6 +114,10 @@ fn replay_cache_readonly_replay_reuses_the_verified_coverage_image() {
         .replay_projection(root, ProjectionReplayMode::ReadOnly)
         .unwrap();
     assert_eq!(cached, warm);
+    assert!(std::sync::Arc::ptr_eq(
+        cached.checkpoint.as_ref().unwrap(),
+        warm.checkpoint.as_ref().unwrap(),
+    ));
 
     // A cold adapter has to read those leaves and can no longer answer.
     let cold = RootControlPlane::new(registry);

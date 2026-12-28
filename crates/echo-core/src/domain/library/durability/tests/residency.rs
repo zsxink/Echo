@@ -171,3 +171,110 @@ fn library_durability_only_the_needed_fact_is_parsed() {
         "reading one field allocated {allocated} bytes for a library of {canonical} bytes"
     );
 }
+
+#[test]
+fn library_durability_sharing_validating_and_hashing_do_not_copy_the_checkpoint() {
+    let image = LibraryCheckpoint {
+        library_id: LibraryId::from_uuid(uuid::Uuid::new_v4()),
+        library_commit_seq: 1,
+        head_digest: "a".repeat(64),
+        records: vec![],
+        state: (0..FACTS)
+            .map(|index| {
+                DurableStateChange::new(
+                    StateKind::Claim,
+                    uuid::Uuid::new_v4(),
+                    large_payload(index),
+                )
+            })
+            .collect(),
+        resources: vec![],
+    };
+    let bytes = image.to_canonical_json().unwrap();
+    let expected = blake3::hash(bytes.as_bytes()).to_hex().to_string();
+    let replay = LibraryReplay {
+        checkpoint: Some(image.into()),
+        commits: vec![],
+    };
+    let allocated = heap_probe::measure(|| {
+        let cached = replay.clone();
+        let checkpoint = cached.checkpoint.as_deref().unwrap();
+        checkpoint.validate_contents().unwrap();
+        assert_eq!(checkpoint.content_hash().unwrap(), expected);
+    });
+    assert!(
+        allocated < bytes.len() / 8,
+        "{allocated} bytes allocated for a {} byte checkpoint",
+        bytes.len()
+    );
+}
+
+#[test]
+fn library_durability_compact_bodies_preserve_canonical_bytes_and_random_access() {
+    let mut image = LibraryCheckpoint {
+        library_id: LibraryId::from_uuid(uuid::Uuid::new_v4()),
+        library_commit_seq: 7,
+        head_digest: "a".repeat(64),
+        records: vec![],
+        state: facts(),
+        resources: vec![],
+    };
+    image.state.push(DurableStateChange::new(
+        StateKind::Claim,
+        uuid::Uuid::new_v4(),
+        json!({"name": "归档 🎵".repeat(1000)}),
+    ));
+    image.state.push(DurableStateChange::new(
+        StateKind::Claim,
+        uuid::Uuid::new_v4(),
+        json!({"short": true}),
+    ));
+    let plain = image.clone();
+    let bytes = plain.to_canonical_json().unwrap();
+    image.compact_state_payloads();
+    image.compact_state_payloads();
+    let resident = heap_probe::measure(|| drop(image.clone()));
+    assert!(
+        resident < bytes.len() / 2,
+        "{resident} for {} bytes",
+        bytes.len()
+    );
+    assert_eq!(image, plain);
+    assert_eq!(image.to_canonical_json().unwrap(), bytes);
+    assert_eq!(image.content_hash().unwrap(), plain.content_hash().unwrap());
+    let allocated = heap_probe::measure(|| {
+        let one = &image.state[FACTS - 1].payload;
+        assert_eq!(one.get("field_01").unwrap()["index"], FACTS - 1);
+    });
+    assert!(allocated < bytes.len() / 8);
+    let edited = image.state[FACTS]
+        .payload
+        .clone()
+        .mutate(|body| {
+            body["name"] = json!("replacement");
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(edited.get("name"), Some(json!("replacement")));
+    assert_eq!(image, plain);
+}
+
+#[test]
+fn library_durability_packed_checkpoint_hash_streams_small_bodies_without_heap_buffers() {
+    let mut image = LibraryCheckpoint {
+        library_id: LibraryId::from_uuid(uuid::Uuid::new_v4()),
+        library_commit_seq: 5,
+        head_digest: "a".repeat(64),
+        records: vec![],
+        state: facts(),
+        resources: vec![],
+    };
+    let digest = image.content_hash().unwrap();
+    let canonical_len = image.to_canonical_json().unwrap().len();
+    image.compact_state_payloads();
+    let allocated = heap_probe::measure(|| assert_eq!(image.content_hash().unwrap(), digest));
+    assert!(
+        allocated < canonical_len / 8,
+        "{allocated} for {canonical_len} bytes"
+    );
+}

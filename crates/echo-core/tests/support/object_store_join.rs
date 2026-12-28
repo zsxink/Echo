@@ -190,7 +190,7 @@ impl JoinControl {
     fn replay(&self, full: bool) -> LibraryReplay {
         let state = self.state.lock().unwrap();
         LibraryReplay {
-            checkpoint: Some(self.checkpoint(&state, full)),
+            checkpoint: Some(self.checkpoint(&state, full).into()),
             commits: Vec::new(),
         }
     }

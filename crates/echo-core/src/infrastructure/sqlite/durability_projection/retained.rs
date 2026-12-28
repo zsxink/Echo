@@ -18,7 +18,8 @@ use crate::domain::{
     sync::ObjectKey,
 };
 use crate::error::Error;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use std::collections::BTreeSet;
 
 pub(super) fn save(
     c: &Connection,
@@ -130,181 +131,111 @@ pub(super) fn reason(
     Ok(())
 }
 pub(super) fn read(c: &Connection, root: LibraryRootId) -> Result<LibraryRecoveryRecords, Error> {
-    let mut statement = c.prepare("SELECT row_kind,envelope_json FROM library_recovery_records WHERE library_root_uuid=?1 ORDER BY object_key").map_err(storage)?;
-    let rows = statement
-        .query_map([root.to_string()], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })
-        .map_err(storage)?;
+    read_catalog(c, &root.to_string(), None)
+}
+
+fn text_column<'a>(row: &'a Row<'_>, index: usize) -> Result<&'a str, Error> {
+    row.get_ref(index)
+        .map_err(storage)?
+        .as_str()
+        .map_err(storage)
+}
+
+/// Decode each envelope directly from SQLite while the row is borrowed. During
+/// retry, records are selected separately once the publication owners are known.
+fn read_catalog(
+    c: &Connection,
+    root: &str,
+    retry: Option<&BTreeSet<String>>,
+) -> Result<LibraryRecoveryRecords, Error> {
+    let sql = if retry.is_some() {
+        "SELECT row_kind,envelope_json FROM library_recovery_records \
+         WHERE library_root_uuid=?1 AND row_kind<>'record' \
+         AND (row_kind<>'state' OR json_extract(envelope_json,'$.kind') IS NOT 'object_store') \
+         ORDER BY object_key"
+    } else {
+        "SELECT row_kind,envelope_json FROM library_recovery_records \
+         WHERE library_root_uuid=?1 ORDER BY object_key"
+    };
+    let mut statement = c.prepare(sql).map_err(storage)?;
+    let mut rows = statement.query([root]).map_err(storage)?;
     let mut result = LibraryRecoveryRecords::default();
-    for row in rows {
-        let (kind, json) = row.map_err(storage)?;
-        match kind.as_str() {
+    while let Some(row) = rows.next().map_err(storage)? {
+        let json = text_column(row, 1)?;
+        match text_column(row, 0)? {
             "record" => result
                 .records
-                .push(serde_json::from_str(&json).map_err(storage)?),
-            "state" => result
-                .state
-                .push(serde_json::from_str(&json).map_err(storage)?),
+                .push(serde_json::from_str(json).map_err(storage)?),
+            "state" => {
+                let state: DurableStateChange = serde_json::from_str(json).map_err(storage)?;
+                // Only scoped facts can provide allocation or location evidence.
+                // Decode even resolved unscoped rows so corrupt data still fails.
+                if let Some(pending) = retry {
+                    if state.key.is_none()
+                        && (pending.is_empty() || !pending.contains(&state_key(&state)?))
+                    {
+                        continue;
+                    }
+                }
+                result.state.push(state);
+            }
             "resource" => result
                 .resources
-                .push(serde_json::from_str(&json).map_err(storage)?),
+                .push(serde_json::from_str(json).map_err(storage)?),
             _ => return Err(Error::conflict("unknown retained recovery row kind")),
         }
     }
     Ok(result)
 }
 
-/// Read only the rows an ordinary projection still has to act on.
-///
-/// The retained catalog holds one row per projected object, so its **record**
-/// rows grow with the library: a 10,000-song library retains ten thousand
-/// song facts, and every one of them was decoded on every projection pass
-/// only to discover that nothing was pending.
-///
-/// The catalog is therefore read in four narrower queries:
-///
-/// 1. the **pending** records — the only records this pass retries;
-/// 2. the **tombstone** records — the "has this parent been deleted?"
-///    evidence every pending fact is checked against;
-/// 3. the **state** and **resource** rows, read whole;
-/// 4. the **song** records a pending publication refers to — the committed
-///    media location a published resource is compared against by
-///    [`resource_publication::project`].
-///
-/// The **state** and **resource** rows do not grow with the library — one
-/// claim per scan, one resource per published file — and the projection needs
-/// all of them: the allocation index pairs a mutation with its disposition
-/// across the whole state set, and a publication is complete only when its
-/// resources are all retained.
-///
-/// The rows are collected **by their object key**, so a row reached by two
-/// queries is retained once and the retained order stays the catalog's own
-/// object-key order — the order the full read produced.
-fn read_for_retry(
+/// Keep only keys while combining pending records, tombstones and songs named
+/// by locations. A single indexed lookup per distinct key preserves catalog order
+/// without staging a second copy of any envelope.
+pub(super) fn read_for_retry(
     c: &Connection,
     root: LibraryRootId,
-    pending: &std::collections::BTreeSet<String>,
+    pending: &BTreeSet<String>,
 ) -> Result<LibraryRecoveryRecords, Error> {
-    let mut rows: std::collections::BTreeMap<String, (String, String)> =
-        std::collections::BTreeMap::default();
-    let root_text = root.to_string();
-    // 1. The pending **records** are the rows this pass retries. The state and
-    //    resource rows are read whole by the third query, so reading them
-    //    here as well would retain each of them twice.
+    let root = root.to_string();
+    let mut result = read_catalog(c, &root, Some(pending))?;
+    let mut keys = publication_songs(&result.state)?;
     let mut statement = c
         .prepare(
-            "SELECT object_key,row_kind,envelope_json FROM library_recovery_records \
-             WHERE library_root_uuid=?1 AND row_kind='record' \
-             AND unresolved_reason IS NOT NULL",
-        )
-        .map_err(storage)?;
-    let found = statement
-        .query_map([root_text.clone()], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })
-        .map_err(storage)?;
-    for row in found {
-        let (key, kind, json) = row.map_err(storage)?;
-        if !pending.contains(&key) {
-            continue;
-        }
-        rows.insert(key, (kind, json));
-    }
-    // 2. The tombstone records answer the "has this parent been deleted?"
-    //    question for every pending fact. They are retained evidence in their
-    //    own right, so they are read even when they are already resolved.
-    let mut statement = c
-        .prepare(
-            "SELECT object_key,row_kind,envelope_json FROM library_recovery_records \
+            "SELECT object_key,0 AS tombstone FROM library_recovery_records \
+             WHERE library_root_uuid=?1 AND row_kind='record' AND unresolved_reason IS NOT NULL \
+             UNION ALL SELECT object_key,1 FROM library_recovery_records \
              WHERE library_root_uuid=?1 AND row_kind='record' \
              AND json_extract(envelope_json,'$.record.type')='tombstone'",
         )
         .map_err(storage)?;
-    let found = statement
-        .query_map([root_text.clone()], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })
-        .map_err(storage)?;
-    for row in found {
-        let (key, kind, json) = row.map_err(storage)?;
-        rows.insert(key, (kind, json));
+    let mut rows = statement.query([&root]).map_err(storage)?;
+    while let Some(row) = rows.next().map_err(storage)? {
+        let key = text_column(row, 0)?;
+        if row.get::<_, bool>(1).map_err(storage)? || pending.contains(key) {
+            keys.insert(key.to_owned());
+        }
     }
-    // 3. The state and resource rows do not grow with the library, and the
-    //    projection needs all of them: the allocation index pairs a mutation
-    //    with its disposition across the whole state set, and a publication is
-    //    complete only when every resource it names is retained.
-    let mut statement = c
+
+    let mut record = c
         .prepare(
-            "SELECT object_key,row_kind,envelope_json FROM library_recovery_records \
-             WHERE library_root_uuid=?1 AND row_kind<>'record' \
-             AND (row_kind<>'state' OR json_extract(envelope_json,'$.kind')<>'object_store')",
+            "SELECT envelope_json FROM library_recovery_records \
+             WHERE library_root_uuid=?1 AND object_key=?2 AND row_kind='record'",
         )
         .map_err(storage)?;
-    let found = statement
-        .query_map([root_text.clone()], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })
-        .map_err(storage)?;
-    for row in found {
-        let (key, kind, json) = row.map_err(storage)?;
-        rows.insert(key, (kind, json));
-    }
-    // 4. The song records carry the committed media location that a published
-    //    resource is compared against. Only the songs a pending publication
-    //    refers to are read: the whole song catalog grows with the library, and
-    //    a pass with no pending publication needs none of it.
-    let mut states = Vec::new();
-    for (kind, json) in rows.values() {
-        if kind == "state" {
-            states.push(serde_json::from_str::<DurableStateChange>(json).map_err(storage)?);
-        }
-    }
-    for song in pending_songs(&states)? {
-        let mut statement = c
-            .prepare(
-                "SELECT object_key,row_kind,envelope_json FROM library_recovery_records \
-                 WHERE library_root_uuid=?1 AND object_key=?2 AND row_kind='record'",
-            )
-            .map_err(storage)?;
-        let mut found = statement
-            .query([root_text.clone(), song])
-            .map_err(storage)?;
+    for key in keys {
+        let mut found = record.query(params![root, key]).map_err(storage)?;
         if let Some(row) = found.next().map_err(storage)? {
-            let key = row.get::<_, String>(0).map_err(storage)?;
-            let kind = row.get::<_, String>(1).map_err(storage)?;
-            let json = row.get::<_, String>(2).map_err(storage)?;
-            rows.insert(key, (kind, json));
+            result
+                .records
+                .push(serde_json::from_str(text_column(row, 0)?).map_err(storage)?);
         }
-    }
-    let mut result = LibraryRecoveryRecords::default();
-    for (kind, json) in rows.values() {
-        push_row(&mut result, kind, json)?;
     }
     Ok(result)
 }
 
-/// The songs a pending publication refers to.
-///
-/// A pending resource location names the song it publishes. The projection
-/// compares that publication against the song's committed media location, so
-/// only those songs are read back from the retained catalog.
-fn pending_songs(
-    states: &[DurableStateChange],
-) -> Result<std::collections::BTreeSet<String>, Error> {
-    let mut songs = std::collections::BTreeSet::new();
+/// Include committed song locations as evidence even for resolved publications.
+fn publication_songs(states: &[DurableStateChange]) -> Result<BTreeSet<String>, Error> {
+    let mut songs = BTreeSet::new();
     for state in states {
         if state.kind != StateKind::ResourceLocation {
             continue;
@@ -319,21 +250,6 @@ fn pending_songs(
         songs.insert(serde_json::to_string(&ObjectKey::Song(song)).map_err(storage)?);
     }
     Ok(songs)
-}
-fn push_row(result: &mut LibraryRecoveryRecords, kind: &str, json: &str) -> Result<(), Error> {
-    match kind {
-        "record" => result
-            .records
-            .push(serde_json::from_str(json).map_err(storage)?),
-        "state" => result
-            .state
-            .push(serde_json::from_str(json).map_err(storage)?),
-        "resource" => result
-            .resources
-            .push(serde_json::from_str(json).map_err(storage)?),
-        _ => return Err(Error::conflict("unknown retained recovery row kind")),
-    }
-    Ok(())
 }
 pub(super) fn artist_cover_original(
     c: &Connection,
@@ -452,14 +368,8 @@ pub(super) fn retry(
 
 /// The retained rows that still carry an unresolved reason.
 ///
-/// Only these rows are retried, so they are the only ones an ordinary
-/// projection has to look at. The query is index-backed: a resolved catalog
-/// has no pending rows at all, and answering that question must not cost a
-/// scan of the whole retained set.
-fn pending_keys(
-    c: &Connection,
-    root: LibraryRootId,
-) -> Result<std::collections::BTreeSet<String>, Error> {
+/// The unresolved index answers this separately from dependency lookups.
+pub(super) fn pending_keys(c: &Connection, root: LibraryRootId) -> Result<BTreeSet<String>, Error> {
     let mut statement = c
         .prepare(
             "SELECT object_key FROM library_recovery_records \
@@ -469,42 +379,23 @@ fn pending_keys(
     let keys = statement
         .query_map([root.to_string()], |row| row.get::<_, String>(0))
         .map_err(storage)?
-        .collect::<Result<std::collections::BTreeSet<_>, _>>()
+        .collect::<Result<BTreeSet<_>, _>>()
         .map_err(storage)?;
     Ok(keys)
-}
-
-/// The narrowed read, exposed for the equivalence regression test.
-#[cfg(test)]
-pub(super) fn read_for_retry_for_test(
-    c: &Connection,
-    root: LibraryRootId,
-    pending: &std::collections::BTreeSet<String>,
-) -> Result<LibraryRecoveryRecords, Error> {
-    read_for_retry(c, root, pending)
-}
-
-/// The pending keys, exposed for the equivalence regression test.
-#[cfg(test)]
-pub(super) fn pending_keys_for_test(
-    c: &Connection,
-    root: LibraryRootId,
-) -> Result<std::collections::BTreeSet<String>, Error> {
-    pending_keys(c, root)
 }
 
 fn retry_retained_records(
     c: &Connection,
     root: LibraryRootId,
     retained: &LibraryRecoveryRecords,
-    pending: &std::collections::BTreeSet<String>,
+    pending: &BTreeSet<String>,
     sync_bound: bool,
 ) -> Result<(), Error> {
     let mut retry_records = Vec::new();
     for envelope in &retained.records {
         let key = serde_json::to_string(&envelope.record().object_key()?).map_err(storage)?;
         if pending.contains(&key) {
-            retry_records.push(envelope.clone());
+            retry_records.push(envelope);
         }
     }
     retry_records.sort_by_key(|e| match e.record() {
@@ -518,8 +409,8 @@ fn retry_retained_records(
     // projected (the directory is the source of truth), but the row keeps
     // reporting the unproven claim so nothing treats it as a confirmed
     // baseline. The bytes themselves are never rewritten here.
-    let mut unproven = std::collections::BTreeSet::new();
-    for envelope in &retry_records {
+    let mut unproven = BTreeSet::new();
+    for &envelope in &retry_records {
         if super::confirmation::unproven(c, envelope)? {
             unproven
                 .insert(serde_json::to_string(&envelope.record().object_key()?).map_err(storage)?);
@@ -532,14 +423,14 @@ fn retry_retained_records(
     // instead of being discarded. A member whose dependencies are still
     // unresolved keeps its projected row: retrying must never discard a saved
     // fact it cannot replace.
-    for envelope in &retry_records {
+    for &envelope in &retry_records {
         if let PortableRecord::PlaylistItem(item) = envelope.record() {
             if dependencies::unresolved(c, root, envelope, &retained.records)?.is_none() {
                 c.execute("UPDATE playlist_songs SET position=(SELECT COALESCE(MAX(parked.position),-1)+1 FROM playlist_songs parked WHERE parked.playlist_uuid=playlist_songs.playlist_uuid) WHERE member_uuid=?1 AND playlist_uuid IN (SELECT uuid FROM playlists WHERE library_root_uuid=?2)", params![item.item_uuid.to_string(),root.to_string()]).map_err(storage)?;
             }
         }
     }
-    for envelope in &retry_records {
+    for &envelope in &retry_records {
         let key = serde_json::to_string(&envelope.record().object_key()?).map_err(storage)?;
         let unresolved = dependencies::unresolved(c, root, envelope, &retained.records)?;
         if unresolved.is_none() {

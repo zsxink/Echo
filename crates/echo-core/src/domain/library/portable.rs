@@ -710,8 +710,14 @@ where
     }
 
     fn content_hash(&self) -> Result<String, Error> {
-        let json = self.to_canonical_json()?;
-        Ok(blake3::hash(json.as_bytes()).to_hex().to_string())
+        // A coverage image can span hundreds of shards. Hash the identical
+        // compact JSON stream without constructing another image-sized String.
+        let mut hash = blake3::Hasher::new();
+        serde_json::to_writer(&mut hash, self).map_err(|e| Error::Storage {
+            what: "record serialization".to_owned(),
+            source: Box::new(e),
+        })?;
+        Ok(hash.finalize().to_hex().to_string())
     }
 }
 

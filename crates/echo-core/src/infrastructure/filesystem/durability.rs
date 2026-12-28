@@ -306,7 +306,7 @@ pub(super) fn chain(
         previous = Some(commit.digest.clone());
     }
     let replay = LibraryReplay {
-        checkpoint,
+        checkpoint: checkpoint.map(Into::into),
         commits: commits.into_values().collect(),
     };
     replay.validate_state_history()?;
@@ -362,7 +362,7 @@ pub(super) fn catch_up_projection(
         // baseline; reading every coverage shard again would only restate it.
         if let Some(image) = checkpoint::compact(registry, cache, root, &state.replay, hook)? {
             state.replay = LibraryReplay {
-                checkpoint: Some(image),
+                checkpoint: Some(image.into()),
                 commits: Vec::new(),
             };
         }
@@ -643,7 +643,7 @@ pub(in crate::infrastructure::filesystem) fn begin_edit(
         // is already current: this pass published it.
         if let Some(image) = checkpoint::compact(registry, cache, root, &replay, hook)? {
             replay = LibraryReplay {
-                checkpoint: Some(image),
+                checkpoint: Some(image.into()),
                 commits: Vec::new(),
             };
         }
@@ -758,7 +758,7 @@ pub(super) fn operation_status(
     replay: &LibraryReplay,
 ) -> Result<Option<CommitOutcome>, Error> {
     let Some(commit) =
-        read_operation_covered_by(registry, cache, root, id, replay.checkpoint.as_ref())?
+        read_operation_covered_by(registry, cache, root, id, replay.checkpoint.as_deref())?
     else {
         return portable::read(registry, root, &relative(id, "prepared.json"), LIMIT)?
             .map(|raw| {

@@ -86,8 +86,11 @@ fn library_durability_compaction_reuses_unchanged_coverage_shards() {
     let after = chain(&registry, root).unwrap();
     assert!(after.commits.is_empty());
     assert_eq!(
-        after.checkpoint.expect("the anchor is the whole baseline"),
-        image,
+        after
+            .checkpoint
+            .as_deref()
+            .expect("the anchor is the whole baseline"),
+        &image,
         "reusing shards leaves the same baseline as a full publication"
     );
 }
@@ -280,7 +283,7 @@ fn library_durability_snapshot_reads_v1_roots_without_rewriting_and_upgrades_on_
     let image = chain(&registry, root).unwrap().checkpoint.unwrap();
     let materialized = super::super::materialization_checkpoint(&registry, root).unwrap();
     let roots = [
-        (ANCHOR, serde_json::to_vec(&serde_json::json!({"version":1,"digest":image.content_hash().unwrap(),"image":image})).unwrap()),
+        (ANCHOR, serde_json::to_vec(&serde_json::json!({"version":1,"digest":image.content_hash().unwrap(),"image":image.as_ref()})).unwrap()),
         (CHECKPOINT, serde_json::to_vec(&serde_json::json!({"version":1,"seq":materialized.seq,"head":materialized.head,"files":materialized.files})).unwrap()),
     ];
     for (path, bytes) in &roots {

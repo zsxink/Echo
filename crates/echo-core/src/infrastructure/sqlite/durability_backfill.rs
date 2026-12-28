@@ -131,7 +131,6 @@ impl crate::application::ports::LibraryProjectionPort for SqliteDatabase {
         root: LibraryRootId,
         commits: &crate::domain::library::durability::LibraryReplay,
     ) -> Result<(), Error> {
-        let commits = commits.clone();
         let control = self.library_control();
         let incremental = self.writer.run({
             let commits = commits.clone();
@@ -157,13 +156,13 @@ impl crate::application::ports::LibraryProjectionPort for SqliteDatabase {
         let snapshots = crate::application::continuation::ordered::uncovered_snapshots(
             control.as_ref(),
             root,
-            &commits,
+            commits,
         )?;
         let report = projection_rebuild::validate_with_legacy(
             parent,
             root,
             manifest.library_id,
-            &commits,
+            commits,
             &snapshots,
         )?;
         let latest = control
@@ -180,6 +179,7 @@ impl crate::application::ports::LibraryProjectionPort for SqliteDatabase {
                 "library directory advanced while rebuilding its SQLite projection",
             ));
         }
+        let commits = commits.clone();
         self.writer.run(move |connection| {
             projection_rebuild::replace_active_with_legacy(
                 connection, root, &commits, &snapshots, report,

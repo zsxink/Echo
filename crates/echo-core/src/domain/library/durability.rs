@@ -35,6 +35,7 @@ use super::{
 use crate::error::Error;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 pub type LibraryOperationId = uuid::Uuid;
 
@@ -285,15 +286,43 @@ impl LibraryBatch {
     /// # Errors
     /// Rejects invalid or duplicate identities, unsafe resources and malformed
     /// portable envelopes. Directory ownership is checked by the adapter.
-    #[allow(clippy::too_many_lines)]
     pub fn validate(&self) -> Result<(), Error> {
-        if self.operation_id.is_nil() || self.library_id.as_uuid().is_nil() {
+        if self.operation_id.is_nil() {
+            return Err(Error::conflict("durable operation identity is nil"));
+        }
+        Self::validate_contents(self.library_id, &self.records, &self.state, &self.resources)?;
+        let mut expected = BTreeSet::new();
+        for item in &self.expected {
+            if item.kind == super::RecordKind::Tombstone
+                || item.object_uuid.is_nil()
+                || !expected.insert((item.kind.dir_name(), item.object_uuid))
+                || item
+                    .content_hash
+                    .as_ref()
+                    .is_some_and(|hash| !valid_digest(hash))
+            {
+                return Err(Error::conflict("invalid or ambiguous typed precondition"));
+            }
+        }
+        Ok(())
+    }
+
+    // A coverage image has the same target and ownership rules as a batch,
+    // but no operation identity or preconditions. Validate both in place.
+    #[allow(clippy::too_many_lines)]
+    fn validate_contents(
+        owner: LibraryId,
+        records: &[PortableRecordEnvelope],
+        changes: &[DurableStateChange],
+        resources: &[DurableResource],
+    ) -> Result<(), Error> {
+        if owner.as_uuid().is_nil() {
             return Err(Error::conflict("durable operation identity is nil"));
         }
         // Sync metadata describes an authority-owned identity, not this local
         // directory owner. Preserving it does not authorize a live sync session.
         let mut targets = BTreeSet::new();
-        for envelope in &self.records {
+        for envelope in records {
             envelope.validate()?;
             if envelope.record().object_uuid().is_nil() {
                 return Err(Error::conflict("durable record identity is nil"));
@@ -324,10 +353,10 @@ impl LibraryBatch {
         // Historical state may name several bindings. Its specialized recovery
         // use case validates trust; JSON field names cannot establish ownership.
         let mut states = BTreeSet::new();
-        for state in &self.state {
+        for state in changes {
             if state.kind == StateKind::ObjectStore {
                 let fact = crate::domain::object_store::journal::Fact::decode(state)?;
-                if fact.scope.local != self.library_id {
+                if fact.scope.local != owner {
                     return Err(Error::conflict(
                         "object store state belongs to another directory",
                     ));
@@ -338,7 +367,7 @@ impl LibraryBatch {
             if state.key.as_ref().is_some_and(|key| {
                 matches!(key.namespace,
                 StateNamespace::LocalUnbound { library_id, .. }
-                | StateNamespace::Library { library_id } if library_id != self.library_id)
+                | StateNamespace::Library { library_id } if library_id != owner)
             }) {
                 return Err(Error::conflict(
                     "unbound state belongs to another local library",
@@ -348,8 +377,8 @@ impl LibraryBatch {
                 return Err(Error::conflict("duplicate durable state target"));
             }
         }
-        let mut resources = BTreeSet::new();
-        for resource in &self.resources {
+        let mut paths = BTreeSet::new();
+        for resource in resources {
             let path = crate::domain::ids::RelativeMediaPath::new(&resource.relative_path)?;
             if path
                 .normalized()
@@ -364,7 +393,7 @@ impl LibraryBatch {
                 ));
             }
             if path.normalized() != resource.relative_path
-                || !resources.insert(path.identity_key().to_owned())
+                || !paths.insert(path.identity_key().to_owned())
                 || resource.relative_path.len() > 4096
                 || !valid_digest(&resource.content_hash)
                 || (path.normalized().starts_with("echo/assets/")
@@ -373,44 +402,30 @@ impl LibraryBatch {
                 return Err(Error::conflict("resource requires a BLAKE3 digest"));
             }
         }
-        for state in self.state.iter().filter(|state| {
+        for state in changes.iter().filter(|state| {
             matches!(
                 state.key.as_ref().map(|key| &key.target),
                 Some(StateTarget::ResourceLocation { .. })
             )
         }) {
-            publication::validate_resources(&state.payload, &self.resources)?;
+            publication::validate_resources(&state.payload, resources)?;
         }
-        for state in self
-            .state
+        for state in changes
             .iter()
             .filter(|state| state.kind == StateKind::ArtistCover)
         {
             let artwork = ArtistCoverState::from_change(state)?;
-            if artwork.library_id != self.library_id {
+            if artwork.library_id != owner {
                 return Err(Error::conflict("artist artwork belongs to another library"));
             }
             if let Some(asset) = artwork.asset {
-                if !self.resources.iter().any(|resource| {
+                if !resources.iter().any(|resource| {
                     resource.relative_path == format!("echo/assets/{}", asset.content_hash)
                         && resource.content_hash == asset.content_hash
                         && resource.byte_length == asset.byte_len
                 }) {
                     return Err(Error::conflict("artist artwork original is undeclared"));
                 }
-            }
-        }
-        let mut expected = BTreeSet::new();
-        for item in &self.expected {
-            if item.kind == super::RecordKind::Tombstone
-                || item.object_uuid.is_nil()
-                || !expected.insert((item.kind.dir_name(), item.object_uuid))
-                || item
-                    .content_hash
-                    .as_ref()
-                    .is_some_and(|hash| !valid_digest(hash))
-            {
-                return Err(Error::conflict("invalid or ambiguous typed precondition"));
             }
         }
         Ok(())
@@ -498,10 +513,23 @@ pub struct LibraryCheckpoint {
     pub resources: Vec<DurableResource>,
 }
 
+impl LibraryCheckpoint {
+    pub(crate) fn validate_contents(&self) -> Result<(), Error> {
+        LibraryBatch::validate_contents(
+            self.library_id,
+            &self.records,
+            &self.state,
+            &self.resources,
+        )
+    }
+}
+
 /// A verified coverage image followed by an ordered suffix of real commits.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LibraryReplay {
-    pub checkpoint: Option<LibraryCheckpoint>,
+    /// Readers and the journal cache share this immutable baseline. Compaction
+    /// installs a new image while existing readers finish on the previous one.
+    pub checkpoint: Option<Arc<LibraryCheckpoint>>,
     pub commits: Vec<LibraryCommit>,
 }
 impl LibraryReplay {

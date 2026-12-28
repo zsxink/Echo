@@ -58,7 +58,7 @@ members (`echo-app`, `echo-core`, `echo-desktop`, `echo-object-store`, `echo-syn
 
 ## Rust dependencies (from `cargo metadata`)
 
-Complete lockfile graph, 623 third-party packages (conservative superset, see above).
+Complete lockfile graph, 624 third-party packages (conservative superset, see above).
 
 | Crate | Version | License | Source |
 | --- | --- | --- | --- |
@@ -308,6 +308,7 @@ Complete lockfile graph, 623 third-party packages (conservative superset, see ab
 | lofty_attr | 0.11.1 | MIT OR Apache-2.0 | https://github.com/Serial-ATA/lofty-rs |
 | log | 0.4.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/log |
 | lru-slab | 0.1.3 | MIT OR Apache-2.0 OR Zlib | https://github.com/Ralith/lru-slab |
+| lz4_flex | 1.0.1 | MIT | https://github.com/pseitz/lz4_flex |
 | markup5ever | 0.38.0 | MIT OR Apache-2.0 | https://github.com/servo/html5ever |
 | matchers | 0.2.0 | MIT | https://github.com/hawkw/matchers |
 | matchit | 0.8.4 | MIT AND BSD-3-Clause | https://github.com/ibraheemdev/matchit |

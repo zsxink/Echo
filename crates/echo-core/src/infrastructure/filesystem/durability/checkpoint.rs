@@ -86,7 +86,7 @@ pub(super) fn load(
         &coverage.state_snapshot,
         &coverage.resource_snapshot,
     ) {
-        (1, None, None, None) => {}
+        (1, None, None, None) => image.compact_state_payloads(),
         (2, Some(records), Some(states), Some(resources))
             if image.records.is_empty() && image.state.is_empty() && image.resources.is_empty() =>
         {
@@ -105,7 +105,7 @@ pub(super) fn load(
                 }
             }
             let states: BTreeMap<String, DurableStateChange> =
-                snapshot::load(registry, root, states)?;
+                snapshot::load_with(registry, root, states, LibraryCheckpoint::state_compactor())?;
             for (key, state) in &states {
                 if state.storage_key()? != *key {
                     return Err(invalid("snapshot state key mismatch"));
@@ -136,15 +136,7 @@ pub(super) fn load(
         {
             return Err(invalid("coverage checkpoint identity or checksum mismatch"));
         }
-        let mut validation = LibraryBatch::new(
-            uuid::Uuid::from_u128(1),
-            image.library_id,
-            crate::domain::library::durability::ChangeOrigin::Recovery,
-            image.records.clone(),
-        );
-        validation.state.clone_from(&image.state);
-        validation.resources.clone_from(&image.resources);
-        validation.validate()
+        image.validate_contents()
     })?;
     Ok(Some(image))
 }
@@ -336,7 +328,7 @@ pub(super) fn compact(
     };
     let contents = Contents::merge(replay, None)?;
     let format = manifest(registry, root)?;
-    let merged = LibraryCheckpoint {
+    let mut merged = LibraryCheckpoint {
         library_id: format.library_id,
         library_commit_seq: seq,
         head_digest: head.to_owned(),
@@ -436,6 +428,7 @@ pub(super) fn compact(
     // Receipts and the coverage image retain every user resource declaration;
     // media, candidate/conflict originals and unfinished publications are held.
     cleanup_covered(registry, cache, root, seq, hook)?;
+    merged.compact_state_payloads();
     super::trace_phase("coverage_compact", started);
     Ok(Some(merged))
 }
@@ -453,35 +446,18 @@ struct Contents<'a> {
 impl<'a> Contents<'a> {
     fn merge(replay: &'a LibraryReplay, extra: Option<&'a LibraryBatch>) -> Result<Self, Error> {
         let mut result = Self::default();
-        if let Some(image) = &replay.checkpoint {
-            for record in &image.records {
-                result.records.insert(
-                    serde_json::to_string(&record.record().object_key()?).map_err(|e| {
-                        Error::unavailable_with_source(
-                            "coverage key",
-                            "cannot encode typed object",
-                            e,
-                        )
-                    })?,
-                    record,
-                );
-            }
-            for state in &image.state {
-                result.states.insert(state.storage_key()?, state);
-            }
-            for resource in &image.resources {
-                result
-                    .resources
-                    .insert(resource.relative_path.clone(), resource);
-            }
-        }
-        for batch in replay
+        let baseline = replay
+            .checkpoint
+            .iter()
+            .map(|image| (&image.records, &image.state, &image.resources));
+        let suffix = replay
             .commits
             .iter()
             .map(|commit| &commit.batch)
             .chain(extra)
-        {
-            for record in &batch.records {
+            .map(|batch| (&batch.records, &batch.state, &batch.resources));
+        for (records, changes, resources) in baseline.chain(suffix) {
+            for record in records {
                 result.records.insert(
                     serde_json::to_string(&record.record().object_key()?).map_err(|e| {
                         Error::unavailable_with_source(
@@ -493,10 +469,10 @@ impl<'a> Contents<'a> {
                     record,
                 );
             }
-            for state in &batch.state {
+            for state in changes {
                 result.states.insert(state.storage_key()?, state);
             }
-            for resource in &batch.resources {
+            for resource in resources {
                 result
                     .resources
                     .insert(resource.relative_path.clone(), resource);
@@ -514,14 +490,13 @@ pub(super) fn preflight_capacity(
     // The merged view borrows the replay and the batch: a capacity check must
     // not copy the library it is checking.
     let contents = Contents::merge(replay, Some(batch))?;
-    portable::measure(
-        &(&contents.records, &contents.states, &contents.resources),
-        LIMIT,
-    )
-    .map_err(|_| invalid("coverage aggregate safety limit exceeded"))?;
-    snapshot::preflight(&contents.states)?;
-    snapshot::preflight(&contents.records)?;
-    snapshot::preflight(&contents.resources)?;
+    let states = snapshot::preflight_states(&contents.states)?;
+    let records = snapshot::preflight(&contents.records)?;
+    let resources = snapshot::preflight(&contents.resources)?;
+    // The original three-map JSON tuple adds two brackets and two commas.
+    if records + states + resources + 4 > LIMIT {
+        return Err(invalid("coverage aggregate safety limit exceeded"));
+    }
     // The materialization index is borrowed as well: only this batch's own
     // entries are new, and they are counted next to the existing ones.
     let mut files: BTreeMap<Cow<'_, str>, Cow<'_, str>> = materialized_files
@@ -537,7 +512,7 @@ pub(super) fn preflight_capacity(
     for state in &batch.state {
         files.insert(Cow::Owned(state_path(state)), Cow::Owned("0".repeat(64)));
     }
-    snapshot::preflight(&files)
+    snapshot::preflight(&files).map(drop)
 }
 
 pub(super) fn cleanup_covered(

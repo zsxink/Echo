@@ -95,8 +95,10 @@ fn configure_connection(connection: &Connection, writer: bool) -> Result<(), Err
     connection
         .busy_timeout(SQLITE_BUSY_TIMEOUT)
         .map_err(storage)?;
+    // Limit the private page cache of each pooled connection. Negative values
+    // are KiB regardless of the page size of an existing database.
     connection
-        .execute_batch("PRAGMA foreign_keys = ON;")
+        .execute_batch("PRAGMA foreign_keys = ON; PRAGMA cache_size = -512;")
         .map_err(storage)?;
     if writer {
         connection

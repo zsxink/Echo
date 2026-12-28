@@ -33,7 +33,7 @@ impl LibrarySyncRecoveryPort for SqliteDatabase {
                 .filter(|state| authorized(state, context))
                 .collect();
             let ledger = ledger::verified(&tx, context, &scoped)?;
-            let mut ordered: Vec<_> = retained.state.iter().collect();
+            let mut ordered = scoped.clone();
             ordered.sort_by_cached_key(|state| {
                 let target = state.key.as_ref().map(|key| &key.target);
                 match target {
@@ -45,12 +45,6 @@ impl LibrarySyncRecoveryPort for SqliteDatabase {
                 }
             });
             for state in ordered {
-                if !authorized(state, context) {
-                    // Facts outside this verified binding are not this
-                    // session's work. Preserve their existing status; their
-                    // bytes remain available to a later matching recovery.
-                    continue;
-                }
                 state.validate()?;
                 let result = match &state
                     .key
