@@ -8,7 +8,8 @@
 //! Split by responsibility:
 //!   · `geometry` — pure arithmetic in `AppKit` points, unit-tested everywhere.
 //!   · `detect` — the `NSScreen` FFI island (macOS only).
-//!   · `window` — Tauri window creation, `AppKit` post-processing and resizing.
+//!   · `strip` — native collapsed panel, artwork and motion.
+//!   · `window` — on-demand web controls and display observers.
 //!
 //! Only the geometry is compiled on non-macOS targets, so the platform gate is
 //! structural: there is no code path that can create this window elsewhere.
@@ -22,13 +23,15 @@ pub mod geometry;
 #[cfg(target_os = "macos")]
 pub mod detect;
 #[cfg(target_os = "macos")]
+mod strip;
+#[cfg(target_os = "macos")]
 pub mod window;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::AppHandle;
 
-/// Shared, lock-free state for the companion window.
+/// Shared state for the companion window.
 ///
 /// Three independent facts, deliberately not collapsed into one enum: the
 /// hardware can disappear while the preference stays on (closed lid), and the
@@ -38,6 +41,9 @@ pub struct NotchPlayer {
     available: AtomicBool,
     enabled: AtomicBool,
     expanded: AtomicBool,
+    // The panel can open after the last paused snapshot was published.
+    #[cfg(target_os = "macos")]
+    latest: std::sync::Mutex<Option<echo_desktop::runtime::player::UiPlayerSnapshot>>,
 }
 
 impl NotchPlayer {
@@ -49,6 +55,8 @@ impl NotchPlayer {
             available: AtomicBool::new(false),
             enabled: AtomicBool::new(enabled),
             expanded: AtomicBool::new(false),
+            #[cfg(target_os = "macos")]
+            latest: std::sync::Mutex::new(None),
         }
     }
 
@@ -95,6 +103,8 @@ impl NotchPlayer {
             // let the settings row explain the disabled state.
             tracing::warn!(%error, "notch player window is unavailable");
             self.available.store(false, Ordering::Relaxed);
+            self.set_expanded(false);
+            remove_window(app);
         }
         // Report the final verdict, not the pre-failure one: a caller that
         // answers an IPC request from this value must not claim the window is

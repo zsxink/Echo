@@ -2,3 +2,8 @@
 # Cargo 1.84+ honors the workspace MSRV when refreshing Cargo.lock.
 # Older Cargo versions continue using the checked-in compatible lockfile.
 incompatible-rust-versions = "fallback"
+
+[env]
+# The macOS desktop binary is the only jemalloc consumer. Release empty pages
+# even when recovery finishes and the worker stops allocating.
+JEMALLOC_SYS_WITH_MALLOC_CONF = "dirty_decay_ms:0,muzzy_decay_ms:0"

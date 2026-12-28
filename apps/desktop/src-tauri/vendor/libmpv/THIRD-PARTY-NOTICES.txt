@@ -45,7 +45,7 @@ SPDX identifiers referenced by this inventory:
   Zlib
 
 -------------------------------------------------------------------------------
-Rust dependencies (624 packages, conservative superset)
+Rust dependencies (626 packages, conservative superset)
 -------------------------------------------------------------------------------
   adler2 2.0.1 | 0BSD OR MIT OR Apache-2.0 | https://github.com/oyvindln/adler2
   aho-corasick 1.1.5 | Unlicense OR MIT | https://github.com/BurntSushi/aho-corasick
@@ -504,6 +504,8 @@ Rust dependencies (624 packages, conservative superset)
   thiserror-impl 2.0.21 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror
   thread_local 1.1.10 | MIT OR Apache-2.0 | https://github.com/Amanieu/thread_local-rs
   tiff 0.9.1 | MIT | https://github.com/image-rs/image-tiff
+  tikv-jemalloc-sys 0.6.1+5.3.0-1-ge13ca993e8ccb9ba9847cc330696e02839f328f7 | MIT/Apache-2.0 | https://github.com/tikv/jemallocator
+  tikv-jemallocator 0.6.1 | MIT/Apache-2.0 | https://github.com/tikv/jemallocator
   time 0.3.47 | MIT OR Apache-2.0 | https://github.com/time-rs/time
   time-core 0.1.8 | MIT OR Apache-2.0 | https://github.com/time-rs/time
   time-macros 0.2.27 | MIT OR Apache-2.0 | https://github.com/time-rs/time

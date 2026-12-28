@@ -245,6 +245,33 @@ describe("playback mode", () => {
 });
 
 describe("window growth protocol", () => {
+  it("opens on a cold native hover without waiting for a second pointer enter", async () => {
+    render(<NotchPlayer openOnMount />);
+    await waitFor(() => expect(root()).toHaveAttribute("data-expanded", "true"));
+    expect(capturedInvoke).toHaveBeenCalledWith("notch_player_set_expanded", { expanded: true });
+  });
+
+  it("cancels the pending native teardown on a quick return", async () => {
+    vi.useFakeTimers();
+    renderNotch();
+    fireEvent.pointerOver(root(), { relatedTarget: document.body });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.pointerLeave(root());
+    await act(async () => {
+      vi.advanceTimersByTime(140);
+    });
+    fireEvent.pointerOver(root(), { relatedTarget: document.body });
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(root()).toHaveAttribute("data-expanded", "true");
+    expect(capturedInvoke).not.toHaveBeenCalledWith("notch_player_set_expanded", {
+      expanded: false,
+    });
+  });
+
   it("awaits the resize before showing the expanded panel", async () => {
     renderNotch();
     expect(root()).toHaveAttribute("data-expanded", "false");
@@ -349,6 +376,11 @@ describe("window growth protocol", () => {
       vi.advanceTimersByTime(1000);
     });
     expect(root()).toHaveAttribute("data-expanded", "true");
+    fireEvent.pointerUp(window);
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(capturedInvoke).toHaveBeenCalledWith("notch_player_set_expanded", { expanded: false });
   });
 });
 

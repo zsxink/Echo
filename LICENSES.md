@@ -58,7 +58,7 @@ members (`echo-app`, `echo-core`, `echo-desktop`, `echo-object-store`, `echo-syn
 
 ## Rust dependencies (from `cargo metadata`)
 
-Complete lockfile graph, 624 third-party packages (conservative superset, see above).
+Complete lockfile graph, 626 third-party packages (conservative superset, see above).
 
 | Crate | Version | License | Source |
 | --- | --- | --- | --- |
@@ -519,6 +519,8 @@ Complete lockfile graph, 624 third-party packages (conservative superset, see ab
 | thiserror-impl | 2.0.21 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror |
 | thread_local | 1.1.10 | MIT OR Apache-2.0 | https://github.com/Amanieu/thread_local-rs |
 | tiff | 0.9.1 | MIT | https://github.com/image-rs/image-tiff |
+| tikv-jemalloc-sys | 0.6.1+5.3.0-1-ge13ca993e8ccb9ba9847cc330696e02839f328f7 | MIT/Apache-2.0 | https://github.com/tikv/jemallocator |
+| tikv-jemallocator | 0.6.1 | MIT/Apache-2.0 | https://github.com/tikv/jemallocator |
 | time | 0.3.47 | MIT OR Apache-2.0 | https://github.com/time-rs/time |
 | time-core | 0.1.8 | MIT OR Apache-2.0 | https://github.com/time-rs/time |
 | time-macros | 0.2.27 | MIT OR Apache-2.0 | https://github.com/time-rs/time |
