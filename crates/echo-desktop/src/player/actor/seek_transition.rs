@@ -27,6 +27,9 @@ const FLOOR_HOLD: Duration = Duration::from_millis(50);
 const GAIN_FLOOR_DB: f64 = -96.0;
 const RESTART_LIMIT: Duration = Duration::from_millis(500);
 const UNITY_RETRIES: u8 = 2;
+/// How far a `time-pos` report may sit from a seek target and still be its
+/// echo — the window `ffi::Handle::seek_settled_at` accepts for a settled seek.
+const SEEK_ECHO_TOLERANCE: f64 = 0.125;
 
 #[derive(Default)]
 enum Stage {
@@ -82,6 +85,12 @@ pub(super) struct SeekTransition {
     // before its events can be distinguished from a fresh protected seek.
     readiness: Readiness,
     later: Option<f64>,
+    // The target of the last direct (unprotected) seek. mpv replays its
+    // observed properties in the same instant a restore seek is issued at
+    // `FileLoaded`, so the first `time-pos` report can still be the pre-seek
+    // position. The target is held until mpv echoes it; see
+    // [`Self::accepts_position`].
+    held_target: Option<f64>,
     last_gain_write: Option<Instant>,
 }
 
@@ -101,7 +110,11 @@ impl SeekTransition {
         backend: &mut impl Backend,
     ) -> Option<f64> {
         if !backend.supports_seek_gain() {
-            return seek(backend, target);
+            let position = seek(backend, target);
+            if position.is_some() {
+                self.held_target = Some(target);
+            }
+            return position;
         }
         if audible
             && !self.abandoned_fence
@@ -289,6 +302,28 @@ impl SeekTransition {
     pub(super) fn new_file(&mut self, backend: &mut impl Backend) {
         self.cancel(backend);
         self.readiness = Readiness::BeforeFileLoaded;
+        self.held_target = None;
+    }
+
+    /// Whether the actor adopts a `time-pos` report of `value`.
+    ///
+    /// A direct seek is issued in the same instant mpv replays its observed
+    /// properties — a restore seek at `FileLoaded` — so the first report can
+    /// still carry the pre-seek position, and a paused transport publishes no
+    /// later tick to correct it: the actor used to adopt that stale value and
+    /// the 播放进度条 sat at zero until the user pressed 播放. Until mpv
+    /// echoes the target, a differing report is that stale value. The echo
+    /// ends the hold, and so does a running transport: its reports are live,
+    /// so a seek mpv never echoed (one clamped to the end of the track) must
+    /// not freeze the position once playback has started.
+    pub(super) fn accepts_position(&mut self, value: f64, playing: bool) -> bool {
+        match self.held_target {
+            Some(target) if !playing && (value - target).abs() > SEEK_ECHO_TOLERANCE => false,
+            _ => {
+                self.held_target = None;
+                true
+            }
+        }
     }
 
     pub(super) const fn file_loaded(&mut self) {
@@ -357,6 +392,7 @@ impl SeekTransition {
     ) -> Option<f64> {
         let position = seek(backend, target);
         if position.is_some() {
+            self.held_target = Some(target);
             self.readiness = Readiness::DirectSeek {
                 target,
                 started: false,
@@ -447,6 +483,17 @@ impl<B: Backend> ActorLoop<B> {
             || (matches!(command, PlayerCommand::TogglePlayPause)
                 && self.state == PlaybackState::Paused);
         !may_resume || self.seek_transition.confirm_playable(&mut self.backend)
+    }
+
+    /// Adopt a `time-pos` report unless it is the pre-seek echo of a held
+    /// seek ([`SeekTransition::accepts_position`]).
+    pub(super) fn observe_position(&mut self, value: f64) {
+        if self
+            .seek_transition
+            .accepts_position(value, self.state == PlaybackState::Playing)
+        {
+            self.position = Some(value);
+        }
     }
 
     pub(super) fn request_seek(&mut self, position: f64) {

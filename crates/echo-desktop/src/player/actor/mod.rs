@@ -590,7 +590,7 @@ impl<B: Backend> ActorLoop<B> {
                     // snapshots through the IPC bridge.
                     let mut discrete = false;
                     match name.as_str() {
-                        "time-pos" => self.position = Some(value),
+                        "time-pos" => self.observe_position(value),
                         "duration" => {
                             // `duration` is per-file metadata, not a continuous
                             // clock: mpv reports it once after load. A paused
