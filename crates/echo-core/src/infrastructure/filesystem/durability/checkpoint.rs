@@ -13,6 +13,7 @@ use crate::infrastructure::filesystem::RootRegistry;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -74,57 +75,75 @@ pub(super) fn load(
     registry: &RootRegistry,
     cache: &super::ValidationCache,
     root: LibraryRootId,
-) -> Result<Option<LibraryCheckpoint>, Error> {
+) -> Result<Option<Arc<LibraryCheckpoint>>, Error> {
     let Some(raw) = portable::read(registry, root, ANCHOR, LIMIT)? else {
         return Ok(None);
     };
     let coverage: Coverage = decode(&raw)?;
     let mut image = coverage.image;
-    match (
+    // A replay may still hold exactly this v2 anchor. Recheck the live leaf
+    // bytes, without allocating a second copy of the decoded library.
+    let shared = cache.shared_image(root, &raw);
+    let image = match (
         coverage.version,
         &coverage.record_snapshot,
         &coverage.state_snapshot,
         &coverage.resource_snapshot,
     ) {
-        (1, None, None, None) => image.compact_state_payloads(),
+        (1, None, None, None) => {
+            image.compact_state_payloads();
+            Arc::new(image)
+        }
         (2, Some(records), Some(states), Some(resources))
             if image.records.is_empty() && image.state.is_empty() && image.resources.is_empty() =>
         {
-            let records: BTreeMap<String, PortableRecordEnvelope> =
-                snapshot::load(registry, root, records)?;
-            for (key, record) in &records {
-                if serde_json::to_string(&record.record().object_key()?).map_err(|error| {
-                    Error::unavailable_with_source(
-                        "snapshot record",
-                        "cannot encode typed key",
-                        error,
-                    )
-                })? != *key
+            if let Some(shared) = shared {
+                for snapshot in [records, states, resources] {
+                    snapshot::verify(registry, root, snapshot)?;
+                }
+                shared
+            } else {
+                let records: BTreeMap<String, PortableRecordEnvelope> =
+                    snapshot::load(registry, root, records)?;
+                for (key, record) in &records {
+                    if serde_json::to_string(&record.record().object_key()?).map_err(|error| {
+                        Error::unavailable_with_source(
+                            "snapshot record",
+                            "cannot encode typed key",
+                            error,
+                        )
+                    })? != *key
+                    {
+                        return Err(invalid("snapshot record key mismatch"));
+                    }
+                }
+                let states: BTreeMap<String, DurableStateChange> = snapshot::load_with(
+                    registry,
+                    root,
+                    states,
+                    LibraryCheckpoint::state_compactor(),
+                )?;
+                for (key, state) in &states {
+                    if state.storage_key()? != *key {
+                        return Err(invalid("snapshot state key mismatch"));
+                    }
+                }
+                let resources: BTreeMap<String, DurableResource> =
+                    snapshot::load(registry, root, resources)?;
+                if resources
+                    .iter()
+                    .any(|(key, resource)| key != &resource.relative_path)
                 {
-                    return Err(invalid("snapshot record key mismatch"));
+                    return Err(invalid("snapshot resource key mismatch"));
                 }
+                image.records = records.into_values().collect();
+                image.state = states.into_values().collect();
+                image.resources = resources.into_values().collect();
+                Arc::new(image)
             }
-            let states: BTreeMap<String, DurableStateChange> =
-                snapshot::load_with(registry, root, states, LibraryCheckpoint::state_compactor())?;
-            for (key, state) in &states {
-                if state.storage_key()? != *key {
-                    return Err(invalid("snapshot state key mismatch"));
-                }
-            }
-            let resources: BTreeMap<String, DurableResource> =
-                snapshot::load(registry, root, resources)?;
-            if resources
-                .iter()
-                .any(|(key, resource)| key != &resource.relative_path)
-            {
-                return Err(invalid("snapshot resource key mismatch"));
-            }
-            image.records = records.into_values().collect();
-            image.state = states.into_values().collect();
-            image.resources = resources.into_values().collect();
         }
         _ => return Err(invalid("unsupported coverage snapshot")),
-    }
+    };
     // Ownership is contextual and must never be certified by a body cache.
     if image.library_id != manifest(registry, root)?.library_id {
         return Err(invalid("coverage checkpoint identity or checksum mismatch"));
@@ -138,6 +157,7 @@ pub(super) fn load(
         }
         image.validate_contents()
     })?;
+    cache.share_image(root, raw.as_bytes(), &image);
     Ok(Some(image))
 }
 
@@ -321,7 +341,7 @@ pub(super) fn compact(
     root: LibraryRootId,
     replay: &LibraryReplay,
     hook: &mut Hook<'_>,
-) -> Result<Option<LibraryCheckpoint>, Error> {
+) -> Result<Option<Arc<LibraryCheckpoint>>, Error> {
     let started = std::time::Instant::now();
     let Some((seq, head)) = replay.head() else {
         return Ok(None);
@@ -379,6 +399,7 @@ pub(super) fn compact(
         previous.as_ref().map(|snapshots| &snapshots.resources),
         hook,
     )?;
+    drop(contents);
     let image = LibraryCheckpoint {
         library_id: merged.library_id,
         library_commit_seq: merged.library_commit_seq,
@@ -397,15 +418,8 @@ pub(super) fn compact(
         resource_snapshot: Some(resource_snapshot),
     };
     hook("coverage", 0)?;
-    io::publish(
-        registry,
-        root,
-        ANCHOR,
-        &portable::encode(&coverage, LIMIT)?,
-        false,
-        "coverage",
-        hook,
-    )?;
+    let published = portable::encode(&coverage, LIMIT)?;
+    io::publish(registry, root, ANCHOR, &published, false, "coverage", hook)?;
     // The full graph (both roots and every referenced leaf) is re-flushed before
     // destructive GC. A visible root alone is not proof after an interrupted sync.
     let materialized = super::materialization_checkpoint(registry, root)?;
@@ -425,12 +439,18 @@ pub(super) fn compact(
         ],
         hook,
     )?;
+    drop(materialized);
     // Receipts and the coverage image retain every user resource declaration;
     // media, candidate/conflict originals and unfinished publications are held.
     cleanup_covered(registry, cache, root, seq, hook)?;
     merged.compact_state_payloads();
+    // GC verified the publication using a temporary image. Tie the weak
+    // reference to the baseline the writer actually retains, and only to
+    // the bytes we published, never a subsequent read of the anchor.
+    let image = Arc::new(merged);
+    cache.share_image(root, &published, &image);
     super::trace_phase("coverage_compact", started);
-    Ok(Some(merged))
+    Ok(Some(image))
 }
 
 /// The merged view of everything a coverage image would publish.
@@ -493,6 +513,7 @@ pub(super) fn preflight_capacity(
     let states = snapshot::preflight_states(&contents.states)?;
     let records = snapshot::preflight(&contents.records)?;
     let resources = snapshot::preflight(&contents.resources)?;
+    drop(contents);
     // The original three-map JSON tuple adds two brackets and two commas.
     if records + states + resources + 4 > LIMIT {
         return Err(invalid("coverage aggregate safety limit exceeded"));

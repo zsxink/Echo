@@ -25,6 +25,55 @@
   border: 0;
 }
 
+/* WebKit repaints a large backing surface as the native thumb advances.
+ * Composite the same 12px thumb while playing and let the native range draw
+ * itself on interaction. The range always handles input and accessibility. */
+.progress-thumb {
+  display: none;
+}
+
+@media (forced-colors: none) {
+  :root[data-platform="macos"] .playerbar[data-playing="true"] .progress-fill {
+    will-change: transform;
+  }
+
+  :root[data-platform="macos"]
+    .playerbar[data-playing="true"]
+    .progress:enabled:not(:hover, :focus-visible, :active) {
+    opacity: 0;
+  }
+
+  :root[data-platform="macos"]
+    .playerbar[data-playing="true"]
+    .progress:enabled:not(:hover, :focus-visible, :active)
+    + .progress-thumb {
+    display: block;
+    position: absolute;
+    top: -2px;
+    left: 0;
+    width: calc(100% - 12px);
+    height: 12px;
+    pointer-events: none;
+    will-change: transform;
+  }
+
+  .progress-thumb::before {
+    content: "";
+    display: block;
+    box-sizing: border-box;
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--bg);
+    background: var(--accent);
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent), var(--border) 62%);
+  }
+
+  body.player-mode-open .progress-thumb::before {
+    background: var(--accent-strong);
+  }
+}
+
 /* --- real-library states the prototype's sample data never shows ---------- */
 .track-row.is-missing,
 .track-row.is-pending-delete {

@@ -21,7 +21,7 @@ fn chain(registry: &RootRegistry, root: LibraryRootId) -> Result<LibraryReplay, 
     super::chain(registry, &ValidationCache::default(), root)
 }
 fn recover(registry: &RootRegistry, root: LibraryRootId) -> Result<LibraryReplay, Error> {
-    super::recover(registry, &ValidationCache::default(), root)
+    super::recover(registry, &ValidationCache::default(), root).map(WriteSessionState::into_replay)
 }
 fn recover_with_hook(
     registry: &RootRegistry,
@@ -29,6 +29,7 @@ fn recover_with_hook(
     hook: &mut Hook<'_>,
 ) -> Result<LibraryReplay, Error> {
     super::recover_with_hook(registry, &ValidationCache::default(), root, hook)
+        .map(WriteSessionState::into_replay)
 }
 fn commit(
     registry: &RootRegistry,

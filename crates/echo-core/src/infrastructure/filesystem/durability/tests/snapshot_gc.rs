@@ -90,7 +90,7 @@ fn library_durability_compaction_reuses_unchanged_coverage_shards() {
             .checkpoint
             .as_deref()
             .expect("the anchor is the whole baseline"),
-        &image,
+        image.as_ref(),
         "reusing shards leaves the same baseline as a full publication"
     );
 }

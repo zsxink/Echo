@@ -76,6 +76,8 @@ mod dialogs;
 #[cfg(target_os = "macos")]
 mod macos_now_playing;
 #[cfg(target_os = "macos")]
+mod macos_position;
+#[cfg(target_os = "macos")]
 mod macos_status_row;
 #[cfg(any(target_os = "macos", test))]
 mod macos_window_lifecycle;
@@ -720,9 +722,14 @@ fn wire_composition(
     let snapshot_handle = handle.clone();
     let queue_handle = handle.clone();
     let effects_handle = handle;
+    #[cfg(target_os = "macos")]
+    let positions = macos_position::SnapshotStream::default();
     let emitters = player::PlayerEmitters {
         snapshot: Box::new(move |ui| {
+            #[cfg(not(target_os = "macos"))]
             let _ = snapshot_handle.emit(events::PLAYER_SNAPSHOT_EVENT, &ui);
+            #[cfg(target_os = "macos")]
+            positions.publish(&snapshot_handle, &ui);
             #[cfg(target_os = "macos")]
             notch::window::publish(&snapshot_handle, ui);
         }),

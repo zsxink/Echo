@@ -1,8 +1,9 @@
 /**
  * The shared playback-position ticker (design §2.1).
  *
- * One `requestAnimationFrame` chain per window advances the playback position
- * at frame rate. The value never passes through React state: the progress fill
+ * One scheduler per window advances the playback position. Frame-rate listeners
+ * use `requestAnimationFrame`; element-only surfaces use a publish-rate timer.
+ * The value never passes through React state: the progress fill
  * is driven by a CSS custom property written straight onto the element, and
  * the lyrics column listens for the position without re-rendering.
  *
@@ -12,7 +13,7 @@
  * once, synchronously, so a seek made while paused still moves the fill and
  * the lyric line.
  *
- * The chain runs at frame rate, but the *style* is not rewritten at frame rate:
+ * The *style* is not rewritten at frame rate:
  * the fill's custom property carries the target of the progress and is written
  * at the publish rate (see {@link STYLE_WRITE_INTERVAL_MS}). Writing it every
  * frame made the browser recompute the element's style and its compositing
@@ -21,7 +22,7 @@
  *
  * The module is a singleton per JavaScript realm. Each window (the main
  * window and the notch player) runs in its own realm, so every window owns
- * exactly one chain — shared by all of its progress surfaces.
+ * exactly one scheduler shared by all of its progress surfaces.
  */
 
 /** The authoritative playback fact the ticker interpolates from. */
@@ -95,17 +96,19 @@ class SharedPositionTicker implements PositionTicker {
   private anchor: PlaybackAnchor = { playing: false, position: null, duration: null, at: 0 };
   /** The pending animation frame; `0` means the chain is parked. */
   private frame = 0;
+  /** The pending publish-rate timer for element-only playback surfaces. */
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  private watchingVisibility = false;
 
   setAnchor(anchor: PlaybackAnchor): void {
     this.anchor = anchor;
+    this.sync();
     if (!this.shouldRun()) {
       // Parked: publish the resting position once so a paused seek or a
       // stopped track still moves the fill and the current lyric line.
-      this.stop();
       this.emit(this.currentPosition(), true);
-      return;
     }
-    this.start();
   }
 
   subscribeElement(element: HTMLElement, duration: () => number): Unsubscribe {
@@ -147,46 +150,71 @@ class SharedPositionTicker implements PositionTicker {
     return this.elements.size > 0 || this.listeners.size > 0;
   }
 
-  private sync(): void {
-    if (this.shouldRun()) {
-      this.start();
-      return;
+  private readonly sync = (): void => {
+    // Timers, unlike animation frames, can keep firing in a hidden web view.
+    // Resume from the latest anchor rather than replaying missed ticks.
+    const active = this.shouldRun();
+    if (active !== this.watchingVisibility) {
+      if (active) document.addEventListener("visibilitychange", this.sync);
+      else document.removeEventListener("visibilitychange", this.sync);
+      this.watchingVisibility = active;
     }
-    this.stop();
-  }
+    const visible = active && !document.hidden;
+    const needsFrames = visible && this.listeners.size > 0;
+    if (!needsFrames && this.frame !== 0) {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+    }
+    if ((!visible || needsFrames) && this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (!visible) return;
+    if (needsFrames) {
+      if (this.frame === 0) this.frame = requestAnimationFrame(this.tick);
+    } else {
+      // An anchor can carry a seek even if the next periodic write is pending.
+      const delay = this.writeFills(this.currentPosition(), false);
+      if (this.timer === null) this.timer = setTimeout(this.publish, delay);
+    }
+  };
 
-  private start(): void {
-    if (this.frame !== 0) return;
-    this.frame = requestAnimationFrame(this.tick);
-  }
-
-  private stop(): void {
-    if (this.frame === 0) return;
-    cancelAnimationFrame(this.frame);
-    this.frame = 0;
-  }
+  private readonly publish = (): void => {
+    this.timer = null;
+    this.sync();
+  };
 
   private readonly tick = (): void => {
     this.frame = 0;
-    const position = this.currentPosition();
-    if (position === null) return;
-    this.emit(position);
-    this.frame = requestAnimationFrame(this.tick);
+    this.emit(this.currentPosition());
+    // A listener may have paused playback or changed the subscription set.
+    if (this.shouldRun() && this.listeners.size > 0 && this.frame === 0 && !document.hidden) {
+      this.frame = requestAnimationFrame(this.tick);
+    }
   };
 
   private emit(position: number | null, force = false): void {
+    this.writeFills(position, force);
+    if (position === null) return;
+    for (const listener of this.listeners) listener(position);
+  }
+
+  /** Return the delay until the earliest fill is due again. */
+  private writeFills(position: number | null, force: boolean): number {
     const now = performance.now();
+    let next = STYLE_WRITE_INTERVAL_MS;
     for (const [element, state] of this.elements) {
       const total = state.duration();
       const ratio = position !== null && total > 0 ? Math.max(0, Math.min(1, position / total)) : 0;
-      if (!force && !this.due(state, ratio, now)) continue;
-      element.style.setProperty("--play-progress", String(ratio));
-      state.written = true;
-      state.lastWriteAt = now;
-      state.lastRatio = ratio;
+      if (force || this.due(state, ratio, now)) {
+        element.style.setProperty("--play-progress", String(ratio));
+        state.written = true;
+        state.lastWriteAt = now;
+        state.lastRatio = ratio;
+      }
+      next = Math.min(next, STYLE_WRITE_INTERVAL_MS - (now - state.lastWriteAt));
     }
-    if (position === null) return;
-    for (const listener of this.listeners) listener(position);
+    return Math.max(1, Math.ceil(next));
   }
 
   /**

@@ -18,6 +18,34 @@ pub(super) struct Snapshot {
     entries: usize,
 }
 
+impl Snapshot {
+    /// In deterministic shard order. A missing leaf, unsafe path or weak
+    /// filesystem identity disables reuse, leaving full verification intact.
+    pub(super) fn stamps(
+        &self,
+        registry: &RootRegistry,
+        root: LibraryRootId,
+    ) -> Option<Vec<super::FileStamp>> {
+        // Our Windows stamp has creation time, not change time. A same-size
+        // edit can restore the modification time, so keep verifying bytes.
+        if !cfg!(unix) {
+            return None;
+        }
+        let directory = portable::path(registry, root, DIRECTORY).ok()?;
+        self.shards
+            .values()
+            .map(|digest| {
+                if !crate::domain::library::durability::valid_digest(digest) {
+                    return None;
+                }
+                let path = directory.join(format!("{digest}.json"));
+                let stamp = super::super::stamp::capture_path(&path).ok()?;
+                stamp.is_strong().then_some(stamp)
+            })
+            .collect()
+    }
+}
+
 fn bucket_index(key: &str) -> u8 {
     blake3::hash(key.as_bytes()).as_bytes()[0]
 }
@@ -264,10 +292,46 @@ pub(super) fn load_with<T: DeserializeOwned>(
     mut prepare: impl FnMut(std::collections::btree_map::ValuesMut<'_, String, T>),
 ) -> Result<BTreeMap<String, T>, Error> {
     let started = std::time::Instant::now();
+    let mut result = BTreeMap::new();
+    visit_verified(registry, root, snapshot, |prefix, bytes| {
+        let mut values: BTreeMap<String, T> = decode(bytes)?;
+        if values.is_empty() || values.keys().any(|key| bucket(key) != prefix) {
+            return Err(invalid("snapshot leaf has an invalid key partition"));
+        }
+        prepare(values.values_mut());
+        for (key, value) in values {
+            if result.insert(key, value).is_some() {
+                return Err(invalid("duplicate snapshot key"));
+            }
+        }
+        Ok(())
+    })?;
+    if result.len() != snapshot.entries {
+        return Err(invalid("snapshot entry count mismatch"));
+    }
+    super::trace_phase("snapshot_load", started);
+    Ok(result)
+}
+
+/// A previously decoded image only proves the contents of its exact leaf
+/// digests. Audit the files again at strict boundaries, one leaf at a time.
+pub(super) fn verify(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+    snapshot: &Snapshot,
+) -> Result<(), Error> {
+    visit_verified(registry, root, snapshot, |_, _| Ok(()))
+}
+
+fn visit_verified(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+    snapshot: &Snapshot,
+    mut visit: impl FnMut(&str, &str) -> Result<(), Error>,
+) -> Result<(), Error> {
     if snapshot.shards.len() > 256 {
         return Err(invalid("snapshot fanout safety limit exceeded"));
     }
-    let mut result = BTreeMap::new();
     let mut total = 0_usize;
     let mut paths = BTreeMap::new();
     let mut prefixes = BTreeMap::new();
@@ -297,24 +361,9 @@ pub(super) fn load_with<T: DeserializeOwned>(
                     "snapshot leaf checksum or aggregate limit mismatch",
                 ));
             }
-            let mut values: BTreeMap<String, T> = decode(bytes)?;
-            if values.is_empty() || values.keys().any(|key| bucket(key) != **prefix) {
-                return Err(invalid("snapshot leaf has an invalid key partition"));
-            }
-            prepare(values.values_mut());
-            for (key, value) in values {
-                if result.insert(key, value).is_some() {
-                    return Err(invalid("duplicate snapshot key"));
-                }
-            }
-            Ok(())
+            visit(prefix, bytes)
         },
-    )?;
-    if result.len() != snapshot.entries {
-        return Err(invalid("snapshot entry count mismatch"));
-    }
-    super::trace_phase("snapshot_load", started);
-    Ok(result)
+    )
 }
 
 /// The two current durable roots are the complete graph for snapshot leaves.

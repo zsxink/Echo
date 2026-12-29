@@ -25,6 +25,7 @@ fn catch_up_counting_checkpoints(
     hook: &mut Hook<'_>,
 ) -> Result<LibraryReplay, Error> {
     super::catch_up_projection(registry, &ValidationCache::default(), root, None, hook)
+        .map(WriteSessionState::into_replay)
 }
 
 #[test]

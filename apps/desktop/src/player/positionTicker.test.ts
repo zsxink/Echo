@@ -1,7 +1,7 @@
 /**
  * The shared playback-position ticker (design §2.1).
  *
- * The ticker is the window's only `requestAnimationFrame` chain. These cases
+ * The ticker owns the window's only position scheduler. These cases
  * pin the contract the renderer depends on:
  *  - one chain for every subscriber, not one per surface;
  *  - the chain parks as soon as the transport stops;
@@ -21,6 +21,7 @@ let nextFrame: number;
 let clock: number;
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   frames = new Map();
   nextFrame = 0;
   clock = 1000;
@@ -36,6 +37,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  positionTicker.setAnchor(anchor(null, false));
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -45,6 +48,12 @@ function flushFrame(): void {
   const pending = [...frames.entries()];
   frames.clear();
   for (const [, callback] of pending) callback(clock);
+}
+
+/** Advance both the timer scheduler and the interpolation clock. */
+function advanceTime(ms: number): void {
+  clock += ms;
+  vi.advanceTimersByTime(ms);
 }
 
 function anchor(position: number | null, playing = true) {
@@ -105,8 +114,7 @@ describe("the shared position ticker", () => {
 
     expect(element.style.getPropertyValue("--play-progress")).toBe("0.25");
 
-    clock = 1500;
-    flushFrame();
+    advanceTime(500);
     expect(Number(element.style.getPropertyValue("--play-progress"))).toBeCloseTo(30.5 / 120, 6);
 
     stop();
@@ -121,8 +129,7 @@ describe("the shared position ticker", () => {
     let last = element.style.getPropertyValue("--play-progress");
     // A second of frames — the property must not be rewritten on every one.
     for (let step = 0; step < 62; step += 1) {
-      clock += 16;
-      flushFrame();
+      advanceTime(16);
       const current = element.style.getPropertyValue("--play-progress");
       if (current === last) continue;
       writes += 1;
@@ -143,12 +150,86 @@ describe("the shared position ticker", () => {
     // A seek lands as a new anchor; the bar must not wait for the next
     // publish interval to move.
     positionTicker.setAnchor(anchor(90));
-    clock += 16;
-    flushFrame();
-
     expect(Number(element.style.getPropertyValue("--play-progress"))).toBeCloseTo(90 / 120, 3);
 
     stop();
+  });
+
+  it("keeps publishing element-only progress without requesting animation frames", () => {
+    const element = document.createElement("span");
+    positionTicker.setAnchor(anchor(10));
+    const stop = positionTicker.subscribeElement(element, () => 100);
+    expect(frames.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(1);
+    for (let step = 1; step <= 5; step += 1) {
+      advanceTime(100);
+      expect(Number(element.style.getPropertyValue("--play-progress"))).toBeCloseTo(
+        (10 + step / 10) / 100,
+      );
+      expect(vi.getTimerCount()).toBe(1);
+    }
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("parks hidden fills and resumes from the newest anchor without stacking timers", () => {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const element = document.createElement("span");
+    positionTicker.setAnchor(anchor(10));
+    const stop = positionTicker.subscribeElement(element, () => 100);
+    advanceTime(50);
+    positionTicker.setAnchor(anchor(10.05));
+    expect(vi.getTimerCount()).toBe(1);
+    advanceTime(50);
+    expect(Number(element.style.getPropertyValue("--play-progress"))).toBeCloseTo(0.101, 6);
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(vi.getTimerCount()).toBe(0);
+    positionTicker.setAnchor(anchor(30));
+    advanceTime(200);
+    expect(Number(element.style.getPropertyValue("--play-progress"))).toBeCloseTo(0.101, 6);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(Number(element.style.getPropertyValue("--play-progress"))).toBeCloseTo(0.302, 6);
+    expect(vi.getTimerCount()).toBe(1);
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("switches between timer and frame listeners and cleans up on pause", () => {
+    const element = document.createElement("span");
+    positionTicker.setAnchor(anchor(10));
+    const stopElement = positionTicker.subscribeElement(element, () => 100);
+    const listener = vi.fn();
+    const stopListener = positionTicker.subscribePosition(listener);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(frames.size).toBe(1);
+    clock += 16;
+    flushFrame();
+    expect(listener).toHaveBeenLastCalledWith(10.016);
+    stopListener();
+    expect(frames.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(1);
+    positionTicker.setAnchor(anchor(55, false));
+    expect(vi.getTimerCount()).toBe(0);
+    expect(element.style.getPropertyValue("--play-progress")).toBe("0.55");
+    stopElement();
+  });
+
+  it("does not restart the frame chain when its last listener unsubscribes during a frame", () => {
+    const element = document.createElement("span");
+    positionTicker.setAnchor(anchor(10));
+    const stopElement = positionTicker.subscribeElement(element, () => 100);
+    const stopListener = positionTicker.subscribePosition(() => {
+      stopListener();
+    });
+    clock += 16;
+    flushFrame();
+    expect(frames.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(1);
+    advanceTime(100);
+    expect(Number(element.style.getPropertyValue("--play-progress"))).toBeCloseTo(0.10116);
+    stopElement();
   });
 
   it("re-anchors the estimate on every authoritative position", () => {

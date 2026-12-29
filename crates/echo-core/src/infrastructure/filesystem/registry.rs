@@ -191,7 +191,7 @@ enum MissingPath {
     Stop,
 }
 
-fn linked(metadata: &std::fs::Metadata) -> bool {
+pub(super) fn linked(metadata: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;

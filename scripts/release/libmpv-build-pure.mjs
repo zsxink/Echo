@@ -167,15 +167,16 @@ export function rewritePkgConfigPrefix(text, stagingPrefix) {
     .join("\n");
 }
 
-export function parseOtoolLibraries(output) {
+export function parseOtoolLibraries(output, installIds = []) {
   // `otool -L` prints the inspected path first, then one reference per line.
-  // The first reference is the file's own LC_ID_DYLIB, not a dependency; the
-  // install-name planner drops self references.
+  // A staged dylib's LC_ID_DYLIB can name a shorter version than its real
+  // filename. Only omit the exact IDs reported by otool -D when supplied.
   return String(output ?? "")
     .split("\n")
     .slice(1)
     .map((line) => line.trim().split(/\s+/)[0])
-    .filter((ref) => ref.startsWith("/") || ref.startsWith("@"));
+    .filter((ref) => ref.startsWith("/") || ref.startsWith("@"))
+    .filter((ref) => !installIds.includes(ref));
 }
 
 export function normalizeDylibName(name) {

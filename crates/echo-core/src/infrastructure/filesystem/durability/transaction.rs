@@ -185,7 +185,7 @@ pub(in crate::infrastructure::filesystem) fn commit_edit(
                 checkpoint::compact(registry, cache, root, &recovered.replay, hook)?
             {
                 recovered.replay = LibraryReplay {
-                    checkpoint: Some(image.into()),
+                    checkpoint: Some(image),
                     commits: Vec::new(),
                 };
             }

@@ -22,10 +22,9 @@
  * resolved through the same `song_cover_keys` batch lookup the song list uses;
  * a song with no embedded artwork keeps the prototype's vinyl placeholder.
  *
- * The seek range accepts fractional seconds so its thumb follows every frame;
- * arrow keys still seek by 5 seconds, and volume uses `step=0.05` (task 11.8).
- * the visual progress fill is isolated in PlayerProgress and transformed from
- * the same interpolated position as the native seek thumb.
+ * The seek range follows fractional position updates from the player. Arrow
+ * keys seek by 5 seconds, and volume uses `step=0.05` (task 11.8).
+ * PlayerProgress owns the position subscription and the interpolated fill.
  */
 
 import { useEffect, useState, type CSSProperties, type RefObject } from "react";
@@ -90,7 +89,6 @@ export function PlayerBar({
   const artwork =
     coverKey && failedCoverId !== (songId ?? coverKey) ? assetUrl(coverKey, "list") : null;
 
-  // rAF-interpolated so the bar/滑块 glide instead of stepping per snapshot.
   // mpv can report duration after its paused restore snapshot. The library
   // detail is already authoritative metadata for this song, so use it as a
   // temporary range fallback: restored progress is immediately visible and

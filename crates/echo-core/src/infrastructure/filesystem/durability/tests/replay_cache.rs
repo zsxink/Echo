@@ -81,7 +81,9 @@ fn replay_cache_compaction_publishes_the_baseline_a_full_reread_returns() {
 
     // The published image is exactly what a full journal re-read produces.
     let reread = chain(&registry, root).unwrap();
-    assert_eq!(Some(&image), reread.checkpoint.as_deref());
+    assert_eq!(Some(&image), reread.checkpoint.as_ref());
+    let verified = plane.recover(root).unwrap().checkpoint.unwrap();
+    assert!(Arc::ptr_eq(&image, &verified));
     assert!(reread.commits.is_empty());
 }
 
@@ -347,4 +349,208 @@ fn replay_cache_catch_up_reuses_the_cached_replay_and_refreshes_it() {
         .unwrap();
     assert_eq!(again, warm);
     assert_eq!(plane.validation_cache.counts(), counts);
+}
+
+#[test]
+fn strict_recovery_shares_a_live_image_but_rechecks_the_published_bytes() {
+    let (dir, registry, root, library, plane) = fixture();
+    let change = batch(library, uuid::Uuid::new_v4(), "checked");
+    commit(&registry, root, &change).unwrap();
+    checkpoint::compact(
+        &registry,
+        &plane.validation_cache,
+        root,
+        &chain(&registry, root).unwrap(),
+        &mut |_, _| Ok(()),
+    )
+    .unwrap();
+
+    let warm = plane.recover(root).unwrap().checkpoint.unwrap();
+    let again = plane.recover(root).unwrap().checkpoint.unwrap();
+    assert!(Arc::ptr_eq(&warm, &again));
+    assert_eq!(plane.persisted_head_sequence(root).unwrap(), Some(1));
+
+    let raw = std::fs::read(dir.path().join(ANCHOR)).unwrap();
+    let coverage: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    let digest = coverage["record_snapshot"]["shards"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()
+        .as_str()
+        .unwrap();
+    let leaf = dir
+        .path()
+        .join(format!("echo/state/checkpoint-chunks/{digest}.json"));
+    let contents = std::fs::read_to_string(&leaf).unwrap();
+    let damaged = contents.replace("checked", "damaged");
+    assert_ne!(damaged, contents);
+    assert_eq!(damaged.len(), contents.len());
+    std::fs::write(&leaf, damaged).unwrap();
+    assert!(plane.recover(root).is_err());
+    assert!(plane.persisted_head_sequence(root).is_err());
+    assert!(plane.list_records(root, RecordKind::Playlist).is_err());
+    std::fs::write(&leaf, contents).unwrap();
+    assert_eq!(plane.persisted_head_sequence(root).unwrap(), Some(1));
+
+    let foreign = LibraryManifest::new(LibraryId::from_uuid(uuid::Uuid::new_v4()), "other");
+    std::fs::write(
+        dir.path().join("echo/manifest.json"),
+        serde_json::to_vec(&foreign).unwrap(),
+    )
+    .unwrap();
+    assert!(plane.recover(root).is_err());
+    assert!(plane.persisted_head_sequence(root).is_err());
+}
+
+#[test]
+fn verified_image_does_not_outlive_its_last_reader() {
+    let (_dir, registry, root, library, plane) = fixture();
+    let change = batch(library, uuid::Uuid::new_v4(), "unpinned");
+    commit(&registry, root, &change).unwrap();
+    checkpoint::compact(
+        &registry,
+        &plane.validation_cache,
+        root,
+        &chain(&registry, root).unwrap(),
+        &mut |_, _| Ok(()),
+    )
+    .unwrap();
+    let loaded = checkpoint::load(&registry, &plane.validation_cache, root)
+        .unwrap()
+        .unwrap();
+    let weak = Arc::downgrade(&loaded);
+    drop(loaded);
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn materialization_proof_rejects_a_leaf_lost_after_recovery() {
+    let (dir, registry, root, library, plane) = fixture();
+    commit(
+        &registry,
+        root,
+        &batch(library, uuid::Uuid::new_v4(), "verified"),
+    )
+    .unwrap();
+    let state = super::super::recover(&registry, &plane.validation_cache, root).unwrap();
+    let proof = state.materialization_proof(&registry).unwrap();
+    assert_eq!(proof.is_some(), cfg!(unix));
+    if let Some(proof) = proof {
+        assert!(materialization_current(
+            &registry,
+            &plane.validation_cache,
+            root,
+            state.replay(),
+            &proof,
+        )
+        .unwrap());
+    }
+    let leaf = leaves(dir.path()).pop().expect("materialization leaf");
+    std::fs::remove_file(leaf).unwrap();
+    assert!(state.materialization_proof(&registry).is_err());
+}
+
+#[test]
+fn noop_catch_up_reuses_only_the_exact_materialized_checkpoint() {
+    let (dir, registry, root, library, plane) = fixture();
+    commit(
+        &registry,
+        root,
+        &batch(library, uuid::Uuid::new_v4(), "indexed"),
+    )
+    .unwrap();
+    let warm = plane
+        .replay_projection(root, ProjectionReplayMode::Materialize)
+        .unwrap();
+    let marker = dir.path().join(CHECKPOINT);
+    let raw = std::fs::read(&marker).unwrap();
+    let leaf = leaves(dir.path()).pop().expect("materialization leaf");
+    let original = std::fs::read(&leaf).unwrap();
+    for damaged in [true, false] {
+        if damaged {
+            let modified = std::fs::metadata(&leaf).unwrap().modified().unwrap();
+            std::fs::write(&leaf, vec![b'x'; original.len()]).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&leaf)
+                .unwrap()
+                .set_modified(modified)
+                .unwrap();
+        } else {
+            std::fs::remove_file(&leaf).unwrap();
+        }
+        assert!(plane
+            .replay_projection(root, ProjectionReplayMode::Materialize)
+            .is_err());
+        assert!(plane.recover(root).is_err());
+        assert_eq!(
+            plane
+                .replay_projection(root, ProjectionReplayMode::ReadOnly)
+                .unwrap(),
+            warm
+        );
+        std::fs::write(&leaf, &original).unwrap();
+    }
+    assert_eq!(
+        plane
+            .replay_projection(root, ProjectionReplayMode::Materialize)
+            .unwrap(),
+        warm
+    );
+    let mut changed: Checkpoint = serde_json::from_slice(&raw).unwrap();
+    changed.head = Some("c".repeat(64));
+    std::fs::write(&marker, serde_json::to_vec(&changed).unwrap()).unwrap();
+    assert!(plane
+        .replay_projection(root, ProjectionReplayMode::Materialize)
+        .is_err());
+}
+
+#[test]
+fn journal_only_overlay_never_proves_a_materialized_head() {
+    use crate::application::ports::LibraryWriteSessionPort;
+    let (_dir, registry, root, library, plane) = fixture();
+    commit(
+        &registry,
+        root,
+        &batch(library, uuid::Uuid::new_v4(), "first"),
+    )
+    .unwrap();
+    plane.recover(root).unwrap();
+    plane
+        .begin_write(root)
+        .unwrap()
+        .unwrap()
+        .commit(&batch(library, uuid::Uuid::new_v4(), "second"))
+        .unwrap();
+    assert_eq!(materialization_checkpoint(&registry, root).unwrap().seq, 1);
+    plane
+        .replay_projection(root, ProjectionReplayMode::Materialize)
+        .unwrap();
+    assert_eq!(materialization_checkpoint(&registry, root).unwrap().seq, 2);
+    assert_eq!(plane.recover(root).unwrap().head().unwrap().0, 2);
+}
+
+#[test]
+fn replay_cache_invalidates_when_an_existing_preparation_is_committed() {
+    let (_dir, registry, root, library, plane) = fixture();
+    let change = batch(library, uuid::Uuid::new_v4(), "retried");
+    commit_with_hook(&registry, root, &change, &mut |phase, _| {
+        if phase == "prepared" {
+            Err(fail())
+        } else {
+            Ok(())
+        }
+    })
+    .unwrap_err();
+    let before = plane
+        .replay_projection(root, ProjectionReplayMode::ReadOnly)
+        .unwrap();
+    assert!(before.head().is_none());
+    commit(&registry, root, &change).unwrap();
+    let after = plane
+        .replay_projection(root, ProjectionReplayMode::ReadOnly)
+        .unwrap();
+    assert_eq!(after.head().unwrap().0, 1);
 }
