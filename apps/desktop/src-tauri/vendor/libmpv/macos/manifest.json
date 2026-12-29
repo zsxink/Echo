@@ -22,6 +22,11 @@
       "name": "mpv-fix-missing-objc.patch",
       "path": "scripts/release/patches/mpv-fix-missing-objc.patch",
       "sha256": "9affd0b9bf9a36ac57ba1ce211e2292ad7cda2050abb560909bafc585c908851"
+    },
+    {
+      "name": "mpv-grow-probe-buffer.patch",
+      "path": "scripts/release/patches/mpv-grow-probe-buffer.patch",
+      "sha256": "e228cd8000cb206cd5ae76a974dd63937ac210f722c7521cad95a34f4ae4b1c3"
     }
   ],
   "architectures": [
@@ -87,9 +92,9 @@
     ]
   },
   "libmpvAbi": "2.0.0",
-  "mpvBuild": "mpv 0.36.0; 2 patch(es) applied: mpv-lavfi-target-command.patch, mpv-fix-missing-objc.patch; hard dependencies libass.9.dylib, libswscale.dylib",
+  "mpvBuild": "mpv 0.36.0; 3 patch(es) applied: mpv-lavfi-target-command.patch, mpv-fix-missing-objc.patch, mpv-grow-probe-buffer.patch; hard dependencies libass.9.dylib, libswscale.dylib",
   "ffmpegBuild": "FFmpeg 6.0; LGPL-only; deployment target 27.0; required filters aformat,alimiter,equalizer,extrastereo,volume,aresample",
-  "buildHost": "macOS 27.2 arm64; Homebrew /opt/homebrew; auxiliary versions recorded in NOTICE.md",
+  "buildHost": "mpv on macOS 27.3.1 arm64; existing FFmpeg and auxiliary libraries on macOS 27.2 arm64; auxiliary versions recorded in NOTICE.md",
   "licenses": [
     {
       "component": "libmpv",
@@ -171,7 +176,7 @@
     "libgraphite2.3.dylib": "b94ed0792b9599acb84f676eef05ad31d084b7469440b036de662bc4c4f245d5",
     "libharfbuzz.0.dylib": "332314caf5acb45e3795e418ace0e9551553bd83c8e89d4fc3f877ff61096c94",
     "libintl.8.dylib": "60fa8122a85c7e937e261300a6b2015df5fa4aa6e231a8d480617a7da1dd8639",
-    "libmpv.dylib": "536cc29610c2cb105671fa92a5dfac00a483f534899c5f5884b1cd55ca4d855d",
+    "libmpv.dylib": "117ba5447c9dc4a403a4a8e660f97b12b61798d5da6fec3be17331fe607865cb",
     "libpcre2-8.0.dylib": "148099112f51a617c911cd63dbf38e85ff05e84990adeac212c68c4bab202dc1",
     "libpng16.16.dylib": "3519a15e513b05046e720cc5f6f49e199e3f33eb4219610140cce65f0efcf8c1",
     "libswresample.dylib": "d62a0463a76cc7216b09d3cf71f9049040ce06867c0dcd70ea1bc360b9e77716",
@@ -261,12 +266,14 @@
       ],
       "patches": [
         "scripts/release/patches/mpv-lavfi-target-command.patch",
-        "scripts/release/patches/mpv-fix-missing-objc.patch"
+        "scripts/release/patches/mpv-fix-missing-objc.patch",
+        "scripts/release/patches/mpv-grow-probe-buffer.patch"
       ],
       "hardDependencies": [
         "libass.9.dylib",
         "libswscale.dylib"
-      ]
+      ],
+      "toolchain": "Apple clang version 21.0.0 (clang-2100.4.1.1); SDK 27.2"
     },
     "auxiliary": [
       {

@@ -111,18 +111,8 @@ fn library_durability_projection_scoped_same_object_history_has_complete_stable_
     .unwrap();
 }
 
-/// The projection reads the retained catalog **on demand**: a pass reads the
-/// pending records, the tombstone records, the whole state and resource set,
-/// and only the song records a pending publication refers to.
-///
-/// The narrowed read must therefore decide exactly the same thing as the full
-/// read it replaced. The retry consults a record only to retry it (it must be
-/// pending) or to resolve a dependency against it (it must be a tombstone),
-/// and it consults **every** state and **every** resource. This asserts that
-/// equivalence directly: for the same catalog, the narrowed read retains
-/// exactly the pending and tombstone records, and the same states and
-/// resources as the full read — and it retains each row **once**, even when
-/// two of the narrowed queries reach the same row.
+/// Compare against the full catalog when all state is still pending and
+/// no publication points to a resolved song.
 #[test]
 fn library_durability_on_demand_retained_read_matches_the_full_read() {
     let (_directory, db, root) = sync_database();
@@ -140,9 +130,7 @@ fn library_durability_on_demand_retained_read_matches_the_full_read() {
     append(&mut replay, library, relations);
     db.project_library_commits(root, &replay).unwrap();
     // A second commit projects the songs, resolving most of the catalog. It
-    // also carries **state** and **resource** rows: the narrowed read reaches
-    // those rows through more than one of its queries, so a row retained
-    // twice would show up here.
+    // also carries pending state and resource rows.
     let songs: Vec<_> = fixture
         .database
         .iter()
@@ -190,17 +178,15 @@ fn library_durability_on_demand_retained_read_matches_the_full_read() {
 
     let full = db.read_recovery_records(root).unwrap();
     let pending = db
-        .with_reader(|connection| super::super::retained::pending_keys_for_test(connection, root))
+        .with_reader(|connection| super::super::retained::pending_keys(connection, root))
         .unwrap();
     let on_demand = db
         .with_reader(|connection| {
-            super::super::retained::read_for_retry_for_test(connection, root, &pending)
+            super::super::retained::read_for_retry(connection, root, &pending)
         })
         .unwrap();
 
-    // The retry consults every state and every resource: the allocation index
-    // pairs a mutation with its disposition across the whole state set, and a
-    // publication is complete only when every resource it names is retained.
+    // Both state rows are pending. All resources remain available to publications.
     assert_eq!(
         on_demand.state, full.state,
         "the narrowed read must retain every state"
@@ -225,9 +211,7 @@ fn library_durability_on_demand_retained_read_matches_the_full_read() {
         "the narrowed read must retain exactly the pending and tombstone records"
     );
 
-    // Every row is retained exactly once: the pending query and the
-    // state/resource query can reach the same row, and the tombstone query
-    // can reach a pending row again.
+    // The pending and tombstone queries can reach the same record.
     let mut keys: Vec<String> = on_demand.records.iter().map(object_key).collect();
     let total = keys.len();
     keys.sort();
@@ -237,4 +221,100 @@ fn library_durability_on_demand_retained_read_matches_the_full_read() {
         total,
         "the narrowed read retains each record once"
     );
+}
+
+#[test]
+fn library_durability_retry_keeps_scoped_evidence_and_only_pending_unscoped_state() {
+    use crate::domain::library::durability::{StateKey, StateNamespace, StateTarget};
+    use crate::domain::library::{RecordKind, TombstoneRecord};
+    use serde_json::json;
+
+    let (_directory, db, root) = database();
+    db.writer
+        .run(move |c| {
+            let mut songs = Issue72Fixture::with_database_evidence()
+                .database
+                .into_iter()
+                .filter(|record| matches!(record, PortableRecord::Song(_)))
+                .take(3)
+                .map(|record| PortableRecordEnvelope::new(record, None).unwrap())
+                .collect::<Vec<_>>();
+            let object = songs[0].record().object_key()?;
+            let library_id = LibraryId::from_uuid(uuid::Uuid::new_v4());
+            let location = DurableStateChange::scoped(
+                StateKey {
+                    namespace: StateNamespace::Library { library_id },
+                    target: StateTarget::ResourceLocation { object },
+                },
+                json!({"publication": {"object": object}}),
+            )?;
+            // A pending tombstone is reached both as a retry and as evidence.
+            songs.push(PortableRecordEnvelope::new(
+                PortableRecord::Tombstone(TombstoneRecord {
+                    object_uuid: uuid::Uuid::new_v4(),
+                    deleted_kind: RecordKind::Song,
+                    revision: Revision::INITIAL,
+                    updated_by_device_id: DeviceId::new(),
+                    hlc: HybridLogicalClock::default(),
+                }),
+                None,
+            )?);
+            let claim = DurableStateChange::new(
+                StateKind::Claim,
+                uuid::Uuid::new_v4(),
+                json!({"version":1,"kind":"ingestion","active":false}),
+            );
+            let playback = DurableStateChange::new(
+                StateKind::PlaybackEvent,
+                uuid::Uuid::new_v4(),
+                json!({"song_uuid": songs[1].record().object_uuid(), "recorded_at": 1}),
+            );
+            let states = [claim, playback, location];
+            retained::save(c, root, &songs, &states, &[])?;
+            for state in [&states[0], &states[2]] {
+                retained::reason(c, root, &retained::state_key(state)?, None)?;
+            }
+            // Only the first resolved song is named by a retained location.
+            for song in &songs[..2] {
+                retained::reason(c, root, &object_key(song), None)?;
+            }
+            let pending = retained::pending_keys(c, root)?;
+            let retry = retained::read_for_retry(c, root, &pending)?;
+            let mut full = retained::read(c, root)?;
+            assert_eq!(full.state.len(), 3);
+            assert_eq!(full.records.len(), 4);
+            full.state.retain(|state| state != &states[0]);
+            full.records.retain(|record| record != &songs[1]);
+            assert_eq!(retry, full);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn library_durability_retry_reports_invalid_resolved_state() {
+    let (_directory, db, root) = database();
+    db.writer
+        .run(move |c| {
+            for invalid in [
+                r#"{"kind":"claim","payload":{}}"#,
+                r#"{"id":"00000000-0000-0000-0000-000000000001","payload":{}}"#,
+            ] {
+                c.execute(
+                    "INSERT OR REPLACE INTO library_recovery_records \
+                     (library_root_uuid, object_key, row_kind, envelope_json) \
+                     VALUES (?1, 'invalid', 'state', ?2)",
+                    params![root.to_string(), invalid],
+                )
+                .map_err(storage)?;
+                let pending = retained::pending_keys(c, root)?;
+                assert!(pending.is_empty());
+                assert!(matches!(
+                    retained::read_for_retry(c, root, &pending),
+                    Err(Error::Storage { .. })
+                ));
+            }
+            Ok(())
+        })
+        .unwrap();
 }

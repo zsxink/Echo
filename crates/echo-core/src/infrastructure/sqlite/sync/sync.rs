@@ -50,10 +50,6 @@ pub(crate) const KIND_PLAYLIST: &str = "playlist";
 pub(crate) const KIND_PLAYLIST_ITEM: &str = "playlist-item";
 pub(crate) const KIND_OVERRIDE: &str = "override";
 pub(crate) const KIND_PLAY_STATS: &str = "play-stats";
-// KIND_TOMBSTONE is used by 二期 routing and the tombstone tests; 0.1.0 keeps
-// song/playlist tombstones via `write_tombstone`'s kind argument.
-#[allow(dead_code)]
-pub(crate) const KIND_TOMBSTONE: &str = "tombstone";
 
 /// The outbox *operation* label. `upsert` covers create/update; `delete` is
 /// only ever the durable Echo-delete (a tombstone), never a plain erase.

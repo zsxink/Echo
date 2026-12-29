@@ -1,9 +1,6 @@
 //! Validate the complete chain and existing watermark before any SQL mutation.
 use super::super::support::storage;
-use crate::domain::{
-    ids::LibraryRootId,
-    library::durability::{ChangeOrigin, LibraryBatch, LibraryReplay},
-};
+use crate::domain::{ids::LibraryRootId, library::durability::LibraryReplay};
 use crate::error::Error;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::BTreeSet;
@@ -35,15 +32,7 @@ pub(super) fn validate(
         {
             return Err(Error::conflict("invalid coverage anchor"));
         }
-        let mut batch = LibraryBatch::new(
-            image.library_id.as_uuid(),
-            image.library_id,
-            ChangeOrigin::Recovery,
-            image.records.clone(),
-        );
-        batch.state.clone_from(&image.state);
-        batch.resources.clone_from(&image.resources);
-        batch.validate()?;
+        image.validate_contents()?;
         seq = image.library_commit_seq;
         predecessor = Some(image.head_digest.clone());
         if current

@@ -16,6 +16,7 @@ testkit = ["dep:tempfile"]
 [dependencies]
 base64 = "0.22.1"
 flate2 = { version = "1.1.10", features = ["zlib-rs"] }
+lz4_flex = { version = "1.0.1", default-features = false, features = ["std"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

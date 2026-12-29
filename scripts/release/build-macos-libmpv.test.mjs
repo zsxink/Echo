@@ -303,6 +303,16 @@ option('pdf-build', type: 'feature', value: 'auto', description: 'pdf manual')
 \t/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio (compatibility version 1.0.0, current version 1.0.0)
 \t@loader_path/libass.9.dylib (compatibility version 9.0.0, current version 9.2.0)
 `;
+  const staged = `/tmp/libavcodec.60.3.100.dylib:
+\t/usr/local/lib/libavcodec.60.dylib (compatibility version 60.0.0, current version 60.3.100)
+\t/usr/local/lib/libavutil.58.dylib (compatibility version 58.0.0, current version 58.2.100)
+`;
+  assert(
+    equal(parseOtoolLibraries(staged, ["/usr/local/lib/libavcodec.60.dylib"]), [
+      "/usr/local/lib/libavutil.58.dylib",
+    ]),
+    "a versioned staging ID is excluded even when the real filename includes the patch version",
+  );
   const refs = parseOtoolLibraries(OTOOL);
   assert(
     equal(refs, [

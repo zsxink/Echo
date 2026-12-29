@@ -173,7 +173,7 @@ fn library_durability_frozen_body_is_separate_from_mutable_disposition() {
         resources: vec![],
     };
     let replay = LibraryReplay {
-        checkpoint: Some(image),
+        checkpoint: Some(image.into()),
         commits: vec![],
     };
     replay

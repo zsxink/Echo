@@ -24,18 +24,51 @@ use serde::de::{DeserializeSeed, Error as _, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::fmt;
 use std::marker::PhantomData;
+use std::ops::Range;
+use std::sync::Arc;
+
+mod packing;
+use packing::Block;
 
 use crate::error::Error;
 
 /// The canonical JSON text of one durable state payload.
-#[derive(Clone, Debug)]
-pub struct StatePayload {
-    raw: Box<RawValue>,
+#[derive(Clone)]
+pub struct StatePayload(Storage);
+
+impl fmt::Debug for StatePayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // A shared block also holds other facts. Never print those as part
+        // of a single fact's diagnostic.
+        f.debug_struct("StatePayload")
+            .field("canonical_len", &self.canonical_len())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone)]
+enum Storage {
+    Plain(Box<RawValue>),
+    Packed(Arc<Block>, Range<usize>),
 }
 
 impl StatePayload {
+    /// The length prefix belongs to the in-memory block we created, not to
+    /// input supplied by the caller. Capacity checks must use the JSON size.
+    pub(crate) fn canonical_len(&self) -> usize {
+        match &self.0 {
+            Storage::Plain(raw) => raw.get().len(),
+            Storage::Packed(block, range) => {
+                lz4_flex::block::uncompressed_size(&block.bytes[range.clone()])
+                    .expect("in-memory LZ4 block has a size prefix")
+                    .0
+            }
+        }
+    }
+
     /// Canonicalize a parsed payload.
     ///
     /// The text is produced by the JSON serializer itself, so it is valid
@@ -48,7 +81,7 @@ impl StatePayload {
     #[must_use]
     pub fn from_value(value: &Value) -> Self {
         let raw = serde_json::value::to_raw_value(value).expect("a JSON value always serializes");
-        Self { raw }
+        Self(Storage::Plain(raw))
     }
 
     /// Adopt JSON text and canonicalize it.
@@ -62,9 +95,23 @@ impl StatePayload {
     }
 
     /// The canonical JSON text of this payload.
+    ///
+    /// # Panics
+    /// Only if an in-memory block fails to round-trip. Compressed bytes are
+    /// produced here from canonical UTF-8 and never loaded from disk or peers.
     #[must_use]
-    pub fn as_str(&self) -> &str {
-        self.raw.get()
+    pub fn as_str(&self) -> Cow<'_, str> {
+        match &self.0 {
+            Storage::Plain(raw) => Cow::Borrowed(raw.get()),
+            Storage::Packed(block, range) => {
+                let text = lz4_flex::block::decompress_size_prepended_with_dict(
+                    &block.bytes[range.clone()],
+                    &block.dictionary,
+                )
+                .expect("in-memory LZ4 block must round-trip");
+                Cow::Owned(String::from_utf8(text).expect("canonical JSON is UTF-8"))
+            }
+        }
     }
 
     /// The parsed payload.
@@ -75,7 +122,7 @@ impl StatePayload {
     /// JSON, so the only refusal left is a document nested deeper than the
     /// reader accepts — a defect of the fact, reported rather than aborted.
     pub fn try_value(&self) -> Result<Value, Error> {
-        serde_json::from_str(self.as_str()).map_err(|error| unreadable(&error))
+        serde_json::from_str(&self.as_str()).map_err(|error| unreadable(&error))
     }
 
     /// Read one field of the payload.
@@ -93,7 +140,7 @@ impl StatePayload {
     ///
     /// Reports a payload decoding failure.
     pub fn decode<T: DeserializeOwned>(&self) -> Result<T, serde_json::Error> {
-        serde_json::from_str(self.as_str())
+        serde_json::from_str(&self.as_str())
     }
 
     /// Decode one field of the payload into a typed fact.
@@ -111,7 +158,8 @@ impl StatePayload {
         &self,
         field: &str,
     ) -> Result<Option<T>, serde_json::Error> {
-        let mut deserializer = serde_json::Deserializer::from_str(self.as_str());
+        let text = self.as_str();
+        let mut deserializer = serde_json::Deserializer::from_str(&text);
         FieldSeed {
             name: field,
             marker: PhantomData,
@@ -174,7 +222,34 @@ impl Serialize for StatePayload {
     where
         S: Serializer,
     {
-        self.raw.serialize(serializer)
+        match &self.0 {
+            Storage::Plain(raw) => raw.serialize(serializer),
+            Storage::Packed(block, range) => {
+                // Most facts fit in a single page. Hashing and publishing
+                // them need no per-body heap buffer. Larger facts use one
+                // temporary allocation, released before the next record.
+                let (len, compressed) =
+                    lz4_flex::block::uncompressed_size(&block.bytes[range.clone()])
+                        .map_err(serde::ser::Error::custom)?;
+                let mut page = [0; 8192];
+                let mut large;
+                let target = if len <= page.len() {
+                    &mut page[..len]
+                } else {
+                    large = vec![0; len];
+                    &mut large[..]
+                };
+                let written = lz4_flex::block::decompress_into_with_dict(
+                    compressed,
+                    target,
+                    &block.dictionary,
+                )
+                .map_err(serde::ser::Error::custom)?;
+                serde_json::from_slice::<&RawValue>(&target[..written])
+                    .map_err(serde::ser::Error::custom)?
+                    .serialize(serializer)
+            }
+        }
     }
 }
 
@@ -188,7 +263,7 @@ impl<'de> Deserialize<'de> for StatePayload {
     {
         let value = Value::deserialize(deserializer)?;
         let raw = serde_json::value::to_raw_value(&value).map_err(serde::de::Error::custom)?;
-        Ok(Self { raw })
+        Ok(Self(Storage::Plain(raw)))
     }
 }
 

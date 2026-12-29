@@ -241,17 +241,28 @@ fn guaranteed_formats_each_load_via_real_libmpv() {
         "tone-short.opus",
         "tone-short.wav",
     ];
-    let mut loaded_any = false;
     for name in guaranteed {
         let path = root.join(name);
         assert!(
             path.exists() && path.metadata().is_ok_and(|m| m.len() > 0),
             "guaranteed fixture missing: {name}"
         );
-        if run_format_smoke(&libmpv, &path) {
-            loaded_any = true;
-        }
+        assert!(run_format_smoke(&libmpv, &path), "failed to play {name}");
     }
+    // Force several rounds of format probing before the first MP3 frame.
+    // The fixture starts with a small ID3v2.4 tag. Extend its padding by
+    // 64 KiB using the second byte of the four-byte synchsafe size.
+    let mut mp3 = std::fs::read(root.join("tone-short.mp3")).unwrap();
+    assert_eq!(&mp3[..9], b"ID3\x04\0\0\0\0\0");
+    let frames = mp3.split_off(10 + usize::from(mp3[9]));
+    mp3[7] = 4;
+    mp3.resize(mp3.len() + 64 * 1024, 0);
+    mp3.extend(frames);
+    let scratch = tempfile::tempdir().unwrap();
+    let padded = scratch.path().join("large-tag.mp3");
+    std::fs::write(&padded, mp3).unwrap();
+    assert!(run_format_smoke(&libmpv, &padded), "large ID3 tag");
+
     // A corrupt file must NOT reach a played state on the real backend.
     let corrupt = root.join("tone-corrupted.mp3");
     let corrupt_result = run_format_smoke(&libmpv, &corrupt);
@@ -263,31 +274,6 @@ fn guaranteed_formats_each_load_via_real_libmpv() {
     // A no-audio MP4 must not load as a playable track on the real backend.
     let no_audio = root.join("no-audio.mp4");
     let no_audio_result = run_format_smoke(&libmpv, &no_audio);
-    assert!(
-        !no_audio_result,
-        "a no-audio MP4 should not be treated as a successful audio load"
-    );
-
-    // We must have loaded at least one real track; otherwise libmpv could not
-    // reach playback on this host. With the dylib present and its dependency
-    // search path resolvable, every guaranteed format must play — not reaching
-    // `Playing` is a real failure (decode, format support, or a broken load),
-    // not a reason to whisper and pass.
-    // We must have loaded at least one real track; otherwise libmpv could not
-    // reach playback on this host. With the dylib present and its dependency
-    // search path resolvable, every guaranteed format must play — not reaching
-    // `Playing` is a real failure (decode, format support, or a broken load),
-    // not a reason to whisper and pass.
-    assert!(
-        loaded_any,
-        "libmpv is vendored and loadable but no guaranteed format reached \
-         Playing; real playback is broken on this host (check audio output, \
-         fixtures, or DYLD_LIBRARY_PATH/LD_LIBRARY_PATH pointing at the libmpv set)."
-    );
-    assert!(
-        !corrupt_result,
-        "a corrupted file should not produce a verified Playing state"
-    );
     assert!(
         !no_audio_result,
         "a no-audio MP4 should not be treated as a successful audio load"

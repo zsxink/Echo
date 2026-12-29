@@ -2,7 +2,8 @@
 // Measure the desktop app's runtime footprint and CPU, and judge them against
 // thresholds.
 //
-//   node scripts/verify/runtime-footprint.mjs                       # measure a running app
+//   node scripts/verify/runtime-footprint.mjs                       # launch and measure Echo
+//   node scripts/verify/runtime-footprint.mjs --pid 1234            # attach to a running app
 //   node scripts/verify/runtime-footprint.mjs --json                # machine-readable
 //   node scripts/verify/runtime-footprint.mjs --write-baseline b.json
 //   node scripts/verify/runtime-footprint.mjs --baseline main.json   # compare
@@ -10,9 +11,9 @@
 // WHAT IS MEASURED
 //
 //   * Memory: `footprint -p <pid>` → `phys_footprint`, the same number
-//     Activity Monitor shows. NOT `ps` RSS: on macOS the allocator keeps
-//     released-but-unreclaimed pages resident, so Echo's RSS sits at ~2GB
-//     while its real footprint is ~110MB. See issue #199 / #208.
+//     Activity Monitor shows. Also report the main process RSS from ps.
+//     This includes resident pages that are eligible for reclamation. Keep
+//     it separate from the group footprint to avoid double-counting pages.
 //   * CPU: the delta of `ps -o time=` over the sampling window, expressed as
 //     a percentage of ONE core.
 //
@@ -26,7 +27,7 @@
 //      service processes whose start time falls inside the window between the
 //      app's own start and `--attribution-window` seconds after it.
 //   2. default (the script launches the app itself): the WebKit process set is
-//      diffed across the launch, so the attribution is exact.
+//      diffed across the launch. Other apps can start WebKit helpers too.
 //
 // The full candidate list is always printed, so an attribution mistake is
 // visible rather than silent.
@@ -56,7 +57,9 @@
 // an audio file is open, and the acceptance runs record the transport state
 // confirmed in the UI alongside the numbers.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -95,6 +98,12 @@ function parseArgs(argv) {
       default: throw new Error(`unknown argument: ${arg}`);
     }
   }
+  if (args.pid !== null && (!Number.isSafeInteger(args.pid) || args.pid <= 0)) {
+    throw new Error("--pid must be a positive integer");
+  }
+  if (!Number.isFinite(args.sampleSeconds) || args.sampleSeconds <= 0) {
+    throw new Error("--sample-seconds must be positive");
+  }
   return args;
 }
 
@@ -112,7 +121,7 @@ function ps(args) {
   return result.stdout;
 }
 
-/** Every running process as `{pid, comm, lstart, rss}`. */
+/** Read process names and start times for WebKit attribution. */
 function listProcesses() {
   const out = ps(["-axo", "pid=,lstart=,comm="]);
   const rows = [];
@@ -125,22 +134,11 @@ function listProcesses() {
     if (!match) continue;
     rows.push({
       pid: Number(match[1]),
-      lstart: match[2].trim(),
-      startedAt: Date.parse(`${match[2].trim()} `),
+      startedAt: Date.parse(match[2]),
       comm: match[3].trim(),
     });
   }
   return rows;
-}
-
-/** The Echo main process: an executable path ending in `Echo.app/Contents/MacOS/Echo`. */
-function findMainProcess(processes) {
-  const candidates = processes.filter(
-    (p) => /\/Echo\.app\/Contents\/MacOS\/Echo$/.test(p.comm) || /\/echo$/.test(p.comm),
-  );
-  // The newest one wins: a relaunch leaves the previous instance behind.
-  candidates.sort((a, b) => b.startedAt - a.startedAt);
-  return candidates[0] ?? null;
 }
 
 const WEBKIT_SERVICES = [
@@ -157,7 +155,7 @@ function isWebKitService(comm) {
 /**
  * WebKit service instances attributable to the app.
  *
- * `ownPids` is the exact set captured across a launch (launch strategy).
+ * `ownPids` is the set of new WebKit processes captured across a launch.
  * Otherwise the window heuristic applies: the instance must have started at
  * or after the app, within `windowSeconds` of it.
  */
@@ -229,7 +227,6 @@ function collect(processes, main, ownPids, windowSeconds) {
     group: group.map((proc) => ({
       pid: proc.pid,
       name: proc.comm.split("/").pop(),
-      footprintMb: readFootprintMb(proc.pid),
     })),
     rejected: rejected.map((proc) => ({ pid: proc.pid, name: proc.comm.split("/").pop() })),
   };
@@ -241,7 +238,7 @@ function collect(processes, main, ownPids, windowSeconds) {
  * Returns the last per-process readings plus whether the group settled inside
  * the budget. `budgetSeconds === 0` disables waiting entirely.
  */
-function settleFootprint(group, budgetSeconds) {
+async function settleFootprint(group, budgetSeconds) {
   const read = () => {
     const footprints = new Map();
     for (const entry of group) {
@@ -258,7 +255,7 @@ function settleFootprint(group, budgetSeconds) {
   let previousTotal = total(previous);
   let waited = 0;
   while (Date.now() < deadline) {
-    spawnSync("sleep", ["3"]);
+    await delay(3000);
     waited += 3;
     const current = read();
     const currentTotal = total(current);
@@ -279,9 +276,10 @@ function total(footprints) {
   return sum;
 }
 
-function sampleCpu(pids, seconds) {  const before = new Map();
+async function sampleCpu(pids, seconds) {
+  const before = new Map();
   for (const pid of pids) before.set(pid, readCpuSeconds(pid));
-  spawnSync("sleep", [String(seconds)]);
+  await delay(seconds * 1000);
   const after = new Map();
   for (const pid of pids) after.set(pid, readCpuSeconds(pid));
   const usage = new Map();
@@ -294,13 +292,13 @@ function sampleCpu(pids, seconds) {  const before = new Map();
 
 function loadThresholds() {
   const thresholds = JSON.parse(readFileSync(THRESHOLDS_PATH, "utf8"));
-  const platform = process.platform === "darwin" ? "darwin" : process.platform;
+  const platform = process.platform;
   const entry = thresholds[platform];
   if (!entry) throw new Error(`no runtime-footprint thresholds for platform ${platform}`);
   return entry;
 }
 
-function main() {
+async function main() {
   let args;
   try {
     args = parseArgs(process.argv.slice(2));
@@ -329,15 +327,18 @@ function main() {
     // Launch strategy: diff the WebKit process set across the launch.
     const app = args.app ?? "/Applications/Echo.app/Contents/MacOS/Echo";
     const before = new Set(listProcesses().filter((proc) => isWebKitService(proc.comm)).map((proc) => proc.pid));
-    const launch = spawnSync(app, [], { detached: true, stdio: "ignore" });
-    if (launch.error) {
-      process.stderr.write(`could not launch ${app}: ${launch.error.message}\n`);
+    const launch = spawn(app, [], { detached: true, stdio: "ignore" });
+    try {
+      await once(launch, "spawn");
+      launch.unref();
+    } catch (error) {
+      process.stderr.write(`could not launch ${app}: ${error.message}\n`);
       process.exit(2);
     }
     // Wait for the app's webviews to spawn their service processes.
-    spawnSync("sleep", ["6"]);
+    await delay(6000);
     const processes = listProcesses();
-    mainProcess = findMainProcess(processes);
+    mainProcess = processes.find((proc) => proc.pid === launch.pid);
     if (!mainProcess) {
       process.stderr.write(`could not find the Echo main process after launching ${app}\n`);
       process.exit(2);
@@ -357,16 +358,17 @@ function main() {
   // startup projection replay and the object-store catalog build). Judging the
   // footprint before that settles measures the peak, not the steady state, so
   // wait for the total to stop moving before sampling.
-  const settle = settleFootprint(group, args.settleSeconds);
-  if (args.settleSeconds > 0) {
-    for (const row of group) row.footprintMb = settle.footprints.get(row.pid) ?? row.footprintMb;
-  }
+  const settle = await settleFootprint(group, args.settleSeconds);
+  for (const row of group) row.footprintMb = settle.footprints.get(row.pid) ?? null;
 
   const audioFileOpen = holdsAudioFile(mainProcess.pid);
-  // Not named `usage`: that would shadow the module-level `usage()` helper for
-  // the whole body of `main()`, and the `--help` path would hit its temporal
-  // dead zone.
-  const cpuUsage = sampleCpu(pids, args.sampleSeconds);
+  const cpuUsage = await sampleCpu(pids, args.sampleSeconds);
+  const rssKiB = Number(ps(["-p", String(mainProcess.pid), "-o", "rss="]).trim());
+  if (!(rssKiB > 0) || !settle.footprints.has(mainProcess.pid)) {
+    process.stderr.write("Echo exited or its memory could not be measured.\n");
+    process.exit(2);
+  }
+  const mainRssMiB = Number((rssKiB / 1024).toFixed(1));
 
   const rows = group.map((entry) => ({
     ...entry,
@@ -383,7 +385,7 @@ function main() {
   const playing = transportActive && audioFileOpen;
   const controllableFootprintMb = Number(
     rows
-      .filter((row) => row.name === "Echo" || row.name === "com.apple.WebKit.WebContent")
+      .filter((row) => row.pid === mainProcess.pid || row.name === "com.apple.WebKit.WebContent")
       .reduce((total, row) => total + (row.footprintMb ?? 0), 0)
       .toFixed(1),
   );
@@ -395,6 +397,7 @@ function main() {
     transportActive,
     audioFileOpen,
     mainPid: mainProcess.pid,
+    mainRssMiB,
     sampleSeconds: args.sampleSeconds,
     settled: settle.settled,
     settleWaitedSeconds: settle.waitedSeconds,
@@ -415,6 +418,9 @@ function main() {
     const baseline = JSON.parse(readFileSync(args.baseline, "utf8"));
     report.comparison = {
       baselineFile: args.baseline,
+      mainRssDeltaMiB: Number.isFinite(baseline.mainRssMiB)
+        ? Number((mainRssMiB - baseline.mainRssMiB).toFixed(1))
+        : null,
       footprintDeltaMb: Number((totalFootprintMb - baseline.totalFootprintMb).toFixed(1)),
       cpuDeltaPercent: Number((totalCpuPercent - baseline.totalCpuPercent).toFixed(2)),
       cpuReductionPercent:
@@ -443,7 +449,8 @@ function main() {
       );
     }
     process.stdout.write(
-      `\n  total footprint      ${totalFootprintMb.toFixed(1)} MB (controllable ${controllableFootprintMb.toFixed(1)} MB)\n` +
+      `\n  main process RSS     ${mainRssMiB.toFixed(1)} MiB\n` +
+      `  total footprint      ${totalFootprintMb.toFixed(1)} MB (controllable ${controllableFootprintMb.toFixed(1)} MB)\n` +
       `  total cpu            ${totalCpuPercent.toFixed(2)}% of one core\n`,
     );
     if (report.unattributedWebKit.length > 0) {
@@ -517,9 +524,10 @@ function main() {
     }
   }
 
-  for (const warning of warnings) process.stdout.write(`warning: ${warning}\n`);
+  const diagnostics = args.json ? process.stderr : process.stdout;
+  for (const warning of warnings) diagnostics.write(`warning: ${warning}\n`);
   if (!report.settled) {
-    process.stdout.write(
+    diagnostics.write(
       `warning: the footprint did not settle within ${args.settleSeconds}s; ` +
       "the numbers describe a transient state, not a steady state\n",
     );
@@ -530,4 +538,4 @@ function main() {
   }
 }
 
-main();
+await main();

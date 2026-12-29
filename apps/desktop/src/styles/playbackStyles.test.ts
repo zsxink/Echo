@@ -46,6 +46,17 @@ describe("playback compositor styles", () => {
     );
   });
 
+  it("only replaces the idle thumb painting while playing on macOS", () => {
+    const css = read("app-extras.css").replace(/\s+/g, " ");
+    const range =
+      ':root[data-platform="macos"] .playerbar[data-playing="true"] .progress:enabled:not(:hover, :focus-visible, :active)';
+    expect(css).toContain(".progress-thumb { display: none; }");
+    expect(css).toContain(`${range} { opacity: 0; }`);
+    const thumb = css.split(`${range} + .progress-thumb {`)[1]?.split("}")[0];
+    expect(thumb).toContain("pointer-events: none");
+    expect(thumb).toContain("will-change: transform");
+  });
+
   it("keeps the playing bars free of filters and blends", () => {
     for (const file of ["library.css", "notch.css"]) {
       const css = read(file);

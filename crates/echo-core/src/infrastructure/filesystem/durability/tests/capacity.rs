@@ -79,3 +79,35 @@ fn library_durability_capacity_preflight_does_not_allocate_the_whole_library() {
         "the preflight allocated {allocated} bytes for a library of {payload_bytes} payload bytes"
     );
 }
+
+#[test]
+fn packed_checkpoint_preflight_counts_original_bytes_without_expanding_bodies() {
+    let mut image = LibraryCheckpoint {
+        library_id: LibraryId::from_uuid(uuid::Uuid::new_v4()),
+        library_commit_seq: 1,
+        head_digest: "b".repeat(64),
+        records: vec![],
+        state: claims(RESIDENCY_FACTS, RESIDENCY_PAYLOAD),
+        resources: vec![],
+    };
+    image.state.extend(claims(1, 2));
+    image.compact_state_payloads();
+    let states: BTreeMap<_, _> = image
+        .state
+        .iter()
+        .enumerate()
+        .map(|(i, state)| (format!("曲目/\\\"{i}"), state))
+        .collect();
+    let expected = portable::encode(&states, LIMIT).unwrap().len();
+    let allocated = heap_probe::measure(|| {
+        assert_eq!(snapshot::preflight_states(&states).unwrap(), expected);
+    });
+    assert!(allocated < expected / 8, "allocated {allocated} bytes");
+    image.state = claims(1, OVERSIZED_PAYLOAD);
+    image.compact_state_payloads();
+    let oversized = BTreeMap::from([("claim".to_owned(), &image.state[0])]);
+    assert!(snapshot::preflight_states(&oversized)
+        .unwrap_err()
+        .to_string()
+        .contains("snapshot leaf safety limit exceeded"));
+}

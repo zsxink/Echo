@@ -23,6 +23,7 @@ use crate::domain::library::durability::{
     CommitOutcome, CommitStatus, LibraryBatch, LibraryCheckpoint, LibraryCommit, LibraryReplay,
 };
 use crate::domain::library::LibraryManifest;
+use crate::domain::object_store::evidence::FileStamp;
 use crate::error::Error;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -278,7 +279,7 @@ pub(super) fn chain(
             return Err(invalid("commit marker disagrees with redo payload"));
         }
         if commit.library_commit_seq <= anchor_seq {
-            if read_operation_covered_by(registry, cache, root, id, checkpoint.as_ref())?.as_ref()
+            if read_operation_covered_by(registry, cache, root, id, checkpoint.as_deref())?.as_ref()
                 != Some(&commit)
             {
                 return Err(invalid("covered journal differs from receipt"));
@@ -314,11 +315,13 @@ pub(super) fn chain(
     Ok(replay)
 }
 
+/// Strict recovery always rechecks the live chain, snapshot digests and
+/// materialized files. Keep the verified file index available to the caller.
 pub(super) fn recover(
     registry: &RootRegistry,
     cache: &ValidationCache,
     root: LibraryRootId,
-) -> Result<LibraryReplay, Error> {
+) -> Result<WriteSessionState, Error> {
     recover_with_hook(registry, cache, root, &mut |_, _| Ok(()))
 }
 
@@ -327,8 +330,57 @@ fn recover_with_hook(
     cache: &ValidationCache,
     root: LibraryRootId,
     hook: &mut Hook<'_>,
-) -> Result<LibraryReplay, Error> {
-    begin_edit(registry, cache, root, None, None, true, true, hook).map(|state| state.replay)
+) -> Result<WriteSessionState, Error> {
+    begin_edit(registry, cache, root, None, None, true, true, hook)
+}
+
+/// A verified v2 file index, identified by the header and the versions of
+/// its immutable leaves. This is only a shortcut for non-auditing catch-up.
+#[derive(Clone, Debug)]
+pub(super) struct MaterializationProof {
+    header: blake3::Hash,
+    leaves: std::sync::Arc<[FileStamp]>,
+}
+
+/// The writer already brought this exact journal and index to the same head.
+/// A changed, missing or legacy marker falls through to ordinary catch-up.
+/// Strict recovery never takes this shortcut.
+pub(super) fn materialization_current(
+    registry: &RootRegistry,
+    cache: &ValidationCache,
+    root: LibraryRootId,
+    replay: &LibraryReplay,
+    proof: &MaterializationProof,
+) -> Result<bool, Error> {
+    if replay.commits.len() >= WINDOW {
+        return Ok(false);
+    }
+    let Some(raw) = portable::read(registry, root, CHECKPOINT, LIMIT)? else {
+        return Ok(false);
+    };
+    if blake3::hash(raw.as_bytes()) != proof.header {
+        return Ok(false);
+    }
+    // An intact header alone cannot prove that a leaf is still present.
+    // Any uncertainty falls back to the ordinary verified index load.
+    let checkpoint: Checkpoint = decode(&raw)?;
+    let Some(snapshot) = checkpoint.files_snapshot else {
+        return Ok(false);
+    };
+    if snapshot.stamps(registry, root).as_deref() != Some(proof.leaves.as_ref()) {
+        return Ok(false);
+    }
+    // Keep the original receipt checks and crash cleanup even on a no-op pass.
+    if let Some(anchor) = &replay.checkpoint {
+        checkpoint::cleanup_covered(
+            registry,
+            cache,
+            root,
+            anchor.library_commit_seq,
+            &mut |_, _| Ok(()),
+        )?;
+    }
+    Ok(true)
 }
 
 pub(super) fn catch_up_projection(
@@ -337,7 +389,7 @@ pub(super) fn catch_up_projection(
     root: LibraryRootId,
     cached_replay: Option<LibraryReplay>,
     hook: &mut Hook<'_>,
-) -> Result<LibraryReplay, Error> {
+) -> Result<WriteSessionState, Error> {
     // The journal is authenticated and replayed in order. This path only
     // advances rebuildable files; strict recover still audits every existing
     // materialized byte before it can authorize startup or standalone writes.
@@ -368,7 +420,7 @@ pub(super) fn catch_up_projection(
         }
     }
     trace_phase("catch_up_projection", started);
-    Ok(state.replay)
+    Ok(state)
 }
 
 pub(super) fn projection_replay(
@@ -393,8 +445,7 @@ pub(super) fn persisted_head_sequence(
     cache: &ValidationCache,
     root: LibraryRootId,
 ) -> Result<Option<u64>, Error> {
-    let checkpoint = checkpoint::load(registry, cache, root)?;
-    let mut head = checkpoint.as_ref().map(|c| c.library_commit_seq);
+    let mut head = checkpoint::load(registry, cache, root)?.map(|c| c.library_commit_seq);
     let folder = portable::path(registry, root, "echo/transactions")?;
     let entries = match std::fs::read_dir(&folder) {
         Ok(entries) => Some(entries),
@@ -429,13 +480,6 @@ pub(super) fn persisted_head_sequence(
     Ok(head)
 }
 
-pub(super) fn materialization_files(
-    registry: &RootRegistry,
-    root: LibraryRootId,
-) -> Result<BTreeMap<String, String>, Error> {
-    Ok(materialization_checkpoint(registry, root)?.files)
-}
-
 /// The identity of the published coverage anchor.
 ///
 /// Compaction republishes the anchor before it removes the covered transaction
@@ -465,6 +509,46 @@ pub(in crate::infrastructure::filesystem) struct WriteSessionState {
 }
 
 impl WriteSessionState {
+    /// Bind reuse to the complete v2 header, including all file-index leaf
+    /// references. Never certify the in-memory overlay of an unflushed edit.
+    pub(super) fn materialization_proof(
+        &self,
+        registry: &RootRegistry,
+    ) -> Result<Option<MaterializationProof>, Error> {
+        if !self.materialize_commits {
+            return Ok(None);
+        }
+        let (Some(snapshot), Some((seq, head))) = (&self.durable_snapshot, self.replay.head())
+        else {
+            return Ok(None);
+        };
+        let checkpoint = Checkpoint {
+            version: 2,
+            seq,
+            head: Some(head.to_owned()),
+            files: BTreeMap::new(),
+            files_snapshot: Some(snapshot.clone()),
+        };
+        // Bind stamps to bytes actually verified, including when a commit
+        // has just replaced the file index. Never certify a concurrent edit.
+        let leaves = snapshot.stamps(registry, self.root);
+        snapshot::verify(registry, self.root, snapshot)?;
+        let Some(leaves) = leaves else {
+            return Ok(None);
+        };
+        if snapshot.stamps(registry, self.root).as_ref() != Some(&leaves) {
+            return Ok(None);
+        }
+        Ok(Some(MaterializationProof {
+            header: blake3::hash(&portable::encode(&checkpoint, LIMIT)?),
+            leaves: leaves.into(),
+        }))
+    }
+
+    pub(super) fn into_replay(self) -> LibraryReplay {
+        self.replay
+    }
+
     pub(in crate::infrastructure::filesystem) const fn replay(&self) -> &LibraryReplay {
         &self.replay
     }
@@ -660,6 +744,9 @@ pub(in crate::infrastructure::filesystem) fn begin_edit(
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct TransactionsFingerprint {
+    // A retry can publish a marker inside an existing prepared directory
+    // without changing the parent directory's timestamps.
+    pending: BTreeSet<uuid::Uuid>,
     #[cfg(unix)]
     dev: u64,
     #[cfg(unix)]
@@ -678,7 +765,7 @@ pub(super) fn transactions_fingerprint(
     registry: &RootRegistry,
     root: LibraryRootId,
 ) -> Result<Option<TransactionsFingerprint>, Error> {
-    let directory = registry.path_of(root)?.join("echo/transactions");
+    let directory = portable::path(registry, root, "echo/transactions")?;
     let metadata = match std::fs::symlink_metadata(&directory) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -687,10 +774,44 @@ pub(super) fn transactions_fingerprint(
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Err(invalid("journal transactions path is not a directory"));
     }
+    let mut pending = BTreeSet::new();
+    let entries = std::fs::read_dir(&directory)
+        .map_err(|error| Error::io("list library transactions", error, &directory))?;
+    for (index, entry) in entries.enumerate() {
+        if index >= MAX_ACTIVE {
+            return Err(invalid("active transaction safety limit exceeded"));
+        }
+        let entry =
+            entry.map_err(|error| Error::io("read library transaction", error, &directory))?;
+        let id = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<uuid::Uuid>().ok())
+            .ok_or_else(|| invalid("invalid transaction directory"))?;
+        // The parent was resolved once above. Inspect the two remaining
+        // components without following links or canonicalizing the root
+        // again for each transaction in the active window.
+        let child = entry
+            .metadata()
+            .map_err(|error| Error::io("inspect transaction", error, entry.path()))?;
+        if !child.is_dir() || super::registry::linked(&child) {
+            return Err(invalid("invalid transaction directory"));
+        }
+        let marker = entry.path().join("committed.json");
+        match std::fs::symlink_metadata(&marker) {
+            Ok(file) if file.is_file() && !super::registry::linked(&file) => {}
+            Ok(_) => return Err(invalid("invalid transaction marker")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                pending.insert(id);
+            }
+            Err(error) => return Err(Error::io("inspect transaction marker", error, marker)),
+        }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         Ok(Some(TransactionsFingerprint {
+            pending,
             dev: metadata.dev(),
             ino: metadata.ino(),
             mtime: (metadata.mtime(), metadata.mtime_nsec()),
@@ -700,6 +821,7 @@ pub(super) fn transactions_fingerprint(
     #[cfg(not(unix))]
     {
         Ok(Some(TransactionsFingerprint {
+            pending,
             modified: metadata.modified().ok(),
             len: metadata.len(),
         }))
@@ -758,7 +880,7 @@ pub(super) fn operation_status(
     replay: &LibraryReplay,
 ) -> Result<Option<CommitOutcome>, Error> {
     let Some(commit) =
-        read_operation_covered_by(registry, cache, root, id, replay.checkpoint.as_ref())?
+        read_operation_covered_by(registry, cache, root, id, replay.checkpoint.as_deref())?
     else {
         return portable::read(registry, root, &relative(id, "prepared.json"), LIMIT)?
             .map(|raw| {

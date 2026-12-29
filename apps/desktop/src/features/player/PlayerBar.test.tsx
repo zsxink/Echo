@@ -304,18 +304,23 @@ describe("PlayerBar (task 11.8) — range keyboard stepping", () => {
     expect(fill?.style.getPropertyValue("--play-progress")).toBe("0.25");
   });
 
+  it("keeps the composited thumb aligned during playback and a pending seek", () => {
+    renderWithSnapshot();
+    const seek = screen.getByRole("slider", { name: "播放进度" });
+    const thumb = seek.nextElementSibling;
+    expect(thumb).toHaveClass("progress-thumb");
+    expect(thumb).toHaveAttribute("aria-hidden", "true");
+    expect(thumb).toHaveStyle({ transform: "translateX(25%)" });
+
+    fireEvent.change(seek, { target: { value: "90" } });
+    expect(seek).toHaveValue("90");
+    expect(thumb).toHaveStyle({ transform: "translateX(75%)" });
+    expect(capturedInvoke).toHaveBeenCalledWith("seek", { position: 90 });
+  });
+
   it("keeps sibling player content out of frame-rate position renders", () => {
-    const frames: FrameRequestCallback[] = [];
-    let clock = 100;
-    vi.spyOn(performance, "now").mockImplementation(() => clock);
-    vi.stubGlobal(
-      "requestAnimationFrame",
-      vi.fn((callback: FrameRequestCallback) => {
-        frames.push(callback);
-        return frames.length;
-      }),
-    );
-    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const frame = vi.spyOn(window, "requestAnimationFrame");
     playerStore.publish({
       state: "playing",
       position: 30,
@@ -344,11 +349,9 @@ describe("PlayerBar (task 11.8) — range keyboard stepping", () => {
       </>,
     );
 
-    // One chain, one frame: the window's progress surfaces share a single
-    // ticker instead of each owning a requestAnimationFrame loop.
-    expect(frames).toHaveLength(1);
-    clock = 500;
-    act(() => frames[0](500));
+    // An element-only surface needs no animation-frame chain.
+    expect(frame).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(400));
 
     // The fill advances at the publish rate, not at frame rate...
     const fill = document.querySelector<HTMLElement>(".progress-fill");
@@ -358,8 +361,8 @@ describe("PlayerBar (task 11.8) — range keyboard stepping", () => {
     // And nothing in the tree re-rendered.
     expect(siblingRenders).toBe(1);
     view.unmount();
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    frame.mockRestore();
+    vi.useRealTimers();
   });
 
   it("uses the library duration so a paused restored track is seekable immediately", async () => {
@@ -389,6 +392,8 @@ describe("PlayerBar (task 11.8) — range keyboard stepping", () => {
     const seek = screen.getByRole("slider", { name: "播放进度" });
     expect(seek).toHaveValue("37.5");
     expect(seek).toHaveAttribute("max", "245");
+    const fill = document.querySelector<HTMLElement>(".progress-fill");
+    expect(Number(fill?.style.getPropertyValue("--play-progress"))).toBeCloseTo(37.5 / 245, 5);
   });
 
   it.each([

@@ -1,54 +1,87 @@
-//! The notch player's companion window: creation, `AppKit` post-processing and
-//! resizing between the collapsed and expanded rects.
-//!
-//! The window is deliberately *not* declared in `tauri.conf.json`: it must only
-//! exist on Macs with a camera housing, and only while the user's preference is
-//! on, so it is created programmatically and destroyed when either condition
-//! stops holding.
-//!
-//! Two `AppKit` details carry the "liquid glass" and the "does not steal focus"
-//! requirements:
-//!   · a `NSVisualEffectView` sits *below* the web view, so the expanded panel
-//!     blurs the real desktop behind the window (CSS `backdrop-filter` cannot:
-//!     a transparent window has no desktop in its own compositing tree);
-//!   · the window is borderless at `NSStatusWindowLevel`, which makes
-//!     `canBecomeKeyWindow` false and keeps it out of the `Dock`, `Mission Control`
-//!     and the app switcher.
-
-// Audited `AppKit` FFI island: only window chrome is configured here.
+//! Keep the native strip visible until its on-demand controls have subscribed.
+//! The panel owns no session and is destroyed once its collapse animation ends.
 #![allow(unsafe_code)]
 
+use echo_desktop::ipc::events::PLAYER_SNAPSHOT_EVENT;
+use echo_desktop::runtime::player::UiPlayerSnapshot;
+use objc2_app_kit::{
+    NSColor, NSStatusWindowLevel, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+};
+use objc2_foundation::{MainThreadMarker, NSPoint, NSSize};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-use super::detect;
 use super::geometry::{self, WindowGeometry};
+use super::{detect, strip, NotchPlayer};
 
-/// The companion window's label. Also the capability scope in
-/// `capabilities/notch.json`.
 pub const LABEL: &str = "notch";
-
-/// Emitted when the pointer enters or leaves the bar.
-///
-/// The webview's own tracking areas only fire while Echo is the active app, so
-/// a hover from another app would do nothing until the user clicked first. This
-/// event comes from an `.activeAlways` tracking area on the window, which is
-/// independent of activation.
 pub use echo_desktop::ipc::events::NOTCH_HOVER_EVENT as HOVER_EVENT;
 
-/// Create the window if it does not exist, then position it for `expanded`.
-///
-/// Returns an error when the display no longer reports a housing — the caller
-/// treats that as "not available" and removes the window instead of leaving it
-/// at a stale position.
-pub fn ensure(app: &AppHandle, expanded: bool) -> Result<(), String> {
-    let detected =
-        detect::detect().ok_or_else(|| "no display reports a camera housing".to_owned())?;
-    let target = geometry::window_geometry(detected.screen, detected.notch, expanded);
-
-    if let Some(window) = app.get_webview_window(LABEL) {
-        return apply_frame(app, &window, target);
+/// A paused player may not publish again after a freshly-created panel opens.
+/// Retain only its latest transport frame. Position ticks never redraw the strip.
+pub fn publish(app: &AppHandle, snapshot: UiPlayerSnapshot) {
+    let Some(player) = app.try_state::<NotchPlayer>() else {
+        return;
+    };
+    let changed = {
+        let Ok(mut latest) = player.latest.lock() else {
+            return;
+        };
+        let changed = latest
+            .as_ref()
+            .is_none_or(|old| strip::changed(old, &snapshot));
+        *latest = Some(snapshot);
+        changed
+    };
+    if changed && player.available() && player.enabled() {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || strip::refresh(&handle));
     }
+}
 
+pub(super) const fn frame(target: WindowGeometry) -> NSRect {
+    NSRect::new(
+        NSPoint::new(target.x, target.y),
+        NSSize::new(target.width, target.height),
+    )
+}
+
+fn geometry(expanded: bool) -> Result<WindowGeometry, String> {
+    let detected = detect::detect().ok_or("no display reports a camera housing")?;
+    Ok(geometry::window_geometry(
+        detected.screen,
+        detected.notch,
+        expanded,
+    ))
+}
+
+pub fn ensure(app: &AppHandle, expanded: bool) -> Result<(), String> {
+    strip::ensure(app, geometry(false)?)?;
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let rect = frame(geometry(expanded)?);
+        with_window(&window, |native| native.setFrame_display(rect, true))?;
+    }
+    strip::show(!expanded);
+    Ok(())
+}
+
+/// The tracking area is active even when Echo is not the frontmost application.
+pub(super) fn open_panel(app: &AppHandle) {
+    let Some(player) = app.try_state::<NotchPlayer>() else {
+        return;
+    };
+    if !player.available() || !player.enabled() || app.get_webview_window(LABEL).is_some() {
+        return;
+    }
+    if let Err(error) = build_panel(app) {
+        tracing::warn!(%error, "could not open the notch controls");
+        remove_panel(app);
+    }
+}
+
+fn build_panel(app: &AppHandle) -> Result<(), String> {
+    let target = geometry(true)?;
+    let mtm = MainThreadMarker::new().ok_or("notch controls require the main thread")?;
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("notch.html".into()))
         .title("Echo")
         .inner_size(target.width, target.height)
@@ -65,25 +98,61 @@ pub fn ensure(app: &AppHandle, expanded: bool) -> Result<(), String> {
         .visible(false)
         .build()
         .map_err(|error| error.to_string())?;
-
-    let app_for_main = app.clone();
-    let app_for_native = app.clone();
-    app.run_on_main_thread(move || {
-        if let Err(error) = configure_native(&app_for_native, &window, &target) {
-            tracing::warn!(%error, "notch window native configuration failed");
+    with_window(&window, |native| {
+        native.setStyleMask(NSWindowStyleMask::Borderless);
+        configure_chrome(native);
+        native.setFrame_display(frame(target), true);
+        install_hover_catcher(mtm, native, app);
+    })?;
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            // Tauri removes its label after dispatching the destruction event.
+            // Recheck afterwards if the pointer came back during that handoff.
+            let app = handle.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let callback = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if strip::is_visible()
+                        && callback.get_webview_window(LABEL).is_none()
+                        && geometry(false).is_ok_and(contains_pointer)
+                    {
+                        open_panel(&callback);
+                    }
+                });
+            });
         }
-        // `show` after the frame is set: the window must never flash at the
-        // default position before it is aligned to the housing.
-        if let Err(error) = window.show() {
-            tracing::warn!(%error, "notch window could not be shown");
-        }
-        let _ = app_for_main;
-    })
-    .map_err(|error| error.to_string())
+    });
+    Ok(())
 }
 
-/// Destroy the window if it exists. Idempotent.
+fn with_window(window: &WebviewWindow, action: impl FnOnce(&NSWindow)) -> Result<(), String> {
+    let _mtm = MainThreadMarker::new().ok_or("notch controls require the main thread")?;
+    let ptr = window.ns_window().map_err(|error| error.to_string())?;
+    // SAFETY: the live Tauri window owns this NSWindow for the duration of the call.
+    action(unsafe { &*ptr.cast::<NSWindow>() });
+    Ok(())
+}
+
+pub(super) fn configure_chrome(window: &NSWindow) {
+    window.setLevel(NSStatusWindowLevel);
+    window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::IgnoresCycle
+            | NSWindowCollectionBehavior::FullScreenAuxiliary,
+    );
+    window.setHasShadow(false);
+    window.setOpaque(false);
+    window.setBackgroundColor(Some(&NSColor::clearColor()));
+}
+
 pub fn remove(app: &AppHandle) {
+    strip::remove();
+    remove_panel(app);
+}
+
+fn remove_panel(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LABEL) {
         if let Err(error) = window.destroy() {
             tracing::warn!(%error, "notch window could not be destroyed");
@@ -91,79 +160,45 @@ pub fn remove(app: &AppHandle) {
     }
 }
 
-/// Resize/position an existing window for `expanded`, keeping the top edge and
-/// horizontal centre fixed (both are recomputed from the screen, not derived
-/// from the current frame, so repeated calls cannot drift).
+fn contains_pointer(target: WindowGeometry) -> bool {
+    let point = NSEvent::mouseLocation();
+    point.x >= target.x
+        && point.x < target.x + target.width
+        && point.y >= target.y
+        && point.y <= target.y + target.height
+}
+
+/// The existing resize command doubles as a renderer-ready handshake. Leave
+/// the native strip visible while the page loads, including during a fast exit.
 pub fn set_expanded(app: &AppHandle, expanded: bool) -> Result<(), String> {
-    let detected =
-        detect::detect().ok_or_else(|| "no display reports a camera housing".to_owned())?;
-    let target = geometry::window_geometry(detected.screen, detected.notch, expanded);
     let window = app
         .get_webview_window(LABEL)
-        .ok_or_else(|| "notch window is not open".to_owned())?;
-    apply_frame(app, &window, target)
-}
-
-fn apply_frame(
-    app: &AppHandle,
-    window: &WebviewWindow,
-    target: WindowGeometry,
-) -> Result<(), String> {
-    let window = window.clone();
-    app.run_on_main_thread(move || {
-        let Ok(ns_window) = window.ns_window() else {
-            return;
-        };
-        // SAFETY: Tauri returns the live `NSWindow` backing this WebviewWindow.
-        let ns_window = unsafe { &*ns_window.cast::<objc2_app_kit::NSWindow>() };
-        let rect = objc2_foundation::NSRect::new(
-            objc2_foundation::NSPoint::new(target.x, target.y),
-            objc2_foundation::NSSize::new(target.width, target.height),
-        );
-        ns_window.setFrame_display(rect, true);
-    })
-    .map_err(|error| error.to_string())
-}
-
-fn configure_native(
-    app: &AppHandle,
-    window: &WebviewWindow,
-    target: &WindowGeometry,
-) -> Result<(), String> {
-    use objc2_app_kit::{
-        NSColor, NSStatusWindowLevel, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
-    };
-    use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
-
-    let mtm = MainThreadMarker::new()
-        .ok_or_else(|| "notch window must be configured on the main thread".to_owned())?;
-    let ns_window = window.ns_window().map_err(|error| error.to_string())?;
-    // SAFETY: Tauri returns the live `NSWindow` backing this WebviewWindow, and
-    // this runs on `AppKit`'s main thread.
-    let ns_window = unsafe { &*ns_window.cast::<NSWindow>() };
-
-    // Borderless also makes `canBecomeKeyWindow` false, so clicking the panel
-    // never activates Echo or moves focus out of the user's current app.
-    ns_window.setStyleMask(NSWindowStyleMask::Borderless);
-    ns_window.setLevel(NSStatusWindowLevel);
-    ns_window.setCollectionBehavior(
-        NSWindowCollectionBehavior::CanJoinAllSpaces
-            | NSWindowCollectionBehavior::Stationary
-            | NSWindowCollectionBehavior::IgnoresCycle
-            | NSWindowCollectionBehavior::FullScreenAuxiliary,
-    );
-    ns_window.setHasShadow(false);
-    ns_window.setOpaque(false);
-    ns_window.setBackgroundColor(Some(&NSColor::clearColor()));
-    ns_window.setFrame_display(
-        NSRect::new(
-            NSPoint::new(target.x, target.y),
-            NSSize::new(target.width, target.height),
-        ),
-        true,
-    );
-
-    install_hover_catcher(mtm, ns_window, app);
+        .ok_or("notch window is not open")?;
+    if !expanded {
+        strip::show(true);
+        return window.destroy().map_err(|error| error.to_string());
+    }
+    let target = geometry(true)?;
+    if !contains_pointer(target) {
+        remove_panel(app);
+        return Err("the pointer left while the controls were loading".into());
+    }
+    let snapshot = app
+        .state::<NotchPlayer>()
+        .latest
+        .lock()
+        .ok()
+        .and_then(|latest| latest.clone());
+    if let Some(snapshot) = snapshot {
+        window
+            .emit_to(LABEL, PLAYER_SNAPSHOT_EVENT, snapshot)
+            .map_err(|error| error.to_string())?;
+    }
+    with_window(&window, |native| {
+        native.setFrame_display(frame(target), true);
+        native.orderFrontRegardless();
+    })?;
+    strip::show(false);
     Ok(())
 }
 
@@ -273,6 +308,11 @@ define_class!(
     unsafe impl NSObjectProtocol for ScreenObserver {}
 
     impl ScreenObserver {
+        #[unsafe(method(displayOptionsChanged:))]
+        fn display_options_changed(&self, _notification: &NSNotification) {
+            strip::refresh_motion();
+        }
+
         #[unsafe(method(screenParametersChanged:))]
         fn screen_parameters_changed(&self, _notification: &NSNotification) {
             let app = self.ivars().app.clone();
@@ -299,6 +339,9 @@ fn unregister(observer: &ScreenObserver) {
     // default center.
     unsafe {
         NSNotificationCenter::defaultCenter().removeObserver(observer);
+        NSWorkspace::sharedWorkspace()
+            .notificationCenter()
+            .removeObserver(observer);
     }
 }
 
@@ -333,6 +376,14 @@ pub fn install_screen_observer(app: &AppHandle) -> Result<(), String> {
     // SAFETY: the selector is implemented above and the observer outlives the
     // registration (kept in the thread-local slot).
     unsafe {
+        NSWorkspace::sharedWorkspace()
+            .notificationCenter()
+            .addObserver_selector_name_object(
+                &observer,
+                objc2::sel!(displayOptionsChanged:),
+                Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),
+                None,
+            );
         center.addObserver_selector_name_object(
             &observer,
             objc2::sel!(screenParametersChanged:),
@@ -346,6 +397,7 @@ pub fn install_screen_observer(app: &AppHandle) -> Result<(), String> {
 
 /// Remove the observer (called on explicit shutdown in tests and on exit).
 pub fn unregister_screen_observer() {
+    strip::remove();
     drop(OBSERVER.with(|slot| take_registration(slot, |previous| unregister(previous))));
 }
 

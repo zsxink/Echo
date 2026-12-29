@@ -106,6 +106,52 @@ describe("playerStore task 11.1", () => {
     await unlisten();
     expect(listeners.has(PLAYER_SNAPSHOT_EVENT)).toBe(false);
   });
+
+  it("accepts numeric position ticks only for a live, matching playing snapshot", async () => {
+    const renderer = window as Window & {
+      __echoPlaybackPosition?: (pair: [number, number]) => void;
+    };
+    const start = makeSnapshot({ state: "playing", queueRevision: 7, position: 10 });
+    playerStore.publish(start);
+    const stop = await startPlayerEvents();
+    const tick = renderer.__echoPlaybackPosition!;
+    // A matching revision in the store from an older subscription is not a baseline.
+    tick([7, 11]);
+    expect(playerStore.getSnapshot()).toEqual(start);
+
+    const full = listeners.get(PLAYER_SNAPSHOT_EVENT)!;
+    full(start);
+    tick([7, 10.1]);
+    expect(playerStore.getSnapshot()).toEqual({ ...start, position: 10.1 });
+    tick([7, 0.5]); // backward seek
+    tick([8, 14]);
+    tick([7, -1]);
+    tick([7, Number.NaN]);
+    tick([7, Number.POSITIVE_INFINITY]);
+    expect(playerStore.getSnapshot()).toEqual({ ...start, position: 0.5 });
+
+    const next = { ...start, queueRevision: 8, currentTitle: "next" };
+    full(next);
+    tick([7, 16]);
+    expect(playerStore.getSnapshot()).toEqual(next);
+    tick([8, 11]);
+    expect(playerStore.getSnapshot()).toEqual({ ...next, position: 11 });
+    full({ ...next, state: "paused" });
+    tick([8, 17]);
+    expect(playerStore.getSnapshot()).toEqual({ ...next, state: "paused" });
+
+    full(next);
+    stop();
+    expect(renderer.__echoPlaybackPosition).toBeUndefined();
+    tick([8, 18]);
+    const stopAgain = await startPlayerEvents();
+    renderer.__echoPlaybackPosition!([8, 19]);
+    expect(playerStore.getSnapshot()).toEqual(next);
+    listeners.get(PLAYER_SNAPSHOT_EVENT)!(start);
+    renderer.__echoPlaybackPosition!([7, 12]);
+    expect(playerStore.getSnapshot()).toEqual({ ...start, position: 12 });
+    stopAgain();
+  });
 });
 
 describe("split playback streams (issue #112)", () => {

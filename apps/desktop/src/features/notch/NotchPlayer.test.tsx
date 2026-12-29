@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotchPlayer } from "./NotchPlayer";
 import { playerStore } from "../../player/playerStore";
 import type { UiPlayerSnapshot } from "../../player/playerStore";
-import { invalidateCovers } from "../../app/coverArt";
+import * as coverArt from "../../app/coverArt";
 import notchCss from "../../styles/notch.css?raw";
 
 let capturedInvoke: ReturnType<typeof vi.fn>;
@@ -44,7 +44,7 @@ beforeEach(async () => {
     }
     return null;
   });
-  invalidateCovers();
+  coverArt.invalidateCovers();
   playerStore.publish(baseSnapshot());
 });
 
@@ -245,6 +245,33 @@ describe("playback mode", () => {
 });
 
 describe("window growth protocol", () => {
+  it("opens on a cold native hover without waiting for a second pointer enter", async () => {
+    render(<NotchPlayer openOnMount />);
+    await waitFor(() => expect(root()).toHaveAttribute("data-expanded", "true"));
+    expect(capturedInvoke).toHaveBeenCalledWith("notch_player_set_expanded", { expanded: true });
+  });
+
+  it("cancels the pending native teardown on a quick return", async () => {
+    vi.useFakeTimers();
+    renderNotch();
+    fireEvent.pointerOver(root(), { relatedTarget: document.body });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.pointerLeave(root());
+    await act(async () => {
+      vi.advanceTimersByTime(140);
+    });
+    fireEvent.pointerOver(root(), { relatedTarget: document.body });
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(root()).toHaveAttribute("data-expanded", "true");
+    expect(capturedInvoke).not.toHaveBeenCalledWith("notch_player_set_expanded", {
+      expanded: false,
+    });
+  });
+
   it("awaits the resize before showing the expanded panel", async () => {
     renderNotch();
     expect(root()).toHaveAttribute("data-expanded", "false");
@@ -349,10 +376,46 @@ describe("window growth protocol", () => {
       vi.advanceTimersByTime(1000);
     });
     expect(root()).toHaveAttribute("data-expanded", "true");
+    fireEvent.pointerUp(window);
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(capturedInvoke).toHaveBeenCalledWith("notch_player_set_expanded", { expanded: false });
   });
 });
 
 describe("commands", () => {
+  it("updates the slider without rendering the cover on position-only events", async () => {
+    const covers = vi.spyOn(coverArt, "useCoverKeys");
+    try {
+      renderNotch();
+      await waitFor(() => expect(root().style.getPropertyValue("--notch-hw-width")).toBe("185px"));
+      covers.mockClear();
+      act(() => playerStore.publish(baseSnapshot({ position: 45 })));
+      expect(screen.getByRole("slider", { name: "播放进度" })).toHaveValue("45");
+      expect(covers).not.toHaveBeenCalled();
+      act(() => playerStore.publish(baseSnapshot({ state: "paused", position: 45 })));
+      expect(covers).toHaveBeenCalled();
+      expect(root()).toHaveAttribute("data-playing", "false");
+    } finally {
+      covers.mockRestore();
+    }
+  });
+
+  it("releases an unconfirmed seek even when the transport keeps publishing", async () => {
+    vi.useFakeTimers();
+    renderNotch();
+    const slider = screen.getByRole("slider", { name: "播放进度" });
+    fireEvent.change(slider, { target: { value: "90" } });
+    for (let step = 1; step <= 12; step += 1) {
+      await act(async () => {
+        playerStore.publish(baseSnapshot({ position: 30 + step / 10 }));
+        vi.advanceTimersByTime(100);
+      });
+      expect(slider).toHaveValue(step < 12 ? "90" : "31.2");
+    }
+  });
+
   it("seeks with the slider's value", () => {
     renderNotch({ currentQueueEntryId: "entry-1", currentSongId: "song-1", duration: 200 });
     const slider = screen.getByRole("slider", { name: "播放进度" });

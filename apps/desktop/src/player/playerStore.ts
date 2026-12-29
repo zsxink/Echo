@@ -16,12 +16,9 @@
  * unchanged (authoritative rollback lives in the Rust actor, task 8.8).
  */
 
-import {
-  PLAYER_EFFECTS_EVENT,
-  PLAYER_QUEUE_EVENT,
-  PLAYER_SNAPSHOT_EVENT,
-} from "../ipc/ipc-types.generated";
+import { PLAYER_EFFECTS_EVENT, PLAYER_QUEUE_EVENT } from "../ipc/ipc-types.generated";
 import { fireAndForget, subscribe } from "../bridge";
+import { subscribePlaybackSnapshots } from "../bridge/playbackSnapshots";
 import type { UnlistenFn } from "../bridge";
 import type {
   UiPlayerSnapshot,
@@ -428,7 +425,7 @@ export async function startPlayerEvents(): Promise<UnlistenFn> {
       }),
     );
     listeners.push(
-      await subscribe<UiPlayerSnapshot>(PLAYER_SNAPSHOT_EVENT, (snapshot) => {
+      await subscribePlaybackSnapshots((snapshot) => {
         playerStore.publish(snapshot);
       }),
     );

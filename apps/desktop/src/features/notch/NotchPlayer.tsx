@@ -26,8 +26,8 @@ import { assetUrl, bridge, subscribeScoped } from "../../bridge";
 import { NOTCH_HOVER_EVENT } from "../../ipc/ipc-types.generated";
 import { useCoverKeys } from "../../app/coverArt";
 import { Icon } from "../../app/Icon";
-import { usePlayerPosition, usePlayerSnapshot } from "../../player/playerStore";
-import { positionTicker } from "../../player/positionTicker";
+import { usePlayerSnapshot } from "../../player/playerStore";
+import { usePlaybackProgress } from "../../player/usePlaybackProgress";
 import { formatDuration, setSongFavorite } from "../library";
 import { modeFor, useSongDetail } from "../player";
 
@@ -46,14 +46,8 @@ const COLLAPSE_DELAY_MS = 90;
  * after it finishes, otherwise the panel would be clipped mid-animation. */
 const COLLAPSE_ANIMATION_MS = 420;
 
-export function NotchPlayer() {
+export function NotchPlayer({ openOnMount = false }: { openOnMount?: boolean }) {
   const snapshot = usePlayerSnapshot();
-  // The anchor arrives at the publish rate (10 Hz). The fill itself is driven
-  // at frame rate by the shared ticker, which writes the custom property
-  // straight onto the element — no per-frame React render.
-  const anchor = usePlayerPosition() ?? 0;
-  const [dragPosition, setDragPosition] = useState<number | null>(null);
-  const position = dragPosition ?? anchor;
   const songId = snapshot.currentSongId;
   const detail = useSongDetail(songId);
   const coverKeys = useCoverKeys(songId ? [songId] : []);
@@ -97,24 +91,7 @@ export function NotchPlayer() {
   const [expanded, setExpanded] = useState(false);
   const expandedRef = useRef(false);
   const draggingRef = useRef(false);
-  // The progress fill is driven at frame rate by the shared ticker, which
-  // writes the custom property straight onto the element.
-  const fillRef = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const fill = fillRef.current;
-    if (!fill) return;
-    return positionTicker.subscribeElement(fill, () => duration);
-  }, [duration]);
-  // A drag owns the thumb until the authoritative position confirms the seek.
-  useEffect(() => {
-    if (dragPosition === null) return;
-    if (Math.abs(anchor - dragPosition) <= 0.5) {
-      setDragPosition(null);
-      return;
-    }
-    const timer = window.setTimeout(() => setDragPosition(null), 1200);
-    return () => window.clearTimeout(timer);
-  }, [anchor, dragPosition]);
+  const insideRef = useRef(false);
   const collapseTimer = useRef<number | null>(null);
   const shrinkTimer = useRef<number | null>(null);
 
@@ -130,6 +107,7 @@ export function NotchPlayer() {
   }, []);
 
   const expand = useCallback(async () => {
+    insideRef.current = true;
     clearTimers();
     if (expandedRef.current) return;
     // Claim the state before the round trip so a second enter cannot queue a
@@ -137,7 +115,7 @@ export function NotchPlayer() {
     expandedRef.current = true;
     try {
       await bridge.call("notch_player_set_expanded", { expanded: true });
-      setExpanded(true);
+      if (expandedRef.current) setExpanded(true);
     } catch {
       // The window refused (closed, or the preference turned off): stay
       // collapsed rather than showing a panel the window cannot host.
@@ -146,6 +124,7 @@ export function NotchPlayer() {
   }, [clearTimers]);
 
   const collapse = useCallback(() => {
+    insideRef.current = false;
     if (draggingRef.current || !expandedRef.current) return;
     if (collapseTimer.current !== null) window.clearTimeout(collapseTimer.current);
     collapseTimer.current = window.setTimeout(() => {
@@ -168,17 +147,31 @@ export function NotchPlayer() {
   // activation; the DOM handlers stay as the browser/dev fallback.
   useEffect(
     () =>
-      subscribeScoped<boolean>(NOTCH_HOVER_EVENT, (inside) => {
-        if (inside) void expand();
-        else collapse();
-      }),
-    [expand, collapse],
+      subscribeScoped<boolean>(
+        NOTCH_HOVER_EVENT,
+        (inside) => {
+          if (inside) void expand();
+          else collapse();
+        },
+        () => {
+          if (openOnMount)
+            void bridge.fireAndForget("notch_player_set_expanded", { expanded: false });
+        },
+        // The first enter happened in the native strip before this page
+        // existed. Only hand over once we can receive an immediate exit.
+        () => {
+          if (openOnMount) void expand();
+        },
+      ),
+    [expand, collapse, openOnMount],
   );
 
   // A pointer released outside the window must not leave the panel pinned.
   useEffect(() => {
     const release = () => {
+      if (!draggingRef.current) return;
       draggingRef.current = false;
+      if (!insideRef.current) collapse();
     };
     window.addEventListener("pointerup", release);
     window.addEventListener("pointercancel", release);
@@ -186,7 +179,7 @@ export function NotchPlayer() {
       window.removeEventListener("pointerup", release);
       window.removeEventListener("pointercancel", release);
     };
-  }, []);
+  }, [collapse]);
 
   function command(action: string) {
     void bridge.fireAndForget("player_control", { action });
@@ -280,38 +273,13 @@ export function NotchPlayer() {
             </div>
           </div>
 
-          <div className="panel-progress">
-            <div className="progress-line">
-              <span className="progress-fill" aria-hidden="true" ref={fillRef} />
-              <input
-                className="progress"
-                type="range"
-                role="slider"
-                aria-label="播放进度"
-                aria-valuetext={`${formatDuration(position)} / ${formatDuration(duration)}`}
-                min={0}
-                max={duration || 0}
-                step="any"
-                value={Math.min(position, duration || 0)}
-                disabled={!hasCurrent || duration <= 0}
-                onPointerDown={() => {
-                  draggingRef.current = true;
-                }}
-                onChange={(event) => {
-                  const next = Number(event.target.value);
-                  // The drag owns the thumb until the authoritative position
-                  // confirms the seek; the anchor arrives up to 100 ms later
-                  // and would otherwise snap the thumb back.
-                  setDragPosition(next);
-                  void bridge.fireAndForget("seek", { position: next });
-                }}
-              />
-            </div>
-            <div className="progress-times">
-              <span>{formatDuration(position)}</span>
-              <span>{formatDuration(duration)}</span>
-            </div>
-          </div>
+          <NotchProgress
+            duration={duration}
+            hasCurrent={hasCurrent}
+            onDragStart={() => {
+              draggingRef.current = true;
+            }}
+          />
 
           <div className="panel-controls">
             <button
@@ -374,6 +342,44 @@ export function NotchPlayer() {
         </div>
       </div>
       <div className="hardware-notch" aria-hidden="true" data-testid="notch-housing" />
+    </div>
+  );
+}
+
+/** Position publishes should not rebuild the artwork, metadata or controls. */
+function NotchProgress({
+  duration,
+  hasCurrent,
+  onDragStart,
+}: {
+  readonly duration: number;
+  readonly hasCurrent: boolean;
+  readonly onDragStart: () => void;
+}) {
+  const { fillRef, position, seek } = usePlaybackProgress(duration);
+  return (
+    <div className="panel-progress">
+      <div className="progress-line">
+        <span className="progress-fill" aria-hidden="true" ref={fillRef} />
+        <input
+          className="progress"
+          type="range"
+          role="slider"
+          aria-label="播放进度"
+          aria-valuetext={`${formatDuration(position)} / ${formatDuration(duration)}`}
+          min={0}
+          max={duration || 0}
+          step="any"
+          value={Math.min(position, duration || 0)}
+          disabled={!hasCurrent || duration <= 0}
+          onPointerDown={onDragStart}
+          onChange={(event) => seek(Number(event.target.value))}
+        />
+      </div>
+      <div className="progress-times">
+        <span>{formatDuration(position)}</span>
+        <span>{formatDuration(duration)}</span>
+      </div>
     </div>
   );
 }

@@ -41,11 +41,13 @@ tauri-plugin-opener = "2.5.0"
 tauri-plugin-single-instance = "2.4.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Only the Rust heap uses jemalloc. AppKit, WebKit and mpv keep their own allocators.
+tikv-jemallocator = { version = "0.6.1", default-features = false }
 # The status-item panel is an AppKit boundary. Keeping the bindings target
 # scoped prevents Cocoa from leaking into the portable desktop/Core layers.
 objc2 = "0.6.4"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAccessibilityProtocols", "NSButton", "NSCell", "NSColor", "NSControl", "NSEvent", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "block2"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData", "NSDictionary", "NSValue", "NSObject", "NSString", "NSNotification"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAccessibility", "NSAccessibilityProtocols", "NSBezierPath", "NSGraphics", "NSGraphicsContext", "NSPanel", "NSWorkspace", "NSButton", "NSCell", "NSColor", "NSControl", "NSEvent", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "block2"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData", "NSDictionary", "NSValue", "NSObject", "NSString", "NSNotification", "NSDate", "NSTimer", "block2"] }
 block2 = "0.6.1"
 
 [dev-dependencies]

@@ -1,7 +1,7 @@
 //! Export context provenance without borrowing the globally selected binding.
 use super::*;
 use crate::application::ports::{LibraryRepository, LocalSyncQueuePort};
-use crate::domain::library::durability::ChangeOrigin;
+use crate::domain::library::durability::{ChangeOrigin, LibraryCheckpoint, LibraryReplay};
 use crate::domain::{
     entities::LibraryRoot,
     library::durability::StateTarget,
@@ -175,15 +175,15 @@ fn library_durability_sync_export_versions_legacy_reanchor_without_changing_even
         payload_of(rebased_frozen)["frozen"]["candidate"]["previous_mutation_id"],
         json!(predecessor)
     );
-    let history = crate::domain::library::durability::LibraryReplay {
-        checkpoint: Some(crate::domain::library::durability::LibraryCheckpoint {
+    let history = LibraryReplay {
+        checkpoint: Some(Arc::new(LibraryCheckpoint {
             library_id: crate::domain::library::LibraryId::from_uuid(Uuid::new_v4()),
             library_commit_seq: 1,
             head_digest: "a".repeat(64),
             records: vec![],
-            state: before.clone(),
+            state: before,
             resources: vec![],
-        }),
+        })),
         commits: vec![],
     };
     history.validate_state_extension(&rebased).unwrap();

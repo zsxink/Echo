@@ -30,7 +30,8 @@ exact pinned sources recorded in `manifest.json`:
   (SHA-256 in `manifest.json` `assetSha256`)
 - mpv 0.36.0: <https://github.com/mpv-player/mpv/archive/refs/tags/v0.36.0.tar.gz>
   (SHA-256 in `manifest.json` `additionalSources`)
-- Echo's two mpv patches: `scripts/release/patches/` in this repository
+- Echo's mpv patches for audio filters, Objective-C support and incremental
+  format probing in `scripts/release/patches/`
 - Auxiliary libraries (Brotli, libass, FreeType, FriBidi, GLib, Graphite2,
   HarfBuzz, libintl, PCRE2, libpng, libunibreak): Homebrew builds on the build
   host; versions in the generated table below, sources at each component's

@@ -25,14 +25,17 @@ fn library_durability_projection_rejects_cross_directory_chain_and_anchor_withou
     assert_rejected_without_writes(&db, root, replay.clone());
     // A foreign suffix cannot borrow a locally owned coverage image either.
     let first = replay.commits.remove(0);
-    replay.checkpoint = Some(LibraryCheckpoint {
-        library_id: library,
-        library_commit_seq: first.library_commit_seq,
-        head_digest: first.digest,
-        records: first.batch.records,
-        state: vec![],
-        resources: vec![],
-    });
+    replay.checkpoint = Some(
+        LibraryCheckpoint {
+            library_id: library,
+            library_commit_seq: first.library_commit_seq,
+            head_digest: first.digest,
+            records: first.batch.records,
+            state: vec![],
+            resources: vec![],
+        }
+        .into(),
+    );
     assert_rejected_without_writes(&db, root, replay);
     assert_eq!(
         db.projection_status(root)
@@ -58,14 +61,17 @@ fn library_durability_projection_rejects_foreign_watermark_without_sql_writes() 
     // Same seq/digest but a different local directory ID: the existing SQLite
     // watermark must reject this even when no suffix requires application.
     let replay = LibraryReplay {
-        checkpoint: Some(LibraryCheckpoint {
-            library_id: LibraryId::from_uuid(uuid::Uuid::new_v4()),
-            library_commit_seq: commit.library_commit_seq,
-            head_digest: commit.digest.clone(),
-            records: commit.batch.records.clone(),
-            state: vec![],
-            resources: vec![],
-        }),
+        checkpoint: Some(
+            LibraryCheckpoint {
+                library_id: LibraryId::from_uuid(uuid::Uuid::new_v4()),
+                library_commit_seq: commit.library_commit_seq,
+                head_digest: commit.digest.clone(),
+                records: commit.batch.records.clone(),
+                state: vec![],
+                resources: vec![],
+            }
+            .into(),
+        ),
         commits: vec![],
     };
     assert_rejected_without_writes(&db, root, replay);

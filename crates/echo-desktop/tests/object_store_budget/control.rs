@@ -367,7 +367,7 @@ impl LocalControl {
             .saturating_add(checkpoint.records.len() as u64);
         drop(state);
         LibraryReplay {
-            checkpoint: Some(checkpoint),
+            checkpoint: Some(checkpoint.into()),
             commits: Vec::new(),
         }
     }

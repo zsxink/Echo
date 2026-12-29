@@ -41,9 +41,7 @@ pub(crate) fn fact_name(payload: &StatePayload) -> Option<String> {
     struct NamedBody {
         fact: String,
     }
-    serde_json::from_str::<Named>(payload.as_str())
-        .ok()
-        .map(|named| named.body.fact)
+    payload.decode::<Named>().ok().map(|named| named.body.fact)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

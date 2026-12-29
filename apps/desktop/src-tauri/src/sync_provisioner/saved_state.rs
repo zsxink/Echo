@@ -26,15 +26,19 @@ impl NativeSyncProvisioner {
         retry
             .catch_up_incremental(root)
             .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-        let retained = self
+        // Drop the read snapshot before the writer loads its own transactional view.
+        let has_binding = self
             .database
             .read_recovery_records(root)
-            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?;
-        if !retained.state.iter().any(|state| {
-            matches!(state.key.as_ref().map(|key| &key.namespace),
+            .map_err(|_| SyncRuntimeError::LibraryUnavailable)?
+            .state
+            .iter()
+            .any(|state| {
+                matches!(state.key.as_ref().map(|key| &key.namespace),
                 Some(echo_core::domain::library::durability::StateNamespace::Bound { binding })
                     if *binding == verified_checkpoint.binding)
-        }) {
+            });
+        if !has_binding {
             return Ok(());
         }
         self.database

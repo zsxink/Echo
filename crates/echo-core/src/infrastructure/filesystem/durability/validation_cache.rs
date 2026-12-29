@@ -1,11 +1,12 @@
 //! Bounded certificates for intrinsic validation of exact persisted document bytes.
 //! Reads, parsing, ownership and relationships are always checked by the caller.
 use crate::domain::ids::LibraryRootId;
+use crate::domain::library::durability::LibraryCheckpoint;
 use crate::error::Error;
 use std::collections::VecDeque;
 #[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 
 const CAPACITY: usize = 128;
 
@@ -22,11 +23,21 @@ struct Certificate {
     digest: blake3::Hash,
 }
 
-/// Stores no payloads, errors, replay results or filesystem metadata. FIFO
+/// Only a live replay can keep the decoded image alive. The exact anchor
+/// bytes bind the verified image to its leaf digests, never to a file timestamp.
+#[derive(Debug)]
+struct SharedImage {
+    root: LibraryRootId,
+    digest: blake3::Hash,
+    image: Weak<LibraryCheckpoint>,
+}
+
+/// Owns no payloads, errors, replay results or filesystem metadata. FIFO
 /// eviction bounds memory independently of document size and history length.
 #[derive(Debug, Default)]
 pub(in crate::infrastructure::filesystem) struct ValidationCache {
     certificates: Mutex<VecDeque<Certificate>>,
+    coverage: Mutex<Option<SharedImage>>,
     #[cfg(test)]
     full: AtomicUsize,
     #[cfg(test)]
@@ -34,6 +45,37 @@ pub(in crate::infrastructure::filesystem) struct ValidationCache {
 }
 
 impl ValidationCache {
+    pub(super) fn shared_image(
+        &self,
+        root: LibraryRootId,
+        raw: &str,
+    ) -> Option<Arc<LibraryCheckpoint>> {
+        let digest = blake3::hash(raw.as_bytes());
+        self.coverage
+            .try_lock()
+            .ok()?
+            .as_ref()
+            .filter(|entry| entry.root == root && entry.digest == digest)?
+            .image
+            .upgrade()
+    }
+
+    pub(super) fn share_image(
+        &self,
+        root: LibraryRootId,
+        raw: &[u8],
+        image: &Arc<LibraryCheckpoint>,
+    ) {
+        let digest = blake3::hash(raw);
+        if let Ok(mut slot) = self.coverage.try_lock() {
+            *slot = Some(SharedImage {
+                root,
+                digest,
+                image: Arc::downgrade(image),
+            });
+        }
+    }
+
     pub(super) fn validate(
         &self,
         kind: DocumentKind,

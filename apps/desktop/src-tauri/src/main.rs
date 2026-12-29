@@ -12,6 +12,12 @@
 
 #![windows_subsystem = "windows"]
 
+// macOS malloc can leave hundreds of MiB resident after library recovery.
+// Keep the allocator local to this binary and leave foreign allocations alone.
+#[cfg(target_os = "macos")]
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 use std::{
     env,
     fs::OpenOptions,
@@ -69,6 +75,8 @@ mod cover_protocol;
 mod dialogs;
 #[cfg(target_os = "macos")]
 mod macos_now_playing;
+#[cfg(target_os = "macos")]
+mod macos_position;
 #[cfg(target_os = "macos")]
 mod macos_status_row;
 #[cfg(any(target_os = "macos", test))]
@@ -714,9 +722,16 @@ fn wire_composition(
     let snapshot_handle = handle.clone();
     let queue_handle = handle.clone();
     let effects_handle = handle;
+    #[cfg(target_os = "macos")]
+    let positions = macos_position::SnapshotStream::default();
     let emitters = player::PlayerEmitters {
         snapshot: Box::new(move |ui| {
-            let _ = snapshot_handle.emit(events::PLAYER_SNAPSHOT_EVENT, ui);
+            #[cfg(not(target_os = "macos"))]
+            let _ = snapshot_handle.emit(events::PLAYER_SNAPSHOT_EVENT, &ui);
+            #[cfg(target_os = "macos")]
+            positions.publish(&snapshot_handle, &ui);
+            #[cfg(target_os = "macos")]
+            notch::window::publish(&snapshot_handle, ui);
         }),
         queue: Box::new(move |ui| {
             let _ = queue_handle.emit(events::PLAYER_QUEUE_EVENT, ui);

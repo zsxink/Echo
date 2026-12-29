@@ -255,14 +255,10 @@ function collectClosure({ out, mpvLibDir, ffmpegLibDir, homebrewPrefix }) {
     const { source, target } = queue.shift();
     if (sourceByTarget.has(target)) continue;
     sourceByTarget.set(target, source);
-    const refs = parseOtoolLibraries(run("otool", ["-L", source]));
+    const installIds = parseOtoolId(run("otool", ["-D", source]));
+    const refs = parseOtoolLibraries(run("otool", ["-L", source]), installIds);
     referencesByFile[target] = [];
-    const selfName = basename(source);
     for (const ref of refs) {
-      // otool -L prints the LC_ID_DYLIB first. In the staging tree that ID is
-      // an absolute /usr/local/lib path that cannot be classified, so drop the
-      // self reference here; every dependent still gets its own rewrite.
-      if (basename(ref) === selfName) continue;
       const classification = classifyDependencyPath(ref, {
         homebrewPrefix,
         // mpv links the staged FFmpeg through the rewritten .pc, but the
