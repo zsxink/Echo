@@ -296,7 +296,7 @@ pub fn spawn_forwarder(
         .name("echo-snapshot-forwarder".into())
         .spawn(move || {
             let mut delivered = Delivered::default();
-            while let Ok(snap) = rx.recv() {
+            while rx.recv().is_ok() {
                 let frame = frames(delivered.queue_revision);
                 // The projection goes first: the queue length it carries is
                 // then already known when the position frame is mapped.
@@ -306,6 +306,15 @@ pub fn spawn_forwarder(
                     delivered.queue_revision = Some(projection.revision);
                     delivered.queue_len = projection.entries.len();
                 }
+                // The actor's capacity-1 mailbox keeps the oldest queued
+                // snapshot when a burst overflows, so the frame that woke us
+                // may be stale (e.g. the Loading frame of a paused restore
+                // while the Paused frame carrying the restored position was
+                // dropped). The actor's shared snapshot is the latest
+                // authoritative state; map that instead of the wake value so
+                // a dropped notification cannot leave the UI behind until
+                // the user presses Play.
+                let snap = port.snapshot();
                 let current_meta = frame
                     .view
                     .current

@@ -1,4 +1,5 @@
 use super::*;
+use crate::player::port::{NormalizationPort, PlayerError};
 
 /// A frame provider over a coordinator: one lock per frame, and the queue
 /// projection is built only when the revision changed since `since`.
@@ -268,6 +269,94 @@ fn effects_are_emitted_only_when_the_snapshot_sequence_advances() {
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("the changed effects snapshot is published");
     assert_eq!(second.snapshot_sequence, Some(2));
+}
+
+/// A port whose capacity-1 mailbox holds the oldest queued snapshot while
+/// `snapshot()` already reports the latest authoritative state — the state
+/// left behind when a burst of publishes overflows the actor's subscriber
+/// mailbox and drops the newer frames.
+struct StaleMailboxPort {
+    latest: PlayerSnapshot,
+    stale: PlayerSnapshot,
+    keepalive: std::sync::Mutex<Option<std::sync::mpsc::SyncSender<PlayerSnapshot>>>,
+}
+
+impl NormalizationPort for StaleMailboxPort {}
+
+impl PlayerPort for StaleMailboxPort {
+    fn send(&self, _cmd: PlayerCommand) -> Result<(), PlayerError> {
+        Ok(())
+    }
+
+    fn snapshot(&self) -> PlayerSnapshot {
+        self.latest.clone()
+    }
+
+    fn subscribe_snapshots(&self) -> std::sync::mpsc::Receiver<PlayerSnapshot> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        tx.try_send(self.stale.clone())
+            .expect("the stale snapshot fits the mailbox");
+        *self.keepalive.lock().expect("keepalive poisoned") = Some(tx);
+        rx
+    }
+}
+
+#[test]
+fn forwarder_maps_the_authoritative_snapshot_when_the_mailbox_kept_a_stale_frame() {
+    // Cold-start restore bursts SetMode/Loading/FileLoaded/duration into the
+    // actor's capacity-1 mailbox. The mailbox keeps the oldest queued frame
+    // and drops the newer ones, so the notification that wakes the forwarder
+    // can carry the Loading/None frame while the actor's shared snapshot
+    // already holds the restored Paused position. The UI must receive the
+    // authoritative state, not the stale wake value.
+    let latest = PlayerSnapshot {
+        state: PlaybackState::Paused,
+        position: Some(37.5),
+        duration: Some(245.0),
+        ..PlayerSnapshot::default()
+    };
+    let stale = PlayerSnapshot {
+        state: PlaybackState::Loading,
+        position: None,
+        duration: None,
+        ..PlayerSnapshot::default()
+    };
+    let port = Arc::new(StaleMailboxPort {
+        latest,
+        stale,
+        keepalive: std::sync::Mutex::new(None),
+    });
+    let (snapshot_tx, snapshot_rx) = std::sync::mpsc::channel();
+    let db = Arc::new(echo_core::application::testing::memory_database::MemoryDatabase::new());
+    let metadata = Arc::new(QueueMetadataResolver::new(db.clone(), db));
+    let frames: PlayerFrameProvider = Arc::new(|_| PlayerFrame {
+        view: CoordinatorView {
+            current: None,
+            mode: PlayMode::Sequential,
+            revision: QueueRevision::INITIAL,
+        },
+        projection: None,
+    });
+    spawn_forwarder(
+        port,
+        frames,
+        metadata,
+        idle_effects(),
+        PlayerEmitters {
+            snapshot: Box::new(move |ui| {
+                let _ = snapshot_tx.send(ui);
+            }),
+            queue: Box::new(|_| {}),
+            effects: Box::new(|_| {}),
+        },
+    );
+
+    let ui = snapshot_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the forwarder must emit a snapshot");
+    assert_eq!(ui.state, "paused");
+    assert_eq!(ui.position, Some(37.5));
+    assert_eq!(ui.duration, Some(245.0));
 }
 
 #[test]
