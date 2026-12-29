@@ -14,10 +14,13 @@ pub struct MaintenanceConfig {
     /// Enable automatic maintenance during maintenance cycles (default: true)
     pub auto_maintenance_enabled: bool,
 
-    /// Number of complete checkpoints to retain (default: 10, minimum: 3)
+    /// Legacy checkpoint retention count kept for configuration compatibility
+    /// (default: 10, minimum: 3). Sharded checkpoint cleanup removes unreferenced
+    /// chunks by age; this field does not control deletion.
     pub checkpoint_retention_count: u32,
 
-    /// Minimum age in hours for orphaned checkpoint chunks to be deleted (default: 24, minimum: 1)
+    /// Minimum age in hours for orphaned checkpoint chunks to be deleted
+    /// (default: 24, minimum: 1). Chunks referenced by checkpoint metadata are never deleted.
     pub checkpoint_orphan_min_age_hours: u32,
 
     /// Days to retain tombstones before cleanup (default: 30, minimum: 7)
@@ -29,7 +32,8 @@ pub struct MaintenanceConfig {
     /// Enable automatic deletion of timeout pending mutations (default: false)
     pub auto_cleanup_timeout_pending: bool,
 
-    /// Days after which timeout pending mutations are automatically deleted (default: 90, minimum: 60)
+    /// Days after which expired pending mutations are automatically deleted when
+    /// `auto_cleanup_timeout_pending` is enabled (default: 90, minimum: 60 when enabled).
     pub pending_auto_cleanup_days: u32,
 
     /// Enable automatic records data quality optimization (default: true)
@@ -149,6 +153,38 @@ mod tests {
     }
 
     #[test]
+    fn pending_cleanup_defaults_are_safe() {
+        let config = MaintenanceConfig::default();
+        assert!(!config.auto_cleanup_timeout_pending);
+        assert_eq!(config.pending_auto_cleanup_days, 90);
+    }
+
+    #[test]
+    fn validates_pending_auto_cleanup_days_when_enabled() {
+        let mut config = MaintenanceConfig {
+            auto_cleanup_timeout_pending: true,
+            pending_auto_cleanup_days: 59,
+            ..MaintenanceConfig::default()
+        };
+        assert!(config.validate().is_err());
+
+        config.pending_auto_cleanup_days = 60;
+        assert!(config.validate().is_ok());
+
+        config.auto_cleanup_timeout_pending = false;
+        config.pending_auto_cleanup_days = 0;
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn missing_pending_cleanup_fields_use_defaults() {
+        let config: MaintenanceConfig = serde_json::from_str("{}").unwrap();
+        assert!(!config.auto_cleanup_timeout_pending);
+        assert_eq!(config.pending_auto_cleanup_days, 90);
+        assert_eq!(config.checkpoint_orphan_min_age_hours, 24);
+    }
+
+    #[test]
     fn serialization_roundtrip() {
         let config = MaintenanceConfig::default();
         let json = serde_json::to_string(&config).unwrap();
@@ -161,6 +197,14 @@ mod tests {
         assert_eq!(
             config.checkpoint_retention_count,
             deserialized.checkpoint_retention_count
+        );
+        assert_eq!(
+            config.auto_cleanup_timeout_pending,
+            deserialized.auto_cleanup_timeout_pending
+        );
+        assert_eq!(
+            config.pending_auto_cleanup_days,
+            deserialized.pending_auto_cleanup_days
         );
     }
 }

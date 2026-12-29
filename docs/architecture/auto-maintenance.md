@@ -15,7 +15,7 @@ echo-app（组合根）
     → echo-core infrastructure::filesystem::MaintenanceLogger
 ```
 
-- **Core Domain** 负责 checkpoint 识别、tombstone 确认规则、pending 年龄分析、records 优化和孤立引用检测，不依赖 Tauri、SQLite、mpv 或 UI。
+- **Core Domain** 负责 checkpoint 分片识别与孤立清理、tombstone 确认规则、pending 年龄分析与可选清理、records 优化和孤立引用检测，不依赖 Tauri、SQLite、mpv 或 UI。
 - **Core Application** 的 `MaintenanceService` 组织单次维护周期，不直接打开数据库或拥有后台线程；`MaintenanceReportSink` 是报告持久化的应用端口。
 - **Core Infrastructure** 的 `MaintenanceLogger` 实现 `MaintenanceReportSink` 并负责 JSON 报告持久化；SQLite sync ledger 提供设备确认事实。
 - **Desktop Runtime** 的 `MaintenanceWorker` 只负责生命周期、活动库解析、依赖装配和阻塞调度，不复制清理规则。
@@ -51,7 +51,7 @@ echo-app（组合根）
 
 1. checkpoint cleanup；
 2. tombstone cleanup；
-3. pending diagnostics；
+3. pending diagnostics 与可选 pending cleanup；
 4. 可选 records optimization：
    - favorites 分析；
    - playlist-item 时间戳修复；
@@ -63,13 +63,13 @@ echo-app（组合根）
 
 ## Checkpoint 安全
 
-`CheckpointManager` 将 chunk 按 checkpoint ID 分组，依据以下事实判定完整性：
+Checkpoint 使用内容寻址的分片存储。`CheckpointManager` 读取 `materialized-checkpoint.json` 的 `files_snapshot.shards` 以及 `coverage-checkpoint.json` 的 `record_snapshot`、`state_snapshot`、`resource_snapshot` 分片哈希，再扫描 `state/checkpoint-chunks/*.json`：
 
-- chunk 文件可读取且非空；
-- 编号 chunk 序列从 0 或 1 开始且没有缺口；
-- 无法证明编号完整时，不把未知编号方案当作删除依据。
+- 被任一 checkpoint 元数据引用的分片是活跃分片，永不删除；
+- 未被引用的 `.json` 分片只有修改时间早于 `checkpoint_orphan_min_age_hours`（默认 24 小时）时才进入清理计划；
+- 非 `.json` 文件与最近修改的孤立分片保留。
 
-清理计划只删除超出保留数量的旧**完整** checkpoints。空文件、序列缺口或其他不完整 checkpoint 属于潜在恢复证据，一律保留。`CheckpointCleanupPlan::validate()` 是执行前门禁，拒绝删除不完整 checkpoint。
+`checkpoint_retention_count` 仅为兼容旧配置保留，当前分片清理不按 checkpoint 数量删除。
 
 ## Tombstone 设备确认
 
@@ -96,9 +96,11 @@ echo-app（组合根）
 
 任一设备缺水位、绑定不一致、使用旧 generation、digest 不可验证或对象存储配置存在时，结果折叠为 `Unknown` 或 GENESIS，tombstone 保留。
 
-## Pending 诊断
+## Pending 诊断与可选清理
 
-`PendingDiagnostics` 按文件年龄识别超过阈值的 pending 项目，生成数量、年龄、大小和当前可证明的原因。当前内容诊断无法证明网络、冲突或离线根因时，固定返回 `Unknown`，不会从文件名猜测。Pending 永不自动删除。
+`PendingDiagnostics` 按文件年龄识别超过 `pending_timeout_days` 的 `.json`/`.bin` pending 项目，生成数量、年龄、大小和当前可证明的原因。当前内容诊断无法证明网络、冲突或离线根因时，固定返回 `Unknown`，不会从文件名猜测。
+
+默认只诊断，不删除 pending 数据。当 `auto_cleanup_timeout_pending` 为 `true` 时，`PendingCleaner` 在诊断完成后删除修改时间早于 `pending_auto_cleanup_days`（默认 90 天，启用时最小 60 天）的 pending 文件，并移除因此变空的子目录；最近的文件和非 pending 文件保留。清理结果写入报告的 `pending_cleanup` 字段。
 
 ## Records 优化
 
@@ -145,7 +147,7 @@ echo-app（组合根）
 
 ## 验证层次
 
-- 单元测试：配置、checkpoint 完整性、tombstone verifier、pending、records、健康检查和存储统计；
+- 单元测试：配置、checkpoint 分片识别与清理、tombstone verifier、pending 诊断与清理、records、健康检查和存储统计；
 - 集成测试：临时目录中的完整维护周期、报告持久化、有效数据重复运行不变；
 - SQLite 测试：host applied checkpoint 的 binding、digest、prefix、authorization generation 与缺失水位行为；
 - IPC 测试：Rust DTO、生成 TypeScript 契约、Tauri command 注册和 root scope；

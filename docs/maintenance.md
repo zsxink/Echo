@@ -24,12 +24,15 @@ Echo 的 checkpoint 系统使用**分片存储**（sharded storage）：
 - Checkpoint 数据被分为 256 个 shards（分片），每个 shard 的内容哈希作为文件名
 - 活跃的 shard 哈希记录在 `materialized-checkpoint.json` 和 `coverage-checkpoint.json` 中
 - 当 shard 内容更新时，会生成新的哈希文件，旧文件成为孤立文件（orphaned chunks）
-- 自动维护会清理超过 `checkpoint_orphan_min_age_hours`（默认 24 小时）的孤立文件
+- 自动维护只清理同时满足以下条件的孤立文件：未被任何 checkpoint 元数据引用，且修改时间早于 `checkpoint_orphan_min_age_hours`（默认 24 小时）
+- 被元数据引用的活跃分片、最近修改的文件、非 `.json` 文件都不会被删除
 
 **预期效果**：
 - 每次清理约 2-5MB 孤立文件
 - Checkpoint 总大小保持稳定（60-80MB）
 - 不会影响活跃的 checkpoint 数据
+
+`checkpoint_retention_count` 仅为兼容旧配置保留，当前分片清理不按 checkpoint 数量删除。
 
 ### Tombstones
 
@@ -44,8 +47,10 @@ Echo 的 checkpoint 系统使用**分片存储**（sharded storage）：
 
 ### Pending mutations
 
-- 扫描 `echo/state/pending/` 中超过 `pending_timeout_days` 的项目。
-- 只生成超时诊断和处理建议，不自动删除 pending 数据。
+- 扫描 `echo/state/pending/` 中超过 `pending_timeout_days` 的 `.json`/`.bin` 项目，生成超时诊断和处理建议。
+- 默认只诊断，不自动删除 pending 数据。
+- 当 `auto_cleanup_timeout_pending` 为 `true` 时，诊断完成后会删除修改时间早于 `pending_auto_cleanup_days`（默认 90 天，启用时最小 60 天）的 pending 文件，并移除因此变空的子目录；最近的文件和非 pending 文件保留。
+- 自动清理在诊断之后执行，因此同一周期报告中的诊断统计反映清理前的状态。
 - 当前诊断可以确认超时和文件年龄；无法从内容证明具体根因时，原因保持 `unknown`，不会猜测为网络或设备故障。
 
 ### Records 数据质量
@@ -67,8 +72,11 @@ Echo 的 checkpoint 系统使用**分片存储**（sharded storage）：
   "maintenance_config": {
     "auto_maintenance_enabled": true,
     "checkpoint_retention_count": 10,
+    "checkpoint_orphan_min_age_hours": 24,
     "tombstone_retention_days": 30,
     "pending_timeout_days": 30,
+    "auto_cleanup_timeout_pending": false,
+    "pending_auto_cleanup_days": 90,
     "optimize_records_quality": true
   }
 }
@@ -86,7 +94,7 @@ Echo 的 checkpoint 系统使用**分片存储**（sharded storage）：
 <音乐库>/echo/state/cleanup-reports/maintenance-<秒>-<纳秒>.json
 ```
 
-报告包含各类清理数量、释放字节数、pending 超时统计、时间戳修复数量、孤立记录及总耗时。日志只应包含必要的结构化结果，不应写入完整用户文件路径或同步凭据。
+报告包含各类清理数量、释放字节数、pending 超时统计、pending 清理结果、时间戳修复数量、孤立记录及总耗时。日志只应包含必要的结构化结果，不应写入完整用户文件路径或同步凭据。
 
 桌面端还提供只读 IPC command `maintenance_diagnostics`，参数为当前活动库的逻辑 `root` ID，返回：
 
@@ -104,7 +112,7 @@ Echo 的 checkpoint 系统使用**分片存储**（sharded storage）：
 
 ### 为什么 checkpoints 没有降到保留数量？
 
-不完整 checkpoints 不会被自动删除。检查是否存在空 chunk、序号缺口或无法读取的文件；恢复证据完整之前，Echo 优先保留数据。
+Checkpoint 使用分片存储，不按 checkpoint 个数保留。自动维护只删除不再被元数据引用且超过 `checkpoint_orphan_min_age_hours` 的孤立分片；活跃分片和最近修改的文件始终保留。
 
 ### 为什么多设备 tombstones 一直保留？
 
@@ -116,4 +124,4 @@ Echo 的 checkpoint 系统使用**分片存储**（sharded storage）：
 
 ### 可以直接删除 pending 文件吗？
 
-不建议。pending 可能代表尚未确认的用户修改。先根据报告检查同步状态和设备连接，不要把它当作普通缓存清理。
+不建议手动删除。pending 可能代表尚未确认的用户修改。默认维护只诊断不删除；如确认需要自动清理，可启用 `auto_cleanup_timeout_pending` 并设置 `pending_auto_cleanup_days`（默认 90，启用时最小 60），由维护周期删除超过保留期的 pending 文件。

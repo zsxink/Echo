@@ -9,7 +9,7 @@ use crate::application::ports::MaintenanceReportSink;
 use crate::domain::library::maintenance_config::MaintenanceConfig;
 use crate::domain::library::{CleanupResult, MaintenanceReport, PendingDiagnosticsResult};
 use crate::domain::object_store::cleanup::{
-    CheckpointManager, PendingDiagnostics, RecordsOptimizer, SyncStateVerifier,
+    CheckpointManager, PendingCleaner, PendingDiagnostics, RecordsOptimizer, SyncStateVerifier,
     TimestampRepairResult, TombstoneCleaner,
 };
 use crate::domain::object_store::diagnostics::{OrphanDetectionReport, OrphanDetector};
@@ -190,24 +190,25 @@ impl<'a> MaintenanceService<'a> {
         })
     }
 
-    /// Diagnose and optionally cleanup pending mutations.
-    fn diagnose_and_cleanup_pending(&self) -> Result<(PendingDiagnosticsResult, Option<CleanupResult>), Error> {
-        // 1. Run diagnostics first
+    /// Diagnose pending mutations and clean up expired files when explicitly enabled.
+    fn diagnose_and_cleanup_pending(
+        &self,
+    ) -> Result<(PendingDiagnosticsResult, Option<CleanupResult>), Error> {
+        // Diagnostics run first so the report describes the state before cleanup.
         let diagnostics = self.diagnose_pending()?;
-        
-        // 2. If auto cleanup is enabled
-        let cleanup = if self.config.auto_cleanup_timeout_pending {
-            let cleaner = PendingCleaner::new(self.storage_root, self.config);
-            let plan = cleaner.plan_cleanup()?;
-            if plan.has_work() {
-                Some(cleaner.execute_cleanup(&plan)?)
-            } else {
-                None
-            }
+
+        if !self.config.auto_cleanup_timeout_pending {
+            return Ok((diagnostics, None));
+        }
+
+        let cleaner = PendingCleaner::new(self.storage_root, self.config);
+        let plan = cleaner.plan_cleanup()?;
+        let cleanup = if plan.has_work() {
+            Some(cleaner.execute_cleanup(&plan)?)
         } else {
             None
         };
-        
+
         Ok((diagnostics, cleanup))
     }
 
@@ -248,9 +249,17 @@ impl<'a> MaintenanceService<'a> {
 mod tests {
     use super::*;
     use crate::infrastructure::filesystem::MaintenanceLogger;
-    use std::thread;
-    use std::time::Duration;
     use uuid::Uuid;
+
+    fn set_file_age_days(path: &Path, days: u64) {
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            .cast_signed()
+            - days.cast_signed() * 86_400;
+        filetime::set_file_mtime(path, filetime::FileTime::from_unix_time(timestamp, 0)).unwrap();
+    }
 
     fn write_tombstone(path: &Path) {
         std::fs::write(
@@ -288,16 +297,19 @@ mod tests {
 
         // Create 5 orphaned chunks with old timestamps
         for i in 1..=5 {
-            let hash = format!("orphan_hash_{:032x}", i);
-            let path = chunks_dir.join(format!("{}.json", hash));
+            let hash = format!("orphan_hash_{i:032x}");
+            let path = chunks_dir.join(format!("{hash}.json"));
             std::fs::write(&path, "{}").unwrap();
-            
+
             // Set old timestamp (> 24 hours ago)
             let old_time = filetime::FileTime::from_unix_time(
                 std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH).unwrap()
-                    .as_secs() as i64 - 48 * 3600,  // 48 hours ago
-                0
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs()
+                    .cast_signed()
+                    - 48 * 3600, // 48 hours ago
+                0,
             );
             filetime::set_file_mtime(&path, old_time).unwrap();
         }
@@ -441,7 +453,7 @@ mod tests {
         let state_dir = temp_dir.join("state");
         let chunks_dir = state_dir.join("checkpoint-chunks");
         std::fs::create_dir_all(&chunks_dir).unwrap();
-        
+
         let metadata = r#"{
             "version": 2,
             "seq": 100,
@@ -450,16 +462,19 @@ mod tests {
             "files_snapshot": { "shards": {} }
         }"#;
         std::fs::write(state_dir.join("materialized-checkpoint.json"), metadata).unwrap();
-        
+
         for i in 0..5 {
-            let hash = format!("orphan_{:032x}", i);
-            let path = chunks_dir.join(format!("{}.json", hash));
+            let hash = format!("orphan_{i:032x}");
+            let path = chunks_dir.join(format!("{hash}.json"));
             std::fs::write(&path, "{}").unwrap();
             let old_time = filetime::FileTime::from_unix_time(
                 std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH).unwrap()
-                    .as_secs() as i64 - 48 * 3600,
-                0
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs()
+                    .cast_signed()
+                    - 48 * 3600,
+                0,
             );
             filetime::set_file_mtime(&path, old_time).unwrap();
         }
@@ -538,6 +553,64 @@ mod tests {
     }
 
     #[test]
+    fn maintenance_service_skips_pending_cleanup_by_default() {
+        let temp_dir = std::env::temp_dir().join("echo-test-maintenance-pending-disabled");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let pending_dir = temp_dir.join("state/pending");
+        std::fs::create_dir_all(&pending_dir).unwrap();
+        let old_pending = pending_dir.join("old.json");
+        std::fs::write(&old_pending, r#"{"mutation":"old"}"#).unwrap();
+        set_file_age_days(&old_pending, 120);
+
+        let config = MaintenanceConfig::default();
+        let service = MaintenanceService::new(&temp_dir, &config, None);
+        let report = service.run_maintenance().unwrap();
+
+        assert!(report.pending_diagnostics.is_some());
+        assert!(report.pending_cleanup.is_none());
+        assert!(old_pending.exists());
+        assert_eq!(report.total_space_saved, 0);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn maintenance_service_cleans_expired_pending_when_enabled() {
+        let temp_dir = std::env::temp_dir().join("echo-test-maintenance-pending-enabled");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let pending_dir = temp_dir.join("state/pending");
+        std::fs::create_dir_all(&pending_dir).unwrap();
+        let old_pending = pending_dir.join("old.json");
+        let recent_pending = pending_dir.join("recent.json");
+        std::fs::write(&old_pending, r#"{"mutation":"old"}"#).unwrap();
+        std::fs::write(&recent_pending, r#"{"mutation":"recent"}"#).unwrap();
+        set_file_age_days(&old_pending, 61);
+
+        let config = MaintenanceConfig {
+            auto_cleanup_timeout_pending: true,
+            pending_auto_cleanup_days: 60,
+            ..MaintenanceConfig::default()
+        };
+        let service = MaintenanceService::new(&temp_dir, &config, None);
+        let report = service.run_maintenance().unwrap();
+
+        let diagnostics = report.pending_diagnostics.as_ref().unwrap();
+        assert_eq!(diagnostics.total_pending, 2);
+        assert_eq!(diagnostics.timeout_count, 1);
+
+        let cleanup = report.pending_cleanup.as_ref().unwrap();
+        assert_eq!(cleanup.operation, "pending_timeout_cleanup");
+        assert_eq!(cleanup.deleted_count, 1);
+        assert!(cleanup.space_saved > 0);
+        assert!(cleanup.errors.is_empty());
+        assert_eq!(report.total_space_saved, cleanup.space_saved);
+        assert!(!old_pending.exists());
+        assert!(recent_pending.exists());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
     fn maintenance_service_reports_phase_error_after_completing_other_phases() {
         let temp_dir = std::env::temp_dir().join("echo-test-maintenance-phase-error");
         let _ = std::fs::remove_dir_all(&temp_dir);
@@ -578,7 +651,7 @@ mod tests {
         let state_dir = temp_dir.join("state");
         let chunks_dir = state_dir.join("checkpoint-chunks");
         std::fs::create_dir_all(&chunks_dir).unwrap();
-        
+
         let metadata = r#"{
             "version": 2,
             "seq": 100,
@@ -587,16 +660,19 @@ mod tests {
             "files_snapshot": { "shards": {} }
         }"#;
         std::fs::write(state_dir.join("materialized-checkpoint.json"), metadata).unwrap();
-        
+
         for i in 0..3 {
-            let hash = format!("orphan_{:032x}", i);
-            let path = chunks_dir.join(format!("{}.json", hash));
+            let hash = format!("orphan_{i:032x}");
+            let path = chunks_dir.join(format!("{hash}.json"));
             std::fs::write(&path, "{}").unwrap();
             let old_time = filetime::FileTime::from_unix_time(
                 std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH).unwrap()
-                    .as_secs() as i64 - 48 * 3600,
-                0
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs()
+                    .cast_signed()
+                    - 48 * 3600,
+                0,
             );
             filetime::set_file_mtime(&path, old_time).unwrap();
         }

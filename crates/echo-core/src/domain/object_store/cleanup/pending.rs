@@ -1,14 +1,18 @@
-//! Pending mutation diagnostics for automatic maintenance.
+//! Pending mutation diagnostics and optional cleanup for automatic maintenance.
 //!
-//! Provides tools for detecting and diagnosing stuck pending mutations.
+//! Provides tools for detecting stuck pending mutations and, when explicitly
+//! enabled, deleting pending mutation files older than the configured
+//! retention window.
 
 use std::fs;
-use std::path::Path;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
 use crate::domain::library::maintenance_config::MaintenanceConfig;
+use crate::domain::library::{CleanupError, CleanupResult};
 use crate::error::Error;
 
 /// Scans pending mutation files and reports age-based timeout diagnostics.
@@ -155,7 +159,7 @@ impl<'a> PendingDiagnostics<'a> {
             if path.is_dir() {
                 // Recurse into subdirectory
                 Self::scan_pending_dir(&path, cutoff_time, total_count, timeout_items)?;
-            } else if path.is_file() && Self::is_pending_file(&path) {
+            } else if path.is_file() && is_pending_file(&path) {
                 *total_count += 1;
 
                 // Check if pending item is old enough to flag
@@ -179,13 +183,6 @@ impl<'a> PendingDiagnostics<'a> {
         }
 
         Ok(())
-    }
-
-    /// Check if a file is a pending mutation file.
-    fn is_pending_file(path: &Path) -> bool {
-        path.extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext == "json" || ext == "bin")
     }
 
     /// Extract ID from pending file path.
@@ -381,112 +378,169 @@ mod tests {
 // Pending Cleaner (Optional Auto-cleanup)
 // ============================================================================
 
-use crate::domain::library::CleanupResult;
-use walkdir::WalkDir;
+/// Check whether a path names a pending mutation file.
+fn is_pending_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext == "json" || ext == "bin")
+}
 
-/// Plan for cleaning up timeout pending mutations
+/// Plan for deleting expired pending mutation files.
 #[derive(Debug)]
 pub struct PendingCleanupPlan {
-    pub to_delete: Vec<std::path::PathBuf>,
+    /// Pending mutation files older than the configured retention window.
+    pub to_delete: Vec<PathBuf>,
+
+    /// Total size in bytes of the files selected for deletion.
     pub estimated_space_saved: u64,
 }
 
 impl PendingCleanupPlan {
+    /// Create an empty cleanup plan.
+    #[must_use]
     pub const fn empty() -> Self {
         Self {
             to_delete: Vec::new(),
             estimated_space_saved: 0,
         }
     }
-    
+
+    /// Check whether the plan contains any files to delete.
+    #[must_use]
     pub const fn has_work(&self) -> bool {
         !self.to_delete.is_empty()
     }
 }
 
-/// Manages cleanup of timeout pending mutations
-pub struct PendingCleaner {
-    storage_root: std::path::PathBuf,
-    config: MaintenanceConfig,
+/// Plans and executes deletion of expired pending mutation files.
+pub struct PendingCleaner<'a> {
+    /// Root directory of the library.
+    storage_root: &'a Path,
+
+    /// Maintenance configuration.
+    config: &'a MaintenanceConfig,
 }
 
-impl PendingCleaner {
+impl<'a> PendingCleaner<'a> {
+    /// Create a cleaner rooted at the directory containing `state/`.
     #[must_use]
-    pub fn new(storage_root: &Path, config: &MaintenanceConfig) -> Self {
+    pub const fn new(storage_root: &'a Path, config: &'a MaintenanceConfig) -> Self {
         Self {
-            storage_root: storage_root.to_path_buf(),
-            config: config.clone(),
+            storage_root,
+            config,
         }
     }
-    
-    /// Generate cleanup plan for timeout pending mutations
+
+    /// Generate a cleanup plan for pending mutations older than the configured threshold.
+    ///
+    /// Returns an empty plan when automatic pending cleanup is disabled.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the pending directory cannot be traversed or file
+    /// metadata cannot be read.
     pub fn plan_cleanup(&self) -> Result<PendingCleanupPlan, Error> {
         if !self.config.auto_cleanup_timeout_pending {
             return Ok(PendingCleanupPlan::empty());
         }
-        
+
         let cutoff_time = SystemTime::now()
             .checked_sub(Duration::from_secs(
-                u64::from(self.config.pending_auto_cleanup_days) * 86400
+                u64::from(self.config.pending_auto_cleanup_days) * 86_400,
             ))
             .ok_or_else(|| Error::invariant("Invalid pending_auto_cleanup_days"))?;
-        
+
         let pending_dir = self.storage_root.join("state/pending");
         if !pending_dir.exists() {
             return Ok(PendingCleanupPlan::empty());
         }
-        
+
         let mut to_delete = Vec::new();
-        let mut total_size = 0u64;
-        
-        for entry in WalkDir::new(&pending_dir).into_iter().filter_map(Result::ok) {
-            if !entry.file_type().is_file() {
-                continue;
-            }
-            
+        let mut estimated_space_saved = 0u64;
+        Self::collect_expired(
+            &pending_dir,
+            cutoff_time,
+            &mut to_delete,
+            &mut estimated_space_saved,
+        )?;
+
+        Ok(PendingCleanupPlan {
+            to_delete,
+            estimated_space_saved,
+        })
+    }
+
+    /// Recursively collect expired pending mutation files without following symlinks.
+    fn collect_expired(
+        dir: &Path,
+        cutoff_time: SystemTime,
+        to_delete: &mut Vec<PathBuf>,
+        total_size: &mut u64,
+    ) -> Result<(), Error> {
+        let entries =
+            fs::read_dir(dir).map_err(|error| Error::io("read pending directory", error, dir))?;
+
+        for entry in entries {
+            let entry =
+                entry.map_err(|error| Error::io("read pending directory entry", error, dir))?;
             let path = entry.path();
-            if let Ok(metadata) = entry.metadata() {
-                if let Ok(modified_time) = metadata.modified() {
-                    if modified_time < cutoff_time {
-                        to_delete.push(path.to_path_buf());
-                        total_size += metadata.len();
-                    }
+            let file_type = entry
+                .file_type()
+                .map_err(|error| Error::io("read pending entry type", error, &path))?;
+
+            if file_type.is_dir() {
+                Self::collect_expired(&path, cutoff_time, to_delete, total_size)?;
+            } else if file_type.is_file() && is_pending_file(&path) {
+                let metadata = entry
+                    .metadata()
+                    .map_err(|error| Error::io("read pending file metadata", error, &path))?;
+                let modified = metadata
+                    .modified()
+                    .map_err(|error| Error::io("read pending file modified time", error, &path))?;
+                if modified < cutoff_time {
+                    *total_size = total_size.saturating_add(metadata.len());
+                    to_delete.push(path);
                 }
             }
         }
-        
-        Ok(PendingCleanupPlan {
-            to_delete,
-            estimated_space_saved: total_size,
-        })
+        Ok(())
     }
-    
-    /// Execute cleanup plan
+
+    /// Delete the files in `plan` and remove subdirectories that become empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error only when the cleanup cannot run at all. Individual file
+    /// deletion and directory cleanup failures are collected in the result.
     pub fn execute_cleanup(&self, plan: &PendingCleanupPlan) -> Result<CleanupResult, Error> {
         let mut deleted_count = 0;
         let mut deleted_size = 0u64;
         let mut errors = Vec::new();
-        
+
         for path in &plan.to_delete {
+            let size = fs::metadata(path).map_or(0, |metadata| metadata.len());
             match fs::remove_file(path) {
                 Ok(()) => {
                     deleted_count += 1;
-                    if let Ok(metadata) = fs::metadata(path) {
-                        deleted_size += metadata.len();
-                    }
+                    deleted_size = deleted_size.saturating_add(size);
                 }
-                Err(e) => {
-                    errors.push(crate::domain::library::CleanupError {
+                Err(error) => {
+                    errors.push(CleanupError {
                         item: path.to_string_lossy().to_string(),
-                        error: format!("Failed to remove file: {}", e),
+                        error: format!("Failed to remove file: {error}"),
                     });
                 }
             }
         }
-        
-        // Clean up empty directories
-        let _ = self.cleanup_empty_directories(&self.storage_root.join("state/pending"));
-        
+
+        let pending_dir = self.storage_root.join("state/pending");
+        if let Err(error) = Self::cleanup_empty_directories(&pending_dir) {
+            errors.push(CleanupError {
+                item: pending_dir.to_string_lossy().to_string(),
+                error: format!("Failed to clean empty pending directories: {error}"),
+            });
+        }
+
         Ok(CleanupResult {
             operation: "pending_timeout_cleanup".to_string(),
             deleted_count,
@@ -494,22 +548,214 @@ impl PendingCleaner {
             errors,
         })
     }
-    
-    fn cleanup_empty_directories(&self, dir: &Path) -> Result<(), Error> {
-        if !dir.exists() {
-            return Ok(());
-        }
-        
-        for entry in fs::read_dir(dir)
-            .map_err(|e| Error::io("read_pending_dir", e, dir))? {
-            let entry = entry
-                .map_err(|e| Error::io("read_dir_entry", e, dir))?;
+
+    /// Recursively remove empty subdirectories under `dir`.
+    fn cleanup_empty_directories(dir: &Path) -> Result<(), Error> {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(Error::io("read pending directory", error, dir)),
+        };
+
+        for entry in entries {
+            let entry =
+                entry.map_err(|error| Error::io("read pending directory entry", error, dir))?;
             let path = entry.path();
-            if path.is_dir() {
-                self.cleanup_empty_directories(&path)?;
-                let _ = fs::remove_dir(&path);
+            let file_type = entry
+                .file_type()
+                .map_err(|error| Error::io("read pending entry type", error, &path))?;
+            if !file_type.is_dir() {
+                continue;
+            }
+            Self::cleanup_empty_directories(&path)?;
+            match fs::remove_dir(&path) {
+                Ok(()) => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound
+                    ) => {}
+                Err(error) => {
+                    return Err(Error::io("remove empty pending directory", error, &path));
+                }
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod cleaner_tests {
+    use super::*;
+
+    fn temp_root(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "echo-test-pending-{label}-{}",
+            uuid::Uuid::new_v4()
+        ))
+    }
+
+    fn set_age_days(path: &Path, days: u64) {
+        let timestamp = SystemTime::now()
+            .checked_sub(Duration::from_secs(days * 86_400))
+            .unwrap()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap();
+        let file_time = filetime::FileTime::from_unix_time(timestamp.as_secs().cast_signed(), 0);
+        filetime::set_file_mtime(path, file_time).unwrap();
+    }
+
+    fn write_pending(path: &Path, contents: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+
+    fn enabled_config(days: u32) -> MaintenanceConfig {
+        MaintenanceConfig {
+            auto_cleanup_timeout_pending: true,
+            pending_auto_cleanup_days: days,
+            ..MaintenanceConfig::default()
+        }
+    }
+
+    #[test]
+    fn pending_cleaner_new_preserves_root_and_config() {
+        let root = temp_root("cleaner-new");
+        let config = enabled_config(60);
+        let cleaner = PendingCleaner::new(&root, &config);
+
+        assert_eq!(cleaner.storage_root, root.as_path());
+        assert_eq!(cleaner.config, &config);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pending_cleaner_returns_empty_plan_when_disabled() {
+        let root = temp_root("cleaner-disabled");
+        let pending = root.join("state/pending/old.json");
+        write_pending(&pending, "{}");
+        set_age_days(&pending, 120);
+
+        let config = MaintenanceConfig::default();
+        let cleaner = PendingCleaner::new(&root, &config);
+        let plan = cleaner.plan_cleanup().unwrap();
+
+        assert!(!plan.has_work());
+        assert!(plan.to_delete.is_empty());
+        assert_eq!(plan.estimated_space_saved, 0);
+        assert!(pending.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pending_cleaner_plans_only_expired_pending_files() {
+        let root = temp_root("cleaner-plan");
+        let old_json = root.join("state/pending/old.json");
+        let old_bin = root.join("state/pending/old.bin");
+        let nested_old = root.join("state/pending/ab/deep/old.json");
+        let recent = root.join("state/pending/recent.json");
+        let unrelated = root.join("state/pending/old.txt");
+        write_pending(&old_json, "0123456789");
+        write_pending(&old_bin, "12345");
+        write_pending(&nested_old, "1234567");
+        write_pending(&recent, "recent");
+        write_pending(&unrelated, "keep");
+
+        for path in [&old_json, &old_bin, &nested_old, &unrelated] {
+            set_age_days(path, 61);
+        }
+        set_age_days(&recent, 1);
+
+        let config = enabled_config(60);
+        let cleaner = PendingCleaner::new(&root, &config);
+        let plan = cleaner.plan_cleanup().unwrap();
+
+        assert!(plan.has_work());
+        assert_eq!(plan.to_delete.len(), 3);
+        assert_eq!(plan.estimated_space_saved, 22);
+        assert!(plan.to_delete.contains(&old_json));
+        assert!(plan.to_delete.contains(&old_bin));
+        assert!(plan.to_delete.contains(&nested_old));
+        assert!(!plan.to_delete.contains(&recent));
+        assert!(!plan.to_delete.contains(&unrelated));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pending_cleaner_execute_deletes_files_and_empty_directories() {
+        let root = temp_root("cleaner-execute");
+        let nested_old = root.join("state/pending/ab/old.json");
+        let root_old = root.join("state/pending/root-old.bin");
+        let kept = root.join("state/pending/keep/recent.json");
+        write_pending(&nested_old, "old-nested");
+        write_pending(&root_old, "old-root");
+        write_pending(&kept, "recent");
+        set_age_days(&nested_old, 61);
+        set_age_days(&root_old, 61);
+        set_age_days(&kept, 1);
+
+        let config = enabled_config(60);
+        let cleaner = PendingCleaner::new(&root, &config);
+        let plan = cleaner.plan_cleanup().unwrap();
+        let result = cleaner.execute_cleanup(&plan).unwrap();
+
+        assert_eq!(result.operation, "pending_timeout_cleanup");
+        assert_eq!(result.deleted_count, 2);
+        assert_eq!(result.space_saved, plan.estimated_space_saved);
+        assert!(result.errors.is_empty());
+        assert!(!nested_old.exists());
+        assert!(!root_old.exists());
+        assert!(!root.join("state/pending/ab").exists());
+        assert!(kept.exists());
+        assert!(root.join("state/pending/keep").exists());
+        assert!(root.join("state/pending").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pending_cleaner_reports_deletion_errors() {
+        let root = temp_root("cleaner-errors");
+        let missing = root.join("state/pending/old1.json");
+        let present = root.join("state/pending/old2.json");
+        write_pending(&missing, "old1");
+        write_pending(&present, "old2");
+        set_age_days(&missing, 61);
+        set_age_days(&present, 61);
+
+        let config = enabled_config(60);
+        let cleaner = PendingCleaner::new(&root, &config);
+        let plan = cleaner.plan_cleanup().unwrap();
+        assert_eq!(plan.to_delete.len(), 2);
+
+        fs::remove_file(&missing).unwrap();
+        let result = cleaner.execute_cleanup(&plan).unwrap();
+
+        assert_eq!(result.deleted_count, 1);
+        assert_eq!(result.space_saved, 4);
+        assert_eq!(result.errors.len(), 1);
+        assert!(result.errors[0].item.ends_with("old1.json"));
+        assert!(!present.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pending_cleaner_handles_missing_directory() {
+        let root = temp_root("cleaner-missing");
+        let config = enabled_config(60);
+        let cleaner = PendingCleaner::new(&root, &config);
+
+        let plan = cleaner.plan_cleanup().unwrap();
+        assert!(!plan.has_work());
+        let result = cleaner.execute_cleanup(&plan).unwrap();
+        assert_eq!(result.deleted_count, 0);
+        assert_eq!(result.space_saved, 0);
+        assert!(result.errors.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

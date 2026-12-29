@@ -11,8 +11,11 @@
   "maintenance_config": {
     "auto_maintenance_enabled": true,
     "checkpoint_retention_count": 10,
+    "checkpoint_orphan_min_age_hours": 24,
     "tombstone_retention_days": 30,
     "pending_timeout_days": 30,
+    "auto_cleanup_timeout_pending": false,
+    "pending_auto_cleanup_days": 90,
     "optimize_records_quality": true
   }
 }
@@ -23,9 +26,12 @@
 | 字段 | 类型 | 默认值 | 约束与行为 |
 | --- | --- | --- | --- |
 | `auto_maintenance_enabled` | boolean | `true` | 是否执行自动维护。设为 `false` 时不清理、不生成新维护报告。 |
-| `checkpoint_retention_count` | unsigned integer | `10` | 最小 `3`。保留最近 N 个完整 checkpoints；不完整 checkpoints 始终保留。 |
+| `checkpoint_retention_count` | unsigned integer | `10` | 最小 `3`。兼容保留字段；当前分片 checkpoint 清理不按数量删除，而按元数据引用与 `checkpoint_orphan_min_age_hours` 清理孤立分片。 |
+| `checkpoint_orphan_min_age_hours` | unsigned integer | `24` | 最小 `1`。未被 `materialized-checkpoint.json` 或 `coverage-checkpoint.json` 引用且修改时间早于该小时数的 checkpoint 分片会被删除；活跃分片始终保留。 |
 | `tombstone_retention_days` | unsigned integer | `30` | 最小 `7`。只有超过保留期且满足设备同步确认条件的 tombstones 才可删除。 |
-| `pending_timeout_days` | unsigned integer | `30` | 最小 `7`。超过该时间的 pending 项进入诊断，不自动删除。 |
+| `pending_timeout_days` | unsigned integer | `30` | 最小 `7`。超过该时间的 pending 项进入诊断。 |
+| `auto_cleanup_timeout_pending` | boolean | `false` | 是否在诊断后自动删除超时 pending 文件。默认只诊断不删除。 |
+| `pending_auto_cleanup_days` | unsigned integer | `90` | 启用 `auto_cleanup_timeout_pending` 时最小 `60`。修改时间早于该天数的 pending `.json`/`.bin` 文件会在维护周期中被删除，并移除变空的子目录。 |
 | `optimize_records_quality` | boolean | `true` | 是否清理冗余 favorites、修复 playlist-item 时间戳并检测孤立记录。孤立记录只报告。 |
 
 `maintenance_config` 整体缺失，或其中某个字段缺失时，对应字段使用默认值。无效 JSON、负数、浮点数、超出 `u32` 范围的值或低于最小保留约束的配置不会被视为有效维护配置。

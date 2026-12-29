@@ -27,6 +27,10 @@ pub struct MaintenanceReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_diagnostics: Option<PendingDiagnosticsResult>,
 
+    /// Results from pending timeout cleanup, if performed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_cleanup: Option<CleanupResult>,
+
     /// Results from records optimization, if performed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub records_optimization: Option<CleanupResult>,
@@ -55,6 +59,7 @@ impl MaintenanceReport {
             checkpoint_cleanup: None,
             tombstone_cleanup: None,
             pending_diagnostics: None,
+            pending_cleanup: None,
             records_optimization: None,
             playlist_timestamp_repairs: None,
             orphan_diagnostics: None,
@@ -92,6 +97,14 @@ impl MaintenanceReport {
         self
     }
 
+    /// Add pending timeout cleanup results.
+    #[must_use]
+    pub fn with_pending_cleanup(mut self, result: CleanupResult) -> Self {
+        self.total_space_saved += result.space_saved;
+        self.pending_cleanup = Some(result);
+        self
+    }
+
     /// Add records optimization results.
     #[must_use]
     pub fn with_records_optimization(mut self, result: CleanupResult) -> Self {
@@ -114,10 +127,20 @@ impl MaintenanceReport {
         self
     }
 
-    /// Set the total duration of this maintenance cycle.
+    /// Set the total duration of this maintenance cycle and recompute saved space.
     #[must_use]
-    pub const fn with_duration(mut self, duration_ms: u64) -> Self {
+    pub fn with_duration(mut self, duration_ms: u64) -> Self {
         self.duration_ms = duration_ms;
+        self.total_space_saved = [
+            self.checkpoint_cleanup.as_ref(),
+            self.tombstone_cleanup.as_ref(),
+            self.records_optimization.as_ref(),
+            self.pending_cleanup.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|result| result.space_saved)
+        .sum();
         self
     }
 }
@@ -186,4 +209,67 @@ pub struct PendingDiagnosticsResult {
     /// Recommendations for addressing stuck pending items.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recommendations: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cleanup(operation: &str, space_saved: u64) -> CleanupResult {
+        CleanupResult {
+            operation: operation.to_string(),
+            deleted_count: 1,
+            space_saved,
+            errors: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn new_report_omits_pending_cleanup_when_serialized() {
+        let report = MaintenanceReport::new();
+        let json = serde_json::to_value(&report).unwrap();
+        assert!(json.get("pending_cleanup").is_none());
+
+        let deserialized: MaintenanceReport = serde_json::from_value(json).unwrap();
+        assert!(deserialized.pending_cleanup.is_none());
+    }
+
+    #[test]
+    fn with_pending_cleanup_updates_total_space_saved() {
+        let report = MaintenanceReport::new()
+            .with_checkpoint_cleanup(cleanup("checkpoint", 100))
+            .with_pending_cleanup(cleanup("pending", 250));
+
+        assert_eq!(report.total_space_saved, 350);
+        let pending = report.pending_cleanup.as_ref().unwrap();
+        assert_eq!(pending.operation, "pending");
+        assert_eq!(pending.space_saved, 250);
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["pending_cleanup"]["space_saved"], 250);
+    }
+
+    #[test]
+    fn with_duration_recomputes_total_space_saved() {
+        let report = MaintenanceReport::new()
+            .with_checkpoint_cleanup(cleanup("checkpoint", 100))
+            .with_tombstone_cleanup(cleanup("tombstone", 50))
+            .with_records_optimization(cleanup("records", 25))
+            .with_pending_cleanup(cleanup("pending", 250))
+            .with_duration(42);
+
+        assert_eq!(report.total_space_saved, 425);
+        assert_eq!(report.duration_ms, 42);
+    }
+
+    #[test]
+    fn legacy_report_without_pending_cleanup_deserializes() {
+        let json = serde_json::json!({
+            "timestamp": SystemTime::UNIX_EPOCH,
+            "total_space_saved": 100,
+            "duration_ms": 5
+        });
+        let report: MaintenanceReport = serde_json::from_value(json).unwrap();
+        assert!(report.pending_cleanup.is_none());
+        assert_eq!(report.total_space_saved, 100);
+    }
 }

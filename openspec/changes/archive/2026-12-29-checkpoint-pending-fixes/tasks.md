@@ -93,7 +93,7 @@
 
 ### 2.1 配置更新
 
-- [ ] **Task 2.1.1**: 添加 Pending 清理配置
+- [x] **Task 2.1.1**: 添加 Pending 清理配置
   - 文件: `crates/echo-core/src/domain/library/maintenance_config.rs`
   - 添加: `auto_cleanup_timeout_pending`, `pending_auto_cleanup_days`
   - 测试: 配置验证（启用时必须 >= 60 天）
@@ -101,19 +101,19 @@
 
 ### 2.2 PendingCleaner 实现
 
-- [ ] **Task 2.2.1**: 实现 `PendingCleaner` 结构和构造函数
+- [x] **Task 2.2.1**: 实现 `PendingCleaner` 结构和构造函数
   - 文件: `crates/echo-core/src/domain/object_store/cleanup/pending.rs`
   - 添加: `PendingCleaner`, `PendingCleanupPlan` 结构
   - 测试: 基本构造
   - 预计: 0.25 天
 
-- [ ] **Task 2.2.2**: 实现 `plan_cleanup()`
+- [x] **Task 2.2.2**: 实现 `plan_cleanup()`
   - 文件: `crates/echo-core/src/domain/object_store/cleanup/pending.rs`
   - 功能: 扫描 pending 目录，识别超时文件，生成清理计划
   - 测试: 时间过滤，边界条件
   - 预计: 0.5 天
 
-- [ ] **Task 2.2.3**: 实现 `execute_cleanup()`
+- [x] **Task 2.2.3**: 实现 `execute_cleanup()`
   - 文件: `crates/echo-core/src/domain/object_store/cleanup/pending.rs`
   - 功能: 删除文件，清理空目录，生成 `CleanupResult`
   - 测试: 成功删除、错误处理
@@ -121,13 +121,13 @@
 
 ### 2.3 MaintenanceService 集成
 
-- [ ] **Task 2.3.1**: 实现 `diagnose_and_cleanup_pending()`
+- [x] **Task 2.3.1**: 实现 `diagnose_and_cleanup_pending()`
   - 文件: `crates/echo-core/src/application/maintenance.rs`
   - 功能: 先诊断，再根据配置决定是否清理
   - 测试: 配置开关，完整流程
   - 预计: 0.5 天
 
-- [ ] **Task 2.3.2**: 更新 `run_maintenance()` 调用
+- [x] **Task 2.3.2**: 更新 `run_maintenance()` 调用
   - 文件: `crates/echo-core/src/application/maintenance.rs`
   - 功能: 替换 `diagnose_pending()` 调用为 `diagnose_and_cleanup_pending()`
   - 测试: 集成测试
@@ -135,7 +135,7 @@
 
 ### 2.4 报告更新
 
-- [ ] **Task 2.4.1**: 添加 `pending_cleanup` 字段到报告
+- [x] **Task 2.4.1**: 添加 `pending_cleanup` 字段到报告
   - 文件: `crates/echo-core/src/domain/library/maintenance_report.rs`
   - 添加: `pending_cleanup: Option<CleanupResult>` 字段
   - 更新: `with_pending_cleanup()`, `with_duration()` 方法
@@ -144,12 +144,12 @@
 
 ### 2.5 测试
 
-- [ ] **Task 2.5.1**: 单元测试
+- [x] **Task 2.5.1**: 单元测试
   - 文件: `crates/echo-core/src/domain/object_store/cleanup/pending.rs`
   - 覆盖: 所有方法，配置开关
   - 预计: 0.5 天
 
-- [ ] **Task 2.5.2**: 集成测试
+- [x] **Task 2.5.2**: 集成测试
   - 文件: `crates/echo-core/tests/pending_cleanup_integration.rs`
   - 场景: 配置启用/禁用，完整清理周期
   - 预计: 0.5 天
@@ -162,32 +162,49 @@
 
 ### 3.1 文档更新
 
-- [ ] **Task 3.1.1**: 更新 `docs/maintenance.md`
+- [x] **Task 3.1.1**: 更新 `docs/maintenance.md`
   - 添加: Checkpoint 实际清理逻辑说明
   - 添加: Pending 自动清理说明（如果 Phase 2 完成）
   - 预计: 0.5 天
 
-- [ ] **Task 3.1.2**: 更新 `docs/configuration.md`
+- [x] **Task 3.1.2**: 更新 `docs/configuration.md`
   - 添加: 新配置项详细说明
   - 预计: 0.25 天
 
-- [ ] **Task 3.1.3**: 更新 API 文档注释
+- [x] **Task 3.1.3**: 更新 API 文档注释
   - 文件: 所有新增和修改的公开 API
   - 确保: 完整的 Rust doc comments
   - 预计: 0.5 天
 
 ### 3.2 实际验证
 
-- [ ] **Task 3.2.1**: 在测试音乐库验证
+- [x] **Task 3.2.1**: 在测试音乐库验证
   - 验证: Checkpoint 清理正常工作
   - 验证: 配置参数生效
   - 预计: 0.5 天
 
-- [ ] **Task 3.2.2**: 在实际音乐库验证（可选）
+- [x] **Task 3.2.2**: 在实际音乐库验证（可选）
   - 验证: 功能正常，不影响现有数据
   - 预计: 0.5 天
 
 **Phase 3 预计总时间**: ~2.25 天
+
+---
+
+## 验证命令
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo check --workspace --all-targets
+cargo test -p echo-core --lib domain::object_store::cleanup::
+cargo test -p echo-core --lib domain::library::maintenance_config::
+cargo test -p echo-core --lib domain::library::maintenance_report::
+cargo test -p echo-core --lib application::maintenance::
+cargo test -p echo-core --lib infrastructure::filesystem::maintenance_logger::
+cargo test -p echo-core --test checkpoint_orphan_cleanup_integration --test pending_cleanup_integration
+cargo test -p echo-desktop --lib maintenance_worker
+```
 
 ---
 
