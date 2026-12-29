@@ -304,17 +304,20 @@ describe("PlayerBar (task 11.8) — range keyboard stepping", () => {
     expect(fill?.style.getPropertyValue("--play-progress")).toBe("0.25");
   });
 
-  it("keeps the composited thumb aligned during playback and a pending seek", () => {
-    renderWithSnapshot();
+  it("keeps the composited thumb and fill aligned during playback and a pending seek", () => {
+    const { container } = renderWithSnapshot();
     const seek = screen.getByRole("slider", { name: "播放进度" });
     const thumb = seek.nextElementSibling;
+    const fill = container.querySelector<HTMLElement>(".progress-fill");
     expect(thumb).toHaveClass("progress-thumb");
     expect(thumb).toHaveAttribute("aria-hidden", "true");
     expect(thumb).toHaveStyle({ transform: "translateX(25%)" });
+    expect(Number(fill?.style.getPropertyValue("--play-progress"))).toBeCloseTo(0.25, 3);
 
     fireEvent.change(seek, { target: { value: "90" } });
     expect(seek).toHaveValue("90");
     expect(thumb).toHaveStyle({ transform: "translateX(75%)" });
+    expect(Number(fill?.style.getPropertyValue("--play-progress"))).toBeCloseTo(0.75, 6);
     expect(capturedInvoke).toHaveBeenCalledWith("seek", { position: 90 });
   });
 
