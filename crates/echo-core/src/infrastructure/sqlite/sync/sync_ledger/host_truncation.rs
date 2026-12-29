@@ -44,55 +44,15 @@ impl SqliteDatabase {
                     "host log truncation requires the active local root",
                 ));
             }
-            // Re-read the effective authorizations inside the writer
-            // transaction. Only an unrevoked peer with its current credential
-            // generation can prove progress; a missing or superseded report
-            // contributes GENESIS so it can only hold the watermark back.
-            let mut statement = tx
-                .prepare(
-                    "SELECT COALESCE(a.applied_commit_seq,0)
-                     FROM sync_peers p
-                     LEFT JOIN sync_host_applied_checkpoints a
-                       ON a.local_root_uuid=?1 AND a.library_id=?2
-                      AND a.authority_id=?3 AND a.epoch=?4
-                      AND a.device_id=p.device_id
-                      AND a.authorization_generation=p.authorization_generation
-                     WHERE p.library_id=?2 AND p.revoked_at IS NULL",
-                )
-                .map_err(storage)?;
-            let rows = statement
-                .query_map(
-                    params![root, configured.0, configured.1, configured.2],
-                    |row| row.get::<_, i64>(0),
-                )
-                .map_err(storage)?;
-            let mut peers = 0u64;
-            let mut watermark: Option<i64> = None;
-            for row in rows {
-                let reported = row.map_err(storage)?;
-                peers = peers.saturating_add(1);
-                // Re-prove each stored watermark inside this transaction. A
-                // report that no longer resolves to the contiguous published
-                // prefix (for example after a rebuilt projection) proves
-                // nothing and counts as GENESIS.
-                let value = if reported > 0
-                    && super::applied_checkpoints::contains_published_prefix(
-                        &tx,
-                        &root,
-                        &configured.0,
-                        &configured.1,
-                        configured.2,
-                        reported,
-                    )? {
-                    reported
-                } else {
-                    0
-                };
-                watermark = Some(watermark.map_or(value, |old| old.min(value)));
-            }
-            drop(statement);
-            if peers == 0 {
+            let progress =
+                super::applied_checkpoints::effective_device_progress(&tx, &root, binding)?;
+            if progress.is_empty() {
                 return Ok(None);
+            }
+            let mut watermark: Option<i64> = None;
+            for device in progress {
+                let value = i64::try_from(device.checkpoint.sequence.as_u64()).map_err(storage)?;
+                watermark = Some(watermark.map_or(value, |old| old.min(value)));
             }
             let upper = watermark.unwrap_or(0);
             let floor = super::super::snapshot::baseline_anchor(&tx, binding)?

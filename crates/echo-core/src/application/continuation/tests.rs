@@ -427,6 +427,8 @@ fn a_newer_manifest_refuses_continuation_instead_of_projecting() {
             format_version: crate::domain::library::CURRENT_FORMAT_VERSION + 5,
             library_id: crate::domain::library::LibraryId::from_uuid(uuid::Uuid::new_v4()),
             written_by_app_version: "9.9.9".to_owned(),
+            maintenance_config:
+                crate::domain::library::maintenance_config::MaintenanceConfig::default(),
         },
     );
 

@@ -81,6 +81,7 @@ export type Command =
   | "library_recovery_status"
   | "retry_library_projection"
   | "playback_retry_status"
+  | "maintenance_diagnostics"
   | "sync_status"
   | "sync_storage_space"
   | "sync_conflicts"

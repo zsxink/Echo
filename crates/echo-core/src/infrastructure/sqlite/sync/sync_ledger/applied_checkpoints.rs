@@ -1,15 +1,17 @@
 //! Host-side confirmations of peer progress, scoped to an authorization.
 
 use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
+use uuid::Uuid;
 
 use crate::application::ports::{AppliedCheckpointOutcome, HostAppliedCheckpointPort};
 use crate::domain::ids::LibraryRootId;
-use crate::domain::sync::{CommitCheckpoint, DeviceId};
+use crate::domain::sync::{CommitCheckpoint, CommitSeq, DeviceId, DeviceSyncProgress, SyncBinding};
 use crate::error::Error;
 use crate::infrastructure::sqlite::{support::storage, SqliteDatabase};
 
 use super::host_ledger::{
     observed_published_prefix, published_prefix_key, snapshot_baseline, stored_published_prefix,
+    validated_host_binding,
 };
 
 impl HostAppliedCheckpointPort for SqliteDatabase {
@@ -105,6 +107,120 @@ impl HostAppliedCheckpointPort for SqliteDatabase {
             Ok(AppliedCheckpointOutcome::Accepted)
         })
     }
+}
+
+impl SqliteDatabase {
+    /// Read every currently authorized peer's verified applied checkpoint.
+    /// Missing, stale-generation or unverifiable reports remain GENESIS.
+    ///
+    /// # Errors
+    /// Rejects an inactive host binding, root mismatch and storage failures.
+    pub fn host_applied_sync_progress(
+        &self,
+        binding: SyncBinding,
+    ) -> Result<Vec<DeviceSyncProgress>, Error> {
+        self.writer.run(move |connection| {
+            let tx = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(storage)?;
+            let configured = validated_host_binding(&tx, binding)?;
+            let root = super::super::durability::active_root(&tx)?.to_string();
+            if configured.4.as_deref() != Some(root.as_str()) {
+                return Err(Error::conflict(
+                    "host sync progress requires the active local root",
+                ));
+            }
+            effective_device_progress(&tx, &root, binding)
+        })
+    }
+}
+
+pub(super) fn effective_device_progress(
+    tx: &Transaction<'_>,
+    root: &str,
+    binding: SyncBinding,
+) -> Result<Vec<DeviceSyncProgress>, Error> {
+    let library = binding.library_id.as_uuid().to_string();
+    let authority = binding.authority_id.as_uuid().to_string();
+    let epoch = i64::try_from(binding.epoch.as_u64()).map_err(storage)?;
+    let mut statement = tx
+        .prepare(
+            "SELECT p.device_id,COALESCE(a.applied_commit_seq,0),a.applied_digest
+             FROM sync_peers p
+             LEFT JOIN sync_host_applied_checkpoints a
+               ON a.local_root_uuid=?1 AND a.library_id=?2
+              AND a.authority_id=?3 AND a.epoch=?4
+              AND a.device_id=p.device_id
+              AND a.authorization_generation=p.authorization_generation
+             WHERE p.library_id=?2 AND p.revoked_at IS NULL
+             ORDER BY p.authorized_at,p.device_id",
+        )
+        .map_err(storage)?;
+    let rows = statement
+        .query_map(params![root, library, authority, epoch], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, Option<Vec<u8>>>(2)?,
+            ))
+        })
+        .map_err(storage)?;
+    let mut progress = Vec::new();
+    for row in rows {
+        let (device, reported, digest) = row.map_err(storage)?;
+        let device = DeviceId::from_uuid(Uuid::parse_str(&device).map_err(storage)?);
+        let mut checkpoint = CommitCheckpoint {
+            binding,
+            sequence: CommitSeq::GENESIS,
+            digest: [0; 32],
+        };
+        if reported > 0 {
+            if let Some(digest) = digest.and_then(|bytes| <[u8; 32]>::try_from(bytes).ok()) {
+                if published_digest(tx, &library, &authority, epoch, reported)? == Some(digest)
+                    && contains_published_prefix(tx, root, &library, &authority, epoch, reported)?
+                {
+                    checkpoint = CommitCheckpoint {
+                        binding,
+                        sequence: CommitSeq::from_u64(u64::try_from(reported).map_err(storage)?),
+                        digest,
+                    };
+                }
+            }
+        }
+        progress.push(DeviceSyncProgress { device, checkpoint });
+    }
+    Ok(progress)
+}
+
+fn published_digest(
+    tx: &Transaction<'_>,
+    library: &str,
+    authority: &str,
+    epoch: i64,
+    sequence: i64,
+) -> Result<Option<[u8; 32]>, Error> {
+    let published: Option<Vec<u8>> = tx
+        .query_row(
+            "SELECT commit_digest FROM sync_commits
+             WHERE commit_seq=?1 AND publication_state='published'
+               AND library_id=?2 AND authority_id=?3 AND epoch=?4",
+            params![sequence, library, authority, epoch],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(storage)?;
+    let digest = match published {
+        Some(digest) => Some(digest),
+        None => snapshot_baseline(tx, library, authority, epoch)?
+            .and_then(|(baseline, digest)| (baseline == sequence).then_some(digest.to_vec())),
+    };
+    digest
+        .map(|bytes| {
+            <[u8; 32]>::try_from(bytes).map_err(|_| Error::InvariantViolation {
+                why: "invalid published checkpoint digest length".to_owned(),
+            })
+        })
+        .transpose()
 }
 
 pub(super) fn contains_published_prefix(

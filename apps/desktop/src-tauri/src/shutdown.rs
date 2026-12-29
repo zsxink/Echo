@@ -74,6 +74,9 @@ fn stop_producers(app: &tauri::AppHandle) -> Result<(), Error> {
     if let Some(trash) = app.try_state::<super::TrashFinalizationWorker>() {
         trash.stop();
     }
+    if let Some(maintenance) = app.try_state::<super::MaintenanceWorker>() {
+        maintenance.stop();
+    }
     sync
 }
 

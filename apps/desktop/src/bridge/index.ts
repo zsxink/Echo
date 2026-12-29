@@ -56,6 +56,8 @@ interface BridgeCommandArguments extends SyncCommandArguments, ObjectStoreSyncCo
   retry_library_projection: [args: { root: string }];
   /** Read-only diagnostics: qualified listens still awaiting a directory commit. */
   playback_retry_status: [args: { root: string }];
+  /** Read-only record health and managed-storage diagnostics. */
+  maintenance_diagnostics: [args: { root: string }];
   all_songs: [args: { sort: string; cursor?: string | null; limit: number }];
   search: [
     args: {

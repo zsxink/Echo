@@ -32,6 +32,8 @@ pub enum ActivityKind {
     RootSwitch,
     /// Reporting a qualified playback.
     PlaybackRecord,
+    /// Automatic cleanup and diagnostics for the active library.
+    Maintenance,
     /// An enrollment or publication operation that asked to run alone.
     Exclusive,
 }

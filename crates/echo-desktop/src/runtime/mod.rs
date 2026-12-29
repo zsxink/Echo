@@ -48,6 +48,9 @@ pub mod app;
 /// Playback assembly: coordinator + actor + UI snapshot mapping (task 10.6/11.1).
 pub mod player;
 
+/// Lifecycle-bound scheduler for automatic local-library maintenance.
+pub mod maintenance_worker;
+
 /// Lifecycle-bound scheduler for expired delete finalization.
 pub mod trash_worker;
 

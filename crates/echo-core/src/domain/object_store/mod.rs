@@ -4,6 +4,8 @@
 
 mod catalog;
 pub mod claims;
+pub mod cleanup;
+pub mod diagnostics;
 pub mod evidence;
 mod graph;
 pub use graph::ObjectKey;

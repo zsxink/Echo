@@ -443,6 +443,7 @@ fn manifest_incompatible_version_fails_check() {
         format_version: 0,
         library_id: LibraryId::from_uuid(uuid::Uuid::new_v4()),
         written_by_app_version: "0.1.0".to_owned(),
+        maintenance_config: MaintenanceConfig::default(),
     };
     assert!(!manifest.is_compatible());
 }
@@ -454,6 +455,28 @@ fn manifest_serializes_round_trips() {
     let json = serde_json::to_string(&manifest).unwrap();
     let back: LibraryManifest = serde_json::from_str(&json).unwrap();
     assert_eq!(manifest, back);
+}
+
+#[test]
+fn manifest_deserializes_legacy_without_maintenance_config() {
+    // Old manifest JSON without maintenance_config field
+    let lib_id = LibraryId::from_uuid(
+        uuid::Uuid::parse_str("00000000-0000-0000-0000-000000000001").unwrap(),
+    );
+    let legacy_json = format!(
+        r#"{{"format_version":3,"library_id":"{}","written_by_app_version":"0.2.0"}}"#,
+        lib_id.as_uuid()
+    );
+
+    let manifest: LibraryManifest = serde_json::from_str(&legacy_json).unwrap();
+
+    // Should use default maintenance config
+    assert_eq!(manifest.format_version, 3);
+    assert_eq!(manifest.library_id, lib_id);
+    assert_eq!(manifest.written_by_app_version, "0.2.0");
+    assert_eq!(manifest.maintenance_config.checkpoint_retention_count, 10);
+    assert_eq!(manifest.maintenance_config.tombstone_retention_days, 30);
+    assert!(manifest.maintenance_config.auto_maintenance_enabled);
 }
 
 // ── Content hashing ─────────────────────────────────────────────────

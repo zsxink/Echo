@@ -32,6 +32,7 @@ pub fn generated_typescript() -> String {
     out.push_str(super::effects::typescript());
     out.push_str(super::normalization::typescript());
     out.push_str(super::playback_retry::typescript());
+    out.push_str(super::maintenance_diagnostics::typescript());
     out.push_str(super::sync::typescript());
     out.push_str(super::object_store_sync::typescript());
 
@@ -349,6 +350,7 @@ pub fn generated_typescript() -> String {
     out.push_str("  readonly library_recovery_status: LibraryRecoveryStatusDto;\n");
     out.push_str("  readonly retry_library_projection: void;\n");
     out.push_str("  readonly playback_retry_status: readonly PlaybackRetryStatusDto[];\n");
+    out.push_str("  readonly maintenance_diagnostics: MaintenanceDiagnosticsDto;\n");
     out.push_str("  readonly all_songs: PagedSongs;\n");
     out.push_str("  readonly search: PagedSongs;\n");
     out.push_str("  readonly favorites: PagedSongs;\n");

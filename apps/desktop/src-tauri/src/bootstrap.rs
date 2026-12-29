@@ -123,6 +123,7 @@ pub(super) fn bootstrap_main() {
             commands::library_recovery_status,
             commands::retry_library_projection,
             commands::playback_retry_status,
+            maintenance_diagnostics_commands::maintenance_diagnostics,
             commands::all_songs,
             commands::search,
             commands::favorites,

@@ -55,7 +55,9 @@ use echo_desktop::runtime::object_store::{
 };
 use echo_desktop::runtime::player;
 use echo_desktop::runtime::services::AppServices;
-use echo_desktop::runtime::{trash_worker::TrashFinalizationWorker, StartupSupervisor};
+use echo_desktop::runtime::{
+    maintenance_worker::MaintenanceWorker, trash_worker::TrashFinalizationWorker, StartupSupervisor,
+};
 #[cfg(not(target_os = "macos"))]
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 #[cfg(not(target_os = "macos"))]
@@ -81,6 +83,7 @@ mod macos_position;
 mod macos_status_row;
 #[cfg(any(target_os = "macos", test))]
 mod macos_window_lifecycle;
+mod maintenance_diagnostics_commands;
 mod notch;
 mod object_store_sync_commands;
 mod open_targets;
@@ -415,6 +418,15 @@ fn wire_composition(
     supervisor.on_ready();
     let trash_worker = TrashFinalizationWorker::start(routed.deps.clone(), Arc::clone(&trash))
         .map_err(|error| format!("trash finalization worker failed: {error}"))?;
+    let object_store_vault = ObjectStoreVault::new(Arc::new(OsSecureStore));
+    let maintenance_worker = MaintenanceWorker::start(
+        routed.deps.clone(),
+        routed.database.clone(),
+        object_store_vault.clone(),
+        routed.registry.clone(),
+        Arc::clone(&supervisor),
+    )
+    .map_err(|error| format!("library maintenance worker failed: {error}"))?;
 
     // A scripted Gate run (native E2E) replaces the OS pickers with env-driven
     // dialogs; everything else is identical to production.
@@ -457,6 +469,7 @@ fn wire_composition(
         },
     ));
     app.manage(trash_worker);
+    app.manage(maintenance_worker);
     app.manage(routed.registry.clone());
     app.manage(routed.deps.clone());
 
@@ -465,7 +478,6 @@ fn wire_composition(
     // production S3 transport and Core-backed advanced-operation backend are
     // composed here; capabilities still depend on the active root's persisted
     // config and the presence of sync/maintenance credentials in the vault.
-    let object_store_vault = ObjectStoreVault::new(Arc::new(OsSecureStore));
     let object_store_app = app.handle().clone();
     let object_store_observer_vault = object_store_vault.clone();
     let object_store_libraries = routed.database.clone();

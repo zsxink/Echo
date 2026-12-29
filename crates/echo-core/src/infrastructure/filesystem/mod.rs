@@ -30,6 +30,7 @@ pub mod adapter;
 pub mod control_plane;
 mod durability;
 pub mod hasher;
+pub mod maintenance_logger;
 mod portable_migration;
 pub(crate) mod private_dir;
 pub mod registry;
@@ -39,9 +40,13 @@ pub(crate) mod stamp;
 pub mod walker;
 pub mod watcher;
 
+pub use crate::domain::library::{
+    CleanupError, CleanupResult, MaintenanceReport, PendingDiagnosticsResult,
+};
 pub use adapter::RootConstrainedFileSystem;
 pub use control_plane::RootControlPlane;
 pub use hasher::Blake3ContentHasher;
+pub use maintenance_logger::MaintenanceLogger;
 pub use registry::RootRegistry;
 pub use staging::{
     StagingCheck, StagingDecision, StagingManager, MARKER_FILE_NAME, STAGING_DIR_PREFIX,

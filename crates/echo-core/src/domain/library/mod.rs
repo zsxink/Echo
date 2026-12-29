@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
 
+use maintenance_config::MaintenanceConfig;
 use portable::{err, normalize_slash, validate_components, validate_relative, MAX_COMPONENT_BYTES};
 
 // ── Layout constants ────────────────────────────────────────────────────────
@@ -278,6 +279,10 @@ pub struct LibraryManifest {
     pub library_id: LibraryId,
     /// Application version that last wrote this manifest.
     pub written_by_app_version: String,
+    /// Configuration for automatic maintenance (checkpoints, tombstones, etc.).
+    /// Uses default values if not present (backward compatibility).
+    #[serde(default)]
+    pub maintenance_config: MaintenanceConfig,
 }
 
 impl LibraryManifest {
@@ -288,6 +293,7 @@ impl LibraryManifest {
             format_version: CURRENT_FORMAT_VERSION,
             library_id,
             written_by_app_version: app_version.into(),
+            maintenance_config: MaintenanceConfig::default(),
         }
     }
 
@@ -313,10 +319,15 @@ impl LibraryManifest {
 
 pub mod durability;
 mod identity;
+pub mod maintenance_config;
+pub mod maintenance_report;
 mod portable;
 
 #[cfg(test)]
 mod tests;
 
 pub use identity::{next_hlc, DeviceId, HybridLogicalClock, LibraryId};
+pub use maintenance_report::{
+    CleanupError, CleanupResult, MaintenanceReport, PendingDiagnosticsResult,
+};
 pub use portable::*;
