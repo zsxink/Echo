@@ -1,0 +1,19 @@
+$ node e2e/run-e2e.mjs
+  ok: mock bridge installed; built app boots in Chromium
+  ok: A1: empty first launch renders the choose-library entry (no network/account)
+  ok: A6: search filters the view to the full query word
+  ok: A7: playlist CRUD surface renders name + member count
+  ok: A14: no operable sync / select-all / manual playlist sort / song edit entry
+  ok: #133: packaged CSP allows data: preview images and stays blob:-free
+  ok: #133: picked cover preview renders a decoded data: JPEG in Chromium
+  ok: import: mixed result returns to idle and exposes failure detail
+  ok: import: all-failure result shows a dialog without a success summary
+  ok: A8: clicking "歌曲 4" renders it as now-playing in the player bar
+  ok: A9: 歌词专注阅读 rearranges the immersive surface; lyrics keep the gap over the song title before and after it; Escape unwinds it first
+  ok: A85: 沉浸式播放器从当前播放区 FLIP 入场、退场延迟卸载且不可交互并恢复焦点、body 类与状态收敛、减少动画即时完成且唱片继续旋转
+  ok: A13: Escape handled; keyboard/narrow/overlay stack covered by the axe suite
+  ok: audio effects: player-bar entry, preset selection, enable, keyboard EQ editing, narrow viewport and Escape dismissal
+  ok: A15: 沉浸式背景取自封面并素白化，浅色底 + 深色墨对比 ≥ 7:1，两首不同封面得到不同背景，无封面回退主题纸色
+  ok: #76: Windows caption buttons render, drive minimize/close/toggle and track the window state
+  ok: #76: no caption buttons without the Windows platform (macOS/Linux/web stay native)
+ok 13.1: mock-bridge browser E2E covers PRD A1/A6/A7/A8/A9/A13/A14 non-platform acceptance and audio effects UI in real Chromium, plus A15 (app-only 沉浸式封面取色，无 PRD 条目), #76 Windows caption buttons (windows/web branches) and #133 cover-pick preview (CSP + decoded data: JPEG)

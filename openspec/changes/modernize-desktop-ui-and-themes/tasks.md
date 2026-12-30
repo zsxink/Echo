@@ -3,7 +3,7 @@
 ## 1. 前置协调与原型定版
 
 - [x] 1.1 拆分并标记 `align-immersive-player-and-playlist-directory` 的沉浸 delta 由本 change 接替，保留其歌单目录/封面工作；运行 `pnpm exec openspec validate align-immersive-player-and-playlist-directory --strict` 与 `pnpm exec openspec validate modernize-desktop-ui-and-themes --strict`，确认两份 change 无重复 delta。
-- [ ] 1.2 记录迁移前基线：运行 `pnpm --dir apps/desktop test`、`cargo test -p echo-desktop platform::local_state`、`pnpm --dir apps/desktop test:e2e`，保存既有失败清单；只把与本变更相关的失败纳入修复，不修改无关问题。
+- [x] 1.2 记录迁移前基线：运行 `pnpm --dir apps/desktop test`、`cargo test -p echo-desktop platform::local_state`、`pnpm --dir apps/desktop test:e2e`，保存既有失败清单；只把与本变更相关的失败纳入修复，不修改无关问题。
 - [ ] 1.3 以 `docs/prototype/echo-modern-ui.md` 为逐项检查表建立界面状态映射，覆盖导航、歌曲/目录列表、批量选择、播放栏、队列、音效、设置、同步、导入、加载/空/失败/只读、窄屏和浮层层级；核对每个状态在新原型的宿主与样式，并记录“默认深邃”等早期口径由后续素白、双内置主题、无编辑操作覆盖，确保没有只实现成功态的区域。
 - [ ] 1.4 将 `docs/prototype/echo-modern-ui.html` 与 `docs/prototype/echo-modern-ui.md` 整理并晋升为 `docs/prototype/echo-desktop-player.html`：52px 顶栏仅保留面包屑/搜索/设置，导入放到共享资料库工具区；补入外观模块、通用页素白/深邃背景偏好（默认素白）、完整归一化字段、窗口安全区和真实状态占位，提供两张主题卡、方形播放态预览和专用歌词专注按钮；用浏览器打开主界面、沉浸页和全部设置/同步弹窗确认可达。
 

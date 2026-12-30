@@ -1,0 +1,141 @@
+   Compiling echo-core v0.3.2 (/Users/xian/Project/music/Echo/crates/echo-core)
+   Compiling echo-object-store v0.3.2 (/Users/xian/Project/music/Echo/crates/echo-object-store)
+   Compiling echo-desktop v0.3.2 (/Users/xian/Project/music/Echo/crates/echo-desktop)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.36s
+     Running unittests src/lib.rs (target/debug/deps/echo_desktop-7e4c81307ce9bd5c)
+
+running 35 tests
+test platform::local_state::normalization::tests::missing_slot_defaults_to_off ... ok
+test platform::local_state::normalization::tests::invalid_preference_is_rejected_before_any_write ... ok
+test platform::local_state::tests::a_degenerate_work_area_leaves_the_position_unchanged ... ok
+test platform::local_state::tests::a_partially_visible_window_is_left_untouched ... ok
+test platform::local_state::tests::a_still_visible_window_is_left_untouched ... ok
+test platform::local_state::effects_tests::protected_document_retains_valid_user_curve_for_recovery ... ok
+test platform::local_state::tests::a_window_off_screen_and_bigger_than_the_screen_snaps_to_the_work_origin ... ok
+test platform::local_state::effects_tests::legal_draft_roundtrips_without_applied_runtime_fields ... ok
+test platform::local_state::tests::corrupt_file_on_macos_falls_back_to_coral_and_background_default ... ok
+test platform::local_state::tests::degenerate_window_state_is_rejected_and_falls_back ... ok
+test platform::local_state::effects_tests::legacy_document_defaults_missing_effects_and_atomic_write_preserves_siblings ... ok
+test platform::local_state::normalization::tests::write_and_read_round_trip_preserves_other_fields ... ok
+test platform::local_state::tests::missing_store_yields_defaults_without_corruption ... ok
+test platform::local_state::tests::failed_write_preserves_previous_file ... ok
+test platform::local_state::effects_tests::corrupt_json_protected_until_deliberate_repair_keeps_original_bytes ... ok
+test platform::local_state::tests::notch_player_defaults_to_on_when_absent ... ok
+test platform::local_state::tests::notch_player_wrong_type_degrades_only_itself ... ok
+test platform::local_state::effects_tests::invalid_payload_and_dangling_selection_are_not_enabled_or_overwritten ... ok
+test platform::local_state::tests::effects_and_unknown_fields_survive_all_legacy_mutations ... ok
+test platform::local_state::tests::perfectly_corrupt_file_falls_back_to_defaults_and_marks_corruption ... ok
+test platform::local_state::tests::mutation_preserves_valid_session_across_a_partially_corrupt_file ... ok
+test platform::local_state::tests::notch_player_mutation_keeps_the_value_on_disk_when_unavailable ... ok
+test platform::local_state::tests::parent_directory_is_created_on_first_write ... ok
+test platform::local_state::tests::window_left_on_a_disconnected_display_is_recentered_on_screen ... ok
+test platform::local_state::tests::unknown_theme_and_close_values_fall_back_per_field_preserving_siblings ... ok
+test platform::local_state::tests::windows_platform_default_is_exit ... ok
+test platform::local_state::effects_tests::future_schema_and_registry_are_protected_across_legacy_writes ... ok
+test platform::local_state::tests::wrong_typed_field_degrades_only_itself_and_keeps_valid_siblings ... ok
+test platform::local_state::normalization::tests::concurrent_writes_are_serialized ... ok
+test platform::local_state::tests::serialized_file_uses_camel_case_and_skips_absent_fields ... ok
+test platform::local_state::tests::notch_player_preference_round_trips ... ok
+test platform::local_state::tests::stale_temp_file_is_cleaned_before_the_next_write ... ok
+test platform::local_state::normalization::tests::damaged_and_future_documents_fall_back_without_overwriting ... ok
+test platform::local_state::tests::known_values_round_trip_with_no_corruption ... ok
+test platform::local_state::tests::typed_mutators_are_read_modify_write_and_clear_with_none ... ok
+
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 530 filtered out; finished in 0.40s
+
+     Running unittests src/bin/generate_ipc.rs (target/debug/deps/echo_generate_ipc-98d3650e7bd87d3f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/arch.rs (target/debug/deps/arch-31c3333cfbd5e48e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/effects_ui_fixtures.rs (target/debug/deps/effects_ui_fixtures-2a1b9c6d6ba7d83e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/favorite_projection.rs (target/debug/deps/favorite_projection-e4d56f88d464642f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+     Running tests/libmpv_platform.rs (target/debug/deps/libmpv_platform-124b576685e8a380)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/local_edit_correctness.rs (target/debug/deps/local_edit_correctness-115c4fad55eeb481)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running tests/local_edit_performance.rs (target/debug/deps/local_edit_performance-e53e46f689804660)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/native_e2e.rs (target/debug/deps/native_e2e-af994ba3138380c9)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/object_store_backend.rs (target/debug/deps/object_store_backend-fcfd5889bcfcfcd8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.00s
+
+     Running tests/object_store_budget.rs (target/debug/deps/object_store_budget-b81e7689b3472675)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/object_store_offline.rs (target/debug/deps/object_store_offline-72f40173fab62b0b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+     Running tests/object_store_runtime.rs (target/debug/deps/object_store_runtime-19816ab775602592)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.00s
+
+     Running tests/object_store_three_clients.rs (target/debug/deps/object_store_three_clients-ccf3652218fb5b3f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/playback_count_performance.rs (target/debug/deps/playback_count_performance-64246174e17aa102)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/player_smoke.rs (target/debug/deps/player_smoke-7899abdfabce3816)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+     Running tests/privacy.rs (target/debug/deps/privacy-975aa9aaac87930f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+

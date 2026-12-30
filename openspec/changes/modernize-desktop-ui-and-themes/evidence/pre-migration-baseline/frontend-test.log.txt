@@ -1,0 +1,1449 @@
+$ vitest run
+
+ RUN  v2.1.0 /Users/xian/Project/music/Echo/apps/desktop
+
+ ✓ src/features/sync/objectStoreSyncResolutions.test.tsx  (11 tests) 265ms
+stderr | src/features/settings/SettingsView.test.tsx > SettingsView library rescan > disables rescan while the directory picker is active
+Warning: An update to SettingsView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+
+ ✓ src/features/library/SongList.test.tsx  (21 tests) 344ms
+stderr | src/features/player/ImmersivePlayer.test.tsx > ImmersivePlayer (tasks 11.3–11.6) > updates in place on track change
+Warning: An update to ImmersivePlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ImmersivePlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/ImmersivePlayer.tsx:38:42)
+
+stderr | src/app/App.test.tsx > App shell > renders the echo shell and shows the first-launch choose-root view when no library is configured
+Warning: An update to App inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at App (/Users/xian/Project/music/Echo/apps/desktop/src/app/App.tsx:93:61)
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > App shell > uses a full-width initial layout without reserving a sidebar column
+Warning: An update to App inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at App (/Users/xian/Project/music/Echo/apps/desktop/src/app/App.tsx:93:61)
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > App shell > declares the top inset strip as the window drag region
+Warning: An update to App inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at App (/Users/xian/Project/music/Echo/apps/desktop/src/app/App.tsx:93:61)
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/features/player/ImmersivePlayer.test.tsx > ImmersivePlayer (tasks 11.3–11.6) > shows the no-lyrics empty state and clears it on track change
+Warning: An update to ImmersivePlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ImmersivePlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/ImmersivePlayer.tsx:38:42)
+
+stderr | src/app/App.test.tsx > Library activation without a status event > opens a empty library after selection
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+stderr | src/app/App.test.tsx > Library activation without a status event > opens a songs library after selection
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+stderr | src/app/App.test.tsx > Library activation without a status event > opens a existing library after selection
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > Library activation without a status event > opens a existing library after selection
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+ ✓ src/features/sync/objectStoreSyncSettings.test.tsx  (16 tests) 522ms
+stderr | src/features/player/ImmersivePlayer.test.tsx > ImmersivePlayer artist/album links (issue #118) > closes the immersive surface before navigating to the artist
+Warning: An update to ImmersivePlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ImmersivePlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/ImmersivePlayer.tsx:38:42)
+    at CollectionNavigationProvider (/Users/xian/Project/music/Echo/apps/desktop/src/features/library/collectionNavigation.tsx:8:11)
+Warning: An update to ImmersiveBody inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ImmersiveBody (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/ImmersivePlayer.tsx:113:11)
+    at ImmersivePlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/ImmersivePlayer.tsx:38:42)
+    at CollectionNavigationProvider (/Users/xian/Project/music/Echo/apps/desktop/src/features/library/collectionNavigation.tsx:8:11)
+
+stderr | src/app/App.test.tsx > Library activation without a status event > keeps selection available after cancellation
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > Library activation without a status event > allows retry if the post-activation status query fails
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > File-open playback > does not drain the startup queue after the subscribing view unmounts
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/features/player/PlayerBar.test.tsx  (42 tests) 496ms
+stderr | src/app/App.test.tsx > File-open playback > signals frontend readiness after the listener registers, then still plays drained paths
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/features/settings/SettingsView.test.tsx > SettingsView sync tabs > switches sync tabs with the arrow, Home and End keys
+Warning: An update to SettingsView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to SettingsView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to LanSyncSettings inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at LanSyncSettings (/Users/xian/Project/music/Echo/apps/desktop/src/features/sync/LanSyncSettings.tsx:39:3)
+    at div
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to LanSyncSettings inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at LanSyncSettings (/Users/xian/Project/music/Echo/apps/desktop/src/features/sync/LanSyncSettings.tsx:39:3)
+    at div
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to LanSyncSettings inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at LanSyncSettings (/Users/xian/Project/music/Echo/apps/desktop/src/features/sync/LanSyncSettings.tsx:39:3)
+    at div
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to LanSyncSettings inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at LanSyncSettings (/Users/xian/Project/music/Echo/apps/desktop/src/features/sync/LanSyncSettings.tsx:39:3)
+    at div
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to LanSyncSettings inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at LanSyncSettings (/Users/xian/Project/music/Echo/apps/desktop/src/features/sync/LanSyncSettings.tsx:39:3)
+    at div
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to LanSyncSettings inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at LanSyncSettings (/Users/xian/Project/music/Echo/apps/desktop/src/features/sync/LanSyncSettings.tsx:39:3)
+    at div
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to LanSyncSettings inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at LanSyncSettings (/Users/xian/Project/music/Echo/apps/desktop/src/features/sync/LanSyncSettings.tsx:39:3)
+    at div
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to LanSyncSettings inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at LanSyncSettings (/Users/xian/Project/music/Echo/apps/desktop/src/features/sync/LanSyncSettings.tsx:39:3)
+    at div
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to LanSyncSettings inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at LanSyncSettings (/Users/xian/Project/music/Echo/apps/desktop/src/features/sync/LanSyncSettings.tsx:39:3)
+    at div
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to LanSyncSettings inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at LanSyncSettings (/Users/xian/Project/music/Echo/apps/desktop/src/features/sync/LanSyncSettings.tsx:39:3)
+    at div
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to LanSyncSettings inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at LanSyncSettings (/Users/xian/Project/music/Echo/apps/desktop/src/features/sync/LanSyncSettings.tsx:39:3)
+    at div
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+
+ ✓ src/features/library/CollectionDirectory.test.tsx  (17 tests) 593ms
+stderr | src/app/App.test.tsx > File-open playback > plays every drained path in one batch after cold start
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > File-open playback > never URL-decodes a payload that already contains a literal %20
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > File-open playback > mounts the window file-drop overlay and follows shell drop state
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > Sync opt-in guard > keeps sync inoperable until the user enables it in settings
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/features/settings/SettingsView.test.tsx > SettingsView LAN sync preferences > reads the native disabled state and keeps the service opt-in
+Warning: An update to SyncConflictsPanel inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at SyncConflictsPanel (/Users/xian/Project/music/Echo/apps/desktop/src/features/sync/SyncConflictsPanel.tsx:51:31)
+    at section
+    at LanSyncSettings (/Users/xian/Project/music/Echo/apps/desktop/src/features/sync/LanSyncSettings.tsx:39:3)
+    at div
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to SyncConflictsPanel inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at SyncConflictsPanel (/Users/xian/Project/music/Echo/apps/desktop/src/features/sync/SyncConflictsPanel.tsx:51:31)
+    at section
+    at LanSyncSettings (/Users/xian/Project/music/Echo/apps/desktop/src/features/sync/LanSyncSettings.tsx:39:3)
+    at div
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+
+stderr | src/app/App.test.tsx > Sync opt-in guard > keeps sync inoperable until the user enables it in settings
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+stderr | src/app/App.test.tsx > Library directory views > shows 专辑's own entries after switching from 歌手
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > Library directory views > shows 专辑's own entries after switching from 歌手
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > Library directory views > shows 专辑's own entries after switching from 歌手
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > Collection navigation links (issue #118) > opens the artist detail from a list-row link and returns to the source view
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > Collection navigation links (issue #118) > opens the artist detail from a list-row link and returns to the source view
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > Collection navigation links (issue #118) > opens the artist detail from a list-row link and returns to the source view
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > Collection navigation links (issue #118) > does not reopen the jumped-to group after returning to the directory
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > Collection navigation links (issue #118) > does not reopen the jumped-to group after returning to the directory
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/features/player/EffectsPanel.test.tsx > nonmodal effects overlay > uses linked tabs and left/right keys without changing playback
+Warning: An update to NormalizationControls inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at NormalizationControls (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/NormalizationControls.tsx:27:51)
+    at div
+    at section
+    at EffectsPanel (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/EffectsPanel.tsx:41:36)
+Warning: An update to NormalizationControls inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at NormalizationControls (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/NormalizationControls.tsx:27:51)
+    at div
+    at section
+    at EffectsPanel (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/EffectsPanel.tsx:41:36)
+Warning: An update to EffectsPanel inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at EffectsPanel (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/EffectsPanel.tsx:41:36)
+
+stderr | src/app/App.test.tsx > Collection navigation links (issue #118) > does not reopen the jumped-to group after returning to the directory
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > 标题栏导入/设置入口所有视图可用 (SHELL-IMP) > keeps the import entry in the titlebar strip under the playlist view
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/features/playlists/PlaylistsView.test.tsx  (28 tests) 939ms
+stderr | src/player/playerStore.test.ts > playerStore task 11.1 > startPlayerEvents subscribes the player://snapshot event into the store
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="player_sync" error="No mock for tauri command: player_sync"
+
+stderr | src/player/playerStore.test.ts > playerStore task 11.1 > accepts numeric position ticks only for a live, matching playing snapshot
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="player_sync" error="No mock for tauri command: player_sync"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="player_sync" error="No mock for tauri command: player_sync"
+
+stderr | src/player/playerStore.test.ts > split playback streams (issue #112) > subscribes the queue and effects streams before the position stream
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="player_sync" error="No mock for tauri command: player_sync"
+
+stderr | src/player/playerStore.test.ts > split playback streams (issue #112) > cleans up a partial registration and allows a fresh startup
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="player_sync" error="No mock for tauri command: player_sync"
+
+stderr | src/player/playerStore.test.ts > split playback streams (issue #112) > asks the desktop to re-publish the queue and effects on startup
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="player_sync" error="No mock for tauri command: player_sync"
+
+stderr | src/player/playerStore.test.ts > split playback streams (issue #112) > keeps the queue array identical while the position stream runs
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="player_sync" error="No mock for tauri command: player_sync"
+
+stderr | src/player/playerStore.test.ts > split playback streams (issue #112) > ignores a queue projection that is not newer than the applied one
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="player_sync" error="No mock for tauri command: player_sync"
+
+stderr | src/player/playerStore.test.ts > split playback streams (issue #112) > applies a newer queue projection as a whole
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="player_sync" error="No mock for tauri command: player_sync"
+
+ ✓ src/player/playerStore.test.ts  (16 tests) 51ms
+stderr | src/app/App.test.tsx > 标题栏导入/设置入口所有视图可用 (SHELL-IMP) > keeps the import entry in the titlebar strip under the playlist view
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/features/playlists/PlaylistNameDialog.test.tsx  (17 tests) 253ms
+stderr | src/app/App.test.tsx > 标题栏导入/设置入口所有视图可用 (SHELL-IMP) > keeps the import entry in the titlebar strip under the artist directory
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > 标题栏导入/设置入口所有视图可用 (SHELL-IMP) > keeps the import entry in the titlebar strip under the artist directory
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/App.test.tsx > 标题栏导入/设置入口所有视图可用 (SHELL-IMP) > hides the import entry for a read-only library
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/app/App.test.tsx  (20 tests) 817ms
+stderr | src/features/settings/SettingsView.test.tsx > SettingsView notch player > is not rendered outside macOS
+Warning: An update to SettingsView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to SettingsView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to LibraryRecoveryStatus inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at LibraryRecoveryStatus (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/LibraryRecoveryStatus.tsx:53:3)
+    at section
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to LibraryRecoveryStatus inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at LibraryRecoveryStatus (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/LibraryRecoveryStatus.tsx:53:3)
+    at section
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to LibraryRecoveryStatus inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at LibraryRecoveryStatus (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/LibraryRecoveryStatus.tsx:53:3)
+    at section
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to PlaybackRetryDiagnostics inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at PlaybackRetryDiagnostics (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/LibraryRecoveryStatus.tsx:233:3)
+    at div
+    at LibraryRecoveryStatus (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/LibraryRecoveryStatus.tsx:53:3)
+    at section
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to LibraryRecoveryStatus inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at LibraryRecoveryStatus (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/LibraryRecoveryStatus.tsx:53:3)
+    at section
+    at section
+    at div
+    at div
+    at div
+    at div
+    at section
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+
+stderr | src/features/settings/SettingsView.test.tsx > SettingsView shortcuts > lists the macOS menu accelerators alongside the playback hotkeys on a Mac
+Warning: An update to SettingsView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to SettingsView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+
+stderr | src/features/settings/SettingsView.test.tsx > SettingsView shortcuts > hides the menu accelerators on platforms without an app menu
+Warning: An update to SettingsView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+Warning: An update to SettingsView inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at SettingsView (/Users/xian/Project/music/Echo/apps/desktop/src/features/settings/SettingsView.tsx:72:25)
+
+ ✓ src/features/settings/SettingsView.test.tsx  (38 tests) 998ms
+stderr | src/features/player/EffectsPanel.test.tsx > equalizer and management > suppresses spatial save and displays the replacement explanation
+Warning: An update to NormalizationControls inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at NormalizationControls (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/NormalizationControls.tsx:27:51)
+    at div
+    at section
+    at EffectsPanel (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/EffectsPanel.tsx:41:36)
+Warning: An update to NormalizationControls inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at NormalizationControls (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/NormalizationControls.tsx:27:51)
+    at div
+    at section
+    at EffectsPanel (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/EffectsPanel.tsx:41:36)
+Warning: An update to EffectsPanel inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at EffectsPanel (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/EffectsPanel.tsx:41:36)
+
+ ✓ src/features/player/EffectsPanel.test.tsx  (16 tests) 460ms
+stderr | src/features/notch/NotchPlayer.test.tsx > collapsed and expanded content > shows the temporary item's own display name
+Warning: An update to NotchPlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at NotchPlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/notch/NotchPlayer.tsx:26:24)
+
+stderr | src/features/notch/NotchPlayer.test.tsx > collapsed and expanded content > does not leave the previous song's cover or title in the empty state
+Warning: An update to NotchPlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at NotchPlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/notch/NotchPlayer.tsx:26:24)
+
+stderr | src/features/notch/NotchPlayer.test.tsx > collapsed and expanded content > disables the transport and the favourite control when nothing is current
+Warning: An update to NotchPlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at NotchPlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/notch/NotchPlayer.tsx:26:24)
+
+stderr | src/features/notch/NotchPlayer.test.tsx > collapsed and expanded content > disables the favourite control for a temporary item (it has no library identity)
+Warning: An update to NotchPlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at NotchPlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/notch/NotchPlayer.tsx:26:24)
+
+stderr | src/features/notch/NotchPlayer.test.tsx > playing indicator > marks the bar as playing only while playback is actually running
+Warning: An update to NotchPlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at NotchPlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/notch/NotchPlayer.tsx:26:24)
+
+stderr | src/features/notch/NotchPlayer.test.tsx > playing indicator > stops the indicator when paused
+Warning: An update to NotchPlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at NotchPlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/notch/NotchPlayer.tsx:26:24)
+
+stderr | src/features/notch/NotchPlayer.test.tsx > playing indicator > keeps the indicator still while loading
+Warning: An update to NotchPlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at NotchPlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/notch/NotchPlayer.tsx:26:24)
+
+stderr | src/features/notch/NotchPlayer.test.tsx > playing indicator > keeps the indicator still when nothing is current even if state says playing
+Warning: An update to NotchPlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at NotchPlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/notch/NotchPlayer.tsx:26:24)
+
+stderr | src/features/notch/NotchPlayer.test.tsx > playback mode > cycles list → shuffle → single and only changes the icon
+Warning: An update to NotchPlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at NotchPlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/notch/NotchPlayer.tsx:26:24)
+
+ ✓ src/features/library/SongMenu.test.tsx  (17 tests) 305ms
+ ✓ src/features/player/LyricsColumn.test.tsx  (11 tests) 95ms
+stderr | src/features/notch/NotchPlayer.test.tsx > commands > seeks with the slider's value
+Warning: An update to NotchPlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at NotchPlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/notch/NotchPlayer.tsx:26:24)
+
+stderr | src/features/notch/NotchPlayer.test.tsx > commands > sends the same transport actions as the player bar
+Warning: An update to NotchPlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at NotchPlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/notch/NotchPlayer.tsx:26:24)
+
+stderr | src/features/notch/NotchPlayer.test.tsx > commands > shows the play icon when paused
+Warning: An update to NotchPlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at NotchPlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/notch/NotchPlayer.tsx:26:24)
+
+ ✓ src/features/notch/NotchPlayer.test.tsx  (26 tests) 351ms
+stderr | src/features/player/ImmersivePlayer.test.tsx > ImmersivePlayer transitions (issue #85) > converges to one closed when a track changes during the exit
+Warning: An update to ImmersivePlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ImmersivePlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/ImmersivePlayer.tsx:38:42)
+
+ ✓ src/features/playlists/AddToPlaylistDialog.test.tsx  (14 tests) 215ms
+ ✓ src/features/player/QueuePanel.test.tsx  (15 tests) 186ms
+ ✓ src/features/player/useLyricsStartOffset.test.tsx  (10 tests) 129ms
+stderr | src/features/library/LibraryWorkspace.test.tsx > 触发控件 toggle（fix-queue-trigger-toggle） > 再次点击打开菜单的同一行会关闭它
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/features/library/SongRow.test.tsx  (22 tests) 189ms
+stderr | src/features/library/LibraryWorkspace.test.tsx > 触发控件 toggle（fix-queue-trigger-toggle） > 再次点击打开菜单的同一行会关闭它
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+stderr | src/features/player/ImmersivePlayer.test.tsx > ImmersivePlayer transitions (issue #85) > updates the cover in place on a track change without replaying the entry
+Warning: An update to ImmersivePlayer inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at ImmersivePlayer (/Users/xian/Project/music/Echo/apps/desktop/src/features/player/ImmersivePlayer.tsx:38:42)
+
+stderr | src/features/library/LibraryWorkspace.test.tsx > 触发控件 toggle（fix-queue-trigger-toggle） > 第二次点击仍会切换到另一行的菜单，而不是直接关掉
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+stderr | src/features/library/LibraryWorkspace.test.tsx > 触发控件 toggle（fix-queue-trigger-toggle） > 菜单外、触发行外的按压仍然收起菜单
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+stderr | src/app/useAppShell.test.tsx > useAppShell collection navigation > records the source view and switches to the target directory
+Warning: An update to TestComponent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at TestComponent (/Users/xian/Project/music/Echo/node_modules/.pnpm/@testing-library+react@16.3.2_@testing-library+dom@10.4.1_@types+react-dom@18.3.1_@type_1a5a1c69442170b4aa3a665cb4e52587/node_modules/@testing-library/react/dist/pure.js:328:5)
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/useAppShell.test.tsx > useAppShell collection navigation > keeps the first source when targets are clicked in quick succession
+Warning: An update to TestComponent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at TestComponent (/Users/xian/Project/music/Echo/node_modules/.pnpm/@testing-library+react@16.3.2_@testing-library+dom@10.4.1_@types+react-dom@18.3.1_@type_1a5a1c69442170b4aa3a665cb4e52587/node_modules/@testing-library/react/dist/pure.js:328:5)
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/useAppShell.test.tsx > useAppShell collection navigation > consumes only the target and keeps the source for the return
+Warning: An update to TestComponent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at TestComponent (/Users/xian/Project/music/Echo/node_modules/.pnpm/@testing-library+react@16.3.2_@testing-library+dom@10.4.1_@types+react-dom@18.3.1_@type_1a5a1c69442170b4aa3a665cb4e52587/node_modules/@testing-library/react/dist/pure.js:328:5)
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/useAppShell.test.tsx > useAppShell collection navigation > selectView clears an unconsumed target and the source
+Warning: An update to TestComponent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at TestComponent (/Users/xian/Project/music/Echo/node_modules/.pnpm/@testing-library+react@16.3.2_@testing-library+dom@10.4.1_@types+react-dom@18.3.1_@type_1a5a1c69442170b4aa3a665cb4e52587/node_modules/@testing-library/react/dist/pure.js:328:5)
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/useAppShell.test.tsx > useAppShell collection navigation > returnToSource restores the recorded view and playlist
+Warning: An update to TestComponent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at TestComponent (/Users/xian/Project/music/Echo/node_modules/.pnpm/@testing-library+react@16.3.2_@testing-library+dom@10.4.1_@types+react-dom@18.3.1_@type_1a5a1c69442170b4aa3a665cb4e52587/node_modules/@testing-library/react/dist/pure.js:328:5)
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/useAppShell.test.tsx > useAppShell collection navigation > entering a directory directly produces no source record
+Warning: An update to TestComponent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at TestComponent (/Users/xian/Project/music/Echo/node_modules/.pnpm/@testing-library+react@16.3.2_@testing-library+dom@10.4.1_@types+react-dom@18.3.1_@type_1a5a1c69442170b4aa3a665cb4e52587/node_modules/@testing-library/react/dist/pure.js:328:5)
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/useAppShell.test.tsx > refreshes the catalog once when the startup read and events repeat one sync result
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/features/library/LibraryWorkspace.test.tsx > 触发控件 toggle（fix-queue-trigger-toggle） > 多选状态下再次右键同一行按当前选集重新打开批量菜单
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+stderr | src/app/useAppShell.test.tsx > refreshes committed batches while sync is still running and keeps the cycle-final fallback
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/features/library/LibraryWorkspace.test.tsx > 触发控件 toggle（fix-queue-trigger-toggle） > 非多选状态下右键同一行会切换单歌曲菜单
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+stderr | src/app/useAppShell.test.tsx > does not refresh a queued batch for the previous library root
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/useAppShell.test.tsx > reloads songs independently when cycle-final library_counts reject
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="counts failed"
+
+stderr | src/app/useAppShell.test.tsx > reloads songs independently when cycle-final library_counts reject
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="counts failed"
+
+stderr | src/app/useAppShell.test.tsx > reloads songs independently when cycle-final library_counts hang
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/features/player/ImmersivePlayer.test.tsx  (30 tests) 1825ms
+ ✓ src/app/useAppShell.test.tsx  (11 tests) 97ms
+ ✓ src/app/overlays.test.tsx  (8 tests) 131ms
+stderr | src/features/library/LibraryWorkspace.test.tsx > 触发控件 toggle（fix-queue-trigger-toggle） > 右键打开的菜单仍由面板外按压和 Escape 收起
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+stderr | src/features/library/LibraryWorkspace.test.tsx > 触发控件 toggle（fix-queue-trigger-toggle） > 入口控件在窗口化回收并重建之后，再次按压仍然关闭菜单
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+stderr | src/features/library/LibraryWorkspace.test.tsx > 触发控件 toggle（fix-queue-trigger-toggle） > 入口行在窗口化回收并重建之后，再次右键仍然切换菜单
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+ ✓ src/player/positionTicker.test.ts  (13 tests) 53ms
+stderr | src/features/library/LibraryWorkspace.test.tsx > 切换资料库视图清空搜索（fix-view-switch-search-carryover） > clears the search when switching between library views
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+ ✓ src/features/player/useImmersiveTransition.test.tsx  (13 tests) 104ms
+stderr | src/features/library/libraryNavCounts.test.tsx > 音乐库导航计数 > shows 喜欢的音乐's count without the user ever opening that view
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/features/library/savedPendingFeedback.test.tsx  (7 tests) 499ms
+stderr | src/features/library/libraryNavCounts.test.tsx > 音乐库导航计数 > counts every 音乐库 view, including 最近添加
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/features/library/LibraryWorkspace.test.tsx > 切换资料库视图清空搜索（fix-view-switch-search-carryover） > clears the search when switching between library views
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/features/library/LibraryWorkspace.test.tsx  (9 tests) 746ms
+stderr | src/features/library/libraryNavCounts.test.tsx > 音乐库导航计数 > prints the backend total, not the number of rows the page loaded
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/features/library/libraryNavCounts.test.tsx > 音乐库导航计数 > shows a playlist's member count without opening the playlist
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/features/library/libraryNavCounts.test.tsx > 音乐库导航计数 > updates the exact favorite count without extra reads before or after the write
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/features/library/libraryImportRefresh.test.tsx  (8 tests) 303ms
+stderr | src/features/library/libraryNavCounts.test.tsx > 音乐库导航计数 > keeps the heart, the favorites view and the count on one click
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/features/library/libraryNavCounts.test.tsx > 音乐库导航计数 > keeps the heart, the favorites view and the count on one click
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/features/library/libraryNavCounts.test.tsx > 音乐库导航计数 > re-counts after a player-bar import invalidation
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/features/library/libraryNavCounts.test.tsx > 音乐库导航计数 > refreshes playlist member counts after deleting and undoing a library song
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/features/settings/LibraryRecoveryStatus.test.tsx  (8 tests) 85ms
+stderr | src/features/library/libraryNavCounts.test.tsx > 音乐库导航计数 > does not refresh playlist counts when deleting a library song fails
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/features/library/libraryNavCounts.test.tsx > 音乐库导航计数 > shows no count when the backend cannot answer, without breaking the shell
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="unavailable"
+
+ ✓ src/features/library/libraryNavCounts.test.tsx  (10 tests) 440ms
+ ✓ src/features/library/BatchSongActions.test.tsx  (7 tests) 130ms
+stderr | src/features/player/artworkPalette.test.ts > loadArtworkPalette > does not cache a failed image, so that key can be retried
+level=WARN operation="player.artwork" msg="cover pixels could not be read; the immersive tint falls back" key="palette-test-retry-after-error"
+
+ ✓ src/features/player/artworkPalette.test.ts  (8 tests) 440ms
+ ✓ src/features/library/favoriteSync.test.tsx  (6 tests) 202ms
+stderr | src/app/menuAction.test.tsx > menu://action dispatch > switches the workspace view and re-reports it for the menu check state
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/features/library/favoriteMutation.test.ts  (7 tests) 32ms
+stderr | src/app/menuAction.test.tsx > menu://action dispatch > switches the workspace view and re-reports it for the menu check state
+Warning: An update to App inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at App (/Users/xian/Project/music/Echo/apps/desktop/src/app/App.tsx:93:61)
+Warning: An update to App inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at App (/Users/xian/Project/music/Echo/apps/desktop/src/app/App.tsx:93:61)
+Warning: An update to App inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at App (/Users/xian/Project/music/Echo/apps/desktop/src/app/App.tsx:93:61)
+Warning: An update to App inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at App (/Users/xian/Project/music/Echo/apps/desktop/src/app/App.tsx:93:61)
+Warning: An update to App inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at App (/Users/xian/Project/music/Echo/apps/desktop/src/app/App.tsx:93:61)
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/features/sync/objectStoreSyncAdapter.test.ts  (4 tests) 56ms
+stderr | src/app/menuAction.test.tsx > menu://action dispatch > ignores unknown view payloads instead of routing to a bogus view
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/accessibility.test.tsx > Keyboard path (task 12.2) > tabbing from the sidebar brand reaches nav, search and settings in visual order
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/menuAction.test.tsx > menu://action dispatch > runs the same import flow as the brand-area button
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/menuAction.test.tsx > menu://action dispatch > runs the same import flow as the brand-area button
+Warning: An update to App inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at App (/Users/xian/Project/music/Echo/apps/desktop/src/app/App.tsx:93:61)
+
+stderr | src/app/menuAction.test.tsx > menu://action dispatch > opens the settings layer
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/accessibility.test.tsx > Keyboard path (task 12.2) > tabbing from the sidebar brand reaches nav, search and settings in visual order
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+stderr | src/app/accessibility.test.tsx > Keyboard path (task 12.2) > a nav button is keyboard-reachable (name + focus) and activation switches the view
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/menuAction.test.tsx > menu://action dispatch > opens the settings layer
+Warning: An update to App inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at App (/Users/xian/Project/music/Echo/apps/desktop/src/app/App.tsx:93:61)
+
+stderr | src/app/menuAction.test.tsx > menu://action dispatch > focuses the workspace search box of the routed view
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/accessibility.test.tsx > Keyboard path (task 12.2) > a nav button is keyboard-reachable (name + focus) and activation switches the view
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/accessibility.test.tsx > Keyboard path (task 12.2) > exits multi-select when switching to another library view
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+stderr | src/app/menuAction.test.tsx > menu://action dispatch > rescans the active root with the settings-page sequence
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/features/player/EffectsEditorRegression.test.tsx  (9 tests) 207ms
+stderr | src/app/menuAction.test.tsx > menu://action dispatch > opens per-file scan diagnostics instead of hiding them in a summary count
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/accessibility.test.tsx > Keyboard path (task 12.2) > exits multi-select when switching to another library view
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+stderr | src/app/accessibility.test.tsx > Keyboard path (task 12.2) > the song action menu is keyboard-reachable with roving focus
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+stderr | src/app/menuAction.test.tsx > menu://action dispatch > treats a cancelled directory picker as a no-op, then refreshes on success
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/features/player/immersiveTransitionStyles.test.ts  (9 tests) 34ms
+ ✓ src/features/player/useImmersiveCoverFlip.test.tsx  (8 tests) 58ms
+ ✓ src/app/coverArt.test.ts  (7 tests) 435ms
+ ✓ src/app/menuAction.test.tsx  (8 tests) 403ms
+stderr | src/app/accessibility.test.tsx > axe scan (task 12.2) > reports no blocking accessibility violations for the configured shell
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+ ✓ src/app/accessibility.test.tsx  (5 tests) 357ms
+ ✓ src/features/library/useSongs.test.tsx  (10 tests) 1168ms
+ ✓ src/features/player/NormalizationControls.test.tsx  (7 tests) 154ms
+ ✓ src/features/library/libraryInvalidation.test.ts  (6 tests) 71ms
+ ✓ src/player/useGlobalPlayerHotkeys.test.tsx  (11 tests) 75ms
+ ✓ src/logging/privacy.test.ts  (7 tests) 66ms
+ ✓ src/features/player/useArtworkTint.test.tsx  (4 tests) 56ms
+ ✓ src/features/library/batchOperations.test.ts  (5 tests) 61ms
+ ✓ src/app/WindowControls.test.tsx  (5 tests) 195ms
+stderr | src/app/WindowControls.test.tsx > WindowControls > App renders the controls only when the platform is Windows
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/features/player/lyricRows.test.tsx  (6 tests) 77ms
+stderr | src/app/narrow.test.tsx > Narrow-screen sidebar (task 12.3) > opens the sidebar from the menu button and closes it via the mask, restoring focus
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/features/sync/SyncConflictsPanel.test.tsx  (3 tests) 119ms
+stderr | src/app/narrow.test.tsx > Narrow-screen sidebar (task 12.3) > opens the sidebar from the menu button and closes it via the mask, restoring focus
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+
+ ✓ src/features/library/batchLibraryOperations.test.tsx  (4 tests) 351ms
+stderr | src/app/narrow.test.tsx > Narrow-screen sidebar (task 12.3) > preserves search text, the current view and playback across a sidebar toggle
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="library_counts" error="No mock for tauri command: library_counts"
+level=ERROR operation="bridge_command_failed" msg="bridge command failed" command="report_library_view" error="No mock for tauri command: report_library_view"
+
+ ✓ src/app/narrow.test.tsx  (2 tests) 265ms
+ ✓ src/features/library/songRowRenders.test.tsx  (2 tests) 111ms
+ ✓ src/features/sync/syncStatusOrder.test.ts  (8 tests) 66ms
+ ✓ src/features/import/importFeedback.test.ts  (5 tests) 53ms
+ ✓ src/features/import/ImportBatchDialog.test.tsx  (4 tests) 101ms
+ ✓ src/styles/playbackStyles.test.ts  (5 tests) 60ms
+ ✓ src/app/TitlebarActions.test.tsx  (5 tests) 111ms
+ ✓ src/features/player/syncedLyricsColumn.test.tsx  (3 tests) 57ms
+ ✓ src/app/platform.test.ts  (6 tests) 153ms
+ ✓ src/features/library/songSortControl.test.tsx  (4 tests) 167ms
+stderr | src/features/library/useSongs.test.ts > useSongs 歌单视图分发 > playlist 视图带搜索词时调用带 playlistId 的 search
+Warning: An update to TestComponent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at TestComponent (/Users/xian/Project/music/Echo/node_modules/.pnpm/@testing-library+react@16.3.2_@testing-library+dom@10.4.1_@types+react-dom@18.3.1_@type_1a5a1c69442170b4aa3a665cb4e52587/node_modules/@testing-library/react/dist/pure.js:328:5)
+Warning: An update to TestComponent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at TestComponent (/Users/xian/Project/music/Echo/node_modules/.pnpm/@testing-library+react@16.3.2_@testing-library+dom@10.4.1_@types+react-dom@18.3.1_@type_1a5a1c69442170b4aa3a665cb4e52587/node_modules/@testing-library/react/dist/pure.js:328:5)
+Warning: An update to TestComponent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at TestComponent (/Users/xian/Project/music/Echo/node_modules/.pnpm/@testing-library+react@16.3.2_@testing-library+dom@10.4.1_@types+react-dom@18.3.1_@type_1a5a1c69442170b4aa3a665cb4e52587/node_modules/@testing-library/react/dist/pure.js:328:5)
+Warning: An update to TestComponent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at TestComponent (/Users/xian/Project/music/Echo/node_modules/.pnpm/@testing-library+react@16.3.2_@testing-library+dom@10.4.1_@types+react-dom@18.3.1_@type_1a5a1c69442170b4aa3a665cb4e52587/node_modules/@testing-library/react/dist/pure.js:328:5)
+
+stderr | src/features/library/useSongs.test.ts > useSongs 歌单视图分发 > playlist 视图空搜索词也走 search（恢复歌单全量），不分发到 all_songs
+Warning: An update to TestComponent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at TestComponent (/Users/xian/Project/music/Echo/node_modules/.pnpm/@testing-library+react@16.3.2_@testing-library+dom@10.4.1_@types+react-dom@18.3.1_@type_1a5a1c69442170b4aa3a665cb4e52587/node_modules/@testing-library/react/dist/pure.js:328:5)
+Warning: An update to TestComponent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at TestComponent (/Users/xian/Project/music/Echo/node_modules/.pnpm/@testing-library+react@16.3.2_@testing-library+dom@10.4.1_@types+react-dom@18.3.1_@type_1a5a1c69442170b4aa3a665cb4e52587/node_modules/@testing-library/react/dist/pure.js:328:5)
+
+stderr | src/features/library/useSongs.test.ts > useSongs 歌单视图分发 > playlistId 变化触发新的抓取请求（缓存键区分布同歌单）
+Warning: An update to TestComponent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at TestComponent (/Users/xian/Project/music/Echo/node_modules/.pnpm/@testing-library+react@16.3.2_@testing-library+dom@10.4.1_@types+react-dom@18.3.1_@type_1a5a1c69442170b4aa3a665cb4e52587/node_modules/@testing-library/react/dist/pure.js:328:5)
+Warning: An update to TestComponent inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://reactjs.org/link/wrap-tests-with-act
+    at TestComponent (/Users/xian/Project/music/Echo/node_modules/.pnpm/@testing-library+react@16.3.2_@testing-library+dom@10.4.1_@types+react-dom@18.3.1_@type_1a5a1c69442170b4aa3a665cb4e52587/node_modules/@testing-library/react/dist/pure.js:328:5)
+
+ ✓ src/features/library/useSongs.test.ts  (3 tests) 573ms
+ ✓ src/styles/selection.test.ts  (2 tests) 497ms
+ ✓ src/app/FileDropOverlay.test.tsx  (4 tests) 78ms
+ ✓ src/bridge/assetUrl.test.ts  (5 tests) 36ms
+ ✓ src/bridge/scopedSubscription.test.ts  (4 tests) 634ms
+ ✓ src/test/moduleDependencies.test.ts  (1 test) 175ms
+ ✓ src/bridge/libraryPersistence.test.ts  (4 tests) 40ms
+ ✓ src/app/coverImages.test.ts  (2 tests) 206ms
+ ✓ src/features/library/useSongSelection.test.tsx  (3 tests) 62ms
+ ✓ src/features/library/libraryCounts.test.tsx  (1 test) 27ms
+ ✓ src/features/library/collectionNavigation.test.tsx  (2 tests) 26ms
+ ✓ src/features/library/ScanReportDialog.test.tsx  (1 test) 36ms
+ ✓ src/features/workspace/useLibraryStatus.test.ts  (1 test) 21ms
+
+ Test Files  73 passed (73)
+      Tests  697 passed (697)
+   Start at  23:08:48
+   Duration  7.03s (transform 2.52s, setup 7.03s, collect 8.45s, tests 19.80s, environment 14.27s, prepare 3.35s)
+
