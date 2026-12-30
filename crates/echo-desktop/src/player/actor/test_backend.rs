@@ -56,6 +56,15 @@ pub(super) struct TestBackend {
     /// window, swallowing the `duration` snapshot that follows microseconds
     /// later (the real backend keeps ticking `time-pos`, the fake does not).
     pub(super) media_replay_on_observe: Option<f64>,
+    /// When set, `observe_continuous` first queues a `time-pos` report with
+    /// this value: the pre-seek position mpv still holds when it replays its
+    /// observed properties right after `FileLoaded`, before a restore seek
+    /// issued in that same instant has landed. Queued before `duration`, in
+    /// mpv's observation order.
+    pub(super) position_replay_on_observe: Option<f64>,
+    /// Native events a test injects after startup, drained before the scripted
+    /// list — the replay fields above cannot express "a report arrives later".
+    pub(super) injected: Arc<std::sync::Mutex<std::collections::VecDeque<BackendEvent>>>,
     /// A controllable native transition completion for first-sample barriers.
     pub(super) effects_ready: Option<Arc<AtomicBool>>,
     pub(super) terminated: bool,
@@ -75,6 +84,8 @@ impl TestBackend {
             file_loaded_on_load: false,
             audio_replay_on_observe: None,
             media_replay_on_observe: None,
+            position_replay_on_observe: None,
+            injected: Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
             effects_ready: None,
             terminated: false,
         }
@@ -84,6 +95,14 @@ impl TestBackend {
 #[cfg(test)]
 impl Backend for TestBackend {
     fn pump(&mut self) -> Option<BackendEvent> {
+        let injected = self
+            .injected
+            .lock()
+            .expect("injected events poisoned")
+            .pop_front();
+        if let Some(event) = injected {
+            return Some(event);
+        }
         self.events.pop_front().map_or_else(
             || {
                 // Idle: small artificial delay to bound the loop's CPU cost.
@@ -122,6 +141,12 @@ impl Backend for TestBackend {
             self.events.push_back(BackendEvent::PropertyChanged {
                 name: "pause".into(),
                 value: f64::from(u8::from(pause)),
+            });
+        }
+        if let Some(position) = self.position_replay_on_observe {
+            self.events.push_back(BackendEvent::PropertyChanged {
+                name: "time-pos".into(),
+                value: position,
             });
         }
         if let Some(duration) = self.media_replay_on_observe {

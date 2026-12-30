@@ -1,5 +1,4 @@
 /** Only this control subscribes to the position within the main player bar. */
-import { bridge } from "../../bridge";
 import { usePlaybackProgress } from "../../player/usePlaybackProgress";
 import { formatDuration } from "../library";
 
@@ -45,7 +44,7 @@ export function PlayerProgress({
                   : null;
           if (target === null) return;
           event.preventDefault();
-          bridge.fireAndForget("seek", { position: target });
+          seek(target);
         }}
         onChange={(event) => seek(Number(event.target.value))}
       />

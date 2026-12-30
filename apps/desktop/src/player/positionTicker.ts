@@ -83,6 +83,11 @@ export interface PositionTicker {
    * duration can arrive after the first writes.
    */
   subscribeElement(element: HTMLElement, duration: () => number): Unsubscribe;
+  /**
+   * Show a user's in-progress seek (drag/click) immediately, before the
+   * backend confirms it. `null` returns to the authoritative anchor.
+   */
+  preview(position: number | null): void;
   /** Listen to the frame-rate position. */
   subscribePosition(listener: PositionListener): Unsubscribe;
   /** The interpolated position right now; `null` when nothing is playing. */
@@ -94,6 +99,8 @@ class SharedPositionTicker implements PositionTicker {
   private readonly elements = new Map<HTMLElement, FillState>();
   private readonly listeners = new Set<PositionListener>();
   private anchor: PlaybackAnchor = { playing: false, position: null, duration: null, at: 0 };
+  /** Local seek preview; overrides the anchor until the backend confirms or rejects it. */
+  private previewPosition: number | null = null;
   /** The pending animation frame; `0` means the chain is parked. */
   private frame = 0;
   /** The pending publish-rate timer for element-only playback surfaces. */
@@ -131,12 +138,21 @@ class SharedPositionTicker implements PositionTicker {
     };
   }
 
+  preview(position: number | null): void {
+    if (this.previewPosition === position) return;
+    this.previewPosition = position;
+    // Write right away: waiting for the next publish interval would leave the
+    // fill behind the thumb while the backend fades and confirms the seek.
+    this.emit(this.currentPosition(), true);
+  }
+
   position(): number | null {
     return this.currentPosition();
   }
 
   /** The anchored position advanced by the wall clock since the anchor. */
   private currentPosition(): number | null {
+    if (this.previewPosition !== null) return this.previewPosition;
     const { playing, position, duration, at } = this.anchor;
     if (position === null) return null;
     if (!playing) return position;

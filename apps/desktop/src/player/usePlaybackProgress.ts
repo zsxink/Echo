@@ -25,16 +25,24 @@ export function usePlaybackProgress(duration: number) {
   // seek must time out even when fresh anchors keep arriving every 100 ms.
   useEffect(() => {
     if (dragPosition !== null && Math.abs(anchor - dragPosition) <= SEEK_CONFIRMATION_SECONDS) {
+      positionTicker.preview(null);
       setDragPosition(null);
     }
   }, [anchor, dragPosition]);
   useEffect(() => {
     if (dragPosition === null) return;
-    const timer = window.setTimeout(() => setDragPosition(null), SEEK_CONFIRMATION_TIMEOUT_MS);
+    const timer = window.setTimeout(() => {
+      positionTicker.preview(null);
+      setDragPosition(null);
+    }, SEEK_CONFIRMATION_TIMEOUT_MS);
     return () => window.clearTimeout(timer);
   }, [dragPosition]);
+  useEffect(() => () => positionTicker.preview(null), []);
 
   function seek(position: number) {
+    // The fill and the thumb must move together as soon as the user seeks,
+    // instead of waiting ~170 ms for the backend's audible seek envelope.
+    positionTicker.preview(position);
     setDragPosition(position);
     void bridge.fireAndForget("seek", { position });
   }

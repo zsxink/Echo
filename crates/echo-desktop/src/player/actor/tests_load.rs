@@ -578,6 +578,128 @@ fn seek_queued_during_paused_load_runs_after_file_loaded() {
     actor.shutdown();
 }
 
+/// An actor whose backend reports what mpv does around a restore seek at
+/// `FileLoaded`: the pre-seek `time-pos`, then the `duration`. The returned
+/// handle injects the reports that arrive later.
+#[allow(clippy::type_complexity)] // test-only 3-tuple is fine here
+fn spawn_test_restore_replay(
+    pre_seek_position: f64,
+    duration: f64,
+) -> (
+    PlayerActor,
+    Arc<RwLock<PlayerSnapshot>>,
+    Arc<std::sync::Mutex<std::collections::VecDeque<BackendEvent>>>,
+) {
+    let snapshot = snapshot_stub();
+    let injected = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+    let props = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let injected_join = injected.clone();
+    let actor = PlayerActor::spawn_with(
+        move || -> Result<TestBackend, ffi::HandleError> {
+            let mut b = TestBackend::new(vec![]);
+            b.props = props;
+            b.injected = injected_join;
+            b.file_loaded_on_load = true;
+            b.position_replay_on_observe = Some(pre_seek_position);
+            b.media_replay_on_observe = Some(duration);
+            Ok(b)
+        },
+        snapshot.clone(),
+        Some(Arc::new(|_| Ok(std::path::PathBuf::from("/music/a.flac")))),
+    )
+    .expect("spawn");
+    (actor, snapshot, injected)
+}
+
+/// Load a song paused and queue the session's restore seek, the way
+/// `restore_or_prime_playback` does, then wait for the paused load to settle.
+fn restore_paused(actor: &PlayerActor, snapshot: &Arc<RwLock<PlayerSnapshot>>) {
+    actor
+        .send(PlayerCommand::LoadLibrarySongPaused {
+            song_id: echo_core::domain::ids::SongId::new(),
+            session_id: echo_core::domain::ids::PlaybackSessionId::new(),
+        })
+        .expect("send paused load");
+    actor
+        .send(PlayerCommand::Seek(37.5))
+        .expect("queue restore seek");
+    wait_for(snapshot, |s| {
+        s.state == PlaybackState::Paused && s.duration == Some(245.0)
+    });
+}
+
+/// Long enough for the publish throttle to let the next report through.
+const THROTTLE_WINDOW: std::time::Duration = std::time::Duration::from_millis(150);
+
+#[test]
+fn a_restore_seek_keeps_its_target_through_the_pre_seek_position_report() {
+    // 冷启动恢复: mpv replays its observed properties in the same instant the
+    // restore seek is issued, so the first `time-pos` report still carried the
+    // pre-seek position. The actor adopted it, the landed position that
+    // followed microseconds later was swallowed by the publish throttle, and
+    // with the transport paused nothing corrected the bar: 播放进度条 stayed at
+    // zero until the user pressed 播放.
+    let (mut actor, snapshot, _injected) = spawn_test_restore_replay(0.0, 245.0);
+    restore_paused(&actor, &snapshot);
+
+    let restored = snapshot.read().expect("snapshot poisoned").clone();
+    assert_eq!(
+        restored.position,
+        Some(37.5),
+        "the pre-seek report must not overwrite the restored position [snapshot={restored:?}]"
+    );
+    actor.shutdown();
+}
+
+#[test]
+fn the_position_report_echoing_a_held_seek_ends_the_hold() {
+    let (mut actor, snapshot, injected) = spawn_test_restore_replay(0.0, 245.0);
+    restore_paused(&actor, &snapshot);
+
+    // mpv reports the landed seek, and a later report must be adopted again.
+    injected
+        .lock()
+        .expect("injected poisoned")
+        .push_back(tpos(37.5));
+    std::thread::sleep(THROTTLE_WINDOW);
+    injected
+        .lock()
+        .expect("injected poisoned")
+        .push_back(tpos(38.0));
+
+    let moved = wait_for(&snapshot, |s| s.position == Some(38.0));
+    assert_eq!(
+        moved.position,
+        Some(38.0),
+        "once mpv has echoed the seek, later reports are live again [snapshot={moved:?}]"
+    );
+    actor.shutdown();
+}
+
+#[test]
+fn a_running_transport_adopts_every_position_report() {
+    // A seek mpv never echoes — one clamped to the end of the track — must
+    // not freeze the position once playback has started.
+    let (mut actor, snapshot, injected) = spawn_test_restore_replay(0.0, 245.0);
+    restore_paused(&actor, &snapshot);
+
+    actor.send(PlayerCommand::Play).expect("play");
+    wait_for(&snapshot, |s| s.state == PlaybackState::Playing);
+    std::thread::sleep(THROTTLE_WINDOW);
+    injected
+        .lock()
+        .expect("injected poisoned")
+        .push_back(tpos(38.0));
+
+    let playing = wait_for(&snapshot, |s| s.position == Some(38.0));
+    assert_eq!(
+        playing.position,
+        Some(38.0),
+        "a running transport reports live positions [snapshot={playing:?}]"
+    );
+    actor.shutdown();
+}
+
 #[test]
 fn a_rejected_pause_write_on_a_play_load_keeps_the_unconfirmed_loading_state() {
     let resolver: SongResolver = Arc::new(|_| Ok(std::path::PathBuf::from("/music/a.flac")));

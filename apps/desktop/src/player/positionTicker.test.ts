@@ -37,6 +37,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  positionTicker.preview(null);
   positionTicker.setAnchor(anchor(null, false));
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -138,6 +139,20 @@ describe("the shared position ticker", () => {
 
     expect(writes).toBeGreaterThanOrEqual(8);
     expect(writes).toBeLessThanOrEqual(13);
+
+    stop();
+  });
+
+  it("shows a seek preview immediately and returns to the anchor when released", () => {
+    const element = document.createElement("span");
+    positionTicker.setAnchor(anchor(30, false));
+    const stop = positionTicker.subscribeElement(element, () => 120);
+
+    positionTicker.preview(90);
+    expect(Number(element.style.getPropertyValue("--play-progress"))).toBeCloseTo(0.75, 6);
+
+    positionTicker.preview(null);
+    expect(Number(element.style.getPropertyValue("--play-progress"))).toBeCloseTo(0.25, 6);
 
     stop();
   });
