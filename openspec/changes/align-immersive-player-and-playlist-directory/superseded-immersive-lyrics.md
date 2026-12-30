@@ -1,3 +1,28 @@
+# 已接替的沉浸规格原文存档（非 delta，不参与 OpenSpec 合并）
+
+> 来源：原 `specs/immersive-lyrics/spec.md`（原文逐字保留在下方分隔线之后）。
+> 自 2026-12-30 起，本文件中的两个 Requirement（`IL-R10` 沉浸式布局与歌词定位几何、
+> `IL-R11` 沉浸模式主题背景与分层退出）由 `modernize-desktop-ui-and-themes`
+> 接替，不再作为本 change 的 delta spec 存在，也不会在本 change 归档时合并进主规格。
+>
+> 接替关系：
+> - 沉浸布局、封面形态、黑胶/方形、素白/深邃背景、歌词扫色与视觉层级、显隐与歌词定位、
+>   主题切换连续性：由 `modernize-desktop-ui-and-themes/specs/immersive-lyrics/spec.md`
+>   的 MODIFIED / ADDED Requirements 覆盖。
+> - 主题连续与三表面同步、主题切换即时性、减少动画与黑胶旋转例外：由该 change 的
+>   `MODIFIED Requirements` 与 `immersive-lyrics` 既有要求共同覆盖。
+> - 歌词专注进入/退出：由专用右上角按钮唯一控制；点击歌词空白、Enter/Space 或 Escape
+>   均不切换专注，专注下 Escape 也不收起沉浸播放器。因此原 `IL-R11-S03`（滚动后 180ms
+>   误触切换专注防护）失去触发条件，不再实现。
+> - 分层退出：更高层浮层先按 Escape 栈关闭；专注状态下 Escape 不退出专注也不收起播放器；
+>   普通沉浸状态无更高层浮层时 Escape 收起沉浸播放器。
+> - 原 `IL-R10` 中未在后继 delta 逐字重述、但与现代原型不冲突的布局细节（多行长句按实际高度居中、
+>   首尾留白保证首末句可到达对齐目标、761–980px 居中纵向重排、≤760px 约五行歌词预览独立滚动及播放栏/安全区预留），
+>   记录于 `modernize-desktop-ui-and-themes` 任务 1.3 的界面状态映射与 1.4 的产品化原型中继续遵循，
+>   不再以本 change 的独立 delta 形式重复修改 `openspec/specs/immersive-lyrics/spec.md`。
+
+---
+
 ## ADDED Requirements
 
 ### Requirement: 沉浸式布局与歌词定位必须以实际几何尺寸对齐
