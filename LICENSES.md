@@ -58,7 +58,7 @@ members (`echo-app`, `echo-core`, `echo-desktop`, `echo-object-store`, `echo-syn
 
 ## Rust dependencies (from `cargo metadata`)
 
-Complete lockfile graph, 626 third-party packages (conservative superset, see above).
+Complete lockfile graph, 627 third-party packages (conservative superset, see above).
 
 | Crate | Version | License | Source |
 | --- | --- | --- | --- |
@@ -188,6 +188,7 @@ Complete lockfile graph, 626 third-party packages (conservative superset, see ab
 | fdeflate | 0.3.7 | MIT OR Apache-2.0 | https://github.com/image-rs/fdeflate |
 | ff | 0.14.0 | MIT/Apache-2.0 | https://github.com/zkcrypto/ff |
 | field-offset | 0.3.6 | MIT OR Apache-2.0 | https://github.com/Diggsey/rust-field-offset |
+| filetime | 0.2.30 | MIT/Apache-2.0 | https://github.com/alexcrichton/filetime |
 | find-msvc-tools | 0.1.14 | MIT OR Apache-2.0 | https://github.com/rust-lang/cc-rs |
 | flate2 | 1.1.10 | MIT OR Apache-2.0 | https://github.com/rust-lang/flate2-rs |
 | flume | 0.12.0 | Apache-2.0/MIT | https://github.com/zesterer/flume |
