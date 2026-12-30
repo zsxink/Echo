@@ -43,7 +43,7 @@ echo-core：无主题、CSS、歌词视觉或主题资产概念
 
 ### 1. 原型生成默认视觉，内置注册表提供完整主题值
 
-以受版本控制的 `docs/prototype/echo-modern-ui.html` 为现代视觉来源，整理为产品化输入 `docs/prototype/echo-desktop-player.html` 后再生成样式。源原型必须随本 change 提交，执行者不得依赖被忽略的 `artifacts/drafts/`。整理时补齐共享顶栏导入/设置、两张内置主题卡、窗口安全区、加载/空/失败态、完整归一化字段和可访问名称；演示歌曲、模拟同步结果和模拟计时只用于预览。
+以受版本控制的 `docs/prototype/echo-modern-ui.html` 和配套 `docs/prototype/echo-modern-ui.md` 为现代视觉来源，整理为产品化输入 `docs/prototype/echo-desktop-player.html` 后再生成样式。两份来源必须随本 change 提交，执行者不得依赖被忽略的 `artifacts/drafts/`。注意事项中的早期“默认深邃”由后续素白决定覆盖。整理时补齐 52px 顶栏（仅面包屑/搜索/设置）、共享资料库工具区导入、两张内置主题卡、窗口安全区、加载/空/失败态、完整归一化字段和可访问名称；演示歌曲、模拟同步结果和模拟计时只用于预览。
 
 `extract-prototype-css.mjs` 改为稳定注释锚点切片，生成 `tokens/shell/library/player/responsive.css`，并继续独立生成 `notch.css`。React 使用新原型的类名和 DOM 结构，不建立长期新旧类名映射。`artwork.css` 只拥有封面派生变量，`app-extras.css` 只保留真实数据状态和平台补充规则。
 
@@ -91,14 +91,15 @@ BuiltInThemeDefinition
 
 注册表是代码中的完整值对象，不提供运行时修改入口。后续新增内置主题通过增加定义和测试完成；用户自定义文档化模型留待后续 change。
 
-### 2. 桌面只保存主题 ID
+### 2. 桌面只保存主题 ID 与背景偏好
 
 `DesktopStateStore` 增加独立 `appearance` 原始槽，v1 内容为：
 
 ```json
 {
   "schemaVersion": 1,
-  "selectedThemeId": "echo-square"
+  "selectedThemeId": "echo-square",
+  "immersiveBackgroundStyle": "light"
 }
 ```
 
@@ -106,9 +107,10 @@ BuiltInThemeDefinition
 
 - `get_appearance_state() -> AppearanceSelection`。
 - `set_appearance_theme({ themeId }) -> AppearanceSelection`。
+- `set_immersive_background_style({ style: "light" | "dark" }) -> AppearanceSelection`。
 - `appearance://changed`：成功保存后发布最新选择，供主窗口各表面收敛。
 
-Rust 边界只接受 `echo-vinyl | echo-square`，非法 ID 返回可识别错误；读取到非法或未来版本则保留原始槽、回退 `echo-vinyl` 并返回恢复原因。写入复用现有 `write_lock` 和原子替换，保留 theme/window/playbackSession/effects/normalization 与未知字段。
+Rust 边界分别接受 `echo-vinyl | echo-square` 与 `light | dark`，非法值返回可识别错误；读取到非法或未来版本则保留原始槽，分别回退 `echo-vinyl` 与素白并返回恢复原因。写入复用现有 `write_lock` 和原子替换，保留 theme/window/playbackSession/effects/normalization 与未知字段。
 
 `set_theme` 在新前端调用全部移除后从 bridge、命令注册和生成类型中退役；旧 `theme` 原始字段暂不删除，支持旧版回滚。`echo-theme` localStorage 键在成功读取新选择后清除。
 
@@ -118,7 +120,7 @@ Rust 边界只接受 `echo-vinyl | echo-square`，非法 ID 返回可识别错�
 
 `main.tsx` 并行启动播放恢复与 `get_appearance_state`，React 首次绘制等待选择读取完成。取得 ID 后从内置注册表解析完整定义，先写 `data-echo-theme`、`data-color-scheme` 和语义变量，再挂载 `AppearanceProvider` 与应用。
 
-读取失败使用 `echo-vinyl` 并展示非阻塞恢复提示，不阻塞资料库。`AppearanceProvider` 是主窗口唯一选择状态拥有者；`useAppShell` 和 `SettingsView` 不再各自实例化 `useTheme`。
+读取失败使用 `echo-vinyl` 并展示非阻塞恢复提示，不阻塞资料库。`AppearanceProvider` 是主窗口唯一主题选择与背景偏好状态拥有者；`useAppShell` 和 `SettingsView` 不再各自实例化 `useTheme`。背景风格默认素白，可在设置通用页独立切换并持久化，不属于主题编辑。
 
 主题选择没有编辑草稿：点击主题卡后立即用该内置定义预览并调用保存；保存失败时恢复之前已确认选择并提示。连续切换以最新请求为准，过期响应不得覆盖最新选择。
 
@@ -150,11 +152,11 @@ Rust 边界只接受 `echo-vinyl | echo-square`，非法 ID 返回可识别错�
 - “方寸律动”卡：24px 圆角方形、播放/暂停尺寸示意。
 - 当前选中语义、键盘操作和保存失败反馈。
 
-`AppearanceSettings` 负责选择和预览，不拆出颜色、背景或歌词字段编辑器。设置通用页继续承载资料库、归一化和应用行为；同步、快捷键和关于保留独立模块。
+`AppearanceSettings` 负责主题选择和预览，不拆出颜色、背景或歌词字段编辑器。设置通用页继续承载资料库、归一化、应用行为，以及独立“素白/深邃”沉浸背景偏好；同步、快捷键和关于保留独立模块。
 
 ### 7. 顶栏、同步和归一化迁移复用既有业务入口
 
-以 `WorkspaceActions` 取代 `TitlebarActions`：共享工作区顶栏始终提供设置和导入，所有视图继续调用同一个 `runImport` / `setSettingsOpen`。Windows 避让自绘窗口控件，macOS 避让交通灯；删除旧组件、样式和只验证旧位置的测试替身。
+以顶栏设置按钮和共享资料库工具区导入取代 `TitlebarActions`：52px 顶栏仅放面包屑、搜索和设置，搜索与设置右端相邻且不显示快捷键提示；导入位于所有视图共享的资料库工具区，继续调用同一个 `runImport` / `setSettingsOpen`。Windows 避让自绘窗口控件，macOS 避让交通灯；删除旧组件、样式和只验证旧位置的测试替身。
 
 同步首页只渲染两张轻量概览卡。详细 LAN/ObjectStore 组件移到各自 dialog 宿主，一次只挂载当前详情，避免两个面板同时订阅/轮询。弹窗位于设置层之上，Escape 先关详情并把焦点还给卡片；既有同步命令、状态和危险确认不变。
 
@@ -173,7 +175,20 @@ Rust 边界只接受 `echo-vinyl | echo-square`，非法 ID 返回可识别错�
 
 `useLyricsStartOffset`、`useImmersiveCoverFlip` 和当前行对齐依赖增加 `artwork.kind/size` 与歌词排版签名。播放态 scale 不改变布局盒和中心点，因此不作为歌词偏移重测触发器；封面形态或档位变化则等待稳定几何后重测，下一场 FLIP 不复用旧形态缓存。
 
-### 9. 歌词填色通过独立控制器直写当前行
+### 9. 歌词专注与滚动改用现代原型状态机
+
+移除“歌词区域点击切换专注”“5 秒暂停自动跟随”和“回到当前行”三套旧行为：
+
+- 专注只由右上角专用按钮切换，按钮位于收起按钮左侧；两者 44×44px、图标 20px，指针进入窗口显示、离开隐藏，键盘焦点可保持可见。
+- 专注状态下 Escape 不退出专注也不收起沉浸播放器；更高层浮层仍先处理 Escape。歌词空白、Enter/Space 不承担专注切换。
+- 手动滚动保持读者位置，直到下一句成为当前行才自动定位一次；同一行内推进不调用滚动，换曲立即按新当前行对齐。
+- 专注按钮 aria-label 随状态切换，歌词区域 aria-label 只描述歌词与点击 seek；逐字容器对辅助技术隐藏，按钮保留整行名称。
+
+播放栏当前播放副标题只显示歌手，使用独立 `.player-track-artist-link`，与封面/标题展开入口并列。歌手导航清空目标搜索和多选，关闭沉浸、窄屏侧栏、菜单和浮动面板，保留来源视图供返回，不改变播放或队列。
+
+进度与音量填充在普通模式使用 `--accent`，沉浸模式使用 `--accent-strong`；10×10px 圆钮始终使用 `var(--accent)`，默认隐藏、悬停显示，音量圆钮 `pointer-events:none`。
+
+### 10. 歌词填色通过独立控制器直写当前行
 
 保留 `SyncedLyricsColumn` 只在当前行索引变化时触发 React 更新、普通行 memo 化的结构。新增 `LyricFillController`：
 
@@ -183,14 +198,16 @@ Rust 边界只接受 `echo-vinyl | echo-square`，非法 ID 返回可识别错�
 - `estimatedCharacters` 使用 `(position-line.start)/(nextLine.start-line.start)`，末行使用歌曲时长，逐段写 `--lyric-fill`。
 - 切行清旧行并初始化新行，暂停不写无效帧；seek、切歌和歌词迟到立即按权威位置校正。
 - 纯文本与无歌词不启动控制器；减少动画取消 CSS transition，填色仍作为进度状态即时更新。
+- 非当前行按 1/2/3/4+ 距离淡化：深邃 58%/46%/36%/28%，素白 68%/56%/46%/38%；悬停恢复完整前景。
+- 桌面非当前/当前字号为 18.5/24px，≤1100px 为 17.5/22.5px，专注为 20/29px；字重 500/750，允许 240ms 行级过渡，稳定后再测量。
 
-长歌词沿用当前列表渲染策略，不顺带引入新的虚拟化语义。字号变化只触发测量，不逐帧动画字号、高度或 blur。
+黑胶中央封面固定为盘面直径 56%（`.vinyl-ring inset:22%`），保留沟槽、分轨环、盘缘、扇形反光及 `top:-21%` 的金属唱臂。长歌词沿用当前列表渲染策略，不顺带引入新的虚拟化语义。容器高度和 blur 不逐帧动画。
 
-### 10. 定制说明文档是当前唯一扩展入口
+### 11. 定制说明文档是当前唯一扩展入口
 
 新增 `docs/theme-customization.md`，面向后续内置主题开发，包含：
 
-1. 主题架构图、注册表位置、ThemeId 命名与两套默认值对照。
+1. 主题架构图、注册表位置、ThemeId 命名与两套默认值对照，并链接 `docs/prototype/echo-modern-ui.md` 的交互注意事项。
 2. 每个声明字段的类型、允许值、对应 token 和消费组件。
 3. 工作区纯色/渐变、沉浸取色、封面形态、方形律动和歌词填色说明。
 4. 新增内置主题的步骤：定义 → 注册 → 主题卡 → 测试 → 原型/文档更新。
@@ -199,7 +216,7 @@ Rust 边界只接受 `echo-vinyl | echo-square`，非法 ID 返回可识别错�
 
 文档示例使用真实 `echo-vinyl` / `echo-square` 定义和 24px、82%/100% 等当前值，避免写成无法执行的假想规范。
 
-### 11. 规格、场景与旧 change 协调
+### 12. 规格、场景与旧 change 协调
 
 现有 requirement 尽量原位 MODIFIED，保留场景数量和顺序；新增沉浸要求追加在主规格末尾。`appearance-themes` 的场景使用生成器分配 ID，不手工猜前缀或编号。
 
