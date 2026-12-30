@@ -5,7 +5,7 @@
 - [ ] 1.1 拆分并标记 `align-immersive-player-and-playlist-directory` 的沉浸 delta 由本 change 接替，保留其歌单目录/封面工作；运行 `pnpm exec openspec validate align-immersive-player-and-playlist-directory --strict` 与 `pnpm exec openspec validate modernize-desktop-ui-and-themes --strict`，确认两份 change 无重复 delta。
 - [ ] 1.2 记录迁移前基线：运行 `pnpm --dir apps/desktop test`、`cargo test -p echo-desktop platform::local_state`、`pnpm --dir apps/desktop test:e2e`，保存既有失败清单；只把与本变更相关的失败纳入修复，不修改无关问题。
 - [ ] 1.3 建立界面状态映射，逐项覆盖导航、歌曲/目录列表、批量选择、播放栏、队列、音效、设置、同步、导入、加载/空/失败/只读、窄屏和浮层层级；核对每个状态在新原型的宿主与样式，确保没有只实现成功态的区域。
-- [ ] 1.4 将 `artifacts/drafts/echo-modern-ui.html` 整理并晋升为 `docs/prototype/echo-desktop-player.html`：补入共享顶栏导入/设置、外观模块、完整归一化字段、窗口安全区和真实状态占位，把默认沉浸设为 `light`，提供“黑胶沉浸”与“方寸律动”两张选择卡及方形播放态预览；用浏览器打开主界面、沉浸页和全部设置/同步弹窗确认可达。
+- [ ] 1.4 将 `docs/prototype/echo-modern-ui.html` 整理并晋升为 `docs/prototype/echo-desktop-player.html`：补入共享顶栏导入/设置、外观模块、完整归一化字段、窗口安全区和真实状态占位，把默认沉浸设为 `light`，提供“黑胶沉浸”与“方寸律动”两张选择卡及方形播放态预览；用浏览器打开主界面、沉浸页和全部设置/同步弹窗确认可达。
 
 ## 2. 原型生成链与语义 token
 

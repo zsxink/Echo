@@ -106,3 +106,16 @@
 #### Scenario: 刘海偏好与不可用状态互不覆盖
 - **WHEN** 用户在带刘海屏的 Mac 上关闭「刘海播放器」后改用不带刘海屏的显示器打开设置
 - **THEN** 开关呈现为不可用且不改变已保存的关闭值；刘海屏再次可用时开关恢复为关闭状态
+
+## ADDED Requirements
+
+### Requirement: 新界面必须以受版本控制的现代原型为视觉基准
+应用的新界面 SHALL 以受版本控制的 `docs/prototype/echo-modern-ui.html` 为现代视觉来源，并以产品化后的 `docs/prototype/echo-desktop-player.html` 作为样式生成输入。实现 MUST NOT 依赖被忽略目录中的草案或不可检出文件。
+
+#### Scenario: 变更分支包含现代原型
+- **WHEN** 开发者检出变更分支并检查视觉来源
+- **THEN** `docs/prototype/echo-modern-ui.html` 存在且受 Git 跟踪，能够直接用于界面评审和实现，不需要寻找本机 `artifacts/drafts/` 文件
+
+#### Scenario: 原型到实现保持可追溯
+- **WHEN** 现代原型经产品化整理并生成桌面样式
+- **THEN** 产品化原型保留完整业务状态与平台约束，生成样式可重复且漂移检查通过，能够追溯到现代视觉来源

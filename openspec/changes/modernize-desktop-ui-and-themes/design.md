@@ -43,7 +43,7 @@ echo-core：无主题、CSS、歌词视觉或主题资产概念
 
 ### 1. 原型生成默认视觉，内置注册表提供完整主题值
 
-将新草案整理为 `docs/prototype/echo-desktop-player.html` 后再生成样式。整理时补齐共享顶栏导入/设置、两张内置主题卡、窗口安全区、加载/空/失败态、完整归一化字段和可访问名称；演示歌曲、模拟同步结果和模拟计时只用于预览。
+以受版本控制的 `docs/prototype/echo-modern-ui.html` 为现代视觉来源，整理为产品化输入 `docs/prototype/echo-desktop-player.html` 后再生成样式。源原型必须随本 change 提交，执行者不得依赖被忽略的 `artifacts/drafts/`。整理时补齐共享顶栏导入/设置、两张内置主题卡、窗口安全区、加载/空/失败态、完整归一化字段和可访问名称；演示歌曲、模拟同步结果和模拟计时只用于预览。
 
 `extract-prototype-css.mjs` 改为稳定注释锚点切片，生成 `tokens/shell/library/player/responsive.css`，并继续独立生成 `notch.css`。React 使用新原型的类名和 DOM 结构，不建立长期新旧类名映射。`artwork.css` 只拥有封面派生变量，`app-extras.css` 只保留真实数据状态和平台补充规则。
 
