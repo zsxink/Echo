@@ -134,6 +134,7 @@ pub fn project_commits_in_transaction(
         if commit.library_commit_seq <= seq {
             continue;
         }
+        retained::apply_removals(tx, root, &commit.batch)?;
         retained::save(
             tx,
             root,
@@ -255,6 +256,7 @@ pub(super) fn project_verified_suffix_with_dependency_retry(
             return Err(Error::conflict("verified directory suffix is incomplete"));
         }
         commit.validate()?;
+        retained::apply_removals(&tx, root, &commit.batch)?;
         retained::save(
             &tx,
             root,
@@ -328,6 +330,7 @@ pub(super) fn project_verified_commit_with_dependency_retry(
         return Ok(false);
     }
 
+    retained::apply_removals(&tx, root, &commit.batch)?;
     retained::save(
         &tx,
         root,

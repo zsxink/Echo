@@ -1,60 +1,87 @@
 //! Local library maintenance service.
 //!
-//! Coordinates automatic cleanup operations including checkpoint management,
-//! tombstone removal, and pending mutation diagnostics.
+//! Domain planners are pure. All destructive maintenance changes are durable
+//! `LibraryBatch` removals published through the control plane and verified
+//! projection path; diagnostics are read-only.
 
-use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::application::ports::MaintenanceReportSink;
-use crate::domain::library::maintenance_config::MaintenanceConfig;
-use crate::domain::library::{CleanupResult, MaintenanceReport, PendingDiagnosticsResult};
-use crate::domain::object_store::cleanup::{
-    CheckpointManager, PendingCleaner, PendingDiagnostics, RecordsOptimizer, SyncStateVerifier,
-    TimestampRepairResult, TombstoneCleaner,
+use serde::Serialize;
+
+use crate::application::library_commit::commit_then_project;
+use crate::application::ports::{
+    ControlPlanePort, LibraryProjectionPort, MaintenanceCleanupPort, MaintenanceReportSink,
+    ProjectionReplayMode,
 };
-use crate::domain::object_store::diagnostics::{OrphanDetectionReport, OrphanDetector};
+use crate::domain::ids::LibraryRootId;
+use crate::domain::library::durability::{
+    fold_replay_states, ChangeOrigin, DurableStateChange, LibraryBatch, RecordRemoval, StateRemoval,
+};
+use crate::domain::library::maintenance_config::MaintenanceConfig;
+use crate::domain::library::{
+    CleanupResult, MaintenanceReport, PendingDiagnosticsResult, PortableRecord, RecordKind,
+    SnapshotOrphanCollection, CURRENT_FORMAT_VERSION,
+};
+use crate::domain::object_store::cleanup::{
+    inspect_records_quality, plan_pending_pair_removals, plan_tombstone_removals,
+    PendingDiagnostics, PendingPairRemoval, SyncStateVerifier, TombstoneRetentionPlan,
+};
+use crate::domain::object_store::diagnostics::detect_orphans;
 use crate::error::Error;
 
+const MAX_TOMBSTONE_REMOVALS_PER_BATCH: usize = 200;
+const MAX_PENDING_PAIRS_PER_BATCH: usize = 100;
+
 /// Executes one automatic library maintenance cycle.
-///
-/// The service coordinates checkpoint cleanup, tombstone cleanup, pending
-/// diagnostics, records optimization and report generation. It does not own a
-/// background scheduler or database connection.
 pub struct MaintenanceService<'a> {
-    /// Root directory of the library.
-    storage_root: &'a Path,
-
-    /// Maintenance configuration.
+    root: LibraryRootId,
     config: &'a MaintenanceConfig,
-
-    /// Logger for maintenance reports.
+    control: &'a dyn ControlPlanePort,
+    cleanup_port: &'a dyn MaintenanceCleanupPort,
+    projection: &'a dyn LibraryProjectionPort,
     logger: Option<&'a dyn MaintenanceReportSink>,
-
     sync_state: SyncStateVerifier,
 }
 
 impl<'a> MaintenanceService<'a> {
     /// Create a service that retains synchronized tombstones unless evidence is supplied.
     #[must_use]
-    pub const fn new(
-        storage_root: &'a Path,
+    pub fn new(
+        root: LibraryRootId,
         config: &'a MaintenanceConfig,
+        control: &'a dyn ControlPlanePort,
+        cleanup_port: &'a dyn MaintenanceCleanupPort,
+        projection: &'a dyn LibraryProjectionPort,
         logger: Option<&'a dyn MaintenanceReportSink>,
     ) -> Self {
-        Self::with_sync_state(storage_root, config, logger, SyncStateVerifier::unknown())
+        Self::with_sync_state(
+            root,
+            config,
+            control,
+            cleanup_port,
+            projection,
+            logger,
+            SyncStateVerifier::unknown(),
+        )
     }
 
     /// Create a maintenance service with explicit device-confirmation evidence.
     #[must_use]
-    pub const fn with_sync_state(
-        storage_root: &'a Path,
+    pub fn with_sync_state(
+        root: LibraryRootId,
         config: &'a MaintenanceConfig,
+        control: &'a dyn ControlPlanePort,
+        cleanup_port: &'a dyn MaintenanceCleanupPort,
+        projection: &'a dyn LibraryProjectionPort,
         logger: Option<&'a dyn MaintenanceReportSink>,
         sync_state: SyncStateVerifier,
     ) -> Self {
         Self {
-            storage_root,
+            root,
             config,
+            control,
+            cleanup_port,
+            projection,
             logger,
             sync_state,
         }
@@ -64,39 +91,111 @@ impl<'a> MaintenanceService<'a> {
     ///
     /// # Errors
     ///
-    /// Returns the first phase or report-persistence error after all phases
-    /// have been attempted. Non-critical per-file errors stay in the report.
+    /// Returns the first phase or report-persistence error after read-only
+    /// diagnostics have still been attempted.
+    #[allow(clippy::too_many_lines)]
     pub fn run_maintenance(&self) -> Result<MaintenanceReport, Error> {
         if !self.config.auto_maintenance_enabled {
             return Ok(MaintenanceReport::skipped());
         }
-
-        let start = std::time::SystemTime::now();
+        self.config.validate()?;
+        let manifest = self
+            .control
+            .read_manifest(self.root)?
+            .ok_or_else(|| Error::conflict("maintenance requires an existing library manifest"))?;
+        let durable = self.control.durability().ok_or_else(|| {
+            Error::unavailable(
+                "library durability",
+                "directory commit adapter is not configured",
+            )
+        })?;
+        let journaled = manifest.format_version >= CURRENT_FORMAT_VERSION;
+        let start = SystemTime::now();
         let mut report = MaintenanceReport::new();
         let mut first_error = None;
+        let mut destructive_allowed = journaled;
+        let mut base_head = None;
 
-        // Phase 1: Checkpoint cleanup
-        match self.cleanup_checkpoints() {
-            Ok(result) => report = report.with_checkpoint_cleanup(result),
+        // Strict recovery is the precondition for every destructive phase.
+        match durable.recover(self.root) {
+            Ok(replay) => {
+                base_head = replay.head().map(|(seq, digest)| (seq, digest.to_owned()));
+            }
             Err(error) => {
-                first_error.get_or_insert(error);
+                first_error = Some(error);
+                destructive_allowed = false;
             }
         }
 
-        // Phase 2: Tombstone cleanup
-        match self.cleanup_tombstones() {
-            Ok(result) => report = report.with_tombstone_cleanup(result),
-            Err(error) => {
-                first_error.get_or_insert(error);
+        // Phase 1: checkpoint orphan collection.
+        if destructive_allowed {
+            match self.cleanup_port.collect_checkpoint_orphans(self.root) {
+                Ok(summary) => {
+                    report = report.with_checkpoint_cleanup(cleanup_from_summary(
+                        "checkpoint_orphan_cleanup",
+                        summary,
+                    ));
+                }
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                    destructive_allowed = false;
+                }
             }
         }
 
-        // Phase 3: Pending diagnostics and cleanup
-        match self.diagnose_and_cleanup_pending() {
-            Ok((diagnostics, cleanup)) => {
-                report = report.with_pending_diagnostics(diagnostics);
-                if let Some(cleanup_result) = cleanup {
-                    report = report.with_pending_cleanup(cleanup_result);
+        // Phase 2: tombstone retirement.
+        if destructive_allowed {
+            match self.retire_tombstones(manifest.library_id, base_head.as_ref()) {
+                Ok(result) => report = report.with_tombstone_cleanup(result),
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                    destructive_allowed = false;
+                }
+            }
+        }
+
+        // Phase 3: pending diagnostics (read-only) and optional paired cleanup.
+        match durable.replay_projection(self.root, ProjectionReplayMode::ReadOnly) {
+            Ok(replay) => {
+                base_head = replay.head().map(|(seq, digest)| (seq, digest.to_owned()));
+                match fold_replay_states(&replay, None) {
+                    Ok(map) => {
+                        let state_refs: Vec<&DurableStateChange> = map.into_values().collect();
+                        let now_ms = now_ms();
+                        match PendingDiagnostics::analyze(
+                            &state_refs,
+                            self.config.pending_timeout_days,
+                            now_ms,
+                        ) {
+                            Ok(diagnostics) => {
+                                report =
+                                    report.with_pending_diagnostics(PendingDiagnosticsResult {
+                                        total_pending: diagnostics.total_pending,
+                                        timeout_count: diagnostics.timeout_count,
+                                        recommendations: diagnostics.recommendations,
+                                    });
+                            }
+                            Err(error) => {
+                                first_error.get_or_insert(error);
+                            }
+                        }
+                        if destructive_allowed && self.config.auto_cleanup_timeout_pending {
+                            match self.cleanup_pending_pairs(
+                                manifest.library_id,
+                                base_head.as_ref(),
+                                &state_refs,
+                                now_ms,
+                            ) {
+                                Ok(result) => report = report.with_pending_cleanup(result),
+                                Err(error) => {
+                                    first_error.get_or_insert(error);
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
                 }
             }
             Err(error) => {
@@ -104,619 +203,636 @@ impl<'a> MaintenanceService<'a> {
             }
         }
 
-        // Phase 4: Records optimization (optional)
+        // Phase 4: read-only records quality and orphan diagnostics.
         if self.config.optimize_records_quality {
-            match self.optimize_records() {
-                Ok(result) => report = report.with_records_optimization(result),
-                Err(error) => {
-                    first_error.get_or_insert(error);
+            match self.read_all_records() {
+                Ok(records) => {
+                    let refs: Vec<&PortableRecord> =
+                        records.iter().map(|(_, record)| record).collect();
+                    report =
+                        report.with_records_quality(inspect_records_quality(refs.iter().copied()));
+                    report = report.with_orphan_diagnostics(detect_orphans(refs));
                 }
-            }
-            match self.repair_playlist_item_timestamps() {
-                Ok(result) => report = report.with_playlist_timestamp_repairs(result),
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
-            }
-            match self.detect_orphaned_records() {
-                Ok(result) => report = report.with_orphan_diagnostics(result),
                 Err(error) => {
                     first_error.get_or_insert(error);
                 }
             }
         }
 
-        // Calculate duration
         let duration_ms = start.elapsed().map_or(0, |duration| {
             u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
         });
-
         report = report.with_duration(duration_ms);
-
-        // Log the report if logger is available
         if let Some(logger) = self.logger {
             logger.save_report(&report)?;
         }
-
-        first_error.map_or_else(|| Ok(report), Err)
+        first_error.map_or(Ok(report), Err)
     }
 
-    /// Clean up old checkpoints based on retention policy.
-    fn cleanup_checkpoints(&self) -> Result<CleanupResult, Error> {
-        let manager = CheckpointManager::new(self.storage_root);
-
-        // Generate cleanup plan using min_age_hours from config
-        let min_age_hours = self.config.checkpoint_orphan_min_age_hours as usize;
-        let plan = manager.plan_cleanup(min_age_hours)?;
-
-        // If no work to do, return empty result
-        if !plan.has_work() {
-            return Ok(CleanupResult::empty("checkpoint_orphan_cleanup"));
-        }
-
-        // Execute the cleanup
-        manager.execute_cleanup(&plan)
-    }
-
-    /// Clean up old tombstones based on retention policy.
-    fn cleanup_tombstones(&self) -> Result<CleanupResult, Error> {
-        let cleaner = TombstoneCleaner::with_sync_state(
-            self.storage_root,
-            self.config,
-            self.sync_state.clone(),
+    fn retire_tombstones(
+        &self,
+        library_id: crate::domain::library::LibraryId,
+        base_head: Option<&(u64, String)>,
+    ) -> Result<CleanupResult, Error> {
+        let inventory = self.cleanup_port.removal_inventory(self.root)?;
+        let plan: TombstoneRetentionPlan = plan_tombstone_removals(
+            &inventory.tombstones,
+            self.config.tombstone_retention_days,
+            SystemTime::now(),
+            &self.sync_state,
         );
-
-        // Generate cleanup plan
-        let plan = cleaner.plan_cleanup()?;
-
-        // If no work to do, return empty result
-        if !plan.has_work() {
-            return Ok(CleanupResult::empty("tombstone_cleanup"));
+        let mut deleted_count = 0;
+        let mut space_saved = 0_u64;
+        for chunk in plan.items.chunks(MAX_TOMBSTONE_REMOVALS_PER_BATCH) {
+            let removals: Vec<RecordRemoval> =
+                chunk.iter().map(|item| item.removal.clone()).collect();
+            let operation_id = maintenance_operation_id("tombstone_cleanup", base_head, &removals)?;
+            let mut batch =
+                LibraryBatch::new(operation_id, library_id, ChangeOrigin::Recovery, Vec::new());
+            batch.record_removals = removals;
+            commit_then_project(self.control, self.root, &batch, |commit| {
+                self.projection
+                    .project_verified_library_commit(self.root, commit)
+                    .map(|_| ())
+            })?;
+            deleted_count += chunk.len();
+            space_saved += chunk.iter().map(|item| item.byte_length).sum::<u64>();
         }
-
-        // Execute the cleanup
-        cleaner.execute_cleanup(&plan)
-    }
-
-    /// Diagnose pending mutations that may be stuck.
-    fn diagnose_pending(&self) -> Result<PendingDiagnosticsResult, Error> {
-        let diagnostics = PendingDiagnostics::new(self.storage_root, self.config);
-        let report = diagnostics.scan()?;
-
-        Ok(PendingDiagnosticsResult {
-            total_pending: report.total_pending,
-            timeout_count: report.timeout_count,
-            recommendations: report.recommendations,
+        Ok(CleanupResult {
+            operation: "tombstone_cleanup".to_owned(),
+            deleted_count,
+            space_saved,
+            errors: Vec::new(),
         })
     }
 
-    /// Diagnose pending mutations and clean up expired files when explicitly enabled.
-    fn diagnose_and_cleanup_pending(
+    fn cleanup_pending_pairs(
         &self,
-    ) -> Result<(PendingDiagnosticsResult, Option<CleanupResult>), Error> {
-        // Diagnostics run first so the report describes the state before cleanup.
-        let diagnostics = self.diagnose_pending()?;
-
-        if !self.config.auto_cleanup_timeout_pending {
-            return Ok((diagnostics, None));
+        library_id: crate::domain::library::LibraryId,
+        base_head: Option<&(u64, String)>,
+        state_refs: &[&DurableStateChange],
+        now_ms: u64,
+    ) -> Result<CleanupResult, Error> {
+        let inventory = self.cleanup_port.removal_inventory(self.root)?;
+        let pairs: Vec<PendingPairRemoval> =
+            plan_pending_pair_removals(state_refs, &inventory.indexed_files, self.config, now_ms)?;
+        let mut deleted_count = 0;
+        let mut space_saved = 0_u64;
+        for chunk in pairs.chunks(MAX_PENDING_PAIRS_PER_BATCH) {
+            let mut removals: Vec<StateRemoval> = Vec::with_capacity(chunk.len() * 2);
+            for pair in chunk {
+                removals.push(pair.pending.clone());
+                removals.push(pair.disposition.clone());
+                space_saved += pair.byte_length;
+            }
+            let operation_id =
+                maintenance_operation_id("pending_timeout_cleanup", base_head, &removals)?;
+            let mut batch =
+                LibraryBatch::new(operation_id, library_id, ChangeOrigin::Recovery, Vec::new());
+            batch.state_removals = removals;
+            commit_then_project(self.control, self.root, &batch, |commit| {
+                self.projection
+                    .project_verified_library_commit(self.root, commit)
+                    .map(|_| ())
+            })?;
+            deleted_count += chunk.len() * 2;
         }
-
-        let cleaner = PendingCleaner::new(self.storage_root, self.config);
-        let plan = cleaner.plan_cleanup()?;
-        let cleanup = if plan.has_work() {
-            Some(cleaner.execute_cleanup(&plan)?)
-        } else {
-            None
-        };
-
-        Ok((diagnostics, cleanup))
+        Ok(CleanupResult {
+            operation: "pending_timeout_cleanup".to_owned(),
+            deleted_count,
+            space_saved,
+            errors: Vec::new(),
+        })
     }
 
-    /// Optimize records data quality.
-    fn optimize_records(&self) -> Result<CleanupResult, Error> {
-        let optimizer = RecordsOptimizer::new(self.storage_root);
-
-        // Analyze favorites
-        let plan = optimizer.analyze_favorites()?;
-
-        // If no work to do, return empty result
-        if !plan.has_work() {
-            return Ok(CleanupResult::empty("records_optimization"));
+    fn read_all_records(&self) -> Result<Vec<(RecordKind, PortableRecord)>, Error> {
+        let mut records = Vec::new();
+        for kind in RecordKind::ALL {
+            for document in self.control.list_record_documents(self.root, *kind)? {
+                records.push((*kind, document.into_record()));
+            }
         }
-
-        // Execute the optimization
-        optimizer.execute_optimization(&plan)
+        Ok(records)
     }
+}
 
-    fn repair_playlist_item_timestamps(&self) -> Result<TimestampRepairResult, Error> {
-        let optimizer = RecordsOptimizer::new(self.storage_root);
-        let plan = optimizer.analyze_playlist_item_timestamps()?;
-        if !plan.has_work() {
-            return Ok(TimestampRepairResult {
-                updated_count: 0,
-                errors: Vec::new(),
-            });
-        }
-        Ok(optimizer.execute_timestamp_repairs(&plan))
+fn cleanup_from_summary(operation: &str, summary: SnapshotOrphanCollection) -> CleanupResult {
+    CleanupResult {
+        operation: operation.to_owned(),
+        deleted_count: summary.deleted_count,
+        space_saved: summary.space_saved,
+        errors: Vec::new(),
     }
+}
 
-    fn detect_orphaned_records(&self) -> Result<OrphanDetectionReport, Error> {
-        OrphanDetector::new(self.storage_root).detect()
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| {
+            u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+fn maintenance_operation_id<T: Serialize>(
+    kind_tag: &str,
+    base_head: Option<&(u64, String)>,
+    items: &T,
+) -> Result<uuid::Uuid, Error> {
+    let encoded = serde_json::to_vec(items).map_err(|error| {
+        Error::unavailable_with_source(
+            "maintenance operation",
+            "cannot encode planned maintenance items",
+            error,
+        )
+    })?;
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"echo.maintenance-operation.v1\0");
+    hasher.update(kind_tag.as_bytes());
+    if let Some((seq, digest)) = base_head {
+        hasher.update(&seq.to_be_bytes());
+        hasher.update(digest.as_bytes());
+    }
+    hasher.update(&encoded);
+    let digest = hasher.finalize();
+    let mut bytes = [0_u8; 16];
+    bytes.copy_from_slice(&digest.as_bytes()[..16]);
+    let id = uuid::Uuid::from_bytes(bytes);
+    if id.is_nil() {
+        Ok(uuid::Uuid::from_u128(1))
+    } else {
+        Ok(id)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infrastructure::filesystem::MaintenanceLogger;
+    use crate::application::ports::{
+        ControlPlanePort, LibraryDurabilityPort, LibraryProjectionVerifiedPort, LibraryRepository,
+        MaintenanceCleanupPort,
+    };
+    use crate::domain::entities::LibraryRoot;
+    use crate::domain::ids::Revision;
+    use crate::domain::library::durability::{
+        FrozenMutation, LibraryBatch, MutationDisposition, MutationOperation, MutationStatus,
+        StateKey, StateNamespace, StateTarget,
+    };
+    use crate::domain::library::{
+        DeviceId, FavoriteRecord, HybridLogicalClock, LibraryId, LibraryManifest, PortableRecord,
+        PortableRecordEnvelope, PortableSerialize,
+    };
+    use crate::domain::object_store::cleanup::RemovalInventory;
+    use crate::domain::sync::{
+        AuthorityId, DeviceId as SyncDeviceId, Epoch, LibraryId as SyncLibraryId,
+        MutationCandidate, MutationId, ObjectKey, SyncBinding,
+    };
+    use crate::infrastructure::filesystem::{MaintenanceLogger, RootControlPlane, RootRegistry};
+    use crate::infrastructure::sqlite::SqliteDatabase;
+    use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use uuid::Uuid;
 
-    fn set_file_age_days(path: &Path, days: u64) {
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs()
-            .cast_signed()
-            - days.cast_signed() * 86_400;
-        filetime::set_file_mtime(path, filetime::FileTime::from_unix_time(timestamp, 0)).unwrap();
+    struct FakeCleanup {
+        collect_calls: AtomicUsize,
+        inventory_calls: AtomicUsize,
+        fail_collect: bool,
+        fail_inventory: bool,
+        summary: SnapshotOrphanCollection,
+        inventory: RemovalInventory,
     }
 
-    fn write_tombstone(path: &Path) {
-        std::fs::write(
-            path,
-            serde_json::to_vec(&serde_json::json!({
-                "type": "tombstone",
-                "object_uuid": Uuid::from_u128(1),
-                "deleted_kind": "song",
-                "revision": 0,
-                "updated_by_device_id": Uuid::from_u128(100),
-                "hlc": {"wall_secs": 1_700_000_000_u64, "counter": 0}
-            }))
-            .unwrap(),
+    impl MaintenanceCleanupPort for FakeCleanup {
+        fn collect_checkpoint_orphans(
+            &self,
+            _root: LibraryRootId,
+        ) -> Result<SnapshotOrphanCollection, Error> {
+            self.collect_calls.fetch_add(1, Ordering::SeqCst);
+            if self.fail_collect {
+                Err(Error::unavailable("checkpoint cleanup", "injected failure"))
+            } else {
+                Ok(self.summary)
+            }
+        }
+
+        fn removal_inventory(&self, _root: LibraryRootId) -> Result<RemovalInventory, Error> {
+            self.inventory_calls.fetch_add(1, Ordering::SeqCst);
+            if self.fail_inventory {
+                Err(Error::unavailable("removal inventory", "injected failure"))
+            } else {
+                Ok(self.inventory.clone())
+            }
+        }
+    }
+
+    struct Fixture {
+        dir: tempfile::TempDir,
+        registry: RootRegistry,
+        root: LibraryRootId,
+        library: LibraryId,
+        plane: RootControlPlane,
+        database: SqliteDatabase,
+    }
+
+    fn fixture(manifest_version: u64) -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = RootRegistry::new();
+        let root = LibraryRootId::new();
+        registry.register(root, dir.path());
+        let library = LibraryId::from_uuid(Uuid::from_u128(0x9001));
+        let plane = RootControlPlane::new(registry.clone());
+        let mut manifest = LibraryManifest::new(library, "maintenance-test");
+        manifest.format_version = manifest_version;
+        plane.write_manifest(root, &manifest).unwrap();
+        let database = SqliteDatabase::open(dir.path().join("state.sqlite")).unwrap();
+        LibraryRepository::upsert(
+            &database,
+            &LibraryRoot::new(root, dir.path().to_path_buf(), true, true),
         )
+        .unwrap();
+        Fixture {
+            dir,
+            registry,
+            root,
+            library,
+            plane,
+            database,
+        }
+    }
+
+    impl Fixture {
+        fn cleanup_with(inventory: RemovalInventory) -> FakeCleanup {
+            FakeCleanup {
+                collect_calls: AtomicUsize::new(0),
+                inventory_calls: AtomicUsize::new(0),
+                fail_collect: false,
+                fail_inventory: false,
+                summary: SnapshotOrphanCollection::default(),
+                inventory,
+            }
+        }
+    }
+
+    fn favorite_batch(library: LibraryId, operation: u128, id: Uuid) -> LibraryBatch {
+        LibraryBatch::new(
+            Uuid::from_u128(operation),
+            library,
+            ChangeOrigin::LocalEdit,
+            vec![PortableRecordEnvelope::new(
+                PortableRecord::Favorite(FavoriteRecord {
+                    song_uuid: id,
+                    revision: Revision::INITIAL,
+                    updated_by_device_id: DeviceId::new(),
+                    hlc: HybridLogicalClock::default(),
+                    is_favorite: true,
+                    favorited_at: None,
+                }),
+                None,
+            )
+            .unwrap()],
+        )
+    }
+
+    fn project_commit(fixture: &Fixture, batch: &LibraryBatch) {
+        commit_then_project(&fixture.plane, fixture.root, batch, |commit| {
+            fixture
+                .database
+                .project_verified_library_commit(fixture.root, commit)
+                .map(|_| ())
+        })
         .unwrap();
     }
 
-    #[test]
-    fn maintenance_service_runs_checkpoint_cleanup() {
-        let temp_dir = std::env::temp_dir().join("echo-test-maintenance-service");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        let state_dir = temp_dir.join("state");
-        let chunks_dir = state_dir.join("checkpoint-chunks");
-        std::fs::create_dir_all(&chunks_dir).unwrap();
-
-        // Create empty metadata (no active shards)
-        let metadata = r#"{
-            "version": 2,
-            "seq": 100,
-            "head": "test",
-            "files": {},
-            "files_snapshot": { "shards": {} }
-        }"#;
-        std::fs::write(state_dir.join("materialized-checkpoint.json"), metadata).unwrap();
-
-        // Create 5 orphaned chunks with old timestamps
-        for i in 1..=5 {
-            let hash = format!("orphan_hash_{i:032x}");
-            let path = chunks_dir.join(format!("{hash}.json"));
-            std::fs::write(&path, "{}").unwrap();
-
-            // Set old timestamp (> 24 hours ago)
-            let old_time = filetime::FileTime::from_unix_time(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs()
-                    .cast_signed()
-                    - 48 * 3600, // 48 hours ago
-                0,
-            );
-            filetime::set_file_mtime(&path, old_time).unwrap();
+    fn binding() -> SyncBinding {
+        SyncBinding {
+            library_id: SyncLibraryId::from_uuid(Uuid::from_u128(9010)),
+            authority_id: AuthorityId::from_uuid(Uuid::from_u128(9011)),
+            epoch: Epoch::INITIAL,
         }
+    }
 
-        // Configure with 1 hour min age
-        let config = MaintenanceConfig {
-            checkpoint_orphan_min_age_hours: 1,
-            ..MaintenanceConfig::default()
+    fn namespace() -> StateNamespace {
+        StateNamespace::Bound { binding: binding() }
+    }
+
+    fn scoped(
+        namespace: StateNamespace,
+        target: StateTarget,
+        payload: serde_json::Value,
+    ) -> DurableStateChange {
+        DurableStateChange::scoped(StateKey { namespace, target }, payload).unwrap()
+    }
+
+    fn pair_states(index: u128) -> Vec<DurableStateChange> {
+        let author = SyncDeviceId::from_uuid(Uuid::from_u128(9020));
+        let mutation_id = MutationId::from_uuid(Uuid::from_u128(1000 + index));
+        let candidate = MutationCandidate {
+            mutation_id,
+            origin_device_id: author,
+            origin_seq: 1,
+            previous_mutation_id: None,
+            object: ObjectKey::Song(crate::domain::ids::SongId::from_uuid(Uuid::from_u128(
+                9030 + index,
+            ))),
+            base_object_version: None,
+            payload: json!({"title": format!("value-{index}")}),
+            resource_refs: vec![],
         };
-
-        let service = MaintenanceService::new(&temp_dir, &config, None);
-        let report = service.run_maintenance().unwrap();
-
-        // Should have cleaned up all 5 orphaned chunks
-        assert!(report.checkpoint_cleanup.is_some());
-        let cleanup = report.checkpoint_cleanup.as_ref().unwrap();
-        assert_eq!(cleanup.deleted_count, 5);
-        assert!(cleanup.space_saved > 0);
-
-        // Verify all orphaned files are deleted
-        let remaining = std::fs::read_dir(&chunks_dir)
-            .unwrap()
-            .filter_map(Result::ok)
-            .count();
-        assert_eq!(remaining, 0);
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
+        let original_body = serde_json::to_string(&candidate.payload).unwrap();
+        let frozen = FrozenMutation {
+            candidate,
+            operation: MutationOperation::Upsert,
+            local_revision: Revision::from_u64(1),
+            frozen_at_ms: 1,
+            original_body,
+            original_resources_body: "[]".into(),
+            payload_digest: "a".repeat(64),
+        };
+        let body_digest = frozen.content_hash().unwrap();
+        let pending = scoped(
+            namespace(),
+            StateTarget::Mutation {
+                author,
+                mutation_id,
+                body_digest: body_digest.clone(),
+            },
+            json!({"frozen": frozen}),
+        );
+        let disposition = scoped(
+            namespace(),
+            StateTarget::MutationDisposition {
+                author,
+                mutation_id,
+                body_digest: body_digest.clone(),
+            },
+            json!({
+                "disposition": MutationDisposition {
+                    author,
+                    mutation_id,
+                    frozen_body_digest: body_digest,
+                    status: MutationStatus::Confirmed,
+                    outcome: None,
+                }
+            }),
+        );
+        let proof = scoped(
+            namespace(),
+            StateTarget::Receipt {
+                author,
+                mutation_id,
+            },
+            json!({
+                "author": author.as_uuid().to_string(),
+                "mutation_id": mutation_id.as_uuid().to_string()
+            }),
+        );
+        vec![pending, disposition, proof]
     }
 
     #[test]
     fn maintenance_service_respects_disabled_config() {
-        let temp_dir = std::env::temp_dir().join("echo-test-maintenance-disabled");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        std::fs::create_dir_all(&temp_dir).unwrap();
-
+        let fixture = fixture(3);
         let config = MaintenanceConfig {
             auto_maintenance_enabled: false,
             ..MaintenanceConfig::default()
         };
-
-        let service = MaintenanceService::new(&temp_dir, &config, None);
-        let report = service.run_maintenance().unwrap();
-
-        // Should skip all maintenance
+        let cleanup = Fixture::cleanup_with(RemovalInventory::default());
+        let report = MaintenanceService::new(
+            fixture.root,
+            &config,
+            &fixture.plane,
+            &cleanup,
+            &fixture.database,
+            None,
+        )
+        .run_maintenance()
+        .unwrap();
         assert!(report.checkpoint_cleanup.is_none());
         assert_eq!(report.total_space_saved, 0);
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
+        assert_eq!(cleanup.collect_calls.load(Ordering::SeqCst), 0);
     }
 
     #[test]
-    fn maintenance_service_logs_report() {
-        let temp_dir = std::env::temp_dir().join("echo-test-maintenance-logging");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        let log_dir = temp_dir.join("logs");
-        std::fs::create_dir_all(&temp_dir).unwrap();
-
+    fn maintenance_pre_recover_failure_never_calls_cleanup_or_commits() {
+        let fixture = fixture(3);
+        let batch = favorite_batch(fixture.library, 1, Uuid::from_u128(9100));
+        LibraryDurabilityPort::commit(&fixture.plane, fixture.root, &batch).unwrap();
+        let relative = {
+            let id = Uuid::from_u128(9100).to_string();
+            format!("echo/records/favorites/{}/{id}.json", &id[..2])
+        };
+        std::fs::remove_file(fixture.dir.path().join(relative)).unwrap();
         let config = MaintenanceConfig::default();
-        let logger = MaintenanceLogger::new(&log_dir).unwrap();
-
-        let service = MaintenanceService::new(&temp_dir, &config, Some(&logger));
-        let _ = service.run_maintenance().unwrap();
-
-        // Should have written a log file
-        let entries: Vec<_> = std::fs::read_dir(&log_dir)
-            .unwrap()
-            .filter_map(std::result::Result::ok)
-            .collect();
-
-        assert_eq!(entries.len(), 1);
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn maintenance_service_handles_no_checkpoints() {
-        let temp_dir = std::env::temp_dir().join("echo-test-maintenance-empty");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        std::fs::create_dir_all(&temp_dir).unwrap();
-
-        let config = MaintenanceConfig::default();
-        let service = MaintenanceService::new(&temp_dir, &config, None);
-        let report = service.run_maintenance().unwrap();
-
-        // Should succeed with no work done
-        assert!(report.checkpoint_cleanup.is_some());
-        let cleanup = report.checkpoint_cleanup.as_ref().unwrap();
-        assert_eq!(cleanup.deleted_count, 0);
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn maintenance_service_runs_tombstone_cleanup() {
-        let temp_dir = std::env::temp_dir().join("echo-test-maintenance-tombstone");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        let tombstones_dir = temp_dir.join("records/tombstones/ab");
-        std::fs::create_dir_all(&tombstones_dir).unwrap();
-
-        // Create old tombstones
-        for i in 0..5 {
-            write_tombstone(&tombstones_dir.join(format!("tomb{i}.json")));
-        }
-
-        // Configure to delete immediately (0 days retention)
-        let config = MaintenanceConfig {
-            tombstone_retention_days: 0,
-            ..MaintenanceConfig::default()
-        };
-
-        let service = MaintenanceService::with_sync_state(
-            &temp_dir,
+        let cleanup = Fixture::cleanup_with(RemovalInventory::default());
+        let error = MaintenanceService::new(
+            fixture.root,
             &config,
+            &fixture.plane,
+            &cleanup,
+            &fixture.database,
             None,
-            SyncStateVerifier::standalone(),
-        );
-        let report = service.run_maintenance().unwrap();
-
-        // Should have cleaned up tombstones
-        assert!(report.tombstone_cleanup.is_some());
-        let cleanup = report.tombstone_cleanup.as_ref().unwrap();
-        assert_eq!(cleanup.deleted_count, 5);
-        assert!(cleanup.space_saved > 0);
-
-        // Verify files were deleted
-        let remaining = std::fs::read_dir(&tombstones_dir)
-            .unwrap()
-            .filter_map(std::result::Result::ok)
-            .count();
-        assert_eq!(remaining, 0);
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
+        )
+        .run_maintenance()
+        .unwrap_err();
+        let _ = error;
+        assert_eq!(cleanup.collect_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(cleanup.inventory_calls.load(Ordering::SeqCst), 0);
+        let replay = LibraryDurabilityPort::replay_projection(
+            &fixture.plane,
+            fixture.root,
+            ProjectionReplayMode::ReadOnly,
+        )
+        .unwrap();
+        assert_eq!(replay.commits.len(), 1);
     }
 
     #[test]
-    fn maintenance_service_runs_both_checkpoint_and_tombstone_cleanup() {
-        let temp_dir = std::env::temp_dir().join("echo-test-maintenance-both");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-
-        // Create metadata and orphaned checkpoints
-        let state_dir = temp_dir.join("state");
-        let chunks_dir = state_dir.join("checkpoint-chunks");
-        std::fs::create_dir_all(&chunks_dir).unwrap();
-
-        let metadata = r#"{
-            "version": 2,
-            "seq": 100,
-            "head": "test",
-            "files": {},
-            "files_snapshot": { "shards": {} }
-        }"#;
-        std::fs::write(state_dir.join("materialized-checkpoint.json"), metadata).unwrap();
-
-        for i in 0..5 {
-            let hash = format!("orphan_{i:032x}");
-            let path = chunks_dir.join(format!("{hash}.json"));
-            std::fs::write(&path, "{}").unwrap();
-            let old_time = filetime::FileTime::from_unix_time(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs()
-                    .cast_signed()
-                    - 48 * 3600,
-                0,
-            );
-            filetime::set_file_mtime(&path, old_time).unwrap();
-        }
-
-        // Create tombstones
-        let tombstones_dir = temp_dir.join("records/tombstones/cd");
-        std::fs::create_dir_all(&tombstones_dir).unwrap();
-        for i in 0..3 {
-            write_tombstone(&tombstones_dir.join(format!("tomb{i}.json")));
-        }
-
+    fn maintenance_unjournaled_manifest_skips_deletion_and_gc() {
+        let fixture = fixture(2);
         let config = MaintenanceConfig {
-            checkpoint_orphan_min_age_hours: 1,
-            tombstone_retention_days: 0,
+            auto_cleanup_timeout_pending: true,
             ..MaintenanceConfig::default()
         };
-
-        let service = MaintenanceService::with_sync_state(
-            &temp_dir,
+        let cleanup = Fixture::cleanup_with(RemovalInventory::default());
+        let report = MaintenanceService::new(
+            fixture.root,
             &config,
+            &fixture.plane,
+            &cleanup,
+            &fixture.database,
             None,
-            SyncStateVerifier::standalone(),
-        );
-        let report = service.run_maintenance().unwrap();
-
-        // Both cleanups should have run
-        assert!(report.checkpoint_cleanup.is_some());
-        assert!(report.tombstone_cleanup.is_some());
-
-        let checkpoint_cleanup = report.checkpoint_cleanup.as_ref().unwrap();
-        let tombstone_cleanup = report.tombstone_cleanup.as_ref().unwrap();
-
-        assert_eq!(checkpoint_cleanup.deleted_count, 5);
-        assert_eq!(tombstone_cleanup.deleted_count, 3);
-
-        // Total space saved should be sum of both
-        let expected_total = checkpoint_cleanup.space_saved + tombstone_cleanup.space_saved;
-        assert_eq!(report.total_space_saved, expected_total);
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn maintenance_service_runs_pending_diagnostics() {
-        let temp_dir = std::env::temp_dir().join("echo-test-maintenance-pending");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        let pending_dir = temp_dir.join("state/pending");
-        std::fs::create_dir_all(&pending_dir).unwrap();
-
-        // Create old pending items
-        for i in 0..10 {
-            std::fs::write(
-                pending_dir.join(format!("pending{i}.json")),
-                r#"{"mutation": "test"}"#,
-            )
-            .unwrap();
-        }
-
-        // Configure to flag immediately
-        let config = MaintenanceConfig {
-            pending_timeout_days: 0,
-            ..MaintenanceConfig::default()
-        };
-
-        let service = MaintenanceService::new(&temp_dir, &config, None);
-        let report = service.run_maintenance().unwrap();
-
-        // Should have diagnostic report
+        )
+        .run_maintenance()
+        .unwrap();
+        assert_eq!(cleanup.collect_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(cleanup.inventory_calls.load(Ordering::SeqCst), 0);
+        assert!(report.checkpoint_cleanup.is_none());
+        assert!(report.tombstone_cleanup.is_none());
+        assert!(report.pending_cleanup.is_none());
         assert!(report.pending_diagnostics.is_some());
-        let diagnostics = report.pending_diagnostics.as_ref().unwrap();
-        assert_eq!(diagnostics.total_pending, 10);
-        assert_eq!(diagnostics.timeout_count, 10);
-        assert!(!diagnostics.recommendations.is_empty());
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
+        assert!(report.records_quality.is_some());
     }
 
     #[test]
-    fn maintenance_service_skips_pending_cleanup_by_default() {
-        let temp_dir = std::env::temp_dir().join("echo-test-maintenance-pending-disabled");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        let pending_dir = temp_dir.join("state/pending");
-        std::fs::create_dir_all(&pending_dir).unwrap();
-        let old_pending = pending_dir.join("old.json");
-        std::fs::write(&old_pending, r#"{"mutation":"old"}"#).unwrap();
-        set_file_age_days(&old_pending, 120);
+    fn maintenance_destructive_error_stops_later_phases_but_saves_report() {
+        let fixture = fixture(3);
+        let config = MaintenanceConfig {
+            auto_cleanup_timeout_pending: true,
+            ..MaintenanceConfig::default()
+        };
+        let cleanup = FakeCleanup {
+            collect_calls: AtomicUsize::new(0),
+            inventory_calls: AtomicUsize::new(0),
+            fail_collect: false,
+            fail_inventory: true,
+            summary: SnapshotOrphanCollection {
+                deleted_count: 2,
+                space_saved: 10,
+            },
+            inventory: RemovalInventory::default(),
+        };
+        let logger = MaintenanceLogger::new(fixture.dir.path().join("reports")).unwrap();
+        let error = MaintenanceService::new(
+            fixture.root,
+            &config,
+            &fixture.plane,
+            &cleanup,
+            &fixture.database,
+            Some(&logger),
+        )
+        .run_maintenance()
+        .unwrap_err();
+        assert_eq!(error.code(), "unavailable");
+        assert_eq!(cleanup.collect_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(cleanup.inventory_calls.load(Ordering::SeqCst), 1);
+        let persisted = logger.latest_report().unwrap().unwrap();
+        assert_eq!(
+            persisted.checkpoint_cleanup.as_ref().unwrap().deleted_count,
+            2
+        );
+        assert!(persisted.tombstone_cleanup.is_none());
+        assert!(persisted.pending_cleanup.is_none());
+        assert!(persisted.pending_diagnostics.is_some());
+        assert!(persisted.records_quality.is_some());
+    }
 
+    #[test]
+    fn maintenance_default_pending_config_diagnoses_without_deleting() {
+        let fixture = fixture(3);
         let config = MaintenanceConfig::default();
-        let service = MaintenanceService::new(&temp_dir, &config, None);
-        let report = service.run_maintenance().unwrap();
-
+        let cleanup = Fixture::cleanup_with(RemovalInventory::default());
+        let report = MaintenanceService::new(
+            fixture.root,
+            &config,
+            &fixture.plane,
+            &cleanup,
+            &fixture.database,
+            None,
+        )
+        .run_maintenance()
+        .unwrap();
         assert!(report.pending_diagnostics.is_some());
         assert!(report.pending_cleanup.is_none());
-        assert!(old_pending.exists());
-        assert_eq!(report.total_space_saved, 0);
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
+        assert_eq!(cleanup.inventory_calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]
-    fn maintenance_service_cleans_expired_pending_when_enabled() {
-        let temp_dir = std::env::temp_dir().join("echo-test-maintenance-pending-enabled");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        let pending_dir = temp_dir.join("state/pending");
-        std::fs::create_dir_all(&pending_dir).unwrap();
-        let old_pending = pending_dir.join("old.json");
-        let recent_pending = pending_dir.join("recent.json");
-        std::fs::write(&old_pending, r#"{"mutation":"old"}"#).unwrap();
-        std::fs::write(&recent_pending, r#"{"mutation":"recent"}"#).unwrap();
-        set_file_age_days(&old_pending, 61);
+    fn pending_pair_plans_are_never_split_across_maintenance_batches() {
+        let fixture = fixture(3);
+        let mut states = Vec::new();
+        for index in 0..205_u128 {
+            states.extend(pair_states(index));
+        }
+        let mut setup = LibraryBatch::new(
+            Uuid::from_u128(9200),
+            fixture.library,
+            ChangeOrigin::Recovery,
+            vec![],
+        );
+        setup.state = states.clone();
+        setup.validate().unwrap();
+        project_commit(&fixture, &setup);
 
+        let indexed_files = states
+            .iter()
+            .map(|state| {
+                (
+                    crate::domain::library::durability::state_materialized_relative(
+                        state.kind, state.id,
+                    ),
+                    blake3::hash(&serde_json::to_vec(state).unwrap())
+                        .to_hex()
+                        .to_string(),
+                )
+            })
+            .collect();
+        let cleanup = Fixture::cleanup_with(RemovalInventory {
+            indexed_files,
+            tombstones: vec![],
+        });
         let config = MaintenanceConfig {
             auto_cleanup_timeout_pending: true,
             pending_auto_cleanup_days: 60,
+            optimize_records_quality: false,
             ..MaintenanceConfig::default()
         };
-        let service = MaintenanceService::new(&temp_dir, &config, None);
-        let report = service.run_maintenance().unwrap();
-
-        let diagnostics = report.pending_diagnostics.as_ref().unwrap();
-        assert_eq!(diagnostics.total_pending, 2);
-        assert_eq!(diagnostics.timeout_count, 1);
-
-        let cleanup = report.pending_cleanup.as_ref().unwrap();
-        assert_eq!(cleanup.operation, "pending_timeout_cleanup");
-        assert_eq!(cleanup.deleted_count, 1);
-        assert!(cleanup.space_saved > 0);
-        assert!(cleanup.errors.is_empty());
-        assert_eq!(report.total_space_saved, cleanup.space_saved);
-        assert!(!old_pending.exists());
-        assert!(recent_pending.exists());
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn maintenance_service_reports_phase_error_after_completing_other_phases() {
-        let temp_dir = std::env::temp_dir().join("echo-test-maintenance-phase-error");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        let favorites_dir = temp_dir.join("records/favorites/ab");
-        let pending_dir = temp_dir.join("state/pending");
-        std::fs::create_dir_all(&favorites_dir).unwrap();
-        std::fs::create_dir_all(&pending_dir).unwrap();
-        std::fs::write(favorites_dir.join("broken.json"), "{not-json").unwrap();
-        std::fs::write(pending_dir.join("pending.json"), r#"{"mutation":"test"}"#).unwrap();
-        let config = MaintenanceConfig {
-            pending_timeout_days: 0,
-            ..MaintenanceConfig::default()
-        };
-        let logger = MaintenanceLogger::new(temp_dir.join("logs")).unwrap();
-
-        let result = MaintenanceService::new(&temp_dir, &config, Some(&logger)).run_maintenance();
-
-        assert!(result.is_err());
-        let persisted = logger.latest_report().unwrap().unwrap();
-        assert_eq!(
-            persisted
-                .pending_diagnostics
-                .as_ref()
-                .unwrap()
-                .timeout_count,
-            1
-        );
-        assert!(persisted.records_optimization.is_none());
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn maintenance_service_runs_all_phases() {
-        let temp_dir = std::env::temp_dir().join("echo-test-maintenance-all");
-        let _ = std::fs::remove_dir_all(&temp_dir);
-
-        // Create metadata and orphaned checkpoints
-        let state_dir = temp_dir.join("state");
-        let chunks_dir = state_dir.join("checkpoint-chunks");
-        std::fs::create_dir_all(&chunks_dir).unwrap();
-
-        let metadata = r#"{
-            "version": 2,
-            "seq": 100,
-            "head": "test",
-            "files": {},
-            "files_snapshot": { "shards": {} }
-        }"#;
-        std::fs::write(state_dir.join("materialized-checkpoint.json"), metadata).unwrap();
-
-        for i in 0..3 {
-            let hash = format!("orphan_{i:032x}");
-            let path = chunks_dir.join(format!("{hash}.json"));
-            std::fs::write(&path, "{}").unwrap();
-            let old_time = filetime::FileTime::from_unix_time(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs()
-                    .cast_signed()
-                    - 48 * 3600,
-                0,
-            );
-            filetime::set_file_mtime(&path, old_time).unwrap();
-        }
-
-        // Create tombstones
-        let tombstones_dir = temp_dir.join("records/tombstones/ef");
-        std::fs::create_dir_all(&tombstones_dir).unwrap();
-        for i in 0..2 {
-            write_tombstone(&tombstones_dir.join(format!("tomb{i}.json")));
-        }
-
-        // Create pending items
-        let pending_dir = temp_dir.join("state/pending");
-        std::fs::create_dir_all(&pending_dir).unwrap();
-        std::fs::write(pending_dir.join("pending1.json"), r#"{"mutation": "test"}"#).unwrap();
-
-        let config = MaintenanceConfig {
-            checkpoint_orphan_min_age_hours: 1,
-            tombstone_retention_days: 0,
-            pending_timeout_days: 0,
-            ..MaintenanceConfig::default()
-        };
-
-        let service = MaintenanceService::with_sync_state(
-            &temp_dir,
+        let report = MaintenanceService::new(
+            fixture.root,
             &config,
+            &fixture.plane,
+            &cleanup,
+            &fixture.database,
             None,
-            SyncStateVerifier::standalone(),
-        );
-        let report = service.run_maintenance().unwrap();
+        )
+        .run_maintenance()
+        .unwrap();
+        let pending = report.pending_cleanup.as_ref().unwrap();
+        assert_eq!(pending.deleted_count, 410);
 
-        // All three phases should have run
-        assert!(report.checkpoint_cleanup.is_some());
-        assert!(report.tombstone_cleanup.is_some());
-        assert!(report.pending_diagnostics.is_some());
-
-        let checkpoint = report.checkpoint_cleanup.as_ref().unwrap();
-        let tombstone = report.tombstone_cleanup.as_ref().unwrap();
-        let pending = report.pending_diagnostics.as_ref().unwrap();
-
-        assert_eq!(checkpoint.deleted_count, 3);
-        assert_eq!(tombstone.deleted_count, 2);
-        assert_eq!(pending.timeout_count, 1);
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
+        let replay = LibraryDurabilityPort::recover(
+            &RootControlPlane::new(fixture.registry.clone()),
+            fixture.root,
+        )
+        .unwrap();
+        assert_eq!(replay.commits.len(), 4);
+        let lengths: Vec<usize> = replay.commits[1..]
+            .iter()
+            .map(|commit| commit.batch.state_removals.len())
+            .collect();
+        assert_eq!(lengths, vec![200, 200, 10]);
+        let mut pair_sequences = std::collections::BTreeMap::new();
+        for commit in &replay.commits[1..] {
+            let removals = &commit.batch.state_removals;
+            for [pending, disposition] in removals.as_chunks::<2>().0 {
+                let pending_key = pending.key.as_ref().unwrap();
+                let disposition_key = disposition.key.as_ref().unwrap();
+                let (pending_author, pending_mutation, pending_digest) = match &pending_key.target {
+                    StateTarget::Mutation {
+                        author,
+                        mutation_id,
+                        body_digest,
+                    } => (*author, *mutation_id, body_digest.clone()),
+                    other => panic!("unexpected pending target {other:?}"),
+                };
+                let (disp_author, disp_mutation, disp_digest) = match &disposition_key.target {
+                    StateTarget::MutationDisposition {
+                        author,
+                        mutation_id,
+                        body_digest,
+                    } => (*author, *mutation_id, body_digest.clone()),
+                    other => panic!("unexpected disposition target {other:?}"),
+                };
+                assert_eq!(pending_author, disp_author);
+                assert_eq!(pending_mutation, disp_mutation);
+                assert_eq!(pending_digest, disp_digest);
+                assert_eq!(pending_key.namespace, disposition_key.namespace);
+                let key = (pending_author.as_uuid(), pending_mutation.as_uuid());
+                assert_eq!(
+                    pair_sequences.insert(key, commit.library_commit_seq),
+                    None,
+                    "a pair must not cross batches"
+                );
+            }
+        }
+        assert_eq!(pair_sequences.len(), 205);
     }
 }

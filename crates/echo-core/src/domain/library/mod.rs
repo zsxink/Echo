@@ -328,6 +328,7 @@ mod tests;
 
 pub use identity::{next_hlc, DeviceId, HybridLogicalClock, LibraryId};
 pub use maintenance_report::{
-    CleanupError, CleanupResult, MaintenanceReport, PendingDiagnosticsResult,
+    CleanupError, CleanupResult, MaintenanceReport, PendingDiagnosticsResult, RecordsQualityReport,
+    SnapshotOrphanCollection,
 };
 pub use portable::*;

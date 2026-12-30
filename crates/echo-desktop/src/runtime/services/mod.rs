@@ -473,7 +473,6 @@ mod delete;
 mod favorites;
 mod import;
 mod library;
-mod maintenance_diagnostics;
 mod playlists;
 mod recovery;
 mod reveal;

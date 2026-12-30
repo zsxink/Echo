@@ -1,17 +1,15 @@
-//! Tombstone cleanup for automatic maintenance.
+//! Pure tombstone retention rules for automatic maintenance.
 //!
-//! Provides tools for cleaning up old tombstones that have been synced
-//! across all devices.
+//! Reading indexes, digests and file metadata belongs to the infrastructure
+//! adapter. This module only decides which already-verified typed tombstones
+//! are eligible for retirement.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
-use crate::domain::library::maintenance_config::MaintenanceConfig;
-use crate::domain::library::{CleanupError, CleanupResult};
-use crate::domain::library::{PortableRecord, PortableRecordDocument};
+use crate::domain::library::durability::RecordRemoval;
+use crate::domain::library::{PortableRecord, PortableRecordDocument, RecordKind};
 use crate::domain::sync::{DeviceSyncProgress, SyncBinding};
-use crate::error::Error;
 
 /// Device-confirmation evidence used to decide whether a tombstone is reclaimable.
 #[derive(Debug, Clone, Default)]
@@ -80,225 +78,89 @@ impl SyncStateVerifier {
     }
 }
 
-/// Plans and executes deletion of old tombstones using explicit device-confirmation evidence.
-pub struct TombstoneCleaner<'a> {
-    /// Root directory of the library.
-    storage_root: &'a Path,
-
-    /// Maintenance configuration.
-    config: &'a MaintenanceConfig,
-
-    sync_state: SyncStateVerifier,
-}
-
-impl<'a> TombstoneCleaner<'a> {
-    /// Create a cleaner that retains synchronized tombstones unless evidence is supplied.
-    #[must_use]
-    pub const fn new(storage_root: &'a Path, config: &'a MaintenanceConfig) -> Self {
-        Self::with_sync_state(storage_root, config, SyncStateVerifier::unknown())
-    }
-
-    /// Create a cleaner with explicit standalone or device-confirmation evidence.
-    #[must_use]
-    pub const fn with_sync_state(
-        storage_root: &'a Path,
-        config: &'a MaintenanceConfig,
-        sync_state: SyncStateVerifier,
-    ) -> Self {
-        Self {
-            storage_root,
-            config,
-            sync_state,
-        }
-    }
-
-    /// Scan old tombstones and retain every record not proven applied by every relevant device.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when tombstone metadata or records cannot be inspected.
-    pub fn plan_cleanup(&self) -> Result<TombstoneCleanupPlan, Error> {
-        let tombstones_dir = self.storage_root.join("records/tombstones");
-
-        if !tombstones_dir.exists() {
-            return Ok(TombstoneCleanupPlan::empty());
-        }
-
-        let cutoff_time = SystemTime::now()
-            .checked_sub(Duration::from_secs(
-                u64::from(self.config.tombstone_retention_days) * 86400,
-            ))
-            .ok_or_else(|| Error::invariant("Invalid retention days"))?;
-
-        let mut total_count = 0;
-        let mut to_delete = Vec::new();
-        let mut total_size = 0u64;
-
-        // Scan tombstones directory recursively
-        self.scan_tombstones(
-            &tombstones_dir,
-            cutoff_time,
-            &mut total_count,
-            &mut to_delete,
-            &mut total_size,
-        )?;
-
-        Ok(TombstoneCleanupPlan {
-            total_count,
-            delete_count: to_delete.len(),
-            to_delete,
-            estimated_space_saved: total_size,
-        })
-    }
-
-    /// Recursively scan tombstones directory.
-    fn scan_tombstones(
-        &self,
-        dir: &Path,
-        cutoff_time: SystemTime,
-        total_count: &mut usize,
-        to_delete: &mut Vec<PathBuf>,
-        total_size: &mut u64,
-    ) -> Result<(), Error> {
-        if !dir.is_dir() {
-            return Ok(());
-        }
-
-        let entries = fs::read_dir(dir)
-            .map_err(|e| Error::invariant(format!("Failed to read tombstones directory: {e}")))?;
-
-        for entry in entries.flatten() {
-            let path = entry.path();
-
-            if path.is_dir() {
-                // Recurse into subdirectory
-                self.scan_tombstones(&path, cutoff_time, total_count, to_delete, total_size)?;
-            } else if path.is_file() && Self::is_tombstone_file(&path) {
-                *total_count += 1;
-
-                // Check if tombstone is old enough to delete
-                let metadata = fs::metadata(&path)
-                    .map_err(|error| Error::io("read tombstone metadata", error, &path))?;
-                let modified = metadata
-                    .modified()
-                    .map_err(|error| Error::io("read tombstone modification time", error, &path))?;
-                if modified < cutoff_time {
-                    let document = Self::read_tombstone(&path)?;
-                    if self.sync_state.is_synced(&document) {
-                        to_delete.push(path);
-                        *total_size += metadata.len();
-                    }
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    fn read_tombstone(path: &Path) -> Result<PortableRecordDocument, Error> {
-        let content = fs::read_to_string(path)
-            .map_err(|error| Error::io("read tombstone record", error, path))?;
-        let document: PortableRecordDocument =
-            serde_json::from_str(&content).map_err(|source| Error::Storage {
-                what: "tombstone record parse".to_owned(),
-                source: Box::new(source),
-            })?;
-        if !matches!(document.record(), PortableRecord::Tombstone(_)) {
-            return Err(Error::invariant(
-                "tombstones directory contains another record kind",
-            ));
-        }
-        Ok(document)
-    }
-
-    /// Check if a file is a tombstone (JSON file in tombstones directory).
-    fn is_tombstone_file(path: &Path) -> bool {
-        path.extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext == "json")
-    }
-
-    /// Execute a tombstone cleanup plan.
-    ///
-    /// Individual deletion errors are collected without preventing other planned deletions.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error only when the result itself cannot be constructed.
-    pub fn execute_cleanup(&self, plan: &TombstoneCleanupPlan) -> Result<CleanupResult, Error> {
-        let mut deleted_count = 0;
-        let mut deleted_size = 0u64;
-        let mut errors = Vec::new();
-
-        for path in &plan.to_delete {
-            match Self::delete_tombstone(path) {
-                Ok(size) => {
-                    deleted_count += 1;
-                    deleted_size += size;
-                }
-                Err(e) => {
-                    errors.push(CleanupError {
-                        item: path.to_string_lossy().to_string(),
-                        error: e.to_string(),
-                    });
-                }
-            }
-        }
-
-        Ok(CleanupResult {
-            operation: "tombstone_cleanup".to_string(),
-            deleted_count,
-            space_saved: deleted_size,
-            errors,
-        })
-    }
-
-    /// Delete a single tombstone file.
-    fn delete_tombstone(path: &Path) -> Result<u64, Error> {
-        let size = fs::metadata(path)
-            .map_err(|e| Error::invariant(format!("Failed to read tombstone metadata: {e}")))?
-            .len();
-
-        fs::remove_file(path)
-            .map_err(|e| Error::invariant(format!("Failed to delete tombstone: {e}")))?;
-
-        Ok(size)
-    }
-}
-
-/// A plan for cleaning up old tombstones.
+/// One indexed typed tombstone whose disk bytes matched the index at planning.
 #[derive(Debug, Clone)]
-pub struct TombstoneCleanupPlan {
-    /// Total number of tombstones found.
-    pub total_count: usize,
-
-    /// Number of tombstones to delete.
-    pub delete_count: usize,
-
-    /// Tombstones to delete.
-    pub to_delete: Vec<PathBuf>,
-
-    /// Estimated space that will be saved (bytes).
-    pub estimated_space_saved: u64,
+pub struct TombstoneCandidate {
+    /// Parsed tombstone document.
+    pub document: PortableRecordDocument,
+    /// BLAKE3 digest of the materialized file bytes.
+    pub expected_digest: String,
+    /// Materialized file byte length.
+    pub byte_length: u64,
+    /// File modification time, used only for the retention window.
+    pub modified: SystemTime,
+    /// Current digest recorded in the materialization index.
+    pub indexed_digest: String,
 }
 
-impl TombstoneCleanupPlan {
-    /// Create an empty cleanup plan.
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self {
-            total_count: 0,
-            delete_count: 0,
-            to_delete: Vec::new(),
-            estimated_space_saved: 0,
+/// Read-only inventory used by the maintenance planner.
+#[derive(Debug, Clone, Default)]
+pub struct RemovalInventory {
+    /// Verified materialization index path to digest.
+    pub indexed_files: BTreeMap<String, String>,
+    /// Typed tombstones whose index digest matched their disk bytes.
+    pub tombstones: Vec<TombstoneCandidate>,
+}
+
+/// One tombstone eligible to be retired through a durable batch.
+#[derive(Debug, Clone)]
+pub struct PlannedTombstoneRemoval {
+    /// Exact durable removal declaration.
+    pub removal: RecordRemoval,
+    /// Bytes freed once the removal commits.
+    pub byte_length: u64,
+}
+
+/// Result of tombstone retention planning.
+#[derive(Debug, Clone, Default)]
+pub struct TombstoneRetentionPlan {
+    /// Eligible removals in deterministic order.
+    pub items: Vec<PlannedTombstoneRemoval>,
+    /// Candidates retained for missing proofs or age.
+    pub skipped_count: usize,
+}
+
+/// Plan retirement for indexed tombstones proven old enough and fully synced.
+#[must_use]
+pub fn plan_tombstone_removals(
+    candidates: &[TombstoneCandidate],
+    retention_days: u32,
+    now: SystemTime,
+    sync_state: &SyncStateVerifier,
+) -> TombstoneRetentionPlan {
+    let retention = Duration::from_secs(u64::from(retention_days) * 86_400);
+    let mut plan = TombstoneRetentionPlan::default();
+    for candidate in candidates {
+        let PortableRecord::Tombstone(tombstone) = candidate.document.record() else {
+            plan.skipped_count += 1;
+            continue;
+        };
+        let eligible = !tombstone.object_uuid.is_nil()
+            && tombstone.deleted_kind != RecordKind::Tombstone
+            && candidate.indexed_digest == candidate.expected_digest
+            && now
+                .duration_since(candidate.modified)
+                .is_ok_and(|elapsed| elapsed >= retention)
+            && sync_state.is_synced(&candidate.document);
+        if eligible {
+            plan.items.push(PlannedTombstoneRemoval {
+                removal: RecordRemoval {
+                    kind: RecordKind::Tombstone,
+                    object_uuid: tombstone.object_uuid,
+                    deleted_kind: Some(tombstone.deleted_kind),
+                    expected_digest: candidate.expected_digest.clone(),
+                },
+                byte_length: candidate.byte_length,
+            });
+        } else {
+            plan.skipped_count += 1;
         }
     }
-
-    /// Check if there are any tombstones to delete.
-    #[must_use]
-    pub const fn has_work(&self) -> bool {
-        !self.to_delete.is_empty()
-    }
+    plan.items.sort_by(|left, right| {
+        (left.removal.deleted_kind, left.removal.object_uuid)
+            .cmp(&(right.removal.deleted_kind, right.removal.object_uuid))
+    });
+    plan
 }
 
 #[cfg(test)]
@@ -306,32 +168,23 @@ mod tests {
     use super::*;
     use crate::domain::ids::Revision;
     use crate::domain::library::{
-        DeviceId, HybridLogicalClock, PortableRecordEnvelope, PortableSyncMetadata, RecordKind,
-        TombstoneRecord,
+        DeviceId, HybridLogicalClock, PortableRecordEnvelope, PortableSyncMetadata, TombstoneRecord,
     };
     use crate::domain::sync::{
-        AuthorityId, CommitCheckpoint, CommitSeq, DeviceId as SyncDeviceId, DeviceSyncProgress,
-        Epoch, LibraryId as SyncLibraryId, ObjectVersion,
+        AuthorityId, CommitCheckpoint, CommitSeq, DeviceId as SyncDeviceId, Epoch,
+        LibraryId as SyncLibraryId, ObjectVersion,
     };
-    use std::thread;
+    use std::time::UNIX_EPOCH;
     use uuid::Uuid;
 
-    fn tombstone_record() -> TombstoneRecord {
+    fn tombstone_record(uuid_value: u128) -> TombstoneRecord {
         TombstoneRecord {
-            object_uuid: Uuid::from_u128(1),
-            deleted_kind: RecordKind::Song,
+            object_uuid: Uuid::from_u128(uuid_value),
+            deleted_kind: RecordKind::Favorite,
             revision: Revision::INITIAL,
             updated_by_device_id: DeviceId::from_uuid(Uuid::from_u128(100)),
             hlc: HybridLogicalClock::default(),
         }
-    }
-
-    fn write_tombstone(path: &Path) {
-        fs::write(
-            path,
-            serde_json::to_vec(&PortableRecord::Tombstone(tombstone_record())).unwrap(),
-        )
-        .unwrap();
     }
 
     fn binding() -> SyncBinding {
@@ -342,19 +195,25 @@ mod tests {
         }
     }
 
-    fn confirmed_tombstone(sequence: u64, binding: SyncBinding) -> PortableRecordDocument {
+    fn document_for(
+        uuid_value: u128,
+        sequence: u64,
+        binding: SyncBinding,
+    ) -> PortableRecordDocument {
+        let mut record = tombstone_record(uuid_value);
+        record.object_uuid = Uuid::from_u128(uuid_value);
         let metadata = PortableSyncMetadata {
             binding,
             object_version: ObjectVersion::from_commit_seq(CommitSeq::from_u64(sequence)),
             aliases: Vec::new(),
         };
         PortableRecordDocument::V2(
-            PortableRecordEnvelope::new(
-                PortableRecord::Tombstone(tombstone_record()),
-                Some(metadata),
-            )
-            .unwrap(),
+            PortableRecordEnvelope::new(PortableRecord::Tombstone(record), Some(metadata)).unwrap(),
         )
+    }
+
+    fn document(sequence: u64, binding: SyncBinding) -> PortableRecordDocument {
+        document_for(1, sequence, binding)
     }
 
     fn progress(device: u128, sequence: u64, binding: SyncBinding) -> DeviceSyncProgress {
@@ -368,164 +227,134 @@ mod tests {
         }
     }
 
+    fn make_candidate(
+        document: PortableRecordDocument,
+        modified: SystemTime,
+        indexed_digest: &str,
+    ) -> TombstoneCandidate {
+        TombstoneCandidate {
+            document,
+            expected_digest: "a".repeat(64),
+            byte_length: 42,
+            modified,
+            indexed_digest: indexed_digest.to_owned(),
+        }
+    }
+
     #[test]
     fn verifier_requires_confirmation_from_every_device() {
         let binding = binding();
-        let document = confirmed_tombstone(5, binding);
+        let document = document(5, binding);
         let verifier = SyncStateVerifier::synchronized(
             binding,
             vec![progress(1, 5, binding), progress(2, 4, binding)],
         );
         assert!(!verifier.is_synced(&document));
-
         let verifier = SyncStateVerifier::synchronized(
             binding,
             vec![progress(1, 5, binding), progress(2, 5, binding)],
         );
         assert!(verifier.is_synced(&document));
-        let legacy: PortableRecordDocument = serde_json::from_str(
-            &serde_json::to_string(&PortableRecord::Tombstone(tombstone_record())).unwrap(),
-        )
-        .unwrap();
+        let legacy = PortableRecordDocument::V1(PortableRecord::Tombstone(tombstone_record(1)));
         assert!(!verifier.is_synced(&legacy));
         assert!(SyncStateVerifier::standalone().is_synced(&legacy));
         assert!(!SyncStateVerifier::unknown().is_synced(&document));
     }
 
     #[test]
-    fn tombstone_cleaner_scans_empty_directory() {
-        let temp_dir = std::env::temp_dir().join("echo-test-tombstone-empty");
-        let _ = fs::remove_dir_all(&temp_dir);
-        fs::create_dir_all(&temp_dir).unwrap();
-
-        let config = MaintenanceConfig::default();
-        let cleaner =
-            TombstoneCleaner::with_sync_state(&temp_dir, &config, SyncStateVerifier::standalone());
-        let plan = cleaner.plan_cleanup().unwrap();
-
-        assert_eq!(plan.total_count, 0);
-        assert!(!plan.has_work());
-
-        let _ = fs::remove_dir_all(&temp_dir);
+    fn tombstone_planner_retains_when_sync_state_unknown_or_unconfirmed() {
+        let now = SystemTime::now();
+        let modified = now - Duration::from_secs(60 * 86_400);
+        let binding = binding();
+        let candidate = make_candidate(document(5, binding), modified, &"a".repeat(64));
+        for verifier in [
+            SyncStateVerifier::unknown(),
+            SyncStateVerifier::synchronized(binding, vec![progress(1, 4, binding)]),
+        ] {
+            let plan =
+                plan_tombstone_removals(std::slice::from_ref(&candidate), 30, now, &verifier);
+            assert!(plan.items.is_empty());
+            assert_eq!(plan.skipped_count, 1);
+        }
     }
 
     #[test]
-    fn tombstone_cleaner_identifies_old_tombstones() {
-        let temp_dir = std::env::temp_dir().join("echo-test-tombstone-old");
-        let _ = fs::remove_dir_all(&temp_dir);
-        let tombstones_dir = temp_dir.join("records/tombstones/ab");
-        fs::create_dir_all(&tombstones_dir).unwrap();
+    fn tombstone_planner_retains_missing_metadata_and_unsynced_devices() {
+        let now = SystemTime::now();
+        let modified = now - Duration::from_secs(60 * 86_400);
+        let binding = binding();
+        let legacy = PortableRecordDocument::V1(PortableRecord::Tombstone(tombstone_record(1)));
+        let candidate = make_candidate(legacy, modified, &"a".repeat(64));
+        let verifier = SyncStateVerifier::synchronized(
+            binding,
+            vec![progress(1, 5, binding), progress(2, 5, binding)],
+        );
+        let plan = plan_tombstone_removals(&[candidate], 30, now, &verifier);
+        assert!(plan.items.is_empty());
+        assert_eq!(plan.skipped_count, 1);
 
-        // Create tombstones
-        write_tombstone(&tombstones_dir.join("old1.json"));
-        thread::sleep(std::time::Duration::from_millis(50));
-        write_tombstone(&tombstones_dir.join("old2.json"));
-
-        // Wait a bit and change modified time to make them "old"
-        // In real scenario, we'd use a very short retention for testing
-        let config = MaintenanceConfig {
-            tombstone_retention_days: 0,
-            ..MaintenanceConfig::default()
-        };
-
-        let cleaner =
-            TombstoneCleaner::with_sync_state(&temp_dir, &config, SyncStateVerifier::standalone());
-        let plan = cleaner.plan_cleanup().unwrap();
-
-        assert_eq!(plan.total_count, 2);
-        assert_eq!(plan.delete_count, 2);
-        assert!(plan.has_work());
-
-        let _ = fs::remove_dir_all(&temp_dir);
+        let missing_device =
+            SyncStateVerifier::synchronized(binding, vec![progress(1, 4, binding)]);
+        let candidate = make_candidate(document(5, binding), modified, &"a".repeat(64));
+        assert!(
+            plan_tombstone_removals(&[candidate], 30, now, &missing_device)
+                .items
+                .is_empty()
+        );
     }
 
     #[test]
-    fn tombstone_cleaner_respects_retention_period() {
-        let temp_dir = std::env::temp_dir().join("echo-test-tombstone-retention");
-        let _ = fs::remove_dir_all(&temp_dir);
-        let tombstones_dir = temp_dir.join("records/tombstones/cd");
-        fs::create_dir_all(&tombstones_dir).unwrap();
+    fn tombstone_planner_accepts_only_indexed_synced_old_enough_targets() {
+        let now = SystemTime::now();
+        let binding = binding();
+        let verifier = SyncStateVerifier::synchronized(
+            binding,
+            vec![progress(1, 5, binding), progress(2, 5, binding)],
+        );
+        let old = now - Duration::from_secs(30 * 86_400);
+        let accepted = make_candidate(document(5, binding), old, &"a".repeat(64));
+        let plan = plan_tombstone_removals(&[accepted], 30, now, &verifier);
+        assert_eq!(plan.items.len(), 1);
+        assert_eq!(plan.skipped_count, 0);
+        assert_eq!(plan.items[0].byte_length, 42);
+        assert_eq!(plan.items[0].removal.kind, RecordKind::Tombstone);
+        assert_eq!(
+            plan.items[0].removal.deleted_kind,
+            Some(RecordKind::Favorite)
+        );
 
-        // Create recent tombstones
-        write_tombstone(&tombstones_dir.join("recent.json"));
+        // Index digest drift is retained.
+        let drifted = make_candidate(document(5, binding), old, &"b".repeat(64));
+        assert!(plan_tombstone_removals(&[drifted], 30, now, &verifier)
+            .items
+            .is_empty());
 
-        // Use very long retention (100 days)
-        let config = MaintenanceConfig {
-            tombstone_retention_days: 100,
-            ..MaintenanceConfig::default()
-        };
+        // One second short of the retention window is retained.
+        let just_new = now - Duration::from_secs(30 * 86_400 - 1);
+        let candidate = make_candidate(document(5, binding), just_new, &"a".repeat(64));
+        assert!(plan_tombstone_removals(&[candidate], 30, now, &verifier)
+            .items
+            .is_empty());
 
-        let cleaner =
-            TombstoneCleaner::with_sync_state(&temp_dir, &config, SyncStateVerifier::standalone());
-        let plan = cleaner.plan_cleanup().unwrap();
-
-        assert_eq!(plan.total_count, 1);
-        assert_eq!(plan.delete_count, 0); // Should not delete recent tombstones
-        assert!(!plan.has_work());
-
-        let _ = fs::remove_dir_all(&temp_dir);
+        // Clock rollback retains.
+        let future = now + Duration::from_secs(1);
+        let candidate = make_candidate(document(5, binding), future, &"a".repeat(64));
+        assert!(plan_tombstone_removals(&[candidate], 30, now, &verifier)
+            .items
+            .is_empty());
     }
 
     #[test]
-    fn tombstone_cleaner_executes_cleanup() {
-        let temp_dir = std::env::temp_dir().join("echo-test-tombstone-execute");
-        let _ = fs::remove_dir_all(&temp_dir);
-        let tombstones_dir = temp_dir.join("records/tombstones/ef");
-        fs::create_dir_all(&tombstones_dir).unwrap();
-
-        // Create tombstones
-        let path1 = tombstones_dir.join("delete1.json");
-        let path2 = tombstones_dir.join("delete2.json");
-        write_tombstone(&path1);
-        write_tombstone(&path2);
-
-        let config = MaintenanceConfig {
-            tombstone_retention_days: 0,
-            ..MaintenanceConfig::default()
-        };
-
-        let cleaner =
-            TombstoneCleaner::with_sync_state(&temp_dir, &config, SyncStateVerifier::standalone());
-        let plan = cleaner.plan_cleanup().unwrap();
-        let result = cleaner.execute_cleanup(&plan).unwrap();
-
-        assert_eq!(result.deleted_count, 2);
-        assert!(result.space_saved > 0);
-        assert!(result.errors.is_empty());
-
-        // Verify files were deleted
-        assert!(!path1.exists());
-        assert!(!path2.exists());
-
-        let _ = fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn tombstone_cleaner_handles_nested_directories() {
-        let temp_dir = std::env::temp_dir().join("echo-test-tombstone-nested");
-        let _ = fs::remove_dir_all(&temp_dir);
-
-        // Create nested structure
-        let dir1 = temp_dir.join("records/tombstones/ab");
-        let dir2 = temp_dir.join("records/tombstones/cd");
-        fs::create_dir_all(&dir1).unwrap();
-        fs::create_dir_all(&dir2).unwrap();
-
-        write_tombstone(&dir1.join("tomb1.json"));
-        write_tombstone(&dir2.join("tomb2.json"));
-
-        let config = MaintenanceConfig {
-            tombstone_retention_days: 0,
-            ..MaintenanceConfig::default()
-        };
-
-        let cleaner =
-            TombstoneCleaner::with_sync_state(&temp_dir, &config, SyncStateVerifier::standalone());
-        let plan = cleaner.plan_cleanup().unwrap();
-
-        assert_eq!(plan.total_count, 2);
-        assert_eq!(plan.delete_count, 2);
-
-        let _ = fs::remove_dir_all(&temp_dir);
+    fn tombstone_planner_orders_deterministically() {
+        let now = SystemTime::now();
+        let binding = binding();
+        let verifier = SyncStateVerifier::standalone();
+        let old = UNIX_EPOCH + Duration::from_secs(1);
+        let high = make_candidate(document_for(9, 5, binding), old, &"a".repeat(64));
+        let low = make_candidate(document_for(2, 5, binding), old, &"a".repeat(64));
+        let plan = plan_tombstone_removals(&[high, low], 1, now, &verifier);
+        assert_eq!(plan.items.len(), 2);
+        assert_eq!(plan.items[0].removal.object_uuid, Uuid::from_u128(2));
+        assert_eq!(plan.items[1].removal.object_uuid, Uuid::from_u128(9));
     }
 }

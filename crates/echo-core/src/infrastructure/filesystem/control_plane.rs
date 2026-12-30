@@ -3,6 +3,7 @@
 
 mod download;
 mod file_index;
+mod maintenance;
 
 use file_index::FileIndex;
 

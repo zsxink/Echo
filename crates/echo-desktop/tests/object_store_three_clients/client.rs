@@ -136,6 +136,7 @@ impl TestClient {
             deps,
             database,
             download,
+            maintenance_cleanup: _,
         } = routed;
         let s3 = S3Transport::new(registry.clone(), download.clone());
         let s3 = match env.ca_pem() {

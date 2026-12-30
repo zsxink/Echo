@@ -83,7 +83,6 @@ mod macos_position;
 mod macos_status_row;
 #[cfg(any(target_os = "macos", test))]
 mod macos_window_lifecycle;
-mod maintenance_diagnostics_commands;
 mod notch;
 mod object_store_sync_commands;
 mod open_targets;
@@ -423,6 +422,7 @@ fn wire_composition(
         routed.deps.clone(),
         routed.database.clone(),
         object_store_vault.clone(),
+        routed.maintenance_cleanup.clone(),
         routed.registry.clone(),
         Arc::clone(&supervisor),
     )

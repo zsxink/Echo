@@ -29,12 +29,15 @@ pub(super) fn path(
 
 pub(super) fn record_relative(record: &PortableRecord) -> Result<String, Error> {
     record.object_key()?;
-    let uuid = record.object_uuid();
     let deleted_kind = match record {
         PortableRecord::Tombstone(value) => Some(value.deleted_kind),
         _ => None,
     };
-    Ok(original_relative(record.kind(), uuid, deleted_kind))
+    Ok(original_relative(
+        record.kind(),
+        record.object_uuid(),
+        deleted_kind,
+    ))
 }
 
 pub(super) fn original_relative(
@@ -42,13 +45,7 @@ pub(super) fn original_relative(
     uuid: uuid::Uuid,
     tombstone_kind: Option<RecordKind>,
 ) -> String {
-    let id = uuid.to_string();
-    let typed = tombstone_kind.map_or_else(String::new, |kind| format!("{}/", kind.dir_name()));
-    format!(
-        "echo/records/{}/{typed}{}/{id}.json",
-        kind.dir_name(),
-        &id[..2]
-    )
+    crate::domain::library::durability::record_materialized_relative(kind, uuid, tombstone_kind)
 }
 
 pub(super) fn read(

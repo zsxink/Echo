@@ -19,8 +19,9 @@ pub struct MaintenanceConfig {
     /// chunks by age; this field does not control deletion.
     pub checkpoint_retention_count: u32,
 
-    /// Minimum age in hours for orphaned checkpoint chunks to be deleted
-    /// (default: 24, minimum: 1). Chunks referenced by checkpoint metadata are never deleted.
+    /// Legacy compatibility field kept for existing manifests (default: 24,
+    /// minimum: 1). Orphan chunk collection follows the two-root reference
+    /// graph and content digests only; this field no longer controls deletion.
     pub checkpoint_orphan_min_age_hours: u32,
 
     /// Days to retain tombstones before cleanup (default: 30, minimum: 7)
@@ -36,7 +37,8 @@ pub struct MaintenanceConfig {
     /// `auto_cleanup_timeout_pending` is enabled (default: 90, minimum: 60 when enabled).
     pub pending_auto_cleanup_days: u32,
 
-    /// Enable automatic records data quality optimization (default: true)
+    /// Enable the read-only records quality audit (default: true). Records
+    /// are never deleted or rewritten for quality diagnostics.
     pub optimize_records_quality: bool,
 }
 

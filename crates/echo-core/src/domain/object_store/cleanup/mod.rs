@@ -1,23 +1,18 @@
-//! Cleanup operations for automatic maintenance.
+//! Pure maintenance planners and read-only analyzers.
 //!
-//! Provides tools for managing the lifecycle of object store data:
-//! - Checkpoint cleanup
-//! - Tombstone removal
-//! - Pending mutation diagnostics and optional cleanup
-//! - Records optimization
+//! Domain maintenance modules perform no filesystem IO: they receive values
+//! and verified index snapshots and emit removal declarations or reports.
 
-pub mod checkpoints;
 pub mod pending;
 pub mod records;
 pub mod tombstones;
 
-pub use checkpoints::{CheckpointCleanupPlan, CheckpointManager, CheckpointScanResult, ChunkFile};
 pub use pending::{
-    PendingCause, PendingCleaner, PendingCleanupPlan, PendingDiagnosticReport, PendingDiagnostics,
-    PendingItem,
+    plan_pending_pair_removals, PendingCause, PendingDiagnosticReport, PendingDiagnostics,
+    PendingItem, PendingPairRemoval,
 };
-pub use records::{
-    PlaylistItemTimestampRepair, RecordsOptimizationPlan, RecordsOptimizer, RedundantFavorite,
-    TimestampRepairPlan, TimestampRepairResult,
+pub use records::inspect_records_quality;
+pub use tombstones::{
+    plan_tombstone_removals, PlannedTombstoneRemoval, RemovalInventory, SyncStateVerifier,
+    TombstoneCandidate, TombstoneRetentionPlan,
 };
-pub use tombstones::{SyncStateVerifier, TombstoneCleaner, TombstoneCleanupPlan};

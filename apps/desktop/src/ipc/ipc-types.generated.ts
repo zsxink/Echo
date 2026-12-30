@@ -93,44 +93,6 @@ export interface PlaybackRetryStatusDto {
   readonly reason: PlaybackRetryReasonDto;
   readonly attempts: number;
 }
-export type MaintenanceRecordKindDto = 'song' | 'favorite' | 'playlist' | 'playlist_item' | 'override' | 'play_stats' | 'tombstone';
-export type MaintenanceFormatIssueDto =
-  | { readonly kind: 'malformed_record'; readonly expected: MaintenanceRecordKindDto; readonly recordPath: string; readonly error: string }
-  | { readonly kind: 'record_kind_mismatch'; readonly expected: MaintenanceRecordKindDto; readonly actual: MaintenanceRecordKindDto; readonly recordPath: string }
-  | { readonly kind: 'record_identity_mismatch'; readonly recordKind: MaintenanceRecordKindDto; readonly recordId: string; readonly recordPath: string };
-export type MaintenanceOrphanedRecordDto =
-  | { readonly kind: 'favorite'; readonly songId: string; readonly recordPath: string }
-  | { readonly kind: 'play_stats'; readonly songId: string; readonly recordPath: string }
-  | { readonly kind: 'playlist_item'; readonly itemId: string; readonly playlistId: string; readonly recordPath: string };
-export interface MaintenanceOrphanDetectionReportDto {
-  readonly songs: number;
-  readonly playlists: number;
-  readonly favorites: number;
-  readonly playStats: number;
-  readonly playlistItems: number;
-  readonly orphans: readonly MaintenanceOrphanedRecordDto[];
-}
-export interface MaintenanceHealthReportDto {
-  readonly checkedRecords: number;
-  readonly formatIssues: readonly MaintenanceFormatIssueDto[];
-  readonly orphanDiagnostics: MaintenanceOrphanDetectionReportDto | null;
-  readonly isHealthy: boolean;
-}
-export interface MaintenanceStorageUsageDto {
-  readonly fileCount: number;
-  readonly totalBytes: number;
-}
-export interface MaintenanceStorageAnalysisReportDto {
-  readonly records: Readonly<Record<MaintenanceRecordKindDto, MaintenanceStorageUsageDto>>;
-  readonly checkpointChunks: MaintenanceStorageUsageDto;
-  readonly pending: MaintenanceStorageUsageDto;
-  readonly total: MaintenanceStorageUsageDto;
-}
-export interface MaintenanceDiagnosticsDto {
-  readonly libraryRoot: string;
-  readonly health: MaintenanceHealthReportDto;
-  readonly storage: MaintenanceStorageAnalysisReportDto;
-}
 export type SyncRole = 'none' | 'host' | 'peer';
 export type SyncState = 'disabled' | 'restoring' | 'hosting' | 'connected' | 'syncing' | 'paused' | 'failed';
 export type SyncSessionIntent = 'enabled' | 'stopped' | 'paused';
@@ -1037,7 +999,6 @@ export interface IpcCommandResultMap {
   readonly library_recovery_status: LibraryRecoveryStatusDto;
   readonly retry_library_projection: void;
   readonly playback_retry_status: readonly PlaybackRetryStatusDto[];
-  readonly maintenance_diagnostics: MaintenanceDiagnosticsDto;
   readonly all_songs: PagedSongs;
   readonly search: PagedSongs;
   readonly favorites: PagedSongs;

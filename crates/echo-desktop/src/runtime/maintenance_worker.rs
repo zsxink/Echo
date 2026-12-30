@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use echo_core::application::local_activity::ActivityKind;
 use echo_core::application::maintenance::MaintenanceService;
-use echo_core::application::ports::LocalSyncQueuePort;
+use echo_core::application::ports::{LocalSyncQueuePort, MaintenanceCleanupPort};
 use echo_core::application::scan::ScanDeps;
 use echo_core::domain::ids::LibraryRootId;
 use echo_core::domain::library::MaintenanceReport;
@@ -34,9 +34,10 @@ pub fn run_active_root_maintenance(
     deps: &ScanDeps,
     database: &SqliteDatabase,
     object_store: &ObjectStoreVault,
+    maintenance_cleanup: &dyn MaintenanceCleanupPort,
     registry: &RootRegistry,
 ) -> Result<Option<MaintenanceReport>, Error> {
-    run_with_sync_state(deps, registry, |root| {
+    run_with_sync_state(deps, database, maintenance_cleanup, registry, |root| {
         sync_state_verifier(database, object_store, root)
     })
 }
@@ -44,14 +45,20 @@ pub fn run_active_root_maintenance(
 #[cfg(test)]
 fn run_active_root_maintenance_with_verifier(
     deps: &ScanDeps,
+    database: &SqliteDatabase,
+    maintenance_cleanup: &dyn MaintenanceCleanupPort,
     registry: &RootRegistry,
     sync_state: SyncStateVerifier,
 ) -> Result<Option<MaintenanceReport>, Error> {
-    run_with_sync_state(deps, registry, |_| Ok(sync_state))
+    run_with_sync_state(deps, database, maintenance_cleanup, registry, |_| {
+        Ok(sync_state)
+    })
 }
 
 fn run_with_sync_state(
     deps: &ScanDeps,
+    database: &SqliteDatabase,
+    maintenance_cleanup: &dyn MaintenanceCleanupPort,
     registry: &RootRegistry,
     evidence: impl FnOnce(LibraryRootId) -> Result<SyncStateVerifier, Error>,
 ) -> Result<Option<MaintenanceReport>, Error> {
@@ -71,9 +78,16 @@ fn run_with_sync_state(
 
     let storage_root = registry.path_of(root.id())?.join("echo");
     let logger = MaintenanceLogger::new(storage_root.join("state/cleanup-reports"))?;
-    let report =
-        MaintenanceService::with_sync_state(&storage_root, &config, Some(&logger), sync_state)
-            .run_maintenance()?;
+    let report = MaintenanceService::with_sync_state(
+        root.id(),
+        &config,
+        deps.control.as_ref(),
+        maintenance_cleanup,
+        database,
+        Some(&logger),
+        sync_state,
+    )
+    .run_maintenance()?;
     Ok(Some(report))
 }
 
@@ -130,6 +144,7 @@ impl MaintenanceWorker {
         deps: Arc<ScanDeps>,
         database: Arc<SqliteDatabase>,
         object_store: ObjectStoreVault,
+        maintenance_cleanup: Arc<dyn MaintenanceCleanupPort>,
         registry: RootRegistry,
         startup: Arc<StartupSupervisor>,
     ) -> Result<Self, Error> {
@@ -137,6 +152,7 @@ impl MaintenanceWorker {
             deps,
             database,
             object_store,
+            maintenance_cleanup,
             registry,
             startup,
             MAINTENANCE_INTERVAL,
@@ -160,6 +176,7 @@ impl MaintenanceWorker {
         deps: Arc<ScanDeps>,
         database: Arc<SqliteDatabase>,
         object_store: ObjectStoreVault,
+        maintenance_cleanup: Arc<dyn MaintenanceCleanupPort>,
         registry: RootRegistry,
         startup: Arc<StartupSupervisor>,
         interval: Duration,
@@ -168,12 +185,26 @@ impl MaintenanceWorker {
         let join = thread::Builder::new()
             .name("echo-library-maintenance".to_owned())
             .spawn(move || {
-                run_pass(&deps, &database, &object_store, &registry, &startup);
+                run_pass(
+                    &deps,
+                    &database,
+                    &object_store,
+                    maintenance_cleanup.as_ref(),
+                    &registry,
+                    &startup,
+                );
                 loop {
                     match receive_stop.recv_timeout(interval) {
                         Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
-                            run_pass(&deps, &database, &object_store, &registry, &startup);
+                            run_pass(
+                                &deps,
+                                &database,
+                                &object_store,
+                                maintenance_cleanup.as_ref(),
+                                &registry,
+                                &startup,
+                            );
                         }
                     }
                 }
@@ -196,6 +227,7 @@ fn run_pass(
     deps: &ScanDeps,
     database: &SqliteDatabase,
     object_store: &ObjectStoreVault,
+    maintenance_cleanup: &dyn MaintenanceCleanupPort,
     registry: &RootRegistry,
     startup: &StartupSupervisor,
 ) {
@@ -207,7 +239,7 @@ fn run_pass(
         );
         return;
     }
-    match run_active_root_maintenance(deps, database, object_store, registry) {
+    match run_active_root_maintenance(deps, database, object_store, maintenance_cleanup, registry) {
         Ok(Some(report)) => {
             let pending_timeouts = report
                 .pending_diagnostics
@@ -253,12 +285,54 @@ mod tests {
 
     use super::*;
     use echo_core::application::ports::{ControlPlanePort, LibraryRepository};
+    use echo_core::application::scan::ScanDeps;
     use echo_core::application::testing::scan_fixture::ScanFixture;
     use echo_core::domain::entities::LibraryRoot;
     use echo_core::domain::library::maintenance_config::MaintenanceConfig;
     use echo_core::domain::library::{LibraryId, LibraryManifest};
+    use echo_core::infrastructure::filesystem::RootControlPlane;
+    use echo_core::infrastructure::sqlite::SqliteDatabase;
     use serde_json::json;
+    use std::sync::Arc;
     use uuid::Uuid;
+
+    fn test_database() -> (tempfile::TempDir, SqliteDatabase) {
+        let dir = tempfile::tempdir().unwrap();
+        let database = SqliteDatabase::open(dir.path().join("state.sqlite")).unwrap();
+        (dir, database)
+    }
+
+    fn deps_with_control(
+        fixture: &ScanFixture,
+        control: Arc<dyn ControlPlanePort>,
+    ) -> Arc<ScanDeps> {
+        let base = &fixture.deps;
+        Arc::new(ScanDeps {
+            activity: base.activity.clone(),
+            history: base.history.clone(),
+            roots: base.roots.clone(),
+            songs: base.songs.clone(),
+            catalog: base.catalog.clone(),
+            playlists: base.playlists.clone(),
+            lyrics: base.lyrics.clone(),
+            covers: base.covers.clone(),
+            runs: base.runs.clone(),
+            uow: base.uow.clone(),
+            journal: base.journal.clone(),
+            fs: base.fs.clone(),
+            probe: base.probe.clone(),
+            metadata: base.metadata.clone(),
+            hasher: base.hasher.clone(),
+            lyrics_parser: base.lyrics_parser.clone(),
+            cover_cache: base.cover_cache.clone(),
+            control,
+            device_id: base.device_id.clone(),
+            sync: base.sync.clone(),
+            ids: base.ids.clone(),
+            clock: base.clock.clone(),
+            config: base.config,
+        })
+    }
 
     fn bind_active_root(fixture: &ScanFixture) -> PathBuf {
         let path = fixture.fs.root_path(fixture.root).unwrap();
@@ -304,8 +378,12 @@ mod tests {
     #[test]
     fn pass_without_an_active_root_is_a_noop() {
         let fixture = ScanFixture::new();
+        let (_db_dir, database) = test_database();
+        let cleanup = RootControlPlane::new(RootRegistry::new());
         assert!(run_active_root_maintenance_with_verifier(
             &fixture.deps,
+            &database,
+            &cleanup,
             &RootRegistry::new(),
             SyncStateVerifier::standalone()
         )
@@ -319,22 +397,31 @@ mod tests {
         let root = bind_active_root(&fixture);
         let registry = RootRegistry::new();
         registry.register(fixture.root, &root);
-        write_config(&fixture, MaintenanceConfig::default());
+        let control = Arc::new(RootControlPlane::new(registry.clone()));
+        control
+            .write_manifest(
+                fixture.root,
+                &LibraryManifest::new(LibraryId::from_uuid(Uuid::from_u128(1)), "test"),
+            )
+            .unwrap();
         let favorite = write_redundant_favorite(&root);
+        let deps = deps_with_control(&fixture, control.clone());
+        let (_db_dir, database) = test_database();
 
         let report = run_active_root_maintenance_with_verifier(
-            &fixture.deps,
+            &deps,
+            &database,
+            control.as_ref(),
             &registry,
             SyncStateVerifier::standalone(),
         )
         .unwrap()
         .unwrap();
 
-        assert_eq!(
-            report.records_optimization.as_ref().unwrap().deleted_count,
-            1
-        );
-        assert!(!favorite.exists());
+        let quality = report.records_quality.as_ref().unwrap();
+        assert_eq!(quality.total_favorites, 1);
+        assert_eq!(quality.unfavorited_favorites, 1);
+        assert!(favorite.exists());
         assert_eq!(
             std::fs::read_dir(root.join("echo/state/cleanup-reports"))
                 .unwrap()
@@ -355,16 +442,20 @@ mod tests {
         };
         write_config(&fixture, config);
         let favorite = write_redundant_favorite(&root);
+        let cleanup = RootControlPlane::new(RootRegistry::new());
+        let (_db_dir, database) = test_database();
 
         let report = run_active_root_maintenance_with_verifier(
             &fixture.deps,
+            &database,
+            &cleanup,
             &registry,
             SyncStateVerifier::standalone(),
         )
         .unwrap()
         .unwrap();
 
-        assert!(report.records_optimization.is_none());
+        assert!(report.records_quality.is_none());
         assert!(favorite.exists());
         assert!(!root.join("echo/state/cleanup-reports").exists());
     }
@@ -381,9 +472,13 @@ mod tests {
         };
         write_config(&fixture, config);
         let favorite = write_redundant_favorite(&root);
+        let cleanup = RootControlPlane::new(RootRegistry::new());
+        let (_db_dir, database) = test_database();
 
         assert!(run_active_root_maintenance_with_verifier(
             &fixture.deps,
+            &database,
+            &cleanup,
             &registry,
             SyncStateVerifier::standalone()
         )

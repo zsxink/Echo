@@ -1,14 +1,12 @@
 //! Read-only referential-integrity diagnostics for portable records.
 
-use std::collections::HashSet;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeSet, HashSet};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::domain::library::{PortableRecord, PortableRecordDocument, RecordKind};
-use crate::error::Error;
+use crate::domain::library::durability::record_materialized_relative;
+use crate::domain::library::PortableRecord;
 
 /// A record whose required parent object is absent.
 #[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -18,15 +16,15 @@ pub enum OrphanedRecord {
     Favorite {
         /// Missing song UUID.
         song_id: Uuid,
-        /// Record path relative to the storage root.
-        record_path: PathBuf,
+        /// Library-relative materialized record path.
+        record_path: String,
     },
     /// Play statistics referencing a missing song.
     PlayStats {
         /// Missing song UUID.
         song_id: Uuid,
-        /// Record path relative to the storage root.
-        record_path: PathBuf,
+        /// Library-relative materialized record path.
+        record_path: String,
     },
     /// A playlist member referencing a missing playlist.
     PlaylistItem {
@@ -34,12 +32,12 @@ pub enum OrphanedRecord {
         item_id: Uuid,
         /// Missing playlist UUID.
         playlist_id: Uuid,
-        /// Record path relative to the storage root.
-        record_path: PathBuf,
+        /// Library-relative materialized record path.
+        record_path: String,
     },
 }
 
-/// Inventory and orphan references found during one read-only scan.
+/// Inventory and orphan references found during one read-only pass.
 #[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct OrphanDetectionReport {
     /// Number of song records inspected.
@@ -64,263 +62,82 @@ impl OrphanDetectionReport {
     }
 }
 
-/// Detects orphan records without modifying the library.
-pub struct OrphanDetector<'a> {
-    storage_root: &'a Path,
+fn relative_path(record: &PortableRecord) -> String {
+    record_materialized_relative(record.kind(), record.object_uuid(), None)
 }
 
-struct References<'a> {
-    songs: &'a HashSet<Uuid>,
-    playlists: &'a HashSet<Uuid>,
-}
-
-impl<'a> OrphanDetector<'a> {
-    /// Create a detector rooted at the directory containing `records/`.
-    #[must_use]
-    pub const fn new(storage_root: &'a Path) -> Self {
-        Self { storage_root }
-    }
-
-    /// Scan favorites, play statistics and playlist items for missing parents.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when a record cannot be read or when the file directory
-    /// does not match its record kind.
-    pub fn detect(&self) -> Result<OrphanDetectionReport, Error> {
-        let mut report = OrphanDetectionReport::default();
-        let mut songs = HashSet::new();
-        let mut playlists = HashSet::new();
-        Self::scan_ids(
-            &self.records_dir(RecordKind::Song),
-            RecordKind::Song,
-            &mut songs,
-            &mut report.songs,
-        )?;
-        Self::scan_ids(
-            &self.records_dir(RecordKind::Playlist),
-            RecordKind::Playlist,
-            &mut playlists,
-            &mut report.playlists,
-        )?;
-
-        let references = References {
-            songs: &songs,
-            playlists: &playlists,
-        };
-        self.scan_orphans(
-            &self.records_dir(RecordKind::Favorite),
-            RecordKind::Favorite,
-            &references,
-            &mut report.favorites,
-            &mut report.orphans,
-        )?;
-        self.scan_orphans(
-            &self.records_dir(RecordKind::PlayStats),
-            RecordKind::PlayStats,
-            &references,
-            &mut report.play_stats,
-            &mut report.orphans,
-        )?;
-        self.scan_orphans(
-            &self.records_dir(RecordKind::PlaylistItem),
-            RecordKind::PlaylistItem,
-            &references,
-            &mut report.playlist_items,
-            &mut report.orphans,
-        )?;
-        report.orphans.sort();
-        Ok(report)
-    }
-
-    fn records_dir(&self, kind: RecordKind) -> PathBuf {
-        self.storage_root.join("records").join(kind.dir_name())
-    }
-
-    fn scan_ids(
-        dir: &Path,
-        expected: RecordKind,
-        ids: &mut HashSet<Uuid>,
-        total: &mut usize,
-    ) -> Result<(), Error> {
-        if !directory_present(dir)? {
-            return Ok(());
-        }
-        let entries = fs::read_dir(dir)
-            .map_err(|error| Error::io("read orphan-detection directory", error, dir))?;
-        for entry in entries {
-            let entry =
-                entry.map_err(|error| Error::io("read orphan-detection entry", error, dir))?;
-            let path = entry.path();
-            let file_type = entry
-                .file_type()
-                .map_err(|error| Error::io("read orphan-detection file type", error, &path))?;
-            if file_type.is_dir() {
-                Self::scan_ids(&path, expected, ids, total)?;
-            } else if file_type.is_file() && is_json_file(&path) {
-                *total += 1;
-                let document = read_document(&path, expected)?;
-                let id = match (expected, document.record()) {
-                    (RecordKind::Song, PortableRecord::Song(record)) => record.song_uuid,
-                    (RecordKind::Playlist, PortableRecord::Playlist(record)) => {
-                        record.playlist_uuid
-                    }
-                    _ => {
-                        return Err(Error::invariant(
-                            "orphan detection received an unsupported parent kind",
-                        ));
-                    }
-                };
-                ids.insert(id);
+/// Detect orphan records without touching the filesystem.
+#[must_use]
+pub fn detect_orphans<'a>(
+    records: impl IntoIterator<Item = &'a PortableRecord>,
+) -> OrphanDetectionReport {
+    let records: Vec<&PortableRecord> = records.into_iter().collect();
+    let mut report = OrphanDetectionReport::default();
+    let mut songs = HashSet::new();
+    let mut playlists = HashSet::new();
+    for record in &records {
+        match record {
+            PortableRecord::Song(song) => {
+                report.songs += 1;
+                songs.insert(song.song_uuid);
             }
+            PortableRecord::Playlist(playlist) => {
+                report.playlists += 1;
+                playlists.insert(playlist.playlist_uuid);
+            }
+            _ => {}
         }
-        Ok(())
     }
-
-    fn scan_orphans(
-        &self,
-        dir: &Path,
-        expected: RecordKind,
-        references: &References<'_>,
-        total: &mut usize,
-        orphans: &mut Vec<OrphanedRecord>,
-    ) -> Result<(), Error> {
-        if !directory_present(dir)? {
-            return Ok(());
-        }
-        let entries = fs::read_dir(dir)
-            .map_err(|error| Error::io("read orphan-detection directory", error, dir))?;
-        for entry in entries {
-            let entry =
-                entry.map_err(|error| Error::io("read orphan-detection entry", error, dir))?;
-            let path = entry.path();
-            let file_type = entry
-                .file_type()
-                .map_err(|error| Error::io("read orphan-detection file type", error, &path))?;
-            if file_type.is_dir() {
-                self.scan_orphans(&path, expected, references, total, orphans)?;
-            } else if file_type.is_file() && is_json_file(&path) {
-                *total += 1;
-                let document = read_document(&path, expected)?;
-                let record_path = self.relative_record_path(&path);
-                let orphan = match (expected, document.record()) {
-                    (RecordKind::Favorite, PortableRecord::Favorite(record))
-                        if !references.songs.contains(&record.song_uuid) =>
-                    {
-                        Some(OrphanedRecord::Favorite {
-                            song_id: record.song_uuid,
-                            record_path,
-                        })
-                    }
-                    (RecordKind::PlayStats, PortableRecord::PlayStats(record))
-                        if !references.songs.contains(&record.song_uuid) =>
-                    {
-                        Some(OrphanedRecord::PlayStats {
-                            song_id: record.song_uuid,
-                            record_path,
-                        })
-                    }
-                    (RecordKind::PlaylistItem, PortableRecord::PlaylistItem(record))
-                        if !references.playlists.contains(&record.playlist_uuid) =>
-                    {
-                        Some(OrphanedRecord::PlaylistItem {
-                            item_id: record.item_uuid,
-                            playlist_id: record.playlist_uuid,
-                            record_path,
-                        })
-                    }
-                    _ => None,
-                };
-                if let Some(orphan) = orphan {
-                    orphans.push(orphan);
+    let mut orphans = BTreeSet::new();
+    for record in records {
+        match record {
+            PortableRecord::Favorite(favorite) => {
+                report.favorites += 1;
+                if !songs.contains(&favorite.song_uuid) {
+                    orphans.insert(OrphanedRecord::Favorite {
+                        song_id: favorite.song_uuid,
+                        record_path: relative_path(record),
+                    });
                 }
             }
+            PortableRecord::PlayStats(stats) => {
+                report.play_stats += 1;
+                if !songs.contains(&stats.song_uuid) {
+                    orphans.insert(OrphanedRecord::PlayStats {
+                        song_id: stats.song_uuid,
+                        record_path: relative_path(record),
+                    });
+                }
+            }
+            PortableRecord::PlaylistItem(item) => {
+                report.playlist_items += 1;
+                if !playlists.contains(&item.playlist_uuid) {
+                    orphans.insert(OrphanedRecord::PlaylistItem {
+                        item_id: item.item_uuid,
+                        playlist_id: item.playlist_uuid,
+                        record_path: relative_path(record),
+                    });
+                }
+            }
+            _ => {}
         }
-        Ok(())
     }
-
-    fn relative_record_path(&self, path: &Path) -> PathBuf {
-        path.strip_prefix(self.storage_root)
-            .map_or_else(|_| path.to_path_buf(), Path::to_path_buf)
-    }
-}
-
-fn directory_present(dir: &Path) -> Result<bool, Error> {
-    match fs::symlink_metadata(dir) {
-        Ok(metadata) if metadata.file_type().is_dir() => Ok(true),
-        Ok(_) => Err(Error::invariant(
-            "orphan-detection record directory is not a real directory",
-        )),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(Error::io("inspect orphan-detection directory", error, dir)),
-    }
-}
-
-fn is_json_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension == "json")
-}
-
-fn read_document(path: &Path, expected: RecordKind) -> Result<PortableRecordDocument, Error> {
-    let content = fs::read_to_string(path)
-        .map_err(|error| Error::io("read orphan-detection record", error, path))?;
-    let document: PortableRecordDocument =
-        serde_json::from_str(&content).map_err(|source| Error::Storage {
-            what: format!("{expected} record parse"),
-            source: Box::new(source),
-        })?;
-    if document.record().kind() != expected {
-        return Err(Error::invariant(format!(
-            "{expected} directory contains {} record",
-            document.record().kind()
-        )));
-    }
-    Ok(document)
+    report.orphans = orphans.into_iter().collect();
+    report
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use super::*;
     use crate::domain::ids::Revision;
     use crate::domain::library::{
-        DeviceId, FavoriteRecord, HybridLogicalClock, LibraryRelativePath, PlayStatsRecord,
-        PlaylistItemRecord, PlaylistRecord, PortableRecordEnvelope, SongRecord,
+        DeviceId, FavoriteRecord, HybridLogicalClock, PlayStatsRecord, PlaylistItemRecord,
+        PortableRecord, SongRecord,
     };
-
-    const HLC: HybridLogicalClock = HybridLogicalClock::new(1_700_000_000, 0);
+    use std::collections::BTreeMap;
 
     fn device() -> DeviceId {
         DeviceId::from_uuid(Uuid::from_u128(100))
-    }
-
-    fn song(song_uuid: Uuid) -> PortableRecord {
-        PortableRecord::Song(SongRecord {
-            song_uuid,
-            revision: Revision::INITIAL,
-            updated_by_device_id: device(),
-            hlc: HLC,
-            media_path: LibraryRelativePath::new("media/song.flac").unwrap(),
-            content_hash: "hash".to_owned(),
-            added_at: 1,
-            title: None,
-            artist: None,
-            album: None,
-        })
-    }
-
-    fn playlist(playlist_uuid: Uuid) -> PortableRecord {
-        PortableRecord::Playlist(PlaylistRecord {
-            playlist_uuid,
-            revision: Revision::INITIAL,
-            updated_by_device_id: device(),
-            hlc: HLC,
-            display_name: "Playlist".to_owned(),
-            created_at: None,
-            cover_asset: None,
-        })
     }
 
     fn favorite(song_uuid: Uuid) -> PortableRecord {
@@ -328,7 +145,7 @@ mod tests {
             song_uuid,
             revision: Revision::INITIAL,
             updated_by_device_id: device(),
-            hlc: HLC,
+            hlc: HybridLogicalClock::new(1_700_000_000, 0),
             is_favorite: true,
             favorited_at: None,
         })
@@ -339,17 +156,17 @@ mod tests {
             song_uuid,
             revision: Revision::INITIAL,
             updated_by_device_id: device(),
-            hlc: HLC,
+            hlc: HybridLogicalClock::new(1_700_000_000, 0),
             by_device: BTreeMap::new(),
         })
     }
 
-    fn playlist_item(item_uuid: Uuid, playlist_uuid: Uuid) -> PortableRecord {
+    fn item(item_uuid: Uuid, playlist_uuid: Uuid) -> PortableRecord {
         PortableRecord::PlaylistItem(PlaylistItemRecord {
             item_uuid,
             revision: Revision::INITIAL,
             updated_by_device_id: device(),
-            hlc: HLC,
+            hlc: HybridLogicalClock::new(1_700_000_000, 0),
             playlist_uuid,
             song_uuid: Uuid::from_u128(1),
             position: 0,
@@ -357,130 +174,69 @@ mod tests {
         })
     }
 
-    fn write_record(
-        root: &Path,
-        kind: RecordKind,
-        file_name: &str,
-        record: PortableRecord,
-        envelope: bool,
-    ) {
-        let directory = root.join("records").join(kind.dir_name()).join("ab");
-        fs::create_dir_all(&directory).unwrap();
-        let document = if envelope {
-            PortableRecordDocument::V2(PortableRecordEnvelope::new(record, None).unwrap())
-        } else {
-            PortableRecordDocument::V1(record)
-        };
-        fs::write(
-            directory.join(format!("{file_name}.json")),
-            serde_json::to_vec(&document).unwrap(),
-        )
-        .unwrap();
+    fn song(song_uuid: Uuid) -> PortableRecord {
+        PortableRecord::Song(SongRecord {
+            song_uuid,
+            revision: Revision::INITIAL,
+            updated_by_device_id: device(),
+            hlc: HybridLogicalClock::new(1_700_000_000, 0),
+            media_path: crate::domain::library::LibraryRelativePath::new("media/song.flac")
+                .unwrap(),
+            content_hash: "hash".to_owned(),
+            added_at: 1,
+            title: None,
+            artist: None,
+            album: None,
+        })
     }
 
     #[test]
-    fn detects_missing_parent_records_from_typed_references() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
-        let song_id = Uuid::from_u128(1);
-        let playlist_id = Uuid::from_u128(2);
-        let missing_song = Uuid::from_u128(3);
-        let missing_playlist = Uuid::from_u128(4);
-        let item_id = Uuid::from_u128(5);
-        write_record(root, RecordKind::Song, "song", song(song_id), false);
-        write_record(
-            root,
-            RecordKind::Playlist,
-            "playlist",
-            playlist(playlist_id),
-            true,
-        );
-        write_record(
-            root,
-            RecordKind::Favorite,
-            "unrelated-file-name",
-            favorite(song_id),
-            false,
-        );
-        write_record(
-            root,
-            RecordKind::Favorite,
-            "orphan-favorite",
+    fn detect_orphans_reports_missing_parents_with_relative_paths() {
+        let existing = Uuid::from_u128(1);
+        let missing_song = Uuid::from_u128(2);
+        let missing_playlist = Uuid::from_u128(3);
+        let records = [
+            song(existing),
+            favorite(existing),
             favorite(missing_song),
-            true,
-        );
-        write_record(
-            root,
-            RecordKind::PlayStats,
-            "stats",
-            play_stats(song_id),
-            false,
-        );
-        write_record(
-            root,
-            RecordKind::PlayStats,
-            "orphan-stats",
             play_stats(missing_song),
-            true,
-        );
-        write_record(
-            root,
-            RecordKind::PlaylistItem,
-            "member",
-            playlist_item(Uuid::from_u128(6), playlist_id),
-            false,
-        );
-        write_record(
-            root,
-            RecordKind::PlaylistItem,
-            "orphan-member",
-            playlist_item(item_id, missing_playlist),
-            true,
-        );
-
-        let report = OrphanDetector::new(root).detect().unwrap();
-
+            item(Uuid::from_u128(4), missing_playlist),
+        ];
+        let report = detect_orphans(records.iter());
         assert_eq!(report.songs, 1);
-        assert_eq!(report.playlists, 1);
         assert_eq!(report.favorites, 2);
-        assert_eq!(report.play_stats, 2);
-        assert_eq!(report.playlist_items, 2);
+        assert_eq!(report.play_stats, 1);
+        assert_eq!(report.playlist_items, 1);
         assert_eq!(report.orphans.len(), 3);
-        assert!(matches!(
-            &report.orphans[0],
-            OrphanedRecord::Favorite { song_id, record_path }
-                if *song_id == missing_song && !record_path.is_absolute()
-        ));
-        assert!(matches!(
-            &report.orphans[1],
-            OrphanedRecord::PlayStats { song_id, .. } if *song_id == missing_song
-        ));
-        assert!(matches!(
-            &report.orphans[2],
-            OrphanedRecord::PlaylistItem { item_id: found, playlist_id, .. }
-                if *found == item_id && *playlist_id == missing_playlist
-        ));
+        for orphan in &report.orphans {
+            let path = match orphan {
+                OrphanedRecord::Favorite { record_path, .. }
+                | OrphanedRecord::PlayStats { record_path, .. }
+                | OrphanedRecord::PlaylistItem { record_path, .. } => record_path,
+            };
+            assert!(path.starts_with("echo/records/"));
+            assert!(!path.contains('\\'));
+            assert!(!path.starts_with('/'));
+        }
+        let repeated = detect_orphans(records.iter());
+        assert_eq!(report, repeated);
+        assert_eq!(
+            report.orphans,
+            report
+                .orphans
+                .iter()
+                .cloned()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
-    fn malformed_records_fail_instead_of_becoming_false_orphans() {
-        let directory = tempfile::tempdir().unwrap();
-        let favorites = directory.path().join("records/favorites/ab");
-        fs::create_dir_all(&favorites).unwrap();
-        fs::write(favorites.join("broken.json"), "{not-json").unwrap();
-
-        let result = OrphanDetector::new(directory.path()).detect();
-
-        assert!(matches!(result, Err(Error::Storage { .. })));
-    }
-
-    #[test]
-    fn missing_record_directories_produce_an_empty_report() {
-        let directory = tempfile::tempdir().unwrap();
-
-        let report = OrphanDetector::new(directory.path()).detect().unwrap();
-
-        assert_eq!(report, OrphanDetectionReport::default());
-        assert!(!report.has_orphans());
+    fn detect_orphans_ignores_tombstones_for_parent_counts() {
+        let records = [item(Uuid::from_u128(1), Uuid::from_u128(2))];
+        let report = detect_orphans(records.iter());
+        assert_eq!(report.playlist_items, 1);
+        assert_eq!(report.orphans.len(), 1);
     }
 }

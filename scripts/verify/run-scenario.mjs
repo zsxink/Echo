@@ -312,7 +312,11 @@ if (delegatedGates?.has("perf")) {
 const deferManualBenchmark = rawArgv.includes(MANUAL_BENCHMARK_FLAG);
 const deferReleaseLatency = rawArgv.includes(RELEASE_LATENCY_FLAG);
 const argv = rawArgv.filter(
-  (arg) => !arg.startsWith("--delegated=") && arg !== MANUAL_BENCHMARK_FLAG && arg !== RELEASE_LATENCY_FLAG,
+  (arg) =>
+    arg !== "--" &&
+    !arg.startsWith("--delegated=") &&
+    arg !== MANUAL_BENCHMARK_FLAG &&
+    arg !== RELEASE_LATENCY_FLAG,
 );
 
 for (const flag of [deferManualBenchmark && MANUAL_BENCHMARK_FLAG, deferReleaseLatency && RELEASE_LATENCY_FLAG].filter(Boolean)) {

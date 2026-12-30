@@ -20,7 +20,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use echo_core::application::ports::object_store::download::DownloadFiles;
-use echo_core::application::ports::{CoverCache, CoverRepository, LibraryRepository};
+use echo_core::application::ports::{
+    CoverCache, CoverRepository, LibraryRepository, MaintenanceCleanupPort,
+};
 use echo_core::application::scan::{ScanConfig, ScanDeps};
 use echo_core::error::Error;
 use echo_core::infrastructure::core::{UuidV4Generator, WallClock};
@@ -50,6 +52,8 @@ pub struct RoutedRuntime {
     /// The same root-constrained control plane coerced to the object-store
     /// download staging port, so sync sessions can stage downloads.
     pub download: Arc<dyn DownloadFiles>,
+    /// Maintenance cleanup and inventory capability on the same control plane.
+    pub maintenance_cleanup: Arc<dyn MaintenanceCleanupPort>,
 }
 
 /// Assemble the production `ScanDeps`.
@@ -87,6 +91,7 @@ pub fn assemble(db_path: &Path, cover_cache_dir: &Path) -> Result<RoutedRuntime,
     let control = Arc::new(RootControlPlane::new(registry.clone()));
     database.configure_library_control(control.clone());
     let download: Arc<dyn DownloadFiles> = control.clone();
+    let maintenance_cleanup: Arc<dyn MaintenanceCleanupPort> = control.clone();
     let deps = Arc::new(ScanDeps {
         activity: std::sync::Arc::new(
             echo_core::application::local_activity::LocalActivity::default(),
@@ -125,6 +130,7 @@ pub fn assemble(db_path: &Path, cover_cache_dir: &Path) -> Result<RoutedRuntime,
         deps,
         database,
         download,
+        maintenance_cleanup,
     })
 }
 

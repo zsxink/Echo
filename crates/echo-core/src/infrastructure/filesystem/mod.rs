@@ -40,9 +40,6 @@ pub(crate) mod stamp;
 pub mod walker;
 pub mod watcher;
 
-pub use crate::domain::library::{
-    CleanupError, CleanupResult, MaintenanceReport, PendingDiagnosticsResult,
-};
 pub use adapter::RootConstrainedFileSystem;
 pub use control_plane::RootControlPlane;
 pub use hasher::Blake3ContentHasher;

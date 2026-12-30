@@ -979,6 +979,4 @@ mod lifecycle;
 
 mod lifecycle_scan;
 
-mod maintenance_diagnostics;
-
 mod recovery;

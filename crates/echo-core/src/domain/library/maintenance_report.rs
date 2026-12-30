@@ -4,7 +4,6 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::object_store::cleanup::TimestampRepairResult;
 use crate::domain::object_store::diagnostics::OrphanDetectionReport;
 
 /// Structured report capturing the results of one automatic maintenance cycle.
@@ -15,32 +14,28 @@ pub struct MaintenanceReport {
     /// When this maintenance cycle started.
     pub timestamp: SystemTime,
 
-    /// Results from checkpoint cleanup, if performed.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Results from checkpoint orphan cleanup, if performed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint_cleanup: Option<CleanupResult>,
 
-    /// Results from tombstone cleanup, if performed.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Results from tombstone retirement, if performed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tombstone_cleanup: Option<CleanupResult>,
 
     /// Results from pending diagnostics, if performed.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_diagnostics: Option<PendingDiagnosticsResult>,
 
     /// Results from pending timeout cleanup, if performed.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_cleanup: Option<CleanupResult>,
 
-    /// Results from records optimization, if performed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub records_optimization: Option<CleanupResult>,
-
-    /// Results from playlist-item timestamp repairs, if performed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub playlist_timestamp_repairs: Option<TimestampRepairResult>,
+    /// Read-only records quality audit counts, if performed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub records_quality: Option<RecordsQualityReport>,
 
     /// Results from orphan-record diagnostics, if performed.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orphan_diagnostics: Option<OrphanDetectionReport>,
 
     /// Total space saved across all cleanup operations (bytes).
@@ -60,8 +55,7 @@ impl MaintenanceReport {
             tombstone_cleanup: None,
             pending_diagnostics: None,
             pending_cleanup: None,
-            records_optimization: None,
-            playlist_timestamp_repairs: None,
+            records_quality: None,
             orphan_diagnostics: None,
             total_space_saved: 0,
             duration_ms: 0,
@@ -105,18 +99,10 @@ impl MaintenanceReport {
         self
     }
 
-    /// Add records optimization results.
+    /// Add read-only records quality counts.
     #[must_use]
-    pub fn with_records_optimization(mut self, result: CleanupResult) -> Self {
-        self.total_space_saved += result.space_saved;
-        self.records_optimization = Some(result);
-        self
-    }
-
-    /// Add playlist-item timestamp repair results.
-    #[must_use]
-    pub fn with_playlist_timestamp_repairs(mut self, result: TimestampRepairResult) -> Self {
-        self.playlist_timestamp_repairs = Some(result);
+    pub const fn with_records_quality(mut self, report: RecordsQualityReport) -> Self {
+        self.records_quality = Some(report);
         self
     }
 
@@ -134,7 +120,6 @@ impl MaintenanceReport {
         self.total_space_saved = [
             self.checkpoint_cleanup.as_ref(),
             self.tombstone_cleanup.as_ref(),
-            self.records_optimization.as_ref(),
             self.pending_cleanup.as_ref(),
         ]
         .into_iter()
@@ -149,6 +134,28 @@ impl Default for MaintenanceReport {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Read-only counts of record quality observations.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordsQualityReport {
+    /// Total favorite records inspected.
+    pub total_favorites: usize,
+    /// Favorites carrying an explicit `is_favorite == false` state.
+    pub unfavorited_favorites: usize,
+    /// Total playlist-item records inspected.
+    pub total_playlist_items: usize,
+    /// Playlist items whose `added_at` is absent or zero.
+    pub missing_added_at: usize,
+}
+
+/// Result of collecting unreferenced checkpoint chunks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotOrphanCollection {
+    /// Number of unreferenced chunks deleted.
+    pub deleted_count: usize,
+    /// Bytes freed by the deleted chunks.
+    pub space_saved: u64,
 }
 
 /// Results from a cleanup operation.
@@ -229,6 +236,7 @@ mod tests {
         let report = MaintenanceReport::new();
         let json = serde_json::to_value(&report).unwrap();
         assert!(json.get("pending_cleanup").is_none());
+        assert!(json.get("records_quality").is_none());
 
         let deserialized: MaintenanceReport = serde_json::from_value(json).unwrap();
         assert!(deserialized.pending_cleanup.is_none());
@@ -253,11 +261,10 @@ mod tests {
         let report = MaintenanceReport::new()
             .with_checkpoint_cleanup(cleanup("checkpoint", 100))
             .with_tombstone_cleanup(cleanup("tombstone", 50))
-            .with_records_optimization(cleanup("records", 25))
             .with_pending_cleanup(cleanup("pending", 250))
             .with_duration(42);
 
-        assert_eq!(report.total_space_saved, 425);
+        assert_eq!(report.total_space_saved, 400);
         assert_eq!(report.duration_ms, 42);
     }
 
@@ -266,10 +273,13 @@ mod tests {
         let json = serde_json::json!({
             "timestamp": SystemTime::UNIX_EPOCH,
             "total_space_saved": 100,
-            "duration_ms": 5
+            "duration_ms": 5,
+            "records_optimization": {"operation": "records", "deleted_count": 1, "space_saved": 10},
+            "playlist_timestamp_repairs": {"updated_count": 1}
         });
         let report: MaintenanceReport = serde_json::from_value(json).unwrap();
         assert!(report.pending_cleanup.is_none());
+        assert!(report.records_quality.is_none());
         assert_eq!(report.total_space_saved, 100);
     }
 }
