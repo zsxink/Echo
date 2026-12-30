@@ -75,7 +75,7 @@ yanked = "deny"
 # list; task 1.7 reads it as the single source of truth for `cargo audit
 # --ignore`, so a new entry here is automatically honored by both tools.
 # Vulnerability advisories block the build unless an entry below argues
-# otherwise in its own comment; `RUSTSEC-2026-0724` is the only such exception.
+# otherwise in its own comment.
 ignore = [
   "RUSTSEC-2024-0370",
   "RUSTSEC-2025-0075",
@@ -103,33 +103,6 @@ ignore = [
   # not a vulnerability; revisit when `jiff` lands a `tracing-subscriber`-
   # compatible timer path.
   "RUSTSEC-2026-0543",
-  # `zbus` denial of service (RUSTSEC-2026-0724, entered the RustSec DB on
-  # 2026-12-26). This one IS a vulnerability, so it needs its own argument
-  # rather than the blanket unmaintained exemption the entries above use:
-  #  - Scope: `zbus` is only compiled for Linux targets. `tauri-plugin-opener`
-  #    gates it on a `cfg(any(...))` predicate over linux, dragonfly, freebsd,
-  #    netbsd and openbsd; `tauri-plugin-single-instance` uses a plain
-  #    `cfg(target_os = linux)` predicate. The macOS and Windows artifacts do
-  #    not contain this crate at all; cargo-deny reports it because the
-  #    advisory check reads the target-independent `Cargo.lock`.
-  #  - Impact: a *local* peer that can post to the system bus sends one
-  #    message with an unknown header field and the connection stops reading.
-  #    For Echo that disables reveal-in-file-manager (the opener plugin opens
-  #    a fresh session connection per call, so the next call recovers) and
-  #    second-launch-focuses-the-running-window (the single-instance plugin
-  #    holds one long-lived connection, so that one needs a restart).
-  #    No data loss, no code execution, no remote vector; CVSS is
-  #    `AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H`.
-  #  - Why no upgrade: the patched version is `>= 6.9.0`, but both plugins
-  #    still pin `zbus` to the 5.x line (`^5.9`) — `tauri-plugin-opener` 2.7.3
-  #    and `tauri-plugin-single-instance` 2.5.5 are their newest releases, and
-  #    `^5.9` cannot reach 6.x. Upgrading them today would only pull
-  #    `tauri ^2.12` for no benefit. RustSec mitigation (exit when
-  #    `zbus::Connection::closed()` returns, available since 5.18) cannot be
-  #    applied here: the connection is owned by the plugins, not by Echo.
-  #  - Remove when: upstream either adopts `zbus 6` in a plugin release, or
-  #    Echo stops depending on the D-Bus code paths of those plugins.
-  "RUSTSEC-2026-0724",
 ]
 # Advisory DB fetching needs network on the first run; scripts/verify/checks/
 # task-1.7.mjs reports "offline" gracefully if the fetch cannot complete, and
