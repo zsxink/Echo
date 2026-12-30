@@ -1,0 +1,39 @@
+# One temporary project per invocation. Only nginx is reachable from the host.
+services:
+  rustfs:
+    image: rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_ACCESS_KEY: ${ECHO_LOCAL_ROOT_KEY:?}
+      RUSTFS_SECRET_KEY: ${ECHO_LOCAL_ROOT_SECRET:?}
+    tmpfs:
+      - /data:mode=1777
+      - /logs:mode=1777
+
+  init:
+    image: rustfs/rc:v0.1.38
+    depends_on: [rustfs]
+    environment:
+      ROOT_KEY: ${ECHO_LOCAL_ROOT_KEY:?}
+      ROOT_SECRET: ${ECHO_LOCAL_ROOT_SECRET:?}
+      WRITER_KEY: ${ECHO_SYNC_TEST_ACCESS_KEY:?}
+      WRITER_SECRET: ${ECHO_SYNC_TEST_SECRET_KEY:?}
+      CLEANER_KEY: ${ECHO_SYNC_ADMIN_ACCESS_KEY:?}
+      CLEANER_SECRET: ${ECHO_SYNC_ADMIN_SECRET_KEY:?}
+    volumes:
+      - ./init.sh:/config/init.sh:ro
+      - ./writer.json:/config/writer.json:ro
+      - ./cleanup.json:/config/cleanup.json:ro
+    entrypoint: ["/bin/sh", "/config/init.sh"]
+
+  proxy:
+    image: nginx:1.28.0-alpine
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    ports: ["127.0.0.1::9443"]
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${ECHO_LOCAL_TLS_DIR:?}:/run/tls:ro

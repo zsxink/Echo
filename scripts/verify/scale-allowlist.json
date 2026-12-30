@@ -1,0 +1,9 @@
+{
+  "files": [],
+  "traits": [
+    "crates/echo-core/src/application/ports/repository.rs::OperationJournalRepository",
+    "crates/echo-core/src/application/ports/repository.rs::PlaylistRepository",
+    "crates/echo-core/src/application/ports/repository.rs::SongRepository",
+    "crates/echo-core/src/application/ports/system.rs::ControlPlanePort"
+  ]
+}
