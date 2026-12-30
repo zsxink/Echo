@@ -327,6 +327,30 @@ impl PortableRecordDocument {
     }
 }
 
+/// Map a typed record target to the object identity shared by live records and
+/// their tombstones. This single rule is reused by removal declarations.
+pub(super) fn object_key_for(
+    kind: RecordKind,
+    id: uuid::Uuid,
+    deleted_kind: Option<RecordKind>,
+) -> Result<ObjectKey, Error> {
+    let kind = match kind {
+        RecordKind::Tombstone => deleted_kind
+            .filter(|deleted| *deleted != RecordKind::Tombstone)
+            .ok_or_else(|| err("tombstone must delete a typed live object"))?,
+        _ => kind,
+    };
+    Ok(match kind {
+        RecordKind::Song => ObjectKey::Song(SongId::from_uuid(id)),
+        RecordKind::Favorite => ObjectKey::Favorite(SongId::from_uuid(id)),
+        RecordKind::Playlist => ObjectKey::Playlist(PlaylistId::from_uuid(id)),
+        RecordKind::PlaylistItem => ObjectKey::PlaylistItem(PlaylistItemId::from_uuid(id)),
+        RecordKind::Override => ObjectKey::Override(SongId::from_uuid(id)),
+        RecordKind::PlayStats => ObjectKey::PlayStats(SongId::from_uuid(id)),
+        RecordKind::Tombstone => return Err(err("tombstone must delete a typed live object")),
+    })
+}
+
 impl PortableRecord {
     /// Typed identity used for confirmation and tombstone lookup. Tombstones
     /// retain the deleted kind, so a favorite never suppresses the song sharing
@@ -335,20 +359,11 @@ impl PortableRecord {
     /// # Errors
     /// Rejects a tombstone claiming to delete another tombstone.
     pub fn object_key(&self) -> Result<ObjectKey, Error> {
-        let kind = match self {
-            Self::Tombstone(record) => record.deleted_kind,
-            _ => self.kind(),
+        let deleted_kind = match self {
+            Self::Tombstone(record) => Some(record.deleted_kind),
+            _ => None,
         };
-        let id = self.object_uuid();
-        Ok(match kind {
-            RecordKind::Song => ObjectKey::Song(SongId::from_uuid(id)),
-            RecordKind::Favorite => ObjectKey::Favorite(SongId::from_uuid(id)),
-            RecordKind::Playlist => ObjectKey::Playlist(PlaylistId::from_uuid(id)),
-            RecordKind::PlaylistItem => ObjectKey::PlaylistItem(PlaylistItemId::from_uuid(id)),
-            RecordKind::Override => ObjectKey::Override(SongId::from_uuid(id)),
-            RecordKind::PlayStats => ObjectKey::PlayStats(SongId::from_uuid(id)),
-            RecordKind::Tombstone => return Err(err("tombstone must delete a typed live object")),
-        })
+        object_key_for(self.kind(), self.object_uuid(), deleted_kind)
     }
 
     /// The record kind discriminator.

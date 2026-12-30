@@ -169,6 +169,15 @@ impl CommitSeq {
     }
 }
 
+/// Durable applied progress reported by one known sync device.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DeviceSyncProgress {
+    /// Device whose progress is reported.
+    pub device: DeviceId,
+    /// Newest host checkpoint proven durable by that device.
+    pub checkpoint: CommitCheckpoint,
+}
+
 /// The most recent host-confirmed sequence for one typed object. It is
 /// deliberately distinct from a device-local [`Revision`].
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]

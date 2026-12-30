@@ -99,6 +99,7 @@ pub(in crate::infrastructure::filesystem) fn commit_edit(
             return Err(invalid("record precondition changed during preparation"));
         }
     }
+    super::removal::verify_preconditions(registry, root, &recovered.files, batch)?;
     for resource in &batch.resources {
         let (stamp, digest) = validate_resource(registry, root, resource, hook)?;
         validated.push((
@@ -150,7 +151,7 @@ pub(in crate::infrastructure::filesystem) fn commit_edit(
     if let Err(error) = (|| {
         hook("committed", 0)?;
         if !recovered.materialize_commits {
-            checkpoint::track(&batch.records, &batch.state, &mut recovered.files)?;
+            checkpoint::track(batch, &mut recovered.files)?;
             recovered.replay.commits.push(commit.clone());
             return Ok(());
         }
@@ -161,8 +162,7 @@ pub(in crate::infrastructure::filesystem) fn commit_edit(
         checkpoint::materialize(
             registry,
             root,
-            &batch.records,
-            &batch.state,
+            &checkpoint::MaterializeDelta::from_batch(batch),
             &mut recovered.files,
             hook,
         )?;

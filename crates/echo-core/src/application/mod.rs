@@ -40,6 +40,7 @@ pub mod library_commit;
 pub mod library_projection_worker;
 pub mod library_recovery;
 pub mod local_activity;
+pub mod maintenance;
 pub mod object_store;
 pub mod overlay;
 pub mod playback_context;

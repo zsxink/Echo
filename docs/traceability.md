@@ -5,7 +5,7 @@
 - 本表逐项覆盖 specs 中的全部 Scenario；稳定 ID 不得复用，标题调整时保留原 ID。
 - 场景 ID 由 spec 标题派生；每行必须给出可执行验收命令，且该场景在 `scripts/verify/scenario-commands.mjs` 的 `SCENARIOS` 中声明非空 `evidence`（命令可执行 + 证据可观测）。人工举证由 `docs/native-attestation-playbook.md` 与 `artifacts/native-attestations/<ID>.log` 承担，字段与判定见 `check-native-attestation.mjs`。
 - 每行给出实际验收命令。`pnpm verify:scenario -- --all` 必须比较 specs、此表与场景清单的 ID 集合完全相等，并逐项执行；命令按域聚合后逐条断言 evidence 目标在输出中被观测到，缺失、重复、无命令、无证据、证据未观测或失败均返回非零。
-- 当前基线：164 个 Requirement，680 个 Scenario（#168 沉浸式播放器展开后歌词定位新增 1 个 Requirement / 5 个 Scenario；#85 沉浸式播放器显隐与歌词专注过渡新增 1 个 Requirement / 5 个 Scenario；#162 Rust 全量复核新增 9 个 Scenario（LL-R01-S06、LL-R02-S08、LL-R03-S06/S07、LL-R05-S03、LL-R07-S05、LL-R08-S04、LD-R06-S03、DP-R01-S04）；#118 歌曲行歌手/专辑链接新增 1 个 Requirement / 6 个 Scenario，壳层导航目标新增 1 个 Requirement / 4 个 Scenario，播放栏与沉浸式播放器各新增 1 个 Scenario；#152 收藏同步投影新增 1 个 Requirement / 6 个 Scenario；#117 窗口文件投放新增 3 个 Requirement / 23 个 Scenario；0.1.0 归档后含 sync-foundation 6、原生对话框 5、导航计数 8、歌单搜索/定位/导入入口 24、三平台许可证齐全 1、平台播放后端缺失 1、歌单新建焦点 2、macOS 原生应用菜单 9、封面缩略图档位与首访非阻塞 2、播放快照分层下发 16、封面载荷受控与预览回收 9、内嵌封面解码与 MIME 约束 5、封面原件内容真实性校验 8、封面选图预览受控缩略图 5；#192 局域网同步非阻塞化在 `library-durability` 新增 1 个 Requirement / 9 个 Scenario；make-lan-sync-non-blocking 归档补充「退出等待有上限」、LD-14、LD-15 共 3 个 Requirement / 10 个 Scenario；compact-operation-receipts 新增 1 个 Requirement / 4 个 Scenario；#213 持久状态的常驻形态改为原始字节新增 1 个 Requirement / 7 个 Scenario）。`lan-library-sync` 尚未登记 area 前缀，其场景不计入本基线，也不参与 `reconcile-scenarios.mjs` 的三方对账；`object-store-library-sync` 已同步到正式规格 `openspec/specs/object-store-library-sync/spec.md`（10 Requirement / 70 Scenario），尚未登记 area 前缀，其场景不计入本基线，也不参与 `reconcile-scenarios.mjs` 的三方对账，按该 change 的任务 OS-01–OS-10 与 6.1–6.6 验证。见[对象存储同步场景追溯](../openspec/changes/archive/2026-12-26-design-object-store-library-sync/notes/object-store-scenario-traceability.md)。Requirement 计数只用于审计，不再用整行继承代替场景映射。
+- 当前基线：170 个 Requirement，718 个 Scenario（#222 自动维护索引损坏修复新增 6 个 Requirement / 38 个 Scenario（LD-R19–LD-R22、PLL-R08–PLL-R09）；#168 沉浸式播放器展开后歌词定位新增 1 个 Requirement / 5 个 Scenario；#85 沉浸式播放器显隐与歌词专注过渡新增 1 个 Requirement / 5 个 Scenario；#162 Rust 全量复核新增 9 个 Scenario（LL-R01-S06、LL-R02-S08、LL-R03-S06/S07、LL-R05-S03、LL-R07-S05、LL-R08-S04、LD-R06-S03、DP-R01-S04）；#118 歌曲行歌手/专辑链接新增 1 个 Requirement / 6 个 Scenario，壳层导航目标新增 1 个 Requirement / 4 个 Scenario，播放栏与沉浸式播放器各新增 1 个 Scenario；#152 收藏同步投影新增 1 个 Requirement / 6 个 Scenario；#117 窗口文件投放新增 3 个 Requirement / 23 个 Scenario；0.1.0 归档后含 sync-foundation 6、原生对话框 5、导航计数 8、歌单搜索/定位/导入入口 24、三平台许可证齐全 1、平台播放后端缺失 1、歌单新建焦点 2、macOS 原生应用菜单 9、封面缩略图档位与首访非阻塞 2、播放快照分层下发 16、封面载荷受控与预览回收 9、内嵌封面解码与 MIME 约束 5、封面原件内容真实性校验 8、封面选图预览受控缩略图 5；#192 局域网同步非阻塞化在 `library-durability` 新增 1 个 Requirement / 9 个 Scenario；make-lan-sync-non-blocking 归档补充「退出等待有上限」、LD-14、LD-15 共 3 个 Requirement / 10 个 Scenario；compact-operation-receipts 新增 1 个 Requirement / 4 个 Scenario；#213 持久状态的常驻形态改为原始字节新增 1 个 Requirement / 7 个 Scenario）。`lan-library-sync` 尚未登记 area 前缀，其场景不计入本基线，也不参与 `reconcile-scenarios.mjs` 的三方对账；`object-store-library-sync` 已同步到正式规格 `openspec/specs/object-store-library-sync/spec.md`（10 Requirement / 70 Scenario），尚未登记 area 前缀，其场景不计入本基线，也不参与 `reconcile-scenarios.mjs` 的三方对账，按该 change 的任务 OS-01–OS-10 与 6.1–6.6 验证。见[对象存储同步场景追溯](../openspec/changes/archive/2026-12-26-design-object-store-library-sync/notes/object-store-scenario-traceability.md)。Requirement 计数只用于审计，不再用整行继承代替场景映射。
 
 ## ci-release-pipeline
 
@@ -392,6 +392,33 @@
 | LD-R18-S03 | 持久状态的常驻形态不得是解析后的 JSON 树 | 常驻占用与序列化字节同量级 | 2.8 | Core | `pnpm verify:scenario -- LD-R18-S03` |
 | LD-R18-S04 | 持久状态的常驻形态不得是解析后的 JSON 树 | 需要结构时按需解析 | 2.4, 2.8 | Core | `pnpm verify:scenario -- LD-R18-S04` |
 | LD-R18-S05 | 持久状态的常驻形态不得是解析后的 JSON 树 | 非法载荷可诊断失败 | 2.2, 2.8 | Core | `pnpm verify:scenario -- LD-R18-S05` |
+| LD-R19-S01 | LD-16 自动维护写入的目录权威提交与索引一致性 | 维护移除经目录提交同步删除磁盘文件与索引项 | 3.1, 3.2 | Core | `pnpm verify:scenario -- LD-R19-S01` |
+| LD-R19-S02 | LD-16 自动维护写入的目录权威提交与索引一致性 | 维护不得绕过目录提交直接删除或改写被索引文件 | 5.2, 5.6 | Core | `pnpm verify:scenario -- LD-R19-S02` |
+| LD-R19-S03 | LD-16 自动维护写入的目录权威提交与索引一致性 | 提交标记发布前中断保留原文件与原索引 | 3.4 | Core | `pnpm verify:scenario -- LD-R19-S03` |
+| LD-R19-S04 | LD-16 自动维护写入的目录权威提交与索引一致性 | 提交标记后索引发布前中断由重放收敛到同一结果 | 3.4 | Core | `pnpm verify:scenario -- LD-R19-S04` |
+| LD-R19-S05 | LD-16 自动维护写入的目录权威提交与索引一致性 | 磁盘或索引摘要偏离期望时拒绝移除并保留原件 | 3.2 | Core | `pnpm verify:scenario -- LD-R19-S05` |
+| LD-R19-S06 | LD-16 自动维护写入的目录权威提交与索引一致性 | 索引或磁盘单侧存在且摘要可核对的目标可安全收敛 | 3.1, 3.2 | Core | `pnpm verify:scenario -- LD-R19-S06` |
+| LD-R19-S07 | LD-16 自动维护写入的目录权威提交与索引一致性 | 目录已提交而投影失败保留操作身份并可重试 | 4.1, 4.2 | Core | `pnpm verify:scenario -- LD-R19-S07` |
+| LD-R19-S08 | LD-16 自动维护写入的目录权威提交与索引一致性 | 冲突或非法的移除声明在发布前被拒绝 | 2.1, 2.2 | Core | `pnpm verify:scenario -- LD-R19-S08` |
+| LD-R19-S09 | LD-16 自动维护写入的目录权威提交与索引一致性 | 维护提交与投影的分层与交付验收契约 | 2.2, 5.6, 7.7 | Core | `pnpm verify:scenario -- LD-R19-S09` |
+| LD-R20-S01 | LD-17 墓碑与被压制记录的覆盖快照一致性 | 墓碑不被后续非墓碑记录覆盖 | 3.3, 4.2 | Core | `pnpm verify:scenario -- LD-R20-S01` |
+| LD-R20-S02 | LD-17 墓碑与被压制记录的覆盖快照一致性 | 墓碑保留时退休被压制记录文件不影响墓碑 | 3.3, 5.5, 6.4 | Core | `pnpm verify:scenario -- LD-R20-S02` |
+| LD-R20-S03 | LD-17 墓碑与被压制记录的覆盖快照一致性 | 满足保留期与设备确认的墓碑经提交退休 | 5.5, 6.4 | Core | `pnpm verify:scenario -- LD-R20-S03` |
+| LD-R20-S04 | LD-17 墓碑与被压制记录的覆盖快照一致性 | 同步证据不足或未确认的墓碑保持保留 | 5.2 | Core | `pnpm verify:scenario -- LD-R20-S04` |
+| LD-R20-S05 | LD-17 墓碑与被压制记录的覆盖快照一致性 | 墓碑字节在计划后变化时拒绝删除并报告 | 5.5 | Core | `pnpm verify:scenario -- LD-R20-S05` |
+| LD-R20-S06 | LD-17 墓碑与被压制记录的覆盖快照一致性 | 墓碑退休在增量追赶与覆盖压缩后结果一致 | 4.2, 5.5 | Core | `pnpm verify:scenario -- LD-R20-S06` |
+| LD-R21-S01 | LD-18 Pending 与处置成对回收且不破坏历史分配证据 | 默认关闭自动清理时仅诊断不删除 | 5.2, 5.5 | Core | `pnpm verify:scenario -- LD-R21-S01` |
+| LD-R21-S02 | LD-18 Pending 与处置成对回收且不破坏历史分配证据 | 已终态且有独立凭证的配对记录在同一提交成对移除 | 5.5 | Core | `pnpm verify:scenario -- LD-R21-S02` |
+| LD-R21-S03 | LD-18 Pending 与处置成对回收且不破坏历史分配证据 | 单侧缺失或非终态处置不成对删除 | 5.2 | Core | `pnpm verify:scenario -- LD-R21-S03` |
+| LD-R21-S04 | LD-18 Pending 与处置成对回收且不破坏历史分配证据 | 无类型键或旧证据命名空间的记录不自动回收 | 5.2 | Core | `pnpm verify:scenario -- LD-R21-S04` |
+| LD-R21-S05 | LD-18 Pending 与处置成对回收且不破坏历史分配证据 | 回收年龄按冻结时刻而非文件修改时间判定 | 5.2 | Core | `pnpm verify:scenario -- LD-R21-S05` |
+| LD-R21-S06 | LD-18 Pending 与处置成对回收且不破坏历史分配证据 | 成对提交失败或崩溃时不遗留持久半对状态 | 5.4, 5.5 | Core | `pnpm verify:scenario -- LD-R21-S06` |
+| LD-R22-S01 | LD-19 Checkpoint 分片孤儿回收复用双根引用图单一实现 | 被任一持久根引用的分片不被回收 | 6.3 | Core | `pnpm verify:scenario -- LD-R22-S01` |
+| LD-R22-S02 | LD-19 Checkpoint 分片孤儿回收复用双根引用图单一实现 | 无引用且内容摘要匹配的分片被回收并如实计数 | 6.1, 6.3 | Core | `pnpm verify:scenario -- LD-R22-S02` |
+| LD-R22-S03 | LD-19 Checkpoint 分片孤儿回收复用双根引用图单一实现 | 未引用分片损坏或存在未知证据时全部保留并报错 | 6.3 | Core | `pnpm verify:scenario -- LD-R22-S03` |
+| LD-R22-S04 | LD-19 Checkpoint 分片孤儿回收复用双根引用图单一实现 | 孤儿分片回收在排他写边界内对缺失根保守处理 | 6.3 | Core | `pnpm verify:scenario -- LD-R22-S04` |
+| LD-R22-S05 | LD-19 Checkpoint 分片孤儿回收复用双根引用图单一实现 | 重复实现与无消费者导出按规范清理完毕 | 5.2, 7.1–7.3 | Core | `pnpm verify:scenario -- LD-R22-S05` |
+| LD-R22-S06 | LD-19 Checkpoint 分片孤儿回收复用双根引用图单一实现 | 遗留配置字段不驱动独立的孤儿删除规则 | 5.1, 6.3 | Core | `pnpm verify:scenario -- LD-R22-S06` |
 
 ## library-experience
 
@@ -680,6 +707,17 @@
 | PLL-R07-S07 | 对象资料接续与对账 | 读取支持的旧格式 | 2.3 | Core | `pnpm verify:scenario -- PLL-R07-S07` |
 | PLL-R07-S08 | 对象资料接续与对账 | 重复投影结果稳定 | 4.2a | Core | `pnpm verify:scenario -- PLL-R07-S08` |
 | PLL-R07-S09 | 对象资料接续与对账 | 未解析引用保持原样 | 4.3, 4.5 | Core | `pnpm verify:scenario -- PLL-R07-S09` |
+| PLL-R08-S01 | 维护不得删除显式未收藏状态或伪造成员加入时间 | 从未收藏或取消收藏的记录不被维护删除 | 5.5 | Core | `pnpm verify:scenario -- PLL-R08-S01` |
+| PLL-R08-S02 | 维护不得删除显式未收藏状态或伪造成员加入时间 | 显式 false 状态在接续投影中保持取消收藏结果 | 5.5 | Core | `pnpm verify:scenario -- PLL-R08-S02` |
+| PLL-R08-S03 | 维护不得删除显式未收藏状态或伪造成员加入时间 | 缺失或零加入时间不写入 1970 或推断时间 | 5.5 | Core | `pnpm verify:scenario -- PLL-R08-S03` |
+| PLL-R08-S04 | 维护不得删除显式未收藏状态或伪造成员加入时间 | 已知非零加入时间不被改写且审计只读幂等 | 5.5 | Core | `pnpm verify:scenario -- PLL-R08-S04` |
+| PLL-R08-S05 | 维护不得删除显式未收藏状态或伪造成员加入时间 | 记录质量检查不改变任何索引记录字节 | 5.5 | Core | `pnpm verify:scenario -- PLL-R08-S05` |
+| PLL-R09-S01 | 维护移除与一次性索引修复不破坏对象接续和严格恢复 | 维护移除后接续与重复投影结果稳定 | 6.4 | Core | `pnpm verify:scenario -- PLL-R09-S01` |
+| PLL-R09-S02 | 维护移除与一次性索引修复不破坏对象接续和严格恢复 | 维护不删除未被索引或旧格式的历史对象文件 | 5.5, 6.3 | Core | `pnpm verify:scenario -- PLL-R09-S02` |
+| PLL-R09-S03 | 维护移除与一次性索引修复不破坏对象接续和严格恢复 | 一次性修复默认只读预览且默认拒绝未确认的真实音乐库 | 8.1, 8.4 | Core | `pnpm verify:scenario -- PLL-R09-S03` |
+| PLL-R09-S04 | 维护移除与一次性索引修复不破坏对象接续和严格恢复 | 一次性修复补回与剔除索引项并重算失配摘要 | 8.2, 8.4 | Core | `pnpm verify:scenario -- PLL-R09-S04` |
+| PLL-R09-S05 | 维护移除与一次性索引修复不破坏对象接续和严格恢复 | 一次性修复失败自动回滚且可从备份恢复 | 8.3, 8.4 | Core | `pnpm verify:scenario -- PLL-R09-S05` |
+| PLL-R09-S06 | 维护移除与一次性索引修复不破坏对象接续和严格恢复 | 一次性修复重复执行幂等且不产生新提交 | 8.4 | Core | `pnpm verify:scenario -- PLL-R09-S06` |
 
 ## safe-file-ingestion
 

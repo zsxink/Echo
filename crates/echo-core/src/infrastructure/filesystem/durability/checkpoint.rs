@@ -5,8 +5,10 @@ use super::{
 };
 use crate::domain::ids::LibraryRootId;
 use crate::domain::library::durability::{
-    DurableResource, DurableStateChange, LibraryBatch, LibraryCheckpoint, LibraryReplay,
+    fold_replay_records, fold_replay_states, DurableResource, DurableStateChange, LibraryBatch,
+    LibraryCheckpoint, LibraryReplay, RecordRemoval, StateRemoval,
 };
+use crate::domain::library::SnapshotOrphanCollection;
 use crate::domain::library::{PortableRecordEnvelope, PortableSerialize};
 use crate::error::Error;
 use crate::infrastructure::filesystem::RootRegistry;
@@ -162,7 +164,7 @@ pub(super) fn load(
 }
 
 pub(super) fn state_path(state: &DurableStateChange) -> String {
-    format!("echo/state/{}/{}.json", state.kind.directory(), state.id)
+    crate::domain::library::durability::state_materialized_relative(state.kind, state.id)
 }
 
 pub(super) fn changed_paths(replay: &LibraryReplay, seq: u64) -> Result<BTreeSet<String>, Error> {
@@ -182,20 +184,56 @@ pub(super) fn changed_paths(replay: &LibraryReplay, seq: u64) -> Result<BTreeSet
             result.insert(portable::record_relative(record.record())?);
         }
         result.extend(commit.batch.state.iter().map(state_path));
+        for removal in &commit.batch.record_removals {
+            result.insert(removal.relative_path()?);
+        }
+        for removal in &commit.batch.state_removals {
+            result.insert(removal.relative_path()?);
+        }
     }
     Ok(result)
+}
+
+/// The upserts and removals one materialization step must apply.
+pub(super) struct MaterializeDelta<'a> {
+    pub(super) records: &'a [PortableRecordEnvelope],
+    pub(super) state: &'a [DurableStateChange],
+    pub(super) record_removals: &'a [RecordRemoval],
+    pub(super) state_removals: &'a [StateRemoval],
+}
+
+impl<'a> MaterializeDelta<'a> {
+    pub(super) fn from_batch(batch: &'a LibraryBatch) -> Self {
+        Self {
+            records: &batch.records,
+            state: &batch.state,
+            record_removals: &batch.record_removals,
+            state_removals: &batch.state_removals,
+        }
+    }
+
+    pub(super) const fn image(
+        records: &'a [PortableRecordEnvelope],
+        state: &'a [DurableStateChange],
+    ) -> Self {
+        Self {
+            records,
+            state,
+            record_removals: &[],
+            state_removals: &[],
+        }
+    }
 }
 
 pub(super) fn materialize(
     registry: &RootRegistry,
     root: LibraryRootId,
-    records: &[PortableRecordEnvelope],
-    state: &[DurableStateChange],
+    delta: &MaterializeDelta<'_>,
     files: &mut BTreeMap<String, String>,
     hook: &mut Hook<'_>,
 ) -> Result<(), Error> {
     let mut directories = io::DirectorySyncSet::default();
-    for (index, record) in records.iter().enumerate() {
+    for (index, record) in delta.records.iter().enumerate() {
         hook("record", index)?;
         let path = portable::record_relative(record.record())?;
         let bytes = portable::encode(record, portable::MAX_RECORD_BYTES)?;
@@ -210,7 +248,7 @@ pub(super) fn materialize(
             &mut directories,
         )?;
     }
-    for (index, state) in state.iter().enumerate() {
+    for (index, state) in delta.state.iter().enumerate() {
         hook("state", index)?;
         let path = state_path(state);
         let bytes = portable::encode(state, LIMIT)?;
@@ -225,29 +263,125 @@ pub(super) fn materialize(
             &mut directories,
         )?;
     }
+    let mut removed = 0_usize;
+    for removal in delta.record_removals {
+        remove_materialized(
+            registry,
+            root,
+            &removal.relative_path()?,
+            files,
+            hook,
+            &mut directories,
+            &mut removed,
+        )?;
+    }
+    for removal in delta.state_removals {
+        remove_materialized(
+            registry,
+            root,
+            &removal.relative_path()?,
+            files,
+            hook,
+            &mut directories,
+            &mut removed,
+        )?;
+    }
     // The subsequent checkpoint is the visibility boundary for the entire
     // materialization. Sync each shared ancestor once before publishing it.
     directories.sync(registry, root, "materialization", hook)
+}
+
+fn remove_materialized(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+    path: &str,
+    files: &mut BTreeMap<String, String>,
+    hook: &mut Hook<'_>,
+    directories: &mut io::DirectorySyncSet,
+    removed: &mut usize,
+) -> Result<(), Error> {
+    let full = portable::path(registry, root, path)?;
+    match std::fs::remove_file(&full) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(Error::io("remove materialized file", error, &full)),
+    }
+    if let Some(parent) = full.parent() {
+        directories.include_ancestors(registry, root, parent)?;
+    }
+    files.remove(path);
+    hook("remove", *removed)?;
+    *removed += 1;
+    Ok(())
+}
+
+/// Drop index entries absent from a leading coverage image and idempotently
+/// unlink only those tracked paths. Unindexed legacy files are never touched.
+pub(super) fn align_materialized_paths(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+    records: &[PortableRecordEnvelope],
+    state: &[DurableStateChange],
+    files: &mut BTreeMap<String, String>,
+    hook: &mut Hook<'_>,
+) -> Result<(), Error> {
+    let mut image_paths = BTreeSet::new();
+    for record in records {
+        image_paths.insert(portable::record_relative(record.record())?);
+    }
+    for state in state {
+        image_paths.insert(state_path(state));
+    }
+    let removed_paths: Vec<String> = files
+        .keys()
+        .filter(|path| !image_paths.contains(*path))
+        .cloned()
+        .collect();
+    if removed_paths.is_empty() {
+        return Ok(());
+    }
+    let mut directories = io::DirectorySyncSet::default();
+    for (index, path) in removed_paths.iter().enumerate() {
+        let full = portable::path(registry, root, path)?;
+        match std::fs::remove_file(&full) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(Error::io("remove stale materialized file", error, &full));
+            }
+        }
+        if let Some(parent) = full.parent() {
+            directories.include_ancestors(registry, root, parent)?;
+        }
+        files.remove(path);
+        hook("remove", index)?;
+    }
+    directories.sync(registry, root, "alignment", hook)
 }
 
 /// Advance the in-memory materialization index for a journal-only commit.
 /// These hashes are capacity metadata until the background materializer writes
 /// the actual files and publishes a checkpoint.
 pub(super) fn track(
-    records: &[PortableRecordEnvelope],
-    state: &[DurableStateChange],
+    batch: &LibraryBatch,
     files: &mut BTreeMap<String, String>,
 ) -> Result<(), Error> {
-    for record in records {
+    for record in &batch.records {
         let bytes = portable::encode(record, portable::MAX_RECORD_BYTES)?;
         files.insert(
             portable::record_relative(record.record())?,
             blake3::hash(&bytes).to_hex().to_string(),
         );
     }
-    for state in state {
+    for state in &batch.state {
         let bytes = portable::encode(state, LIMIT)?;
         files.insert(state_path(state), blake3::hash(&bytes).to_hex().to_string());
+    }
+    for removal in &batch.record_removals {
+        files.remove(&removal.relative_path()?);
+    }
+    for removal in &batch.state_removals {
+        files.remove(&removal.relative_path()?);
     }
     Ok(())
 }
@@ -422,24 +556,7 @@ pub(super) fn compact(
     io::publish(registry, root, ANCHOR, &published, false, "coverage", hook)?;
     // The full graph (both roots and every referenced leaf) is re-flushed before
     // destructive GC. A visible root alone is not proof after an interrupted sync.
-    let materialized = super::materialization_checkpoint(registry, root)?;
-    let coverage_roots: Vec<_> = coverage
-        .record_snapshot
-        .iter()
-        .chain(coverage.state_snapshot.iter())
-        .chain(coverage.resource_snapshot.iter())
-        .collect();
-    let materialized_roots: Vec<_> = materialized.files_snapshot.iter().collect();
-    snapshot::collect(
-        registry,
-        root,
-        &[
-            (ANCHOR, &coverage_roots),
-            (super::CHECKPOINT, &materialized_roots),
-        ],
-        hook,
-    )?;
-    drop(materialized);
+    collect_published_orphans(registry, root, hook)?;
     // Receipts and the coverage image retain every user resource declaration;
     // media, candidate/conflict originals and unfinished publications are held.
     cleanup_covered(registry, cache, root, seq, hook)?;
@@ -458,47 +575,37 @@ pub(super) fn compact(
 /// The values are borrowed: a merge is a read of the replay, and the caller
 /// decides whether it publishes the merged values or only measures them.
 #[derive(Default)]
-struct Contents<'a> {
-    records: BTreeMap<String, &'a PortableRecordEnvelope>,
-    states: BTreeMap<String, &'a DurableStateChange>,
-    resources: BTreeMap<String, &'a DurableResource>,
+pub(super) struct Contents<'a> {
+    pub(super) records: BTreeMap<String, &'a PortableRecordEnvelope>,
+    pub(super) states: BTreeMap<String, &'a DurableStateChange>,
+    pub(super) resources: BTreeMap<String, &'a DurableResource>,
 }
 impl<'a> Contents<'a> {
-    fn merge(replay: &'a LibraryReplay, extra: Option<&'a LibraryBatch>) -> Result<Self, Error> {
-        let mut result = Self::default();
-        let baseline = replay
-            .checkpoint
-            .iter()
-            .map(|image| (&image.records, &image.state, &image.resources));
-        let suffix = replay
-            .commits
-            .iter()
-            .map(|commit| &commit.batch)
-            .chain(extra)
-            .map(|batch| (&batch.records, &batch.state, &batch.resources));
-        for (records, changes, resources) in baseline.chain(suffix) {
-            for record in records {
-                result.records.insert(
-                    serde_json::to_string(&record.record().object_key()?).map_err(|e| {
-                        Error::unavailable_with_source(
-                            "coverage key",
-                            "cannot encode typed object",
-                            e,
-                        )
-                    })?,
-                    record,
-                );
-            }
-            for state in changes {
-                result.states.insert(state.storage_key()?, state);
-            }
-            for resource in resources {
-                result
-                    .resources
-                    .insert(resource.relative_path.clone(), resource);
+    pub(super) fn merge(
+        replay: &'a LibraryReplay,
+        extra: Option<&'a LibraryBatch>,
+    ) -> Result<Self, Error> {
+        let mut resources = BTreeMap::new();
+        if let Some(image) = &replay.checkpoint {
+            for resource in &image.resources {
+                resources.insert(resource.relative_path.clone(), resource);
             }
         }
-        Ok(result)
+        for commit in &replay.commits {
+            for resource in &commit.batch.resources {
+                resources.insert(resource.relative_path.clone(), resource);
+            }
+        }
+        if let Some(batch) = extra {
+            for resource in &batch.resources {
+                resources.insert(resource.relative_path.clone(), resource);
+            }
+        }
+        Ok(Self {
+            records: fold_replay_records(replay, extra)?,
+            states: fold_replay_states(replay, extra)?,
+            resources,
+        })
     }
 }
 
@@ -533,7 +640,82 @@ pub(super) fn preflight_capacity(
     for state in &batch.state {
         files.insert(Cow::Owned(state_path(state)), Cow::Owned("0".repeat(64)));
     }
+    for removal in &batch.record_removals {
+        files.remove(removal.relative_path()?.as_str());
+    }
+    for removal in &batch.state_removals {
+        files.remove(removal.relative_path()?.as_str());
+    }
     snapshot::preflight(&files).map(drop)
+}
+
+/// Assemble the references of every actually present durable root.
+fn published_root_snapshots(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+) -> Result<Vec<(&'static str, Vec<snapshot::Snapshot>)>, Error> {
+    let mut roots = Vec::new();
+    if let Some(raw) = portable::read(registry, root, ANCHOR, LIMIT)? {
+        let coverage: Coverage = decode(&raw)?;
+        let mut snapshots = Vec::new();
+        if coverage.version == 2 {
+            if let (Some(records), Some(states), Some(resources)) = (
+                coverage.record_snapshot,
+                coverage.state_snapshot,
+                coverage.resource_snapshot,
+            ) {
+                snapshots = vec![records, states, resources];
+            }
+        }
+        roots.push((ANCHOR, snapshots));
+    }
+    if portable::read(registry, root, super::CHECKPOINT, LIMIT)?.is_some() {
+        let materialized = super::materialization_checkpoint(registry, root)?;
+        roots.push((
+            super::CHECKPOINT,
+            materialized.files_snapshot.into_iter().collect(),
+        ));
+    }
+    Ok(roots)
+}
+
+/// Collect unreferenced leaves using the shared two-root reference graph.
+fn collect_published_orphans(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+    hook: &mut Hook<'_>,
+) -> Result<snapshot::SnapshotCollectionStats, Error> {
+    let roots = published_root_snapshots(registry, root)?;
+    if roots.is_empty() {
+        return Ok(snapshot::SnapshotCollectionStats {
+            removed_files: 0,
+            removed_bytes: 0,
+        });
+    }
+    let reference_lists: Vec<(&str, Vec<&snapshot::Snapshot>)> = roots
+        .iter()
+        .map(|(path, snapshots)| (*path, snapshots.iter().collect()))
+        .collect();
+    let slices: Vec<(&str, &[&snapshot::Snapshot])> = reference_lists
+        .iter()
+        .map(|(path, snapshots)| (*path, snapshots.as_slice()))
+        .collect();
+    snapshot::collect(registry, root, &slices, hook)
+}
+
+/// Strictly audit and catch up, then collect unreferenced checkpoint chunks.
+pub(super) fn collect_orphans(
+    registry: &RootRegistry,
+    cache: &super::ValidationCache,
+    root: LibraryRootId,
+    hook: &mut Hook<'_>,
+) -> Result<SnapshotOrphanCollection, Error> {
+    let _ = super::begin_edit(registry, cache, root, None, None, true, true, hook)?;
+    let stats = collect_published_orphans(registry, root, hook)?;
+    Ok(SnapshotOrphanCollection {
+        deleted_count: stats.removed_files,
+        space_saved: stats.removed_bytes,
+    })
 }
 
 pub(super) fn cleanup_covered(

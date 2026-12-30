@@ -18,6 +18,7 @@ mod payload_reading;
 mod portable_fields;
 mod publications;
 mod receipts;
+mod removal;
 mod residency;
 
 fn namespace(epoch: u64) -> StateNamespace {

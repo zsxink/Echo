@@ -133,6 +133,12 @@ fn sync_host_applied_checkpoint_validates_binding_prefix_and_digest_then_advance
     assert_eq!(host.report(generation, host.first), Outcome::Accepted);
     assert_eq!(changes(), before);
     assert_eq!(host.stored(), (2, generation));
+    let progress = host
+        .database
+        .host_applied_sync_progress(host.first.binding)
+        .unwrap();
+    assert_eq!(progress.len(), 1);
+    assert_eq!(progress[0].checkpoint, host.second);
     host.database
         .writer
         .run(|connection| {
@@ -149,6 +155,11 @@ fn sync_host_applied_checkpoint_validates_binding_prefix_and_digest_then_advance
         host.report(generation, host.second),
         Outcome::InvalidCheckpoint
     );
+    let progress = host
+        .database
+        .host_applied_sync_progress(host.first.binding)
+        .unwrap();
+    assert_eq!(progress[0].checkpoint.sequence, CommitSeq::GENESIS);
 }
 
 #[test]

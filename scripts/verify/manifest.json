@@ -5876,6 +5876,462 @@
       "delegatedTo": "workspace-test"
     },
     {
+      "id": "LD-R19-S01",
+      "title": "维护移除经目录提交同步删除磁盘文件与索引项",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "removal_commit_removes_disk_file_and_index_entry"
+        },
+        {
+          "kind": "rust",
+          "target": "removal_commit_preserves_unrelated_index_entries_and_strict_recover"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R19-S02",
+      "title": "维护不得绕过目录提交直接删除或改写被索引文件",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "domain_maintenance_sources_do_not_reference_std_fs"
+        },
+        {
+          "kind": "rust",
+          "target": "domain_maintenance_fs_guard_rejects_injected_fs_calls"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R19-S03",
+      "title": "提交标记发布前中断保留原文件与原索引",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "removal_crash_before_marker_preserves_file_and_index"
+        },
+        {
+          "kind": "rust",
+          "target": "removal_prepared_only_failure_does_not_mutate_materialized_files"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R19-S04",
+      "title": "提交标记后索引发布前中断由重放收敛到同一结果",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "removal_crash_mid_unlink_recovers_to_removed_state"
+        },
+        {
+          "kind": "rust",
+          "target": "removal_crash_before_checkpoint_publish_recovers_without_index_drift"
+        },
+        {
+          "kind": "rust",
+          "target": "removal_retry_same_operation_id_after_crash_does_not_duplicate_commit"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R19-S05",
+      "title": "磁盘或索引摘要偏离期望时拒绝移除并保留原件",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "removal_rejects_when_disk_digest_differs_from_expected"
+        },
+        {
+          "kind": "rust",
+          "target": "removal_rejects_when_index_digest_differs_from_expected"
+        },
+        {
+          "kind": "rust",
+          "target": "removal_precondition_failure_publishes_no_prepared_or_marker"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R19-S06",
+      "title": "索引或磁盘单侧存在且摘要可核对的目标可安全收敛",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "removal_drops_dangling_index_entry_when_disk_file_missing"
+        },
+        {
+          "kind": "rust",
+          "target": "removal_removes_matching_unindexed_disk_file_without_index_leftover"
+        },
+        {
+          "kind": "rust",
+          "target": "removal_rejects_target_absent_from_both_index_and_disk"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R19-S07",
+      "title": "目录已提交而投影失败保留操作身份并可重试",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "removal_projection_failure_reports_saved_pending_projection_with_identity"
+        },
+        {
+          "kind": "rust",
+          "target": "removal_projection_retry_removes_retained_sqlite_rows_idempotently"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R19-S08",
+      "title": "冲突或非法的移除声明在发布前被拒绝",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "library_batch_validate_rejects_duplicate_and_overlapping_removals"
+        },
+        {
+          "kind": "rust",
+          "target": "library_batch_validate_rejects_invalid_removal_kinds_and_digests"
+        },
+        {
+          "kind": "rust",
+          "target": "library_batch_allows_tombstone_upsert_with_superseded_live_path_removal"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R19-S09",
+      "title": "维护提交与投影的分层与交付验收契约",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "maintenance_application_and_domain_layers_obey_dependency_direction"
+        },
+        {
+          "kind": "rust",
+          "target": "removal_batch_serde_compatibility_and_legacy_reader_fence"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R20-S01",
+      "title": "墓碑不被后续非墓碑记录覆盖",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "contents_merge_keeps_tombstone_over_later_nontombstone_record"
+        },
+        {
+          "kind": "rust",
+          "target": "compaction_after_tombstone_keeps_incremental_and_rebuilt_sqlite_equal"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R20-S02",
+      "title": "墓碑保留时退休被压制记录文件不影响墓碑",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "retiring_superseded_live_record_file_keeps_tombstone_file_and_index"
+        },
+        {
+          "kind": "rust",
+          "target": "superseded_live_removal_survives_compaction_and_strict_recover"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R20-S03",
+      "title": "满足保留期与设备确认的墓碑经提交退休",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "eligible_confirmed_tombstone_is_retired_via_durable_commit"
+        },
+        {
+          "kind": "rust",
+          "target": "standalone_synced_tombstone_past_retention_is_retired"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R20-S04",
+      "title": "同步证据不足或未确认的墓碑保持保留",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "tombstone_planner_retains_when_sync_state_unknown_or_unconfirmed"
+        },
+        {
+          "kind": "rust",
+          "target": "tombstone_planner_retains_missing_metadata_and_unsynced_devices"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R20-S05",
+      "title": "墓碑字节在计划后变化时拒绝删除并报告",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "tombstone_removal_rejects_when_disk_bytes_change_after_planning"
+        },
+        {
+          "kind": "rust",
+          "target": "maintenance_tombstone_phase_surfaces_conflict_and_preserves_bytes"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R20-S06",
+      "title": "墓碑退休在增量追赶与覆盖压缩后结果一致",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "tombstone_retirement_incremental_and_compaction_have_same_retained_rows"
+        },
+        {
+          "kind": "rust",
+          "target": "tombstone_removal_projection_distinguishes_tombstone_from_live_row"
+        },
+        {
+          "kind": "rust",
+          "target": "maintenance_does_not_touch_legacy_untyped_tombstone_path_files"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R21-S01",
+      "title": "默认关闭自动清理时仅诊断不删除",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "pending_default_config_diagnoses_without_emitting_removals"
+        },
+        {
+          "kind": "rust",
+          "target": "maintenance_default_pending_diagnosis_leaves_files_and_index_unchanged"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R21-S02",
+      "title": "已终态且有独立凭证的配对记录在同一提交成对移除",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "pending_terminal_pair_with_receipt_removes_both_files_and_both_index_entries"
+        },
+        {
+          "kind": "rust",
+          "target": "pending_pair_with_different_file_uuids_is_paired_by_state_key_and_removed_in_one_batch"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R21-S03",
+      "title": "单侧缺失或非终态处置不成对删除",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "pending_planner_retains_unpaired_pending_and_orphan_disposition"
+        },
+        {
+          "kind": "rust",
+          "target": "pending_planner_retains_pair_when_disposition_status_is_pending"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R21-S04",
+      "title": "无类型键或旧证据命名空间的记录不自动回收",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "pending_planner_retains_unscoped_and_legacy_evidence_mutations"
+        },
+        {
+          "kind": "rust",
+          "target": "pending_planner_retains_pairs_without_matching_namespace_receipt_proof"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R21-S05",
+      "title": "回收年龄按冻结时刻而非文件修改时间判定",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "pending_planner_uses_frozen_at_ms_not_file_mtime_for_age"
+        },
+        {
+          "kind": "rust",
+          "target": "pending_planner_rejects_zero_or_future_frozen_at_and_invalid_cleanup_days"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R21-S06",
+      "title": "成对提交失败或崩溃时不遗留持久半对状态",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "pending_pair_removal_crash_before_marker_preserves_both_sides"
+        },
+        {
+          "kind": "rust",
+          "target": "pending_pair_removal_crash_after_first_unlink_recovers_both_sides"
+        },
+        {
+          "kind": "rust",
+          "target": "pending_pair_plans_are_never_split_across_maintenance_batches"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R22-S01",
+      "title": "被任一持久根引用的分片不被回收",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "snapshot_gc_never_removes_leaves_referenced_by_materialized_only_or_coverage_only"
+        },
+        {
+          "kind": "rust",
+          "target": "snapshot_gc_keeps_chunks_old_mtime_referenced_by_both_roots"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R22-S02",
+      "title": "无引用且内容摘要匹配的分片被回收并如实计数",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "snapshot_gc_removes_only_unreferenced_digest_verified_leaves_and_reports_exact_stats"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R22-S03",
+      "title": "未引用分片损坏或存在未知证据时全部保留并报错",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "snapshot_gc_corrupt_unreferenced_leaf_aborts_with_zero_deletions"
+        },
+        {
+          "kind": "rust",
+          "target": "snapshot_gc_unknown_filename_aborts_with_zero_deletions_and_skips_owned_tmp"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R22-S04",
+      "title": "孤儿分片回收在排他写边界内对缺失根保守处理",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "snapshot_gc_fails_fast_when_write_lock_is_held_by_another_owner"
+        },
+        {
+          "kind": "rust",
+          "target": "snapshot_gc_handles_single_existing_root_and_both_roots_absent_safely"
+        },
+        {
+          "kind": "rust",
+          "target": "snapshot_gc_only_scans_checkpoint_chunks_directory"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R22-S05",
+      "title": "重复实现与无消费者导出按规范清理完毕",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "obsolete_maintenance_and_diagnostics_sources_and_exports_are_removed"
+        },
+        {
+          "kind": "rust",
+          "target": "maintenance_diagnostics_ipc_symbols_are_absent_from_workspace_sources"
+        },
+        {
+          "kind": "rust",
+          "target": "scale_allowlist_files_and_trait_method_limits_hold_for_maintenance"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "LD-R22-S06",
+      "title": "遗留配置字段不驱动独立的孤儿删除规则",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "checkpoint_orphan_min_age_hours_deserializes_and_validates_but_never_drives_deletion"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
       "id": "LE-R01-S01",
       "title": "切换全部歌曲",
       "command": "cargo test -p echo-core --all-features",
@@ -9075,6 +9531,162 @@
         {
           "kind": "rust",
           "target": "library_durability_incomplete_or_foreign_local_allocation_stays_unresolved"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "PLL-R08-S01",
+      "title": "从未收藏或取消收藏的记录不被维护删除",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "maintenance_never_deletes_revision_zero_or_unfavorited_favorite_records"
+        },
+        {
+          "kind": "rust",
+          "target": "maintenance_report_records_quality_counts_false_favorites_without_deletion"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "PLL-R08-S02",
+      "title": "显式 false 状态在接续投影中保持取消收藏结果",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "explicit_false_favorite_survives_maintenance_and_corrects_stale_sqlite_true_on_continuation"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "PLL-R08-S03",
+      "title": "缺失或零加入时间不写入 1970 或推断时间",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "maintenance_never_infers_added_at_from_hlc_wall_secs_or_mtime"
+        },
+        {
+          "kind": "rust",
+          "target": "records_quality_reports_missing_added_at_count_without_rewriting_bytes"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "PLL-R08-S04",
+      "title": "已知非零加入时间不被改写且审计只读幂等",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "maintenance_preserves_known_nonzero_added_at_across_two_runs"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "PLL-R08-S05",
+      "title": "记录质量检查不改变任何索引记录字节",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "records_quality_phase_leaves_record_and_index_checkpoint_bytes_identical"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "PLL-R09-S01",
+      "title": "维护移除后接续与重复投影结果稳定",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "continuation_after_maintenance_removals_is_idempotent_and_preserves_uuids"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "PLL-R09-S02",
+      "title": "维护不删除未被索引或旧格式的历史对象文件",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "maintenance_preserves_unindexed_legacy_records_and_untyped_tombstone_files"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "PLL-R09-S03",
+      "title": "一次性修复默认只读预览且默认拒绝未确认的真实音乐库",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "repair_example_dry_run_writes_zero_files_or_lockfiles"
+        },
+        {
+          "kind": "rust",
+          "target": "repair_example_refuses_real_library_without_flag_and_held_write_lock"
+        },
+        {
+          "kind": "rust",
+          "target": "repair_example_refuses_missing_manifest_or_checkpoint_without_creating_dirs"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "PLL-R09-S04",
+      "title": "一次性修复补回与剔除索引项并重算失配摘要",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "repair_example_restores_missing_favorites_reindexes_playlist_items_and_drops_dangling_entries"
+        },
+        {
+          "kind": "rust",
+          "target": "repair_example_preserves_head_digest_and_coverage_checkpoint_bytes"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "PLL-R09-S05",
+      "title": "一次性修复失败自动回滚且可从备份恢复",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "repair_example_auto_rolls_back_on_write_fault_and_on_recover_verification_fault"
+        },
+        {
+          "kind": "rust",
+          "target": "repair_example_rollback_command_is_idempotent_and_restores_exact_bytes"
+        }
+      ],
+      "delegatedTo": "workspace-test"
+    },
+    {
+      "id": "PLL-R09-S06",
+      "title": "一次性修复重复执行幂等且不产生新提交",
+      "command": "cargo test -p echo-core --all-features",
+      "evidence": [
+        {
+          "kind": "rust",
+          "target": "repair_example_second_apply_is_byte_identical_and_creates_no_commits"
         }
       ],
       "delegatedTo": "workspace-test"

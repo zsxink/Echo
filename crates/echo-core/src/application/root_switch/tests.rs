@@ -235,6 +235,8 @@ fn prepare_degrades_to_read_only_on_a_newer_manifest() {
             format_version: crate::domain::library::OBJECT_STORE_COMPRESSED_VERSION + 1,
             library_id: crate::domain::library::LibraryId::from_uuid(uuid::Uuid::new_v4()),
             written_by_app_version: "9.9.9".to_owned(),
+            maintenance_config:
+                crate::domain::library::maintenance_config::MaintenanceConfig::default(),
         },
     );
     let prepared =

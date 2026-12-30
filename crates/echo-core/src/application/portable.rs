@@ -317,6 +317,8 @@ mod tests {
             format_version: crate::domain::library::CURRENT_FORMAT_VERSION + 7,
             library_id: LibraryId::from_uuid(uuid::Uuid::new_v4()),
             written_by_app_version: "9.9.9".to_owned(),
+            maintenance_config:
+                crate::domain::library::maintenance_config::MaintenanceConfig::default(),
         };
         fixture.control.set_manifest(fixture.root, future.clone());
 

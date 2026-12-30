@@ -9,11 +9,12 @@ use crate::domain::{
     ids::LibraryRootId,
     library::{
         durability::{
-            DurableResource, DurableStateChange, LibraryProjectionStatus, LibraryRecoveryRecords,
-            PlaybackEvent, ProjectionTarget, ProjectionUnresolvedReason as Reason, StateKind,
-            StateNamespace, StateTarget, UnresolvedProjectionRecord,
+            prefer_incoming_record, DurableResource, DurableStateChange, LibraryProjectionStatus,
+            LibraryRecoveryRecords, PlaybackEvent, ProjectionTarget,
+            ProjectionUnresolvedReason as Reason, StateKind, StateNamespace, StateTarget,
+            UnresolvedProjectionRecord,
         },
-        PortableRecord, PortableRecordEnvelope,
+        PortableRecord, PortableRecordEnvelope, RecordKind,
     },
     sync::ObjectKey,
 };
@@ -34,7 +35,7 @@ pub(super) fn save(
         let mut effective = envelope.clone();
         if let Some(old) = old {
             let old: PortableRecordEnvelope = serde_json::from_str(&old).map_err(storage)?;
-            if old.record().is_tombstone() && !envelope.record().is_tombstone() {
+            if !prefer_incoming_record(Some(&old), envelope) {
                 continue;
             }
             if let (PortableRecord::PlayStats(before), PortableRecord::PlayStats(after)) =
@@ -108,14 +109,60 @@ fn put(
     Ok(())
 }
 pub(super) fn state_key(state: &DurableStateChange) -> Result<String, Error> {
-    let target = state.key.as_ref().map_or_else(
+    state_key_parts(state.kind, state.id, state.key.as_ref())
+}
+
+/// Encode the durable-state projection key from its typed identity.
+pub(super) fn state_key_parts(
+    kind: StateKind,
+    id: uuid::Uuid,
+    key: Option<&crate::domain::library::durability::StateKey>,
+) -> Result<String, Error> {
+    let target = key.map_or_else(
         || ProjectionTarget::State {
-            state_kind: state.kind,
-            id: state.id,
+            state_kind: kind,
+            id,
         },
         |key| ProjectionTarget::ScopedState { key: key.clone() },
     );
     serde_json::to_string(&target).map_err(storage)
+}
+
+/// Remove the retained rows for a batch's exact record and state removals.
+///
+/// A record removal never deletes a tombstone row unless the target itself is
+/// the tombstone, so retiring a suppressed live path preserves the tombstone
+/// sharing its `object_key`.
+pub(super) fn apply_removals(
+    c: &Connection,
+    root: LibraryRootId,
+    batch: &crate::domain::library::durability::LibraryBatch,
+) -> Result<(), Error> {
+    for removal in &batch.record_removals {
+        let key_json = serde_json::to_string(&removal.object_key()?).map_err(storage)?;
+        if removal.kind == RecordKind::Tombstone {
+            c.execute(
+                "DELETE FROM library_recovery_records WHERE library_root_uuid=?1 AND object_key=?2 AND row_kind='record' AND json_extract(envelope_json,'$.record.type')='tombstone'",
+                params![root.to_string(), key_json],
+            )
+            .map_err(storage)?;
+        } else {
+            c.execute(
+                "DELETE FROM library_recovery_records WHERE library_root_uuid=?1 AND object_key=?2 AND row_kind='record' AND COALESCE(json_extract(envelope_json,'$.record.type'),'') <> 'tombstone'",
+                params![root.to_string(), key_json],
+            )
+            .map_err(storage)?;
+        }
+    }
+    for removal in &batch.state_removals {
+        let key_json = state_key_parts(removal.kind, removal.id, removal.key.as_ref())?;
+        c.execute(
+            "DELETE FROM library_recovery_records WHERE library_root_uuid=?1 AND object_key=?2 AND row_kind='state'",
+            params![root.to_string(), key_json],
+        )
+        .map_err(storage)?;
+    }
+    Ok(())
 }
 pub(super) fn reason(
     c: &Connection,

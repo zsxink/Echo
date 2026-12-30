@@ -58,6 +58,7 @@ rustix = { version = "1", features = ["fs"] }
 # this dev-dependency keeps `tempfile` resolvable there.
 tempfile = { version = "3" }
 proptest = { workspace = true }
+filetime = "0.2"
 
 [lints]
 workspace = true

@@ -366,6 +366,12 @@ fn visit_verified(
     )
 }
 
+/// Exact statistics for one orphan leaf collection pass.
+pub(super) struct SnapshotCollectionStats {
+    pub removed_files: usize,
+    pub removed_bytes: u64,
+}
+
 /// The two current durable roots are the complete graph for snapshot leaves.
 /// Their full historical facts continue to hold all user resources and receipts.
 pub(super) fn collect(
@@ -373,7 +379,7 @@ pub(super) fn collect(
     root: LibraryRootId,
     roots: &[(&str, &[&Snapshot])],
     hook: &mut Hook<'_>,
-) -> Result<(), Error> {
+) -> Result<SnapshotCollectionStats, Error> {
     let mut protected = BTreeSet::new();
     let mut directories = io::DirectorySyncSet::default();
     for (path, snapshots) in roots {
@@ -408,7 +414,12 @@ pub(super) fn collect(
     let folder = portable::path(registry, root, DIRECTORY)?;
     let entries = match std::fs::read_dir(&folder) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(SnapshotCollectionStats {
+                removed_files: 0,
+                removed_bytes: 0,
+            });
+        }
         Err(error) => return Err(Error::io("list snapshot leaves", error, &folder)),
     };
     // Validate every name before deleting anything; unknown evidence is retained.
@@ -435,18 +446,24 @@ pub(super) fn collect(
             if blake3::hash(bytes.as_bytes()).to_hex().as_str() != digest {
                 return Err(invalid("corrupt unreferenced snapshot evidence"));
             }
-            obsolete.push(path);
+            let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+            obsolete.push((path, size));
         }
     }
-    for (index, path) in obsolete.iter().enumerate() {
+    let mut removed_bytes = 0_u64;
+    for (index, (path, size)) in obsolete.iter().enumerate() {
         std::fs::remove_file(path)
             .map_err(|error| Error::io("collect obsolete snapshot leaf", error, path))?;
+        removed_bytes = removed_bytes.saturating_add(*size);
         hook("snapshot_gc:remove", index)?;
     }
     if !obsolete.is_empty() {
         io::sync_ancestors(registry, root, &folder, "snapshot_gc", hook)?;
     }
-    Ok(())
+    Ok(SnapshotCollectionStats {
+        removed_files: obsolete.len(),
+        removed_bytes,
+    })
 }
 
 #[cfg(test)]

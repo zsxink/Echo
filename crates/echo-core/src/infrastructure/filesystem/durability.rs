@@ -4,6 +4,7 @@ mod assets;
 mod checkpoint;
 mod receipt_codec;
 pub(super) mod receipt_maintenance;
+mod removal;
 mod snapshot;
 mod validation_cache;
 mod verified_files;
@@ -22,7 +23,7 @@ use crate::domain::ids::LibraryRootId;
 use crate::domain::library::durability::{
     CommitOutcome, CommitStatus, LibraryBatch, LibraryCheckpoint, LibraryCommit, LibraryReplay,
 };
-use crate::domain::library::LibraryManifest;
+use crate::domain::library::{LibraryManifest, SnapshotOrphanCollection};
 use crate::domain::object_store::evidence::FileStamp;
 use crate::error::Error;
 use serde::{Deserialize, Serialize};
@@ -63,6 +64,22 @@ struct Checkpoint {
     files: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     files_snapshot: Option<snapshot::Snapshot>,
+}
+
+pub(super) fn indexed_file_map(
+    registry: &RootRegistry,
+    root: LibraryRootId,
+) -> Result<BTreeMap<String, String>, Error> {
+    Ok(materialization_checkpoint(registry, root)?.files)
+}
+
+pub(super) fn collect_orphan_checkpoints(
+    registry: &RootRegistry,
+    cache: &ValidationCache,
+    root: LibraryRootId,
+    hook: &mut Hook<'_>,
+) -> Result<SnapshotOrphanCollection, Error> {
+    checkpoint::collect_orphans(registry, cache, root, hook)
 }
 
 fn materialization_checkpoint(
@@ -599,7 +616,11 @@ pub(in crate::infrastructure::filesystem) fn begin_edit(
                     .filter(|c| c.library_commit_seq == checkpoint.seq)
                     .map(|c| c.head_digest.as_str())
             });
-        if expected != checkpoint.head.as_deref() {
+        // A leading coverage anchor supersedes a stale materialization
+        // checkpoint: its image is materialized and the tracked index is
+        // aligned to that image below. The checkpoint's head may refer to a
+        // compacted commit that is no longer in the active suffix.
+        if expected != checkpoint.head.as_deref() && checkpoint.seq >= anchor_seq {
             return Err(invalid("unverifiable materialization checkpoint"));
         }
     }
@@ -635,6 +656,13 @@ pub(in crate::infrastructure::filesystem) fn begin_edit(
         if let Some(image) = &replay.checkpoint {
             io::flush_existing(registry, root, ANCHOR, "coverage_recovery", hook)?;
             checkpoint::materialize(
+                registry,
+                root,
+                &checkpoint::MaterializeDelta::image(&image.records, &image.state),
+                &mut files,
+                hook,
+            )?;
+            checkpoint::align_materialized_paths(
                 registry,
                 root,
                 &image.records,
@@ -686,8 +714,7 @@ pub(in crate::infrastructure::filesystem) fn begin_edit(
         checkpoint::materialize(
             registry,
             root,
-            &commit.batch.records,
-            &commit.batch.state,
+            &checkpoint::MaterializeDelta::from_batch(&commit.batch),
             &mut files,
             hook,
         )?;

@@ -5,11 +5,13 @@ mod adoption;
 mod artist_cover;
 mod change_set;
 mod confirmed;
+mod fold;
 mod frozen;
 mod payload;
 pub mod projection;
 mod publication;
 mod receipt;
+pub(crate) mod removal;
 mod session;
 mod state;
 #[cfg(test)]
@@ -19,12 +21,16 @@ pub use adoption::{
     HistoricalIntent, IntentVerdict, Reconciliation, VerifiedLedgerCommit,
 };
 pub use artist_cover::ArtistCoverState;
+pub use fold::{fold_replay_records, fold_replay_states, prefer_incoming_record};
 pub use frozen::{FrozenMutation, MutationDisposition, MutationOperation, MutationStatus};
 pub use payload::StatePayload;
 pub use projection::{
     LibraryProjectionStatus, LibraryRecoveryRecords, ProjectionTarget, ProjectionUnresolvedReason,
     UnresolvedProjectionRecord,
 };
+use removal::durable_state_storage_key;
+pub(crate) use removal::{record_materialized_relative, state_materialized_relative};
+pub use removal::{RecordRemoval, StateRemoval};
 pub use session::{RecoverySessionRole, SyncRecoveryContext};
 pub use state::{StateKey, StateNamespace, StateTarget};
 
@@ -211,10 +217,7 @@ impl DurableStateChange {
     /// # Errors
     /// Reports canonical key serialization failure. Legacy keys are unchanged.
     pub fn storage_key(&self) -> Result<String, Error> {
-        self.key.as_ref().map_or_else(
-            || serde_json::to_string(&(self.kind, self.id)).map_err(state::encode),
-            StateKey::canonical,
-        )
+        durable_state_storage_key(self.kind, self.id, self.key.as_ref())
     }
 }
 
@@ -262,6 +265,10 @@ pub struct LibraryBatch {
     pub resources: Vec<DurableResource>,
     #[serde(default)]
     pub expected: Vec<ExpectedRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub record_removals: Vec<RecordRemoval>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub state_removals: Vec<StateRemoval>,
 }
 impl LibraryBatch {
     #[must_use]
@@ -279,6 +286,8 @@ impl LibraryBatch {
             state: Vec::new(),
             resources: Vec::new(),
             expected: Vec::new(),
+            record_removals: Vec::new(),
+            state_removals: Vec::new(),
         }
     }
     /// Validate typed targets, identities, preconditions and resource paths.
@@ -291,6 +300,7 @@ impl LibraryBatch {
             return Err(Error::conflict("durable operation identity is nil"));
         }
         Self::validate_contents(self.library_id, &self.records, &self.state, &self.resources)?;
+        removal::validate_batch_removals(self)?;
         let mut expected = BTreeSet::new();
         for item in &self.expected {
             if item.kind == super::RecordKind::Tombstone
