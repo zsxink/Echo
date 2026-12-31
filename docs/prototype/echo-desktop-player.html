@@ -5075,6 +5075,7 @@ function openImmersive({ fromUser = true, immediate = false, focusTarget = null 
   });
 
   state.geometrySettled = false;
+  updateLyricTick(true);
   if (!immediate && !reducedMotion()) {
     el.classList.add("is-entering");
     requestAnimationFrame(() => {

@@ -1,0 +1,95 @@
+prototype-productization browser verification
+date: 2026-12-31T03:15:32.374Z
+node: v24.21.0
+chrome: Chrome/159.0.8154.113
+document: docs/prototype/echo-desktop-player.html
+transport: local HTTP + Chrome DevTools Protocol
+scenario: main shell and shared library tools
+  ok: default appearance is vinyl + light
+  ok: workspace topbar is 52px
+  ok: search and settings are adjacent on the right
+  ok: topbar has no shortcut hint, import action, or prototype strip
+  ok: shared tools render multi-select, sort, locate, and import
+  ok: all: import remains in shared tools, outside topbar
+  ok: recent: import remains in shared tools, outside topbar
+  ok: favorites: import remains in shared tools, outside topbar
+  ok: playlist: import remains in shared tools, outside topbar
+  ok: artists: import remains in shared tools, outside topbar
+  ok: albums: import remains in shared tools, outside topbar
+  ok: artist-detail: import remains in shared tools, outside topbar
+  ok: album-detail: import remains in shared tools, outside topbar
+scenario ok: main shell and shared library tools (13 assertions)
+scenario: vinyl light and dark immersive surfaces
+  ok: light: vinyl surface and background class are active
+  ok: light: vinyl center artwork is 56% and circular
+  ok: light: tonearm top is -21%
+  ok: light: lyric distance alphas are 68/56/46/38
+  ok: dark: vinyl surface and background class are active
+  ok: dark: vinyl center artwork is 56% and circular
+  ok: dark: tonearm top is -21%
+  ok: dark: lyric distance alphas are 58/46/36/28
+scenario ok: vinyl light and dark immersive surfaces (8 assertions)
+scenario: square paused/playing scale and radius
+  ok: paused square scale is 82%
+  ok: square corner radius is 24px
+  ok: square transform transition is 220ms
+  ok: square has no vinyl rotation or tonearm
+  ok: playing square scale is 100%
+  ok: play/pause scale does not change info, lyrics, or stage layout boxes
+scenario ok: square paused/playing scale and radius (6 assertions)
+scenario: appearance module and local theme selection
+  ok: appearance renders exactly vinyl and square cards
+  ok: vinyl is initially selected with both product names visible
+  ok: appearance has no editing, legacy theme, or field editor entry
+  ok: square selection is stored under the prototype appearance key
+  ok: square selection survives a fresh document load
+  ok: restored square card exposes selected semantics
+  ok: switching back to vinyl updates the stored selection
+scenario ok: appearance module and local theme selection (7 assertions)
+scenario: lyrics focus, Escape, and manual scroll follow rules
+  ok: paused immersive open initializes the current lyric line
+  ok: dedicated button enters focus and updates accessible state
+  ok: focus lyrics use 29px current and 20px ordinary lines
+  ok: Escape 1 preserves lyrics focus and immersive player
+  ok: Escape 2 preserves lyrics focus and immersive player
+  ok: queue overlays the immersive surface
+  ok: closing the higher queue layer preserves lyrics focus
+  ok: real CDP wheel changes the lyrics reading position
+  ok: manual scrolling exposes no resume button
+  ok: progress within one lyric line does not scroll again
+  ok: the next current lyric line restores automatic positioning once
+  ok: same-line updates after automatic positioning remain stationary
+scenario ok: lyrics focus, Escape, and manual scroll follow rules (12 assertions)
+scenario: five settings modules and sync overview/details
+  ok: settings exposes general, appearance, sync, shortcuts, and about
+  ok: ArrowRight switches one visible settings panel
+  ok: ArrowLeft returns to general settings
+  ok: general settings defaults to the light immersive background
+  ok: dark background applies immediately and persists locally
+  ok: End opens the branded about module
+  ok: Home returns to the first settings module
+  ok: shortcuts module renders playback shortcuts
+  ok: sync overview has exactly LAN and object-store cards without inline sync action
+  ok: LAN detail opens alone above settings
+  ok: closing LAN detail restores focus to its overview card
+  ok: object-store detail opens without a simultaneous LAN detail
+  ok: closing object-store detail restores focus to its card
+  ok: closing settings restores focus to the topbar trigger
+scenario ok: five settings modules and sync overview/details (14 assertions)
+scenario: all registered hash deep links
+  ok: #player opens its registered destination
+  ok: #settings opens its registered destination
+  ok: #settings-general opens its registered destination
+  ok: #settings-appearance opens its registered destination
+  ok: #settings-sync opens its registered destination
+  ok: #settings-shortcuts opens its registered destination
+  ok: #settings-about opens its registered destination
+  ok: #lan opens its registered destination
+  ok: #object-store opens its registered destination
+  ok: #object-config opens its registered destination
+  ok: #object-maint opens its registered destination
+scenario ok: all registered hash deep links (11 assertions)
+  ok: Runtime.exceptionThrown count is zero (0)
+  ok: console.error count is zero (0)
+ok prototype-productization: 73/73 assertions passed; 11/11 registered hash deep links; 0 JS exceptions; 0 console.error
+cleanup: Chrome stopped; temporary profile and local HTTP server removed

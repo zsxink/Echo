@@ -10,6 +10,7 @@
 - 视觉来源保持不变：`docs/prototype/echo-modern-ui.html` 与 `docs/prototype/echo-modern-ui.md` 本次未修改；不依赖 `artifacts/drafts/`。
 - 保留旧提取器 5 个行首锚点（顺序与列 0 位置不变）与 5 个 `/* @product-css:<name> */` 注释标记，使旧 `prototype-css-drift.mjs` 报「文件内容 drift」而非「anchor not found」。
 - 第 1 组约束边界：未修改 `apps/desktop/src/`、`apps/desktop/src/styles/*.css`、`scripts/extract-prototype-css.mjs`、`.github/workflows`、`openspec/specs/**` 以及本 change 与各 change 的 `specs/` delta。
+- 本次复核的可重复验证发现一个暂停态缺陷：`player=paused#player` 打开时播放 ticker 不执行，旧 `openImmersive` 因而没有初始化 `.lyric-line.is-current`。现仅在 `openImmersive` 设置 `state.geometrySettled = false` 后补一次 `updateLyricTick(true)`，让暂停打开也初始化当前行并保持后续几何定位规则；新增浏览器断言覆盖该回归。
 
 ## 2. 产品边界与 16 项要求落实摘要
 
@@ -35,25 +36,47 @@
 
 ## 4. 实际运行的验证命令与结果
 
-以下命令均在仓库根目录实际执行：
+以下命令均在仓库根目录实际执行。本次复核新增的可重复浏览器验证单独列出命令、原始日志和实际覆盖；未标注本次复核的行保留第 1 组历史执行记录，不冒充重新运行：
 
 | 命令 / 检查 | 退出码 | 实测结果 |
 | --- | --- | --- |
 | `node scripts/verify/checks/prototype-css-drift.mjs` | **1（预期暂红）** | 输出：`FAIL prototype css drift: tokens.css, shell.css, library.css, player.css, responsive.css differ from the prototypes.`。属于预期的**文件内容 drift**（说明 5 个旧行首锚点全部被成功提取，未出现 `anchor not found` 或提取失败）。第 1 组刻意不重生成 `src/styles/*.css`，待第 2.1–2.4 组改提取器并整理级联后恢复绿色。 |
 | `node scripts/verify/checks/task-12.4.mjs --static-only` | 0 | `ok 12.4: three-theme WCAG 2.2 AA contrast verified; reduced-motion and playing-vinyl exception verified (static-only)`。 |
 | `pnpm --dir apps/desktop test` | 0 | Test Files **73 passed (73)**；Tests **697 passed (697)**；0 failed。`not wrapped in act` 告警 **75** 条，与 1.2 基线完全一致（基线同为 73 文件 / 697 用例 / 75 条 `act` 告警）。 |
-| `pnpm --dir apps/desktop test:e2e` | 0 | `ok 13.1`：17 条 `ok:` 断言全部通过，与基线一致。 |
+| 本次复核重跑：`pnpm --dir apps/desktop test:e2e` | **0** | `ok 13.1`：17 条 `ok:` 断言全部通过，与基线一致。 |
 | `cargo test -p echo-desktop platform::local_state` | 0 | `35 passed; 0 failed; 0 ignored; 530 filtered out`（其余集成测试 target 为 0 matched），与基线一致。 |
 | 静态产物自检（构建时断言） | 0 | 单 `<style>`、单 `<script>`；5 个行首锚点顺序正确；5 个 `@product-css:*` 标记齐全；全文件 0 双花括号占位字面量、0 `/Users/` 路径、0 旧主题色词、0 `mix-blend-mode`、0 原型切换条标识、0 原生确认调用。 |
-| Chrome headless + Node 24 CDP §5.1 十项检查矩阵 | 0 | **146 / 146 条断言通过**（矩阵 1–5 共 47 条，矩阵 6–10 共 99 条），`Runtime.exceptionThrown` 与 `console.error` 均为 **0**。 |
-| Chrome headless + Node 24 CDP §1.11 URL 参数与 hash 深链全覆盖 | 0 | **188 项检查全部通过（0 失败）**，覆盖表中所有参数的每个取值、旧主题 URL 值升级、旧 localStorage 键迁移、`themeSave=fail` 回滚、`normOn=1`、11 个 hash 深链；0 异常、0 `console.error`。 |
-| Chrome headless + Node 24 CDP 补充交互回归 | 0 | 播放栏歌手链接跳转清理与返回来源歌单、临时项纯文本副标题与导入反馈、歌手链接不嵌套、普通/沉浸链接配色、沉浸下工作区 inert 而播放栏可用、普通 Escape 与减少动画收起焦点恢复、hash 深链关闭后手动重开、全局 Space/M/⌘F/⌘,、多次开关浮层后静态容器仍在 DOM、`window.confirm` 计数为 0，全部通过，0 JS 异常。 |
+| 本次复核：`set -o pipefail; node scripts/verify/checks/prototype-productization.mjs 2>&1 \| tee openspec/changes/modernize-desktop-ui-and-themes/evidence/prototype-productization-browser.log.txt` | **0** | Node `v24.21.0`、Chrome `159.0.8154.113`，本地 HTTP + headless Chrome CDP；**73 / 73 条断言通过，11 / 11 个已登记 hash 深链通过，0 JS 异常、0 `console.error`**。原始输出：[prototype-productization-browser.log.txt](prototype-productization-browser.log.txt)。 |
+| 本次复核：`pnpm exec openspec validate modernize-desktop-ui-and-themes --strict` | **0** | `Change 'modernize-desktop-ui-and-themes' is valid`。 |
+| 历史记录：Chrome headless + Node 24 CDP §5.1 十项检查矩阵 | 历史原文记为 0 | 历史原文称 **146 / 146**（矩阵 1–5 共 47 条、矩阵 6–10 共 99 条）且浏览器错误为 0，但仓库未保留对应脚本或原始日志，当前无法独立复现，**不列为本次复核通过结果**。本次新脚本的 73 条断言是独立实际覆盖，不是该 146 项矩阵的重跑计数。 |
+| 历史记录：Chrome headless + Node 24 CDP §1.11 URL 参数与 hash 深链全覆盖 | 历史原文记为 0 | 历史原文称 **188 / 188**，包括所有 URL 参数取值、旧主题 URL 值与 localStorage 迁移、`themeSave=fail`、`normOn=1` 和 11 个 hash。对应脚本与原始日志未保留，当前无法独立复现。本次仅新验 **11 / 11 hash**；上述每个 URL 参数取值、旧值迁移、保存失败回滚和 `normOn=1` **未在本次新脚本中运行，不记为通过**。 |
+| 历史记录：Chrome headless + Node 24 CDP 补充交互回归 | 历史原文记为 0 | 历史原文称歌手链接与返回、临时项与导入反馈、链接嵌套/配色、inert、普通 Escape、减少动画焦点恢复、深链关闭后重开、全局快捷键、静态容器与 `window.confirm=0` 均通过。对应脚本与原始日志未保留；这些补充项**未由本次 73 条断言完整重跑，不记为本次通过**。 |
 
-## 5. 浏览器检查的页面、状态与视觉确认
+### 4.1 本次可重复脚本的实际覆盖
 
-浏览器通过 `Page.navigate` 打开 `file://` 原型（无 dev server、无构建依赖），使用 `Input.dispatchMouseEvent`/`Input.dispatchKeyEvent` 模拟真实点击、滚轮与键盘，`Emulation.setDeviceMetricsOverride` 切换视口，`Emulation.setEmulatedMedia` 模拟 `prefers-reduced-motion`，并用 `Page.captureScreenshot` 截图到 `/tmp/echo-1.4-*.png`（不入库），逐张用图像查看工具人工检查。
+运行脚本：`node scripts/verify/checks/prototype-productization.mjs`（Node ≥22；默认使用本机 Google Chrome，可用 `CHROME_PATH` 指定其他 Chrome/Chromium）。脚本启动随机端口的本地 HTTP server 和带临时 profile 的 headless Chrome，使用真实 CDP 鼠标、键盘与滚轮输入；结束时停止 Chrome、删除临时 profile 并关闭 server。任何求值、点击、等待或断言失败都会非零退出。保存同一份原始日志的完整可复制命令为：
 
-人工查看过截图的页面与状态（均符合视觉预期）：
+```bash
+set -o pipefail; node scripts/verify/checks/prototype-productization.mjs 2>&1 | tee openspec/changes/modernize-desktop-ui-and-themes/evidence/prototype-productization-browser.log.txt
+```
+
+| 场景 | 实际断言数 | 覆盖内容 |
+| --- | ---: | --- |
+| 主界面与共享工具区 | 13 | 默认黑胶 + 素白、52px 顶栏、搜索/设置相邻、无顶栏导入/快捷键提示、工具区多选/排序/定位/导入，以及 8 个登记视图路由的共享导入位置。 |
+| 黑胶素白/深邃 | 8 | 两种背景类、中央封面 56% 与圆形裁切、唱臂 `top:-21%`、歌词距离透明度 68/56/46/38 与 58/46/36/28。 |
+| 方寸律动 | 6 | 暂停 82%、播放 100%、24px 圆角、220ms 过渡、无唱臂/唱片旋转、信息/歌词/舞台布局盒不变。 |
+| 双主题外观页 | 7 | 仅两张主题卡与选中语义、无编辑/旧主题/字段编辑入口、选择写入本机键、重新加载恢复、切回黑胶。 |
+| 歌词专注与滚动 | 12 | 暂停打开初始化当前行、专用按钮与 ARIA、专注字号、两次 Escape 保持专注与沉浸、队列更高层先关、真实滚轮、同行不重复滚动、下一当前行恢复定位一次、无回到当前行按钮。 |
+| 设置与同步 | 14 | 五模块及键盘切换、默认素白与切换深邃、关于/快捷键内容、同步双概览卡、LAN/ObjectStore 单详情与焦点恢复。 |
+| 全部已登记 hash | 11 | `#player`、`#settings`、五个具体设置 hash、`#lan`、`#object-store`、`#object-config`、`#object-maint`。 |
+| 浏览器错误门禁 | 2 | `Runtime.exceptionThrown=0`、`console.error=0`。 |
+| **合计** | **73** | 计数由脚本实际成功断言逐条累计，完整明细见上方原始日志。 |
+
+## 5. 第 1 组历史人工视觉检查记录
+
+本节保留第 1 组人工截图检查的历史记录，不作为本次新增脚本的原始日志或通过计数。当时浏览器通过 `Page.navigate` 打开 `file://` 原型（无 dev server、无构建依赖），使用 `Input.dispatchMouseEvent`/`Input.dispatchKeyEvent` 模拟真实点击、滚轮与键盘，`Emulation.setDeviceMetricsOverride` 切换视口，`Emulation.setEmulatedMedia` 模拟 `prefers-reduced-motion`，并用 `Page.captureScreenshot` 截图到 `/tmp/echo-1.4-*.png`（未入库），逐张用图像查看工具人工检查；对应临时脚本与截图未保留，不能由本节文字重新执行。本次新增脚本使用本地 HTTP，只做上表列明的 DOM、计算样式和交互断言，不重新生成或人工复核这些截图。
+
+历史人工查看过截图的页面与状态（当时记录为符合视觉预期）：
 
 - 主界面默认（`echo-vinyl` + 素白浅色工作区，交通灯与品牌区错开、52px 顶栏、右端搜索与设置、工具区多选/排序/定位/导入、中性循环按钮、播放栏）与 Windows 三键主界面、歌手目录详情（「返回」文字与侧栏「歌手」高亮）。
 - 导入预览、导入已保存待更新结果对话框（含「恢复此项」）。
