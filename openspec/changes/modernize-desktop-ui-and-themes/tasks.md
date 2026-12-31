@@ -11,7 +11,7 @@
 
 - [x] 2.1 重构 `scripts/extract-prototype-css.mjs` 为稳定注释锚点切片，保留独立 notch 生成路径；运行 `node scripts/extract-prototype-css.mjs` 和 `node scripts/verify/checks/prototype-css-drift.mjs`，验证六个生成 CSS 文件可重复且字节一致。
 - [x] 2.2 把新原型颜色整理为工作区、内容、强调、边框、材质、沉浸和歌词语义 token，替换旧三主题块与未分类固定色；运行 token 引用检查，确认不存在 `cobalt`、`turquoise`、旧 coral 选择器或未定义的 `--p-*` 残留。
-- [ ] 2.3 更新 `scripts/verify/checks/task-12.4.mjs`，从“三主题对比度”改为双内置主题、歌词层级、焦点及减少动画检查；运行 `node scripts/verify/checks/task-12.4.mjs --static-only`，确认正文 4.5:1、大号文字/关键图标 3:1 和黑胶旋转例外可验证。
+- [x] 2.3 更新 `scripts/verify/checks/task-12.4.mjs`，从“三主题对比度”改为双内置主题、歌词层级、焦点及减少动画检查；运行 `node scripts/verify/checks/task-12.4.mjs --static-only`，确认正文 4.5:1、大号文字/关键图标 3:1 和黑胶旋转例外可验证。
 - [ ] 2.4 整理 `main.tsx` 的 CSS 级联及 `artwork.css` / `app-extras.css` 职责，删除被新原型替代的覆盖声明并更新注释；运行 `pnpm --dir apps/desktop typecheck`、`pnpm --dir apps/desktop build` 与原型漂移检查，确认没有重复事实来源或失效 import。
 
 ## 3. 默认界面垂直迁移

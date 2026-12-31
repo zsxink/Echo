@@ -180,6 +180,7 @@ body.player-mode-dark {
   --player-glow-2: #3d1e2b;
   --player-tint: #e06a4c;
   --player-on: #fbf3ef;
+  --accent-strong: var(--player-tint);
   --lyric-edge-mask: linear-gradient(to bottom, transparent 0%, var(--lyric-mask-ink) 14%, var(--lyric-mask-ink) 84%, transparent 100%);
   --lyric-alpha-1: 58%;
   --lyric-alpha-2: 46%;
