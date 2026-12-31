@@ -1,138 +1,236 @@
-/* Echo design tokens, three-theme system and base reset.
+/* Echo semantic design tokens and base reset.
  *
  * Verbatim from docs/prototype/echo-desktop-player.html (the visual source of
  * truth). Do not hand-edit declarations here: change the prototype and re-run
  * `node scripts/extract-prototype-css.mjs` so the app cannot drift from it.
- * Theme blocks use the prototype ids: wine (默认珊瑚玫红) / cobalt / green.
+ * The two built-in themes share one light workspace and differ in artwork form.
  *
  * Declaration order is preserved. Imports follow the intended cascade:
  * tokens → shell → library → player → responsive → app-extras.
  */
-
-/* Echo design tokens
- * 珊瑚玫红主题色 + 多主题（深钴蓝 / 松石绿），纯白工作表面，紧凑数据控件。
- * 色值以 OKLch 书写，基准见 docs/prototype/brand-spec.md。
- */
+/* @product-css:tokens */
+/* ============================================================
+   Echo Product UI — tokens & base primitives
+   Two built-in themes share one light workspace token set; only
+   artwork form (vinyl vs square) and artwork palette differ.
+   ============================================================ */
+@property --player-background { syntax: "<color>"; inherits: true; initial-value: #f7f0ea; }
+@property --player-glow { syntax: "<color>"; inherits: true; initial-value: #f3d4c3; }
+@property --player-glow-2 { syntax: "<color>"; inherits: true; initial-value: #ead7e3; }
+@property --player-tint { syntax: "<color>"; inherits: true; initial-value: #c85a43; }
+@property --player-on { syntax: "<color>"; inherits: true; initial-value: #3d2228; }
+@property --lyric-fill { syntax: "<percentage>"; inherits: false; initial-value: 0%; }
 
 :root {
-  --bg: oklch(1 0 89.88);
-  --surface: oklch(0.9642 0 89.88);
-  --surface-warm: oklch(0.9460 0.0160 19.38);
-  --fg: oklch(0.2134 0 89.88);
-  --fg-2: oklch(0.4180 0.0250 19.38);
-  --muted: oklch(0.5100 0.0160 19.38);
-  --accent-strong: oklch(0.53 0.2219 19.38);
-  --accent-strong-hover: color-mix(in oklab, var(--accent-strong), black 8%);
-  --theme-cobalt: oklch(0.3787 0.1953 263.35);
-  --meta: var(--theme-cobalt);
-  --border: oklch(0.8940 0.0090 19.38);
-  --border-soft: oklch(0.9300 0.0050 19.38);
-  --accent: oklch(0.6528 0.2219 19.38);
-  --accent-on: oklch(1 0 89.88);
-  --accent-hover: color-mix(in oklab, var(--accent), black 8%);
-  --accent-active: color-mix(in oklab, var(--accent), black 14%);
-  --success: #22a06b;
-  --warn: #faad14;
-  --danger: #cf1322;
-  /* Sound-quality badge text: SQ yellow / HQ blue, chosen to read as warm gold
-     vs. cool blue on every theme's background (see the per-theme overrides). */
-  --quality-sq: #b8860b;
+  --bg: #ffffff;
+  --surface: #f5f4f3;
+  --surface-2: #edebea;
+  --panel-bg: #f7f6f5;
+  --sidebar-bg: color-mix(in oklab, var(--accent) 1.2%, #f7f6f5);
+  --fg: oklch(0.22 0.008 20);
+  --fg-2: oklch(0.39 0.012 20);
+  --muted: oklch(0.495 0.01 20);
+  --border: #dcd7d8;
+  --border-soft: #ece9ea;
+  --accent: oklch(0.565 0.205 19.38);
+  --accent-hover: oklch(0.53 0.205 19.38);
+  --accent-strong: oklch(0.50 0.20 19.38);
+  --accent-strong-hover: oklch(0.45 0.19 19.38);
+  --accent-on: #ffffff;
+  --surface-warm: oklch(0.948 0.019 19.38);
+  --danger: #b91c1c;
+  --danger-soft: #fdf0f1;
+  --success: #15794a;
+  --success-dot: #22a06b;
+  --warn: #8a4f00;
+  --warn-bg: #fdf4e2;
+  --quality-sq: #8a5d00;
   --quality-hq: oklch(0.42 0.15 263.35);
-  --font-display: "Ant Sans", "Alibaba PuHuiTi", Inter, Arial, sans-serif;
-  --font-body: "Ant Sans", "Alibaba PuHuiTi", Inter, Arial, sans-serif;
-  --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
-  --text-2xs: 10px;
-  --text-xs: 12px;
-  --text-sm: 14px;
-  --text-base: 16px;
-  --text-lg: 18px;
-  --text-xl: 22px;
-  --text-2xl: 32px;
-  --text-3xl: 48px;
-  --text-4xl: 64px;
-  --leading-body: 1.52;
-  --leading-tight: 1.08;
-  --tracking-display: -0.018em;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
-  --space-8: 32px;
-  --space-12: 48px;
-  --section-y-desktop: 96px;
-  --section-y-tablet: 68px;
-  --section-y-phone: 48px;
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 16px;
-  --radius-pill: 9999px;
-  --elev-flat: none;
-  --elev-ring: 0 0 0 1px var(--border);
-  --elev-raised: 0 18px 42px rgba(31, 31, 31, 0.10);
-  --focus-ring: 0 0 0 4px color-mix(in oklab, var(--accent-strong), transparent 76%);
+  --font-sans: "Ant Sans", "Alibaba PuHuiTi", -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", "Microsoft YaHei", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, "JetBrains Mono", monospace;
+  --r-xs: 6px;
+  --r-sm: 8px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 20px;
+  --r-pill: 999px;
+  --shadow-menu: 0 16px 40px -10px rgba(26, 18, 22, 0.16), 0 3px 10px rgba(26, 18, 22, 0.06);
+  --shadow-modal: 0 34px 80px -18px rgba(20, 12, 18, 0.34), 0 6px 20px rgba(20, 12, 18, 0.10);
+  --focus-ring: 0 0 0 3.5px color-mix(in oklab, var(--accent) 18%, transparent);
   --motion-fast: 140ms;
   --motion-base: 220ms;
-  /* Issue #85: exiting is shorter than entering, so the surface lets go of the
-     reading area faster than it grew into it. */
   --motion-exit: 180ms;
-  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --container-max: 1200px;
-  --container-gutter-desktop: 36px;
-  --container-gutter-tablet: 24px;
-  --container-gutter-phone: 16px;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease-standard: var(--ease);
+
+  /* Immersive artwork palette (semantic names + compatibility aliases) */
+  --player-background: #f7f0ea;
+  --player-glow: #f3d4c3;
+  --player-glow-2: #ead7e3;
+  --player-tint: #c85a43;
+  --player-on: #3d2228;
+  --p-bg: var(--player-background);
+  --p-glow: var(--player-glow);
+  --p-glow2: var(--player-glow-2);
+  --p-tint: var(--player-tint);
+  --p-on: var(--player-on);
+
+  /* Default immersive background style is light (素白) */
+  --lyric-alpha-1: 68%;
+  --lyric-alpha-2: 56%;
+  --lyric-alpha-3: 46%;
+  --lyric-alpha-4: 38%;
+  --lyric-alpha-near: var(--lyric-alpha-1);
+  --lyric-alpha-mid: var(--lyric-alpha-2);
+  --lyric-alpha-far: var(--lyric-alpha-3);
+  --lyric-alpha-farthest: var(--lyric-alpha-4);
+
+  --player-h: 78px;
+  --topbar-h: 52px;
+  --titlebar-inset: 22px;
+  --caption-button-width: 28px;
+  --macos-traffic-end: 72px;
 }
 
-:root[data-echo-theme="cobalt"] {
-  --accent: var(--theme-cobalt);
-  --accent-strong: oklch(0.3100 0.1850 263.35);
-  --accent-strong-hover: color-mix(in oklab, var(--accent-strong), black 8%);
-  --surface-warm: oklch(0.9460 0.0140 263.35);
-  /* On the cool cobalt surface the badge blue needs more chroma and the gold
-     more lightness to stay distinct from both the background and the accent. */
-  --quality-hq: oklch(0.50 0.21 263.35);
-  --quality-sq: #d4a017;
+body.player-mode-dark {
+  --lyric-alpha-1: 58%;
+  --lyric-alpha-2: 46%;
+  --lyric-alpha-3: 36%;
+  --lyric-alpha-4: 28%;
+  --lyric-alpha-near: var(--lyric-alpha-1);
+  --lyric-alpha-mid: var(--lyric-alpha-2);
+  --lyric-alpha-far: var(--lyric-alpha-3);
+  --lyric-alpha-farthest: var(--lyric-alpha-4);
 }
 
-:root[data-echo-theme="wine"] {
-  --accent: oklch(0.6528 0.2219 19.38);
-  --surface-warm: oklch(0.9460 0.0160 19.38);
-}
-
-:root[data-echo-theme="green"] {
-  --accent: oklch(0.54 0.1330 159.56);
-  --accent-strong: oklch(0.44 0.1330 159.56);
-  --accent-strong-hover: color-mix(in oklab, var(--accent-strong), black 8%);
-  --surface-warm: oklch(0.9460 0.0180 159.56);
+body.player-mode-light {
+  --lyric-alpha-1: 68%;
+  --lyric-alpha-2: 56%;
+  --lyric-alpha-3: 46%;
+  --lyric-alpha-4: 38%;
+  --lyric-alpha-near: var(--lyric-alpha-1);
+  --lyric-alpha-mid: var(--lyric-alpha-2);
+  --lyric-alpha-far: var(--lyric-alpha-3);
+  --lyric-alpha-farthest: var(--lyric-alpha-4);
 }
 
 * { box-sizing: border-box; }
-html, body { overflow-x: hidden; }
-body { margin: 0; background: var(--bg); color: var(--fg); font: 400 var(--text-sm)/var(--leading-body) var(--font-body); }
-button, input { font: inherit; }
-button { color: inherit; }
-button:focus-visible, input:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-
-/* --- App alias: the desktop IPC `Theme` keys are coral / cobalt / turquoise
- * (crates/echo-desktop/src/platform/local_state.rs). They map 1:1 onto the
- * prototype's wine / cobalt / green blocks above, so the rendered surface is
- * identical to the prototype — only the attribute spelling differs, because the
- * persisted preference predates this alignment. Keep these two declarations in
- * sync with the wine / green blocks. --- */
-:root[data-echo-theme="coral"] {
-  --accent: oklch(0.6528 0.2219 19.38);
-  --surface-warm: oklch(0.9460 0.0160 19.38);
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: 400 13.5px/1.5 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
+::selection { background: color-mix(in oklab, var(--accent) 22%, transparent); color: var(--fg); }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+input, select, textarea { caret-color: var(--accent-strong); }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+button:disabled, input:disabled, select:disabled { cursor: not-allowed; opacity: 0.45; }
+svg { display: block; }
+.ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.ic.solid { fill: currentColor; stroke: none; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 
-:root[data-echo-theme="turquoise"] {
-  --accent: oklch(0.54 0.1330 159.56);
-  --accent-strong: oklch(0.44 0.1330 159.56);
-  --accent-strong-hover: color-mix(in oklab, var(--accent-strong), black 8%);
-  --surface-warm: oklch(0.9460 0.0180 159.56);
-  /* Turquoise is a green accent: plain gold (a green + red mix) muddies into
-     olive, so the badge gold shifts toward amber and the blue keeps a cool
-     saturation that the green surface doesn't swallow. */
-  --quality-sq: #c27700;
-  --quality-hq: oklch(0.44 0.16 263.35);
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: var(--r-pill); background: color-mix(in oklab, var(--muted) 26%, transparent); background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: color-mix(in oklab, var(--muted) 46%, transparent); background-clip: padding-box; }
+
+/* Buttons & form primitives */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 34px; padding: 0 13px;
+  border: 1px solid var(--border); border-radius: var(--r-md);
+  background: #fff; color: var(--fg-2);
+  font-size: 12.5px; font-weight: 550; line-height: 1; white-space: nowrap;
+  transition: background var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), transform 80ms var(--ease);
+}
+.btn:hover:not(:disabled) { background: var(--surface); border-color: color-mix(in oklab, var(--muted) 55%, transparent); color: var(--fg); }
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn .ic { width: 15px; height: 15px; }
+.btn-primary { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
+.btn-primary:hover:not(:disabled) { background: var(--accent-strong-hover); border-color: var(--accent-strong-hover); color: #fff; }
+.btn-danger { color: var(--danger); border-color: color-mix(in oklab, var(--danger) 26%, transparent); background: #fff; }
+.btn-danger:hover:not(:disabled) { background: var(--danger-soft); border-color: color-mix(in oklab, var(--danger) 45%, transparent); color: var(--danger); }
+.btn-danger-solid { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn-danger-solid:hover:not(:disabled) { background: #991b1b; border-color: #991b1b; color: #fff; }
+.btn-sm { min-height: 30px; padding: 0 10px; font-size: 12px; border-radius: var(--r-sm); }
+.btn-ghost { border-color: transparent; background: transparent; }
+.btn-ghost:hover:not(:disabled) { background: var(--surface); border-color: transparent; }
+
+.icon-btn {
+  width: 34px; height: 34px; padding: 0;
+  display: inline-grid; place-items: center;
+  border: 1px solid transparent; border-radius: var(--r-md);
+  background: transparent; color: var(--fg-2);
+  transition: background var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease);
+}
+.icon-btn:hover:not(:disabled) { background: var(--surface); color: var(--fg); }
+.icon-btn.active, .icon-btn[aria-expanded="true"] { background: var(--surface-warm); color: var(--accent-strong); }
+
+.field-input, select.field-input {
+  width: 100%; height: 36px; padding: 0 11px;
+  border: 1px solid var(--border); border-radius: var(--r-md);
+  background: #fff; color: var(--fg); font-size: 13px;
+  transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
+}
+.field-input:hover:not(:focus):not(:disabled) { border-color: color-mix(in oklab, var(--muted) 50%, transparent); }
+.field-input:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
+.field-input[aria-invalid="true"] { border-color: var(--danger); }
+.field-input::placeholder { color: color-mix(in oklab, var(--muted) 78%, #fff); }
+select.field-input { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236b6568' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; padding-right: 32px; }
+
+.field-label { display: block; font-size: 12.5px; font-weight: 600; color: var(--fg); margin-bottom: 6px; }
+.field-hint { margin: 5px 0 0; font-size: 12px; color: var(--muted); line-height: 1.55; }
+
+/* Capsule switch — exact 42x24 */
+.switch {
+  position: relative; flex: none; width: 42px; height: 24px; padding: 0;
+  border: 0; border-radius: var(--r-pill); background: #d5d0d1;
+  transition: background var(--motion-fast) var(--ease);
+}
+.switch::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px;
+  border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 3px rgba(20, 12, 16, 0.28);
+  transition: transform var(--motion-base) var(--ease);
+}
+.switch[aria-checked="true"] { background: var(--accent-strong); }
+.switch[aria-checked="true"]::after { transform: translateX(18px); }
+
+.segmented { display: inline-flex; align-items: center; padding: 3px; background: var(--surface-2); border-radius: 11px; gap: 2px; flex-wrap: wrap; }
+.segmented button {
+  min-height: 29px; padding: 0 13px; border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 550;
+  transition: background var(--motion-fast), color var(--motion-fast), box-shadow var(--motion-fast);
+}
+.segmented button:hover:not(:disabled) { color: var(--fg); }
+.segmented button[aria-checked="true"], .segmented button[aria-selected="true"], .segmented button.active { background: #fff; color: var(--fg); font-weight: 650; box-shadow: 0 1px 4px rgba(24, 16, 20, 0.10); }
+
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 23px; padding: 0 9px; border-radius: var(--r-pill);
+  font-size: 11.5px; font-weight: 600; white-space: nowrap;
+  background: var(--surface-2); color: var(--fg-2);
+}
+.pill .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.pill-success { background: color-mix(in oklab, var(--success-dot) 12%, #fff); color: var(--success); }
+.pill-accent { background: var(--surface-warm); color: var(--accent-strong); }
+.pill-warn { background: var(--warn-bg); color: var(--warn); }
+.pill-muted { background: var(--surface-2); color: var(--muted); }
+
+.checkbox-row { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg-2); cursor: pointer; }
+.checkbox-row input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent-strong); cursor: pointer; flex: none; }
+.kbd {
+  display: inline-grid; place-items: center; min-width: 24px; height: 23px; padding: 0 6px;
+  border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 6px;
+  background: #fff; color: var(--fg-2); font: 550 11.5px/1 var(--font-mono);
 }

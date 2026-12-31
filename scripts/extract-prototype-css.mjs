@@ -4,7 +4,7 @@
 //
 // Two visual sources of truth:
 //   · `docs/prototype/echo-desktop-player.html` → tokens/shell/library/player/
-//     responsive, sliced by anchor selectors.
+//     responsive, sliced by stable `@product-css:*` comment anchors.
 //   · `docs/prototype/echo-macos-notch-player.html` → the macOS notch player
 //     window (`notch.css`). That prototype also carries an acceptance harness
 //     and a simulated desktop, so only the block between its
@@ -40,25 +40,28 @@ if (open < 0 || close < 0) {
 const css = html.slice(open + "<style>".length, close);
 const lines = css.split("\n");
 
-/** Slice the style block by 1-based inclusive line numbers (relative to css). */
-function region(from, to) {
-  return lines.slice(from - 1, to).join("\n").replace(/\s+$/, "") + "\n";
-}
+const REGION_NAMES = ["tokens", "shell", "library", "player", "responsive"];
 
-// Anchor lines are located by selector so the script survives prototype edits
-// that only shift line numbers.
-function lineOf(needle, from = 0) {
-  for (let i = from; i < lines.length; i += 1) {
-    if (lines[i].startsWith(needle)) return i + 1;
+function markerLine(name) {
+  const marker = `/* @product-css:${name} */`;
+  const matches = lines.flatMap((line, index) => (line.trim() === marker ? [index] : []));
+  if (matches.length !== 1) {
+    throw new Error(`expected exactly one ${marker} anchor, found ${matches.length}`);
   }
-  throw new Error(`anchor not found: ${needle}`);
+  return matches[0];
 }
 
-const L_RESET = lineOf("* { box-sizing");
-const L_APP = lineOf(".app {");
-const L_LIBRARY = lineOf(".library-head {");
-const L_PLAYER = lineOf(".playing-cover {");
-const L_RESPONSIVE = lineOf("@media (max-width: 1100px)");
+const starts = REGION_NAMES.map(markerLine);
+for (let index = 1; index < starts.length; index += 1) {
+  if (starts[index] <= starts[index - 1]) {
+    throw new Error(`@product-css anchors are out of order: ${REGION_NAMES.join(" → ")}`);
+  }
+}
+
+function region(index) {
+  const end = index + 1 < starts.length ? starts[index + 1] : lines.length;
+  return lines.slice(starts[index], end).join("\n").replace(/\s+$/, "") + "\n";
+}
 
 const HEADER = (title, extra = "") =>
   [
@@ -81,8 +84,8 @@ const HEADER = (title, extra = "") =>
 
 const files = {
   "tokens.css": HEADER(
-    "Echo design tokens, three-theme system and base reset.",
-    "Theme blocks use the prototype ids: wine (默认珊瑚玫红) / cobalt / green.",
+    "Echo semantic design tokens and base reset.",
+    "The two built-in themes share one light workspace and differ in artwork form.",
   ),
   "shell.css": HEADER(
     "Application frame: sidebar, workspace topbar, settings dialog, toast and",
@@ -100,18 +103,13 @@ const files = {
 };
 
 // --- assemble regions -------------------------------------------------------
-// tokens: comment + :root + theme blocks + base reset (up to just before `.app`)
-// shell: application frame + topbar + settings/toast/confirmation surfaces
-// library: library head, sort popover, track table, song menu, playlists
-// player: record, lyrics, player bar, queue, now-playing surface
-// responsive: every width-based media query at the tail of the prototype block
-const tokens = region(1, L_APP - 1);
-const shell = region(L_APP, L_LIBRARY - 1);
-const library = region(L_LIBRARY, L_PLAYER - 1);
-const player = region(L_PLAYER, L_RESPONSIVE - 1);
-const responsive = region(L_RESPONSIVE, lines.length);
-
-void L_RESET;
+// Each comment anchor is included in its generated file. The final responsive
+// region ends at the prototype's closing </style> tag.
+const tokens = region(0);
+const shell = region(1);
+const library = region(2);
+const player = region(3);
+const responsive = region(4);
 
 mkdirSync(OUT_DIR, { recursive: true });
 const write = (name, body) => {
