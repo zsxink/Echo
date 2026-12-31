@@ -1,5 +1,5 @@
 /**
- * 播放队列面板 (task 11.2) — the prototype's `.queue-popover`.
+ * 播放队列面板 (task 11.2) — the prototype's `#queue-panel.dock-panel`.
  *
  * Renders the authoritative queue projection: the current entry followed by
  * the pending entries, each with a cover block, title + secondary line and
@@ -22,6 +22,7 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { assetUrl, bridge } from "../../bridge";
 import { OverlayTier, useFocusTrap, useOverlay } from "../../app/overlays";
+import { Icon } from "../../app/Icon";
 import { usePlayerQueue, usePlayerUi, playerStore } from "../../player/playerStore";
 import { coverClass, formatDuration } from "../library";
 
@@ -47,7 +48,11 @@ function QueueCover({
 }) {
   const [failed, setFailed] = useState(false);
   if (!coverKey || failed) {
-    return <span className={`queue-cover ${coverClass(identity)}`} aria-label="无封面" />;
+    return (
+      <span className={`queue-cover-fallback ${coverClass(identity)}`} aria-label="无封面">
+        <Icon name="note" />
+      </span>
+    );
   }
   return (
     <img
@@ -69,7 +74,7 @@ export function QueuePanel({
 }) {
   const queue = usePlayerQueue();
   const ui = usePlayerUi();
-  const panelRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   // The measured row pitch and viewport height. The CSS owns the sizes, so
@@ -151,83 +156,93 @@ export function QueuePanel({
 
   return (
     <section
-      className="queue-popover"
+      id="queue-panel"
+      className="dock-panel"
       data-testid="queue-panel"
       role="dialog"
+      aria-modal="false"
       aria-label="播放队列"
       ref={panelRef}
     >
-      <div className="queue">
-        <div className="queue-title">
-          <div className="queue-heading">
-            <h3>播放列表</h3>
-            <span id="queue-count">{entries.length} 首</span>
-          </div>
-          <div className="queue-tools">
-            {entries.some((entry) => entry.blocked) ? (
-              <button type="button" className="queue-tool" onClick={() => command("retryBlocked")}>
-                重试不可用项
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="queue-tool"
-              disabled={!hasPending}
-              onClick={() => command("clearPending")}
-              data-testid="clear-queue"
-            >
-              清空待播
+      <div className="dock-head">
+        <h3>
+          播放队列<span className="dock-count-pill">{entries.length} 首</span>
+        </h3>
+        <div className="dock-head-tools">
+          {entries.some((entry) => entry.blocked) ? (
+            <button type="button" className="btn btn-sm" onClick={() => command("retryBlocked")}>
+              重试不可用项
             </button>
-          </div>
-        </div>
-
-        {entries.length === 0 ? (
-          <div key="queue-empty" className="queue-empty show" data-testid="queue-empty">
-            <p>队列为空</p>
-            <button type="button" className="btn" onClick={close}>
-              浏览曲库
-            </button>
-          </div>
-        ) : (
-          <div
-            key="queue-list"
-            className="queue-list"
-            data-testid="queue-list"
-            ref={listRef}
-            onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+          ) : null}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={!hasPending}
+            onClick={() => command("clearPending")}
+            data-testid="clear-queue"
           >
-            <div
-              className="queue-window"
-              style={{
-                paddingTop: first * metrics.pitch,
-                paddingBottom: (entries.length - last) * metrics.pitch,
-              }}
-            >
-              {visible.map((entry) => (
-                <button
-                  type="button"
-                  key={entry.entryId}
-                  className={[
-                    "queue-item",
-                    entry.isCurrent ? "is-current" : "",
-                    entry.failed ? "is-failed" : "",
-                    entry.blocked ? "is-blocked" : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                  aria-current={entry.isCurrent ? "true" : undefined}
-                  aria-label={`播放 ${entry.title ?? "未知歌曲"}`}
-                  disabled={entry.blocked || entry.failed}
-                  onClick={() =>
-                    bridge.fireAndForget("queue_command", {
-                      command: "playEntry",
-                      entryId: entry.entryId,
-                    })
-                  }
-                >
-                  <QueueCover coverKey={entry.coverKey} identity={entry.songId ?? entry.entryId} />
-                  <div className="queue-name">
-                    <b>{entry.title ?? "未知歌曲"}</b>
+            清空待播
+          </button>
+          <button
+            type="button"
+            className="icon-btn dock-close"
+            aria-label="关闭播放队列"
+            onClick={close}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+      </div>
+
+      {entries.length === 0 ? (
+        <div key="queue-empty" className="queue-empty show" data-testid="queue-empty">
+          <p>队列为空</p>
+          <button type="button" className="btn" onClick={close}>
+            浏览曲库
+          </button>
+        </div>
+      ) : (
+        <div
+          key="queue-list"
+          className="queue-list"
+          data-testid="queue-list"
+          ref={listRef}
+          onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+        >
+          <div
+            className="queue-window"
+            style={{
+              paddingTop: first * metrics.pitch,
+              paddingBottom: (entries.length - last) * metrics.pitch,
+            }}
+          >
+            {visible.map((entry) => (
+              <button
+                type="button"
+                key={entry.entryId}
+                className={[
+                  "queue-item",
+                  entry.isCurrent ? "is-current" : "",
+                  entry.failed ? "is-failed" : "",
+                  entry.blocked ? "is-blocked" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                aria-current={entry.isCurrent ? "true" : undefined}
+                aria-label={`播放 ${entry.title ?? "未知歌曲"}`}
+                disabled={entry.blocked || entry.failed}
+                onClick={() =>
+                  bridge.fireAndForget("queue_command", {
+                    command: "playEntry",
+                    entryId: entry.entryId,
+                  })
+                }
+              >
+                <QueueCover coverKey={entry.coverKey} identity={entry.songId ?? entry.entryId} />
+                <span className="queue-item-text">
+                  <b>{entry.title ?? "未知歌曲"}</b>
+                  <span className="q-artist">
+                    {entry.isCurrent ? <span>当前曲目 · </span> : null}
                     <span>
                       {entry.blocked
                         ? "暂时不可用，可在音乐库恢复后重试"
@@ -235,16 +250,16 @@ export function QueuePanel({
                           ? "加载失败"
                           : (entry.artist ?? "未知艺人")}
                     </span>
-                  </div>
-                  <span className="queue-time">
-                    {entry.durationS === null ? "时长未知" : formatDuration(entry.durationS)}
                   </span>
-                </button>
-              ))}
-            </div>
+                </span>
+                <span className="q-time">
+                  {entry.durationS === null ? "时长未知" : formatDuration(entry.durationS)}
+                </span>
+              </button>
+            ))}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </section>
   );
 }

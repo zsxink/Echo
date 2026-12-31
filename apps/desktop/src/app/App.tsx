@@ -14,7 +14,7 @@
  *     inset: 0`, so it covers the whole window from that position.
  *     footer.playerbar
  *     section.now-playing-popover  (ImmersivePlayer)
- *     section.queue-popover        (QueuePanel)
+ *     section#queue-panel.dock-panel (QueuePanel)
  *     div.toast
  *
  * It never claims a working library it may not have: it reads a library-status

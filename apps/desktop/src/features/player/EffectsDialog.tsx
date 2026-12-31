@@ -30,14 +30,15 @@ export function EffectsDialog({
   const title = deleting ? "删除曲线" : action.kind === "save" ? "保存曲线" : "重命名曲线";
   return (
     <section
-      className="playlist-name-dialog"
-      role="dialog"
+      className="modal-layer sub-layer"
+      role={deleting ? "alertdialog" : "dialog"}
       aria-modal="true"
       aria-labelledby="effects-dialog-title"
+      aria-describedby={deleting ? "effects-dialog-description" : undefined}
       ref={container}
     >
       <form
-        className="playlist-name-panel"
+        className="submodal-panel modal-pop effects-dialog-panel"
         onSubmit={(event) => {
           event.preventDefault();
           if (busy) return;
@@ -60,33 +61,59 @@ export function EffectsDialog({
             .finally(() => setBusy(false));
         }}
       >
-        <h2 id="effects-dialog-title">{title}</h2>
-        {deleting ? (
-          <p>删除「{action.name}」？当前曲线如已启用，将先关闭音效。</p>
-        ) : (
-          <div className="playlist-name-field">
-            <label htmlFor="effects-name">曲线名称（1–40 个字符）</label>
-            <input
-              id="effects-name"
-              type="text"
-              autoComplete="off"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              aria-invalid={Boolean(error)}
-              aria-describedby="effects-dialog-error"
-            />
+        <div className="submodal-head">
+          <div className="submodal-title-block">
+            <div className="submodal-title-line">
+              <h2 id="effects-dialog-title">{title}</h2>
+            </div>
           </div>
-        )}
-        <p id="effects-dialog-error" role="status" className="playlist-name-error">
-          {error}
-        </p>
-        <div className="playlist-name-actions">
-          <button type="button" className="btn" disabled={busy} onClick={onClose}>
-            取消
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={busy}>
-            {busy ? "正在保存…" : deleting ? "删除" : "保存"}
-          </button>
+        </div>
+        <div className="submodal-body">
+          {deleting ? (
+            <p id="effects-dialog-description" className="dialog-body-text">
+              删除「{action.name}」？当前曲线如已启用，将先关闭音效。
+            </p>
+          ) : (
+            <div>
+              <label className="field-label" htmlFor="effects-name">
+                曲线名称（1–40 个字符）
+              </label>
+              <input
+                id="effects-name"
+                className="field-input"
+                type="text"
+                autoComplete="off"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                aria-invalid={Boolean(error)}
+                aria-describedby="effects-dialog-error"
+              />
+            </div>
+          )}
+          <p
+            id="effects-dialog-error"
+            role="status"
+            className={error ? "settings-note is-error" : "sr-only"}
+          >
+            {error}
+          </p>
+        </div>
+        <div className="submodal-foot">
+          <span className="submodal-foot-note" role="status">
+            {busy ? "正在保存…" : ""}
+          </span>
+          <div className="submodal-foot-actions">
+            <button type="button" className="btn btn-ghost" disabled={busy} onClick={onClose}>
+              取消
+            </button>
+            <button
+              type="submit"
+              className={`btn ${deleting ? "btn-danger-solid" : "btn-primary"}`}
+              disabled={busy}
+            >
+              {busy ? "正在保存…" : deleting ? "删除" : "保存"}
+            </button>
+          </div>
         </div>
       </form>
     </section>

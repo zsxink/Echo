@@ -322,6 +322,44 @@
 .queue-empty p {
   color: var(--fg-2);
 }
+.mini-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+/* positionTicker publishes 0…1; keep its writes on the composited fill. */
+.playerbar .progress-fill {
+  width: 100%;
+  transform: scaleX(var(--play-progress, 0));
+  transform-origin: left center;
+}
+.dock-close {
+  width: 28px;
+  height: 28px;
+}
+.dock-close .ic {
+  width: 14px;
+  height: 14px;
+}
+body.player-mode-open .dock-panel {
+  --fg: var(--player-on);
+  --fg-2: color-mix(in oklab, var(--player-on) 82%, transparent);
+  --muted: color-mix(in oklab, var(--player-on) 74%, transparent);
+  --surface: color-mix(in oklab, var(--player-on) 7%, transparent);
+  --surface-2: color-mix(in oklab, var(--player-on) 10%, transparent);
+  --surface-raised: color-mix(in oklab, var(--player-on) 10%, var(--player-background));
+  --surface-warm: color-mix(in oklab, var(--accent) 18%, var(--player-background));
+  --border: color-mix(in oklab, var(--player-on) 18%, transparent);
+  --border-soft: color-mix(in oklab, var(--player-on) 12%, transparent);
+}
+.player-import-result {
+  max-width: 160px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
 .player-import-button {
   min-height: 26px;
   padding: 0 var(--space-2);

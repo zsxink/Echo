@@ -44,6 +44,7 @@ describe("playback compositor styles", () => {
     expect(read("notch.css")).toContain(
       ".panel-progress .progress-fill { left: 0; width: 100%; background: var(--accent); transform: scaleX(var(--play-progress, 0));",
     );
+    expect(read("app-extras.css")).toContain("transform: scaleX(var(--play-progress, 0));");
   });
 
   it("keeps the progress thumb on the shared 10px accent contract", () => {
@@ -55,6 +56,28 @@ describe("playback compositor styles", () => {
     expect(thumb).toContain("opacity: 0");
     expect(player).toContain(".progress-line:hover .progress-thumb-dot");
     expect(read("app-extras.css")).not.toContain(".progress-thumb");
+  });
+
+  it("keeps volume and disabled/focus/system-state slider behavior intact", () => {
+    const player = read("player.css");
+    const thumb = player.match(/^\.volume-thumb \{[\s\S]*?^\}/m)?.[0] ?? "";
+    const fill = player.match(/^\.volume-fill \{.*\}$/m)?.[0] ?? "";
+    expect(fill).toContain("background: var(--accent)");
+    expect(thumb).toContain("width: 10px");
+    expect(thumb).toContain("height: 10px");
+    expect(thumb).toContain("background: var(--accent)");
+    expect(thumb).toContain("opacity: 0");
+    expect(thumb).toContain("pointer-events: none");
+    expect(thumb).toContain("box-shadow: var(--shadow-thumb)");
+    expect(read("tokens.css")).toContain("--shadow-thumb: 0 1px 4px rgba(0, 0, 0, 0.25)");
+    expect(player).toContain(".volume-line:hover .volume-thumb");
+    expect(player).toContain(".volume-line:focus-within .volume-thumb");
+    expect(player).toContain(".progress-line:focus-within .progress-thumb-dot");
+    expect(player).toContain(".progress-line:has(input:disabled) .progress-thumb-dot");
+    expect(player).toContain("@media (forced-colors: active)");
+    expect(player).toContain(".progress-thumb-dot, .volume-thumb { background: Highlight");
+    expect(read("responsive.css")).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(read("responsive.css")).toContain("transition-duration: 1ms !important");
   });
 
   it("keeps the playing bars free of filters and blends", () => {

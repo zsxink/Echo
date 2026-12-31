@@ -125,6 +125,10 @@ describe("audio effects shared player state", () => {
   it("shows the enabled selection while pending and marks it applied after confirmation", async () => {
     const effects = snapshot();
     openPanel(effects);
+    expect(screen.getByTestId("effects-panel")).toHaveClass("dock-panel");
+    expect(screen.getByTestId("effects-panel")).toHaveAttribute("aria-modal", "false");
+    expect(screen.getByRole("switch", { name: "启用音效处理" })).toBeChecked();
+    expect(document.querySelector("#effects-panel > .fx-body")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "隐藏音效，已启用，待应用：自定义" }),
     ).toBeInTheDocument();
@@ -394,6 +398,10 @@ describe("equalizer and management", () => {
     );
     const close = vi.fn();
     render(<EffectsDialog action={{ kind: "save" }} onClose={close} onSubmit={submit} />);
+    expect(screen.getByRole("dialog", { name: "保存曲线" })).toHaveClass(
+      "modal-layer",
+      "sub-layer",
+    );
     fireEvent.change(screen.getByLabelText("曲线名称（1–40 个字符）"), {
       target: { value: "关闭草稿" },
     });

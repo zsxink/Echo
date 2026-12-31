@@ -389,6 +389,12 @@ async function main() {
   // bar path works at all. That is how this shipped once: the bar stayed empty
   // while a song was audibly playing (the actor's snapshot subscription was
   // dead), and the check still went green.
+  await cdp.call("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
   await goto("medium"); // a library with nothing playing
   try {
     await assert(
@@ -401,6 +407,10 @@ async function main() {
     await assert(
       `document.querySelector('[data-testid="playerbar"]')?.getAttribute('data-empty') === 'true'`,
       "A8: the player bar must start empty on a library-only seed",
+    );
+    await assert(
+      `document.querySelector('#progress')?.disabled && getComputedStyle(document.querySelector('.progress-thumb-dot')).opacity === '0'`,
+      "3.3: an empty player's disabled progress control still exposes a thumb",
     );
 
     // Click a row that is *not* the first: playing index 0 would also be
@@ -429,7 +439,61 @@ async function main() {
       `document.querySelector('[data-testid="playerbar"]')?.getAttribute('data-playing') === 'true'`,
       "A8: the player bar does not report the playing state",
     );
+    await evalJs(`window.__echoE2E__.invoke("seek", { position: 30 })`);
+    await assert(
+      `(() => {
+        const fill = document.querySelector('.progress-fill');
+        const progressThumb = document.querySelector('.progress-thumb-dot');
+        const volumeThumb = document.querySelector('.volume-thumb');
+        const volumeFill = document.querySelector('.volume-fill');
+        if (!fill || !progressThumb || !volumeThumb || !volumeFill) return false;
+        const fillStyle = getComputedStyle(fill);
+        const progressStyle = getComputedStyle(progressThumb);
+        const volumeStyle = getComputedStyle(volumeThumb);
+        return fill.getBoundingClientRect().width > 0 && fillStyle.transform !== 'none' &&
+          fillStyle.backgroundColor === getComputedStyle(volumeFill).backgroundColor &&
+          progressStyle.width === '10px' && progressStyle.height === '10px' &&
+          volumeStyle.width === '10px' && volumeStyle.height === '10px' &&
+          progressStyle.backgroundColor === volumeStyle.backgroundColor &&
+          progressStyle.opacity === '0' && volumeStyle.opacity === '0' &&
+          volumeStyle.pointerEvents === 'none';
+      })()`,
+      "3.3: progress/volume fills or constant 10px accent thumbs do not match the prototype",
+    );
+    const volumePoint = await evalJs(`(() => {
+      const rect = document.querySelector('.volume-line').getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    })()`);
+    await cdp.call("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: volumePoint.x,
+      y: volumePoint.y,
+    });
+    const hoverThumb = await waitFor(
+      `getComputedStyle(document.querySelector('.volume-thumb')).opacity === '1'`,
+    );
+    if (!hoverThumb) {
+      const diagnostic = await evalJs(`(() => {
+        const line = document.querySelector('.volume-line');
+        const thumb = document.querySelector('.volume-thumb');
+        const rect = line.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return { hover: line.matches(':hover'), opacity: getComputedStyle(thumb).opacity,
+          rect: [rect.left, rect.top, rect.right, rect.bottom], hit: hit?.outerHTML };
+      })()`);
+      fail(
+        `3.3: hovering the volume slider does not reveal its thumb (${JSON.stringify(diagnostic)})`,
+      );
+    }
+    await cdp.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+    await evalJs(`document.querySelector('.volume').focus()`);
+    const focusedThumb = await waitFor(
+      `getComputedStyle(document.querySelector('.volume-thumb')).opacity === '1'`,
+    );
+    if (!focusedThumb) fail("3.3: keyboard focus does not reveal the volume thumb");
+    await evalJs(`document.querySelector('.volume').blur()`);
     pass(`A8: clicking "${expected}" renders it as now-playing in the player bar`);
+    pass("3.3: disabled, filled, hover and focused progress/volume visuals hold in Chromium");
   } catch (e) {
     abort("A8", e);
   }
@@ -635,7 +699,7 @@ async function main() {
       deviceScaleFactor: 1,
       mobile: false,
     });
-    await evalJs(`document.querySelector('.effects-trigger')?.click()`);
+    await evalJs(`document.querySelector('.effect-trigger')?.click()`);
     await assert(
       `!!document.querySelector('[data-testid="effects-panel"]')`,
       "effects: player-bar trigger did not open the panel",
@@ -646,7 +710,7 @@ async function main() {
     );
     await evalJs(`document.querySelector('#effects-tab-presets')?.click()`);
     const rock = await waitFor(
-      `Array.from(document.querySelectorAll('.effects-preset')).some((button) => button.innerText.includes('摇滚'))`,
+      `Array.from(document.querySelectorAll('.fx-preset')).some((button) => button.innerText.includes('摇滚'))`,
     );
     if (!rock) {
       const selectedTab = await evalJs(
@@ -666,19 +730,19 @@ async function main() {
       Buffer.from(presetsShot.data, "base64"),
     );
     await evalJs(
-      `Array.from(document.querySelectorAll('.effects-preset')).find((button) => button.innerText.includes('摇滚')).click()`,
+      `Array.from(document.querySelectorAll('.fx-preset')).find((button) => button.innerText.includes('摇滚')).click()`,
     );
     await assert(
       `window.__echoE2E__.calls.includes('select_audio_effects_preset')`,
       "effects: selecting a preset did not issue the typed preset command",
     );
     await assert(
-      `!document.querySelector('.effect-toggle input')?.disabled`,
+      `!document.querySelector('#effects-panel .switch')?.disabled`,
       "effects: a selected preset did not enable the effects switch",
     );
-    await evalJs(`document.querySelector('.effect-toggle input')?.click()`);
+    await evalJs(`document.querySelector('#effects-panel .switch')?.click()`);
     await assert(
-      `window.__echoE2E__.calls.includes('set_audio_effects_enabled') && document.querySelector('.effect-toggle input')?.checked`,
+      `window.__echoE2E__.calls.includes('set_audio_effects_enabled') && document.querySelector('#effects-panel .switch')?.getAttribute('aria-checked') === 'true'`,
       "effects: enabling did not send and retain the requested state",
     );
     await evalJs(
@@ -711,22 +775,22 @@ async function main() {
     });
     const narrowLayout = await evalJs(`(() => {
       const panel = document.querySelector('[data-testid="effects-panel"]');
-      const scroll = panel?.querySelector('.effects-body');
-      const box = panel?.querySelector('.effects-panel')?.getBoundingClientRect();
-      const bands = panel?.querySelector('.eq-bands');
+      const scroll = panel?.querySelector('.fx-body');
+      const box = panel?.getBoundingClientRect();
+      const bands = panel?.querySelector('.fx-bands');
       const bandControls = [...(bands?.querySelectorAll('input[type="range"]') ?? [])];
       return { width: innerWidth, height: innerHeight, box: box && [box.left, box.top, box.right, box.bottom],
         clientHeight: scroll?.clientHeight, scrollHeight: scroll?.scrollHeight,
         bandsClientWidth: bands?.clientWidth, bandsScrollWidth: bands?.scrollWidth,
         bandCount: bandControls.length,
-        equalizerRanges: panel?.querySelectorAll('.effects-body input[type="range"]').length,
+        equalizerRanges: panel?.querySelectorAll('.fx-body input[type="range"]').length,
         normalizationRanges: panel?.querySelectorAll('.normalization-controls input[type="range"]').length,
         normalizationBox: panel?.querySelector('[data-testid="normalization-controls"]')?.getBoundingClientRect(),
         narrowMedia: matchMedia('(max-width: 760px)').matches,
         controlsFit: Boolean(box) && bandControls.every((control) => { const r = control.getBoundingClientRect(); return r.left >= box.left && r.right <= box.right; }) };
     })()`);
     await assert(
-      `(() => { const p = document.querySelector('[data-testid="effects-panel"] .effects-panel')?.getBoundingClientRect(); const s = document.querySelector('.effects-body'); const b = document.querySelector('.eq-bands'); const controls = [...(b?.querySelectorAll('input[type="range"]') ?? [])]; const norm = document.querySelector('[data-testid="normalization-controls"]'); const nb = norm?.getBoundingClientRect(); return innerWidth === 390 && p && p.left >= 0 && p.right <= innerWidth && p.top >= 0 && p.bottom <= innerHeight && s?.scrollHeight >= s?.clientHeight && b?.scrollWidth <= b?.clientWidth && controls.length === 10 && controls.every((node) => { const r = node.getBoundingClientRect(); return r.left >= p.left && r.right <= p.right; }) && document.querySelectorAll('.effects-body input[type="range"]').length === 11 && Boolean(norm) && Boolean(nb) && nb.left >= p.left && nb.right <= p.right && document.querySelectorAll('.normalization-controls input[type="range"]').length === 1; })()`,
+      `(() => { const p = document.querySelector('[data-testid="effects-panel"]')?.getBoundingClientRect(); const s = document.querySelector('.fx-body'); const b = document.querySelector('.fx-bands'); const controls = [...(b?.querySelectorAll('input[type="range"]') ?? [])]; const norm = document.querySelector('[data-testid="normalization-controls"]'); const nb = norm?.getBoundingClientRect(); return innerWidth === 390 && p && p.left >= 0 && p.right <= innerWidth && p.top >= 0 && p.bottom <= innerHeight && s?.scrollHeight >= s?.clientHeight && b?.scrollWidth <= b?.clientWidth && controls.length === 10 && controls.every((node) => { const r = node.getBoundingClientRect(); return r.left >= p.left && r.right <= p.right; }) && document.querySelectorAll('.fx-body input[type="range"]').length === 11 && Boolean(norm) && Boolean(nb) && nb.left >= p.left && nb.right <= p.right && document.querySelectorAll('.normalization-controls input[type="range"]').length === 1; })()`,
       `effects: panel overflows the narrow viewport or clips editor controls (${JSON.stringify(narrowLayout)})`,
     );
     const narrowShot = await cdp.call("Page.captureScreenshot", {

@@ -155,7 +155,10 @@ describe("PlayerBar — empty queue", () => {
     expect(screen.queryByText("未在播放")).not.toBeInTheDocument();
     expect(screen.getByTestId("playerbar")).toHaveAttribute("data-empty", "true");
     // 当前播放区: the empty song slot, not a sentence.
-    expect(screen.getByTestId("now-playing-trigger")).toBeInTheDocument();
+    expect(screen.getByTestId("now-playing-trigger")).toBeDisabled();
+    for (const trigger of screen.getAllByRole("button", { name: "当前没有播放歌曲" })) {
+      expect(trigger).toBeDisabled();
+    }
     // 传输控制区 / 音频与队列区 are still there.
     expect(screen.getByRole("button", { name: "上一首" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "下一首" })).toBeInTheDocument();
@@ -307,16 +310,16 @@ describe("PlayerBar (task 11.8) — range keyboard stepping", () => {
   it("keeps the composited thumb and fill aligned during playback and a pending seek", () => {
     const { container } = renderWithSnapshot();
     const seek = screen.getByRole("slider", { name: "播放进度" });
-    const thumb = seek.nextElementSibling;
+    const thumb = seek.previousElementSibling;
     const fill = container.querySelector<HTMLElement>(".progress-fill");
-    expect(thumb).toHaveClass("progress-thumb");
+    expect(thumb).toHaveClass("progress-thumb-dot");
     expect(thumb).toHaveAttribute("aria-hidden", "true");
-    expect(thumb).toHaveStyle({ transform: "translateX(25%)" });
+    expect(seek.parentElement?.style.getPropertyValue("--play-progress")).toBe("25%");
     expect(Number(fill?.style.getPropertyValue("--play-progress"))).toBeCloseTo(0.25, 3);
 
     fireEvent.change(seek, { target: { value: "90" } });
     expect(seek).toHaveValue("90");
-    expect(thumb).toHaveStyle({ transform: "translateX(75%)" });
+    expect(seek.parentElement?.style.getPropertyValue("--play-progress")).toBe("75%");
     expect(Number(fill?.style.getPropertyValue("--play-progress"))).toBeCloseTo(0.75, 6);
     expect(capturedInvoke).toHaveBeenCalledWith("seek", { position: 90 });
   });
@@ -422,10 +425,34 @@ describe("PlayerBar (task 11.8) — range keyboard stepping", () => {
     expect(capturedInvoke).toHaveBeenCalledWith("seek", { position: 32.125 });
   });
 
-  it("volume range steps by 5%", () => {
+  it("volume range steps by 5% and shares its fill and 10px-thumb state", () => {
     renderWithSnapshot();
     const volume = screen.getByRole("slider", { name: "音量" });
     expect(volume).toHaveAttribute("step", "0.05");
+    const line = volume.parentElement;
+    expect(line).toHaveClass("volume-line");
+    expect(line?.style.getPropertyValue("--volume")).toBe("80%");
+    expect(line?.querySelector(".volume-fill")).toHaveStyle({ width: "var(--volume)" });
+    expect(line?.querySelector(".volume-thumb")).toHaveStyle({ left: "var(--volume)" });
+    expect(line?.querySelector(".volume-thumb")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("keeps transport, mute and volume commands on their existing typed bridge", () => {
+    for (let index = 0; index < 5; index += 1) capturedInvoke.mockResolvedValueOnce(null);
+    renderWithSnapshot();
+    fireEvent.click(screen.getByRole("button", { name: "暂停" }));
+    fireEvent.click(screen.getByRole("button", { name: "上一首" }));
+    fireEvent.click(screen.getByRole("button", { name: "下一首" }));
+    fireEvent.click(screen.getByRole("button", { name: "静音" }));
+    fireEvent.change(screen.getByRole("slider", { name: "音量" }), {
+      target: { value: "0.65" },
+    });
+
+    expect(capturedInvoke).toHaveBeenCalledWith("player_control", { action: "pause" });
+    expect(capturedInvoke).toHaveBeenCalledWith("player_control", { action: "previous" });
+    expect(capturedInvoke).toHaveBeenCalledWith("player_control", { action: "next" });
+    expect(capturedInvoke).toHaveBeenCalledWith("toggle_mute", {});
+    expect(capturedInvoke).toHaveBeenCalledWith("set_volume", { volume: 0.65 });
   });
 
   it("seek exposes a descriptive aria-valuetext (time based)", () => {
@@ -453,7 +480,7 @@ describe("PlayerBar (task 11.8) — range keyboard stepping", () => {
  *
  * The bar paints the theme accent through exactly one class — `.control.active`
  * (styles/player.css), the 喜欢 heart's selected state — and gives
- * `#playback-mode` no colour of its own. So "the mode button never carries
+ * `#btn-mode` no colour of its own. So "the mode button never carries
  * `active`" *is* "shuffle is never painted with the accent", and the first test
  * here pins both halves of that in the same render: the heart has the class, the
  * mode button does not.
@@ -510,8 +537,8 @@ describe("PlayerBar — 非沉浸播放模式视觉语义 (DP-R12)", () => {
 
   /** The mode control, addressed by the id its own stylesheet targets. */
   function modeButton(): HTMLButtonElement {
-    const button = document.querySelector<HTMLButtonElement>("#playback-mode");
-    if (!button) throw new Error("#playback-mode is not rendered");
+    const button = document.querySelector<HTMLButtonElement>("#btn-mode");
+    if (!button) throw new Error("#btn-mode is not rendered");
     return button;
   }
 
@@ -697,15 +724,20 @@ describe("PlayerBar artist link (issue #118)", () => {
 
   it("still opens the immersive player from the expand entry", async () => {
     renderInProvider();
-    await screen.findByRole("button", { name: "打开歌手 陈婧霏" });
+    await screen.findByRole("button", { name: "查看歌手 陈婧霏" });
 
     const expand = screen.getByTestId("now-playing-trigger");
     expect(expand).toHaveAttribute("aria-expanded", "false");
     // 展开入口与歌手链接是并列控件：一个 button 不能包含另一个（HTML 与键盘
     // 契约都不允许），两者各占一处可聚焦位置。
-    const artistLink = screen.getByRole("button", { name: "打开歌手 陈婧霏" });
+    const artistLink = screen.getByRole("button", { name: "查看歌手 陈婧霏" });
+    expect(artistLink).toHaveClass("player-track-artist-link");
+    expect(artistLink).toHaveAttribute("title", "查看歌手");
+    expect(expand).toHaveClass("player-track-title-btn");
     expect(expand.contains(artistLink)).toBe(false);
     expect(artistLink.contains(expand)).toBe(false);
+    expect(screen.getAllByRole("button", { name: "展开当前歌曲详情" })).toHaveLength(2);
+    expect(screen.queryByText("猩红")).not.toBeInTheDocument();
     fireEvent.click(expand);
 
     expect(playerStore.getUi().immersiveOpen).toBe(true);
@@ -714,17 +746,25 @@ describe("PlayerBar artist link (issue #118)", () => {
 
   it("navigates to the artist without touching playback, the current song or the queue", async () => {
     const { openArtist } = renderInProvider();
-    await screen.findByRole("button", { name: "打开歌手 陈婧霏" });
+    await screen.findByRole("button", { name: "查看歌手 陈婧霏" });
     const before = playerStore.getSnapshot();
+    act(() => {
+      playerStore.setQueueOpen(true);
+      playerStore.setImmersiveOpen(true);
+      playerStore.setFocusOpen(true);
+    });
     capturedInvoke.mockClear();
 
-    fireEvent.click(screen.getByRole("button", { name: "打开歌手 陈婧霏" }));
+    fireEvent.click(screen.getByRole("button", { name: "查看歌手 陈婧霏" }));
 
     expect(openArtist).toHaveBeenCalledWith("陈婧霏");
     expect(playerStore.getSnapshot()).toEqual(before);
     // No transport command left the bar for a navigation gesture.
     expect(capturedInvoke).not.toHaveBeenCalledWith("player_control", expect.anything());
     expect(playerStore.getUi().immersiveOpen).toBe(false);
+    expect(playerStore.getUi().focusOpen).toBe(false);
+    expect(playerStore.getUi().queueOpen).toBe(false);
+    expect(playerStore.getUi().effectsOpen).toBe(false);
   });
 
   it("keeps the plain subline for a temporary item", () => {
@@ -748,9 +788,11 @@ describe("PlayerBar artist link (issue #118)", () => {
       </CollectionNavigationProvider>,
     );
 
-    expect(screen.queryByRole("button", { name: /打开歌手/ })).toBeNull();
-    // A temporary item's subline falls back to the duration, as before.
+    expect(screen.queryByRole("button", { name: /查看歌手/ })).toBeNull();
+    // A temporary item keeps artist metadata as plain text, never a duration or album.
     expect(screen.getByTestId("now-playing-trigger")).toHaveTextContent("晴天.mp3");
+    expect(document.querySelector(".player-track-artist-text")).toHaveTextContent("未知艺人");
+    expect(document.querySelector(".player-track-sub")).not.toHaveTextContent("2:00");
   });
 
   it("keeps the plain subline when no navigation provider is installed", async () => {
@@ -787,6 +829,6 @@ describe("PlayerBar artist link (issue #118)", () => {
 
     // The artist still shows as text; it is just not a control.
     expect(await screen.findByText("陈婧霏")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /打开歌手/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /查看歌手/ })).toBeNull();
   });
 });

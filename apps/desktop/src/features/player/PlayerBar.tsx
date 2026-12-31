@@ -33,7 +33,6 @@ import { assetUrl, bridge } from "../../bridge";
 import { usePlayerSnapshot, usePlayerUi, playerStore } from "../../player/playerStore";
 import { useCoverKeys } from "../../app/coverArt";
 import { Icon } from "../../app/Icon";
-import { formatDuration } from "../library";
 import { useSongDetail } from "./useSongDetail";
 import { invalidateLibrary, setSongFavorite } from "../library";
 import { useOptionalCollectionNavigation } from "../library";
@@ -97,10 +96,21 @@ export function PlayerBar({
   // The real title/artist once `song_detail` answers; a temporary item carries
   // its own display name in the snapshot and has no library detail at all.
   const title = isTemporary ? snapshot.currentTitle : (detail?.title ?? snapshot.currentTitle);
-  // Until `song_detail` answers, the 当前播放区 carries the real playback
-  // duration instead of inventing an artist name.
-  const subline =
-    detail?.artist ?? snapshot.currentArtist ?? (duration > 0 ? formatDuration(duration) : null);
+  const artist =
+    detail?.artist ?? snapshot.currentArtist ?? (detail || isTemporary ? "未知艺人" : null);
+  const expandLabel = ui.immersiveOpen ? "收起播放器" : "展开当前歌曲详情";
+
+  function toggleImmersive() {
+    playerStore.setImmersiveOpen(!ui.immersiveOpen);
+  }
+
+  function openArtist(artistKey: string) {
+    playerStore.setFocusOpen(false);
+    playerStore.setImmersiveOpen(false);
+    playerStore.setQueueOpen(false);
+    playerStore.setEffectsOpen(false);
+    navigation?.openArtist(artistKey);
+  }
 
   function command(action: string) {
     // Coarse player control; the Rust coordinator owns the queue + snapshot.
@@ -141,59 +151,72 @@ export function PlayerBar({
     >
       <PlayerProgress duration={duration} disabled={!hasCurrent} />
 
-      <div className="player-track">
-        {/* Issue #118 — the card is a container, not a button: the artist is a
-            navigation link, and a link inside a button is neither valid HTML nor
-            reachable by keyboard. The cover+title stay one 展开 button; its
-            stretched hit area (CSS `::after`) keeps the whole card clickable,
-            while the link sits above it. */}
-        <div
-          className="player-track-card"
-          data-immersive-open={ui.immersiveOpen ? "true" : undefined}
-        >
-          <div className={`mini-cover${artwork ? " has-image" : ""}`} aria-hidden="true">
-            {artwork ? (
-              <img
-                loading="lazy"
-                decoding="async"
-                src={artwork}
-                alt=""
-                onError={() => setFailedCoverId(songId ?? coverKey)}
-              />
-            ) : null}
-          </div>
-          <div className="player-track-text">
-            <button
-              type="button"
-              className="player-track-expand"
-              aria-label="展开当前歌曲详情"
-              aria-expanded={ui.immersiveOpen}
-              onClick={() => playerStore.setImmersiveOpen(!ui.immersiveOpen)}
-              data-testid="now-playing-trigger"
-            >
-              <b>
-                {title ? (
-                  title
-                ) : (
-                  // 空播放态 — an empty song slot, not a "未在播放" sentence.
-                  <span className="player-track-placeholder" aria-hidden="true">
-                    —
-                  </span>
-                )}
-              </b>
-            </button>
-            {detail?.artistKey && navigation ? (
+      <div className="player-track-area">
+        <div className="player-track">
+          <div className="player-track-card">
+            <div className="mini-cover-wrap">
+              {artwork ? (
+                <div className="mini-cover has-image" aria-hidden="true">
+                  <img
+                    loading="lazy"
+                    decoding="async"
+                    src={artwork}
+                    alt=""
+                    onError={() => setFailedCoverId(songId ?? coverKey)}
+                  />
+                </div>
+              ) : (
+                <span className="mini-cover mini-cover-fallback" aria-hidden="true">
+                  <Icon name="note" />
+                </span>
+              )}
               <button
                 type="button"
-                className="player-track-link"
-                aria-label={`打开歌手 ${detail.artist ?? ""}`}
-                onClick={() => navigation.openArtist(detail.artistKey as string)}
+                className="mini-cover-overlay"
+                aria-label={hasCurrent ? expandLabel : "当前没有播放歌曲"}
+                aria-expanded={hasCurrent ? ui.immersiveOpen : undefined}
+                disabled={!hasCurrent}
+                onClick={toggleImmersive}
               >
-                {detail.artist}
+                <Icon name={ui.immersiveOpen ? "chevronDown" : "chevronUp"} />
               </button>
-            ) : subline ? (
-              <span>{subline}</span>
-            ) : null}
+            </div>
+            <div className="player-track-text">
+              <button
+                type="button"
+                className="player-track-title-btn"
+                aria-label={hasCurrent ? expandLabel : "当前没有播放歌曲"}
+                aria-expanded={hasCurrent ? ui.immersiveOpen : undefined}
+                disabled={!hasCurrent}
+                onClick={toggleImmersive}
+                data-testid="now-playing-trigger"
+              >
+                <b>
+                  {title ? (
+                    title
+                  ) : (
+                    <span className="player-track-placeholder" aria-hidden="true">
+                      —
+                    </span>
+                  )}
+                </b>
+              </button>
+              <div className="player-track-sub">
+                {detail?.artist && detail.artistKey && navigation ? (
+                  <button
+                    type="button"
+                    className="player-track-artist-link"
+                    aria-label={`查看歌手 ${detail.artist ?? ""}`}
+                    title="查看歌手"
+                    onClick={() => openArtist(detail.artistKey as string)}
+                  >
+                    {detail.artist}
+                  </button>
+                ) : artist ? (
+                  <span className="player-track-artist-text">{artist}</span>
+                ) : null}
+              </div>
+            </div>
           </div>
         </div>
         {isTemporary ? (
@@ -204,7 +227,7 @@ export function PlayerBar({
           ) : (
             <button
               type="button"
-              className="btn player-import-button"
+              className="btn btn-sm player-import-button"
               aria-label="导入"
               aria-busy={importing}
               disabled={importing}
@@ -243,6 +266,7 @@ export function PlayerBar({
           <button
             type="button"
             className="control"
+            id="btn-prev"
             aria-label="上一首"
             disabled={!hasCurrent}
             onClick={() => command("previous")}
@@ -262,6 +286,7 @@ export function PlayerBar({
           <button
             type="button"
             className="control"
+            id="btn-next"
             aria-label="下一首"
             disabled={!hasCurrent}
             onClick={() => command("next")}
@@ -271,7 +296,7 @@ export function PlayerBar({
           <button
             type="button"
             className="control"
-            id="playback-mode"
+            id="btn-mode"
             aria-label={mode.label}
             title={mode.label}
             aria-pressed={snapshot.mode !== "sequential"}
@@ -284,39 +309,48 @@ export function PlayerBar({
       </div>
 
       <div className="player-options">
-        <button
-          type="button"
-          className={`control volume-button${snapshot.muted ? " is-muted" : ""}`}
-          aria-label={snapshot.muted ? "取消静音" : "静音"}
-          title={snapshot.muted ? "取消静音" : "静音"}
-          aria-pressed={snapshot.muted}
-          onClick={() => bridge.fireAndForget("toggle_mute")}
-        >
-          <Icon name={snapshot.muted ? "volumeMuted" : "volume"} />
-        </button>
-        <div
-          className="volume-line"
-          style={{ "--volume": `${Math.round(snapshot.volume * 100)}%` } as CSSProperties}
-        >
-          <input
-            className="volume"
-            type="range"
-            role="slider"
-            aria-label="音量"
-            aria-valuetext={`音量 ${Math.round(snapshot.volume * 100)}%`}
-            min={0}
-            max={1}
-            step={0.05}
-            value={snapshot.volume}
-            onChange={(event) =>
-              bridge.fireAndForget("set_volume", { volume: Number(event.target.value) })
-            }
-          />
+        <div className="volume-control">
+          <button
+            type="button"
+            className={`icon-btn volume-button${snapshot.muted ? " is-muted" : ""}`}
+            aria-label={snapshot.muted ? "取消静音" : "静音"}
+            title={snapshot.muted ? "取消静音" : "静音"}
+            aria-pressed={snapshot.muted}
+            onClick={() => bridge.fireAndForget("toggle_mute")}
+          >
+            <Icon name={snapshot.muted ? "volumeMuted" : "volume"} />
+          </button>
+          <div
+            className="volume-line"
+            style={{ "--volume": `${Math.round(snapshot.volume * 100)}%` } as CSSProperties}
+          >
+            <div className="volume-track" aria-hidden="true">
+              <div className="volume-fill" style={{ width: "var(--volume)" }} />
+            </div>
+            <div className="volume-thumb" aria-hidden="true" style={{ left: "var(--volume)" }} />
+            <input
+              className="volume"
+              type="range"
+              role="slider"
+              aria-label="音量"
+              aria-valuetext={`音量 ${Math.round(snapshot.volume * 100)}%`}
+              min={0}
+              max={1}
+              step={0.05}
+              value={snapshot.volume}
+              onChange={(event) =>
+                bridge.fireAndForget("set_volume", { volume: Number(event.target.value) })
+              }
+            />
+          </div>
         </div>
+        <div className="options-divider" aria-hidden="true" />
         <EffectsTrigger />
         <button
           type="button"
-          className="control"
+          className="icon-btn"
+          id="btn-queue"
+          title="播放队列"
           aria-label={ui.queueOpen ? "隐藏播放队列" : "显示播放队列"}
           aria-expanded={ui.queueOpen}
           onClick={() => playerStore.setQueueOpen(!ui.queueOpen)}

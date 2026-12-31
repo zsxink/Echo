@@ -1,4 +1,5 @@
 /** Only this control subscribes to the position within the main player bar. */
+import type { CSSProperties } from "react";
 import { usePlaybackProgress } from "../../player/usePlaybackProgress";
 import { formatDuration } from "../library";
 
@@ -13,8 +14,20 @@ export function PlayerProgress({
   const ratio = duration > 0 ? Math.max(0, Math.min(position / duration, 1)) : 0;
 
   return (
-    <div className="progress-line" id="progress-line">
-      <span className="progress-fill" aria-hidden="true" ref={fillRef} />
+    <div
+      className="progress-line"
+      id="progress-line"
+      title="播放进度"
+      style={{ "--play-progress": `${ratio * 100}%` } as CSSProperties}
+    >
+      <span className="progress-track" aria-hidden="true" />
+      <span
+        className="progress-fill"
+        aria-hidden="true"
+        ref={fillRef}
+        style={{ "--play-progress": ratio } as CSSProperties}
+      />
+      <span className="progress-thumb-dot" aria-hidden="true" />
       <input
         className="progress"
         id="progress"
@@ -47,11 +60,6 @@ export function PlayerProgress({
           seek(target);
         }}
         onChange={(event) => seek(Number(event.target.value))}
-      />
-      <span
-        className="progress-thumb"
-        aria-hidden="true"
-        style={{ transform: `translateX(${ratio * 100}%)` }}
       />
     </div>
   );

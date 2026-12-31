@@ -91,7 +91,7 @@ export function EqualizerEditor({
       {spatial ? (
         <p className="effects-note">当前为空间感增强。编辑均衡器将替换空间处理。</p>
       ) : null}
-      <figure className="effect-preview">
+      <figure className="fx-curve">
         {spatial ? (
           <p className="effects-note">空间处理不以均衡器频响表示。</p>
         ) : points.length ? (
@@ -103,7 +103,7 @@ export function EqualizerEditor({
           <p className="effects-note">等待处理环境与响应数据。</p>
         )}
         {!spatial ? (
-          <div className="effect-preview-labels" aria-hidden="true">
+          <div className="fx-curve-axis" aria-hidden="true">
             <span>低频</span>
             <span>中频</span>
             <span>高频</span>
@@ -117,14 +117,14 @@ export function EqualizerEditor({
           {reference ? " · 尚未确认生效" : ""}
         </p>
       ) : null}
-      <div className="eq-bands" role="group" aria-label="十段均衡器">
+      <div className="fx-bands" role="group" aria-label="十段均衡器">
         {FREQUENCIES.map((frequency, index) => {
           const active = activeBands[index] === true;
           const disabledReason = processingRate
             ? `${frequency} Hz 超出当前处理采样率的有效范围，参数已保留`
             : "等待实际处理环境确认";
           return (
-            <div className="eq-band" key={frequency}>
+            <div className="fx-band" key={frequency}>
               <label htmlFor={`eq-band-${index}`}>{LABELS[index]}</label>
               <input
                 id={`eq-band-${index}`}
@@ -144,7 +144,9 @@ export function EqualizerEditor({
                   )
                 }
               />
-              <output htmlFor={`eq-band-${index}`}>{displayCurve.gainsDb[index].toFixed(1)}</output>
+              <output className="fx-band-value" htmlFor={`eq-band-${index}`}>
+                {displayCurve.gainsDb[index].toFixed(1)}
+              </output>
               {!active ? (
                 <span id={`eq-reason-${index}`} className="sr-only">
                   {disabledReason}
@@ -154,46 +156,51 @@ export function EqualizerEditor({
           );
         })}
       </div>
-      <fieldset className="eq-preamp">
+      <fieldset className="fx-preamp-box">
         <legend className="sr-only">前置增益设置</legend>
-        <div className="eq-preamp-modes" role="group" aria-label="前置增益模式">
-          {(["auto", "manual"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              aria-pressed={displayCurve.preampMode === mode}
-              onClick={() => onEdit({ ...displayCurve, preampMode: mode })}
-            >
-              {mode === "auto" ? "自动" : "手动"}
-            </button>
-          ))}
+        <div className="fx-preamp-top">
+          <div className="eq-preamp-modes segmented" role="group" aria-label="前置增益模式">
+            {(["auto", "manual"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                className={displayCurve.preampMode === mode ? "active" : undefined}
+                aria-pressed={displayCurve.preampMode === mode}
+                onClick={() => onEdit({ ...displayCurve, preampMode: mode })}
+              >
+                {mode === "auto" ? "自动" : "手动"}
+              </button>
+            ))}
+          </div>
+          <output className="eq-preamp-output" htmlFor="eq-preamp">
+            {displayCurve.requestedPreampDb.toFixed(1)} dB
+          </output>
         </div>
-        <label className="eq-preamp-label" htmlFor="eq-preamp">
-          手动请求
-        </label>
-        <output className="eq-preamp-output" htmlFor="eq-preamp">
-          {displayCurve.requestedPreampDb.toFixed(1)} dB
-        </output>
-        <input
-          id="eq-preamp"
-          type="range"
-          min={-12}
-          max={0}
-          step={0.5}
-          value={displayCurve.requestedPreampDb}
-          aria-label="前置增益"
-          aria-valuetext={`${displayCurve.requestedPreampDb} dB，手动请求${displayCurve.preampMode === "auto" ? "，调整后切换为手动" : ""}`}
-          onChange={(event) =>
-            onEdit({
-              ...displayCurve,
-              preampMode: "manual",
-              requestedPreampDb: Number(event.target.value),
-            })
-          }
-        />
-        <button className="link-button eq-reset" type="button" onClick={onReset}>
-          重置
-        </button>
+        <div className="fx-preamp-range">
+          <label className="eq-preamp-label" htmlFor="eq-preamp">
+            手动请求
+          </label>
+          <input
+            id="eq-preamp"
+            type="range"
+            min={-12}
+            max={0}
+            step={0.5}
+            value={displayCurve.requestedPreampDb}
+            aria-label="前置增益"
+            aria-valuetext={`${displayCurve.requestedPreampDb} dB，手动请求${displayCurve.preampMode === "auto" ? "，调整后切换为手动" : ""}`}
+            onChange={(event) =>
+              onEdit({
+                ...displayCurve,
+                preampMode: "manual",
+                requestedPreampDb: Number(event.target.value),
+              })
+            }
+          />
+          <button className="btn btn-sm btn-ghost eq-reset" type="button" onClick={onReset}>
+            重置
+          </button>
+        </div>
       </fieldset>
       <p className="effects-note" aria-live="polite">
         已确认实际前置增益：
@@ -204,9 +211,10 @@ export function EqualizerEditor({
             : " · 自动保护已为整条链保留峰值余量。"
           : ""}
       </p>
-      <div className="save-preset">
+      <div className="fx-save-row">
         <input
           type="text"
+          className="field-input"
           maxLength={40}
           aria-label="自定义音效名称"
           placeholder="为当前曲线命名"
@@ -215,6 +223,7 @@ export function EqualizerEditor({
         />
         <button
           type="button"
+          className="btn btn-primary"
           disabled={!canSave || spatial || !presetName.trim()}
           onClick={() => {
             void onSave(presetName.trim())

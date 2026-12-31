@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { bridge } from "../../bridge";
 import { OverlayTier, useOverlay } from "../../app/overlays";
+import { Icon } from "../../app/Icon";
 import { playerStore, useAudioEffects, usePlayerUi } from "../../player/playerStore";
 import type { EffectsSnapshotDto, EqCurve } from "../../ipc/ipc-types.generated";
 import { EffectsDialog, type EffectsDialogAction } from "./EffectsDialog";
@@ -141,8 +142,9 @@ export function EffectsPanel() {
     }
   }
   if (!ui.effectsOpen) return null;
-  const canEnable =
-    effects && (effects.document.selection.kind !== "none" || effects.document.draft !== null);
+  const canEnable = Boolean(
+    effects && (effects.document.selection.kind !== "none" || effects.document.draft !== null),
+  );
   const spatial = effects?.document.retainedPayload.kind === "spatial";
   const curve =
     editing ??
@@ -152,158 +154,171 @@ export function EffectsPanel() {
   return (
     <>
       <section
-        id="audio-effects-panel"
+        id="effects-panel"
         data-testid="effects-panel"
-        className="effects-dialog"
+        className="dock-panel"
         data-view={ui.effectsTab === "presets" ? "picker" : "eq"}
         role="dialog"
         aria-label="音效与均衡器"
         aria-modal="false"
         ref={container}
       >
-        <div className="effects-panel">
-          <header className="effects-head">
-            <div
-              className="effects-tabs"
-              role="tablist"
-              aria-label="音效设置"
-              onKeyDown={(event) => {
-                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-                event.preventDefault();
-                const next = ui.effectsTab === "presets" ? "equalizer" : "presets";
-                playerStore.setEffectsTab(next);
-                document.getElementById(`effects-tab-${next}`)?.focus();
-              }}
-            >
-              {(["presets", "equalizer"] as const).map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  role="tab"
-                  id={`effects-tab-${tab}`}
-                  className="effects-tab"
-                  aria-selected={ui.effectsTab === tab}
-                  aria-controls={`effects-content-${tab}`}
-                  tabIndex={ui.effectsTab === tab ? 0 : -1}
-                  onClick={() => playerStore.setEffectsTab(tab)}
-                >
-                  {tab === "presets" ? "音效" : "均衡器"}
-                </button>
-              ))}
+        <header className="fx-head">
+          <div className="fx-head-top">
+            <div className="fx-head-title">
+              <div
+                className="dock-tabs"
+                role="tablist"
+                aria-label="音效设置"
+                onKeyDown={(event) => {
+                  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                  event.preventDefault();
+                  const next = ui.effectsTab === "presets" ? "equalizer" : "presets";
+                  playerStore.setEffectsTab(next);
+                  document.getElementById(`effects-tab-${next}`)?.focus();
+                }}
+              >
+                {(["presets", "equalizer"] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    id={`effects-tab-${tab}`}
+                    aria-selected={ui.effectsTab === tab}
+                    aria-controls={`effects-content-${tab}`}
+                    tabIndex={ui.effectsTab === tab ? 0 : -1}
+                    onClick={() => playerStore.setEffectsTab(tab)}
+                  >
+                    {tab === "presets" ? "音效" : "均衡器"}
+                  </button>
+                ))}
+              </div>
             </div>
-            <label className={`effect-toggle${!canEnable ? " is-disabled" : ""}`}>
-              <input
-                type="checkbox"
+            <div className="fx-head-actions">
+              <button
+                type="button"
+                className="switch"
                 role="switch"
-                checked={effects?.document.requestedEnabled ?? false}
+                aria-checked={effects?.document.requestedEnabled ?? false}
                 disabled={!canEnable}
-                onChange={(event) =>
+                onClick={() =>
                   replace(
-                    bridge.call("set_audio_effects_enabled", { enabled: event.target.checked }),
+                    bridge.call("set_audio_effects_enabled", {
+                      enabled: !(effects?.document.requestedEnabled ?? false),
+                    }),
                   )
                 }
                 aria-label="启用音效处理"
-                aria-describedby={!canEnable ? "effects-enable-reason" : undefined}
+                aria-describedby={
+                  !canEnable ? "fx-status-line effects-enable-reason" : "fx-status-line"
+                }
               />
-              启用
-            </label>
-            <button
-              className="effects-close"
-              type="button"
-              aria-label="关闭音效面板"
-              onClick={() => playerStore.setEffectsOpen(false)}
-            >
-              ×
-            </button>
-          </header>
-          <div className="effects-body">
+              <button
+                className="icon-btn dock-close"
+                type="button"
+                aria-label="关闭音效面板"
+                onClick={() => playerStore.setEffectsOpen(false)}
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+          </div>
+          <div
+            className={`effects-feedback${
+              error ||
+              effects?.runtime.applied === "failed" ||
+              effects?.runtime.applied === "unavailable" ||
+              effects?.runtime.persistenceStatus === "failed" ||
+              effects?.recoveryReason
+                ? " is-error"
+                : ""
+            }`}
+            id="fx-status-line"
+            role="status"
+          >
+            <span>
+              {error?.message ||
+                (effects?.recoveryReason
+                  ? "音效恢复失败 · 原数据已保留，请重试修复。"
+                  : effects?.runtime.persistenceStatus === "failed"
+                    ? "尚未保存到本机 · 内存草稿已保留"
+                    : status)}
+            </span>
             {error ||
             effects?.runtime.applied === "failed" ||
             effects?.runtime.applied === "unavailable" ||
             effects?.runtime.persistenceStatus === "failed" ||
             effects?.recoveryReason ? (
-              <div className="effects-feedback" role="status">
-                {!canEnable ? (
-                  <span id="effects-enable-reason">选择预设或编辑均衡器后可启用。</span>
-                ) : null}
-                <span>
-                  {error?.message ||
-                    (effects?.recoveryReason
-                      ? "音效恢复失败 · 原数据已保留，请重试修复。"
-                      : effects?.runtime.persistenceStatus === "failed"
-                        ? "尚未保存到本机 · 内存草稿已保留"
-                        : status)}
-                </span>
-                {error ||
-                effects?.runtime.applied === "failed" ||
-                effects?.runtime.applied === "unavailable" ||
-                effects?.runtime.persistenceStatus === "failed" ||
-                effects?.recoveryReason ? (
-                  <button className="effects-retry" type="button" onClick={retry}>
-                    {effects?.recoveryReason && error?.source !== "read" ? "重试修复" : "重试"}
-                  </button>
-                ) : null}
-              </div>
+              <button className="effects-retry" type="button" onClick={retry}>
+                {effects?.recoveryReason && error?.source !== "read" ? "重试修复" : "重试"}
+              </button>
             ) : null}
-            {!effects ? (
-              <p>正在读取音效…</p>
-            ) : ui.effectsTab === "presets" ? (
-              <div
-                className="effects-sidebar"
-                role="tabpanel"
-                id="effects-content-presets"
-                aria-labelledby="effects-tab-presets"
-              >
-                <EffectsPresets
-                  effects={effects}
-                  onSelect={(id) => replace(bridge.call("select_audio_effects_preset", { id }))}
-                  onManage={setDialog}
-                />
-              </div>
-            ) : (
-              <div
-                className="effects-main"
-                role="tabpanel"
-                id="effects-content-equalizer"
-                aria-labelledby="effects-tab-equalizer"
-              >
-                <EqualizerEditor
-                  curve={curve}
-                  activeBands={effects.editableBands ?? effects.runtime.activeBands}
-                  processingRate={effects.runtime.processingRate}
-                  responseRate={effects.responseRate ?? effects.runtime.processingRate}
-                  points={editing === null ? effects.responsePoints : []}
-                  reference={effects.referenceResponse || editing !== null}
-                  actualPreamp={editing === null ? effects.runtime.effectivePreampDb : null}
-                  spatial={Boolean(spatial) && editing === null}
-                  onEdit={edit}
-                  onSave={(name) =>
-                    apply(bridge.call("save_audio_effects_preset", { name })).then(() => {
-                      setAnnouncement("曲线已保存");
-                    })
-                  }
-                  onReset={() => replace(bridge.call("reset_audio_effects"))}
-                  canSave={
-                    effects.document.selection.kind === "draft" &&
-                    effects.document.userPresets.length < 50 &&
-                    editing === null
-                  }
-                  saveNotice={
-                    effects.runtime.persistenceStatus === "failed"
-                      ? "尚未保存到本机 · 内存草稿已保留"
-                      : effects.runtime.persistenceStatus === "unsaved"
-                        ? "正在保存到本机…"
-                        : undefined
-                  }
-                />
-              </div>
-            )}
           </div>
-          <NormalizationControls />
-          <span className="sr-only" aria-live="polite">
-            {announcement}
-          </span>
+          {!canEnable ? (
+            <span id="effects-enable-reason" className="sr-only">
+              选择预设或编辑均衡器后可启用。
+            </span>
+          ) : null}
+        </header>
+        <div className="fx-body" id="fx-body">
+          {!effects ? (
+            <p className="effects-note">正在读取音效…</p>
+          ) : ui.effectsTab === "presets" ? (
+            <div
+              className="fx-panel"
+              role="tabpanel"
+              id="effects-content-presets"
+              aria-labelledby="effects-tab-presets"
+            >
+              <EffectsPresets
+                effects={effects}
+                onSelect={(id) => replace(bridge.call("select_audio_effects_preset", { id }))}
+                onManage={setDialog}
+              />
+            </div>
+          ) : (
+            <div
+              className="fx-panel"
+              role="tabpanel"
+              id="effects-content-equalizer"
+              aria-labelledby="effects-tab-equalizer"
+            >
+              <EqualizerEditor
+                curve={curve}
+                activeBands={effects.editableBands ?? effects.runtime.activeBands}
+                processingRate={effects.runtime.processingRate}
+                responseRate={effects.responseRate ?? effects.runtime.processingRate}
+                points={editing === null ? effects.responsePoints : []}
+                reference={effects.referenceResponse || editing !== null}
+                actualPreamp={editing === null ? effects.runtime.effectivePreampDb : null}
+                spatial={Boolean(spatial) && editing === null}
+                onEdit={edit}
+                onSave={(name) =>
+                  apply(bridge.call("save_audio_effects_preset", { name })).then(() => {
+                    setAnnouncement("曲线已保存");
+                  })
+                }
+                onReset={() => replace(bridge.call("reset_audio_effects"))}
+                canSave={
+                  effects.document.selection.kind === "draft" &&
+                  effects.document.userPresets.length < 50 &&
+                  editing === null
+                }
+                saveNotice={
+                  effects.runtime.persistenceStatus === "failed"
+                    ? "尚未保存到本机 · 内存草稿已保留"
+                    : effects.runtime.persistenceStatus === "unsaved"
+                      ? "正在保存到本机…"
+                      : undefined
+                }
+              />
+            </div>
+          )}
         </div>
+        <NormalizationControls />
+        <span className="sr-only" aria-live="polite">
+          {announcement}
+        </span>
       </section>
       {dialog ? (
         <EffectsDialog

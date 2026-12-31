@@ -131,7 +131,10 @@ describe("QueuePanel (task 11.2)", () => {
     ]);
 
     render(<QueuePanel />);
+    expect(screen.getByTestId("queue-panel")).toHaveClass("dock-panel");
+    expect(screen.getByTestId("queue-panel")).toHaveAttribute("aria-modal", "false");
     expect(screen.getByTestId("queue-list")).toBeInTheDocument();
+    expect(screen.getByText("当前曲目 ·")).toBeInTheDocument();
     expect(screen.getByText("晴天")).toBeInTheDocument();
     expect(screen.getAllByText("周杰伦").length).toBe(2);
     expect(screen.getByText("3:59")).toBeInTheDocument();
@@ -215,6 +218,19 @@ describe("QueuePanel (task 11.2)", () => {
     render(<QueuePanel />);
     expect(screen.getByTestId("queue-empty")).toBeInTheDocument();
     expect(screen.getByText("浏览曲库")).toBeInTheDocument();
+  });
+
+  it("closes from the prototype dock action without issuing a player command", () => {
+    call.mockClear();
+    playerStore.setQueueOpen(true);
+    publishQueue([makeEntry({ entryId: "e1", isCurrent: true })]);
+    render(<QueuePanel />);
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭播放队列" }));
+
+    expect(screen.queryByTestId("queue-panel")).not.toBeInTheDocument();
+    expect(call).not.toHaveBeenCalledWith("player_control", expect.anything());
+    expect(call).not.toHaveBeenCalledWith("queue_command", expect.anything());
   });
 });
 

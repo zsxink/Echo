@@ -20,11 +20,13 @@ export function EffectsTrigger({ immersive = false }: { readonly immersive?: boo
   return (
     <button
       type="button"
-      className={`effects-trigger ${immersive ? "effects-trigger-immersive" : "control"}${!immersive && name ? " has-name" : ""}${enabled ? " active" : ""}`}
+      className={immersive ? "effects-trigger effects-trigger-immersive" : "effect-trigger"}
+      id={immersive ? undefined : "btn-effects"}
       aria-label={`${ui.effectsOpen ? "隐藏" : "显示"}音效${name ? `，${effectStatus}：${name}` : ""}`}
+      aria-pressed={enabled}
       aria-expanded={ui.effectsOpen}
-      aria-controls="audio-effects-panel"
-      title={name ? `音效：${name}${confirmed ? "" : "（待应用）"}` : "音效"}
+      aria-controls="effects-panel"
+      title={name ? `音效：${name}${confirmed ? "" : "（待应用）"}` : "音效与均衡器"}
       ref={ref}
       onClick={() => {
         effectsTriggerRef.current = ref.current;
@@ -32,6 +34,7 @@ export function EffectsTrigger({ immersive = false }: { readonly immersive?: boo
       }}
     >
       <svg
+        className="ic"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
@@ -40,9 +43,7 @@ export function EffectsTrigger({ immersive = false }: { readonly immersive?: boo
       >
         <path d="M5 3v5m0 4v9M12 3v10m0 4v4M19 3v2m0 4v12M2 10h6m1 5h6m1-8h6" />
       </svg>
-      {immersive || name ? (
-        <span className={!immersive && name ? "effects-trigger-name" : ""}>{name ?? "音效"}</span>
-      ) : null}
+      <span>{name ?? "音效"}</span>
     </button>
   );
 }

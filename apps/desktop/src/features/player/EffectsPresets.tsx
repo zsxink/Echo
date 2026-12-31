@@ -15,8 +15,8 @@ export function EffectsPresets({
     <div className="effects-presets">
       {(["builtin", "user"] as const).map((source) => (
         <section key={source} aria-label={source === "builtin" ? "内置音效" : "我的音效"}>
-          <h3>{source === "builtin" ? "内置音效" : "我的音效"}</h3>
-          <div className="effects-preset-list">
+          <p className="fx-group-label">{source === "builtin" ? "内置音效" : "我的音效"}</p>
+          <div className={source === "builtin" ? "fx-presets" : "fx-user-list"}>
             {effects.presets
               .filter((preset) => preset.source === source)
               .map((preset) => {
@@ -26,11 +26,15 @@ export function EffectsPresets({
                 const reasonId = `effects-preset-unavailable-${preset.id}`;
                 return (
                   <div
-                    className={`effects-preset-row${selected ? " selected" : ""}`}
+                    className={
+                      source === "builtin"
+                        ? "effects-preset-row"
+                        : `fx-user-item${selected ? " selected" : ""}`
+                    }
                     key={preset.id}
                   >
                     <button
-                      className="effects-preset"
+                      className="fx-preset"
                       type="button"
                       aria-pressed={selected}
                       disabled={monoSpatial}
@@ -48,9 +52,10 @@ export function EffectsPresets({
                       </p>
                     ) : null}
                     {source === "user" ? (
-                      <div className="effects-preset-tools">
+                      <div className="fx-user-item-actions">
                         <button
                           type="button"
+                          className="btn btn-sm btn-ghost"
                           onClick={() =>
                             onManage({ kind: "rename", id: preset.id, name: preset.name })
                           }
@@ -60,6 +65,7 @@ export function EffectsPresets({
                         </button>
                         <button
                           type="button"
+                          className="btn btn-sm btn-ghost"
                           onClick={() =>
                             onManage({ kind: "delete", id: preset.id, name: preset.name })
                           }
