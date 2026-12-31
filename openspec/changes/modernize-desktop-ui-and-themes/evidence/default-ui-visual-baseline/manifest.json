@@ -28,7 +28,7 @@
         "wide sidebar or closed narrow drawer; no horizontal page/list overflow",
         "78px full-width player; current UUID/title/artist match mock data"
       ],
-      "sha256": "e4d1aacb9751ea74940f1775edd6ef375da3ae9479cdbcedbddd4d7a6b12072c"
+      "sha256": "11c265c43f5e049b32065468577799f35ba8aa6ae01a75b7a849a8b461c310d5"
     },
     {
       "file": "default-1100x900.png",
@@ -51,7 +51,7 @@
         "wide sidebar or closed narrow drawer; no horizontal page/list overflow",
         "78px full-width player; current UUID/title/artist match mock data"
       ],
-      "sha256": "d36e2048d0f3353bbff9a2c3dee2be60a37155b204d83985624953b63af99e36"
+      "sha256": "ea505c009b6dde8ea5e45149914ae2e9f8322f909cd18014627f3743af7c715b"
     },
     {
       "file": "default-760x900.png",
@@ -75,7 +75,7 @@
         "78px full-width player; current UUID/title/artist match mock data",
         "one visible state-matched sidebar icon inside the 52px topbar in closed and open states; album/options collapse and song list scrolls vertically"
       ],
-      "sha256": "c77d5fccca4d958af50180952a64947b16a2c668d7601a0a2ce1bff0a2f4bad5"
+      "sha256": "e4465c059b00f05924d11d882e6ce1abdef275f6411ec205a5ffc3e5734bb511"
     },
     {
       "file": "default-480x844.png",
@@ -99,7 +99,7 @@
         "78px full-width player; current UUID/title/artist match mock data",
         "one visible state-matched sidebar icon inside the 52px topbar in closed and open states; album/options collapse and song list scrolls vertically"
       ],
-      "sha256": "9d50cb337048caa3f6c3089ba7dd389adcff8f792cfc68c2678835b5dcb07b0f"
+      "sha256": "108818423f61bc16a75dadabd0e8dbdc935c5d154455b31e13aec32d7697e8d2"
     },
     {
       "file": "empty-1440x900.png",
@@ -122,7 +122,7 @@
         "empty player controls are disabled; shared import remains available",
         "default shell geometry and overflow invariants hold"
       ],
-      "sha256": "fac2986e5035c33e607d8e121b1e6ce864c6b8e579edd59387bad4d1a686d440"
+      "sha256": "dac0d8098a8073d7665f375f8f593d65f1ca2e09bc7c5c75e53145270a469876"
     },
     {
       "file": "long-title-1440x900.png",
@@ -143,7 +143,7 @@
         "computed nowrap/hidden/ellipsis clips both long fields with real overflow",
         "long metadata creates no horizontal page or list overflow"
       ],
-      "sha256": "d92de6a7979ca655734ac840a81835aaec0577383edee853637680cd402219f5"
+      "sha256": "c4e675d69f584ceaca29b76ebce75ae670952b9934af87ea3dcdf47940550c4a"
     },
     {
       "file": "long-title-480x844.png",
@@ -164,7 +164,7 @@
         "computed nowrap/hidden/ellipsis clips both long fields with real overflow",
         "long metadata creates no horizontal page or list overflow"
       ],
-      "sha256": "594327659e36b9ee5bf7b8f1181a934e1b5e0f2b196d633275605d850ab9a170"
+      "sha256": "17e1dbbf28bec5286aeb9b79d24894027c88af3b3b78163e8e06ea005c8f13f9"
     },
     {
       "file": "readonly-1100x900.png",
@@ -190,7 +190,7 @@
         "disabled import has visible reduced opacity/not-allowed cursor and issues no IPC command",
         "normal library and player geometry remains stable"
       ],
-      "sha256": "be40fda4cc51c30517b53c4e256af831f2cf6e1dfaabb0152e7304c84a52f958"
+      "sha256": "201a589cb3651d78ad1846b588af7d44eacbd679b1adf0b2ed255fe13b61c938"
     },
     {
       "file": "error-1100x900.png",
@@ -212,7 +212,7 @@
         "visible uncovered retry button replaces any false empty state",
         "error feedback stays inside the production library frame"
       ],
-      "sha256": "6f268bc60b0112943ae92baeb5d423d107f79458cf748817a6c7958e12bc732b",
+      "sha256": "270333f522465e125d6fdc9956a956c004c9afc2a19b4fe722eb8a005f8e4bc8",
       "recovery": {
         "songId": "visual-error-song-00",
         "title": "基线曲目 00",
