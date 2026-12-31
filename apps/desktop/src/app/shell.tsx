@@ -54,8 +54,11 @@ export function SidebarToggle() {
       onClick={onToggleSidebar}
       data-testid="sidebar-toggle"
     >
-      <Icon className="sidebar-closed-icon" name="sidebar" />
-      <Icon className="sidebar-open-icon" name="menu" />
+      {sidebarOpen ? (
+        <Icon className="sidebar-open-icon" name="menu" />
+      ) : (
+        <Icon className="sidebar-closed-icon" name="sidebar" />
+      )}
     </button>
   );
 }

@@ -61,10 +61,18 @@ describe("Narrow-screen sidebar (task 12.3)", () => {
     await screen.findByTestId("search-input");
     const toggle = screen.getByTestId("sidebar-toggle");
     expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveAttribute("aria-label", "展开侧边栏");
+    expect(toggle.querySelectorAll("svg")).toHaveLength(1);
+    expect(toggle.querySelector(".sidebar-closed-icon")).toBeInTheDocument();
+    expect(toggle.querySelector(".sidebar-open-icon")).not.toBeInTheDocument();
 
     act(() => toggle.focus());
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveAttribute("aria-label", "收起侧边栏");
+    expect(toggle.querySelectorAll("svg")).toHaveLength(1);
+    expect(toggle.querySelector(".sidebar-open-icon")).toBeInTheDocument();
+    expect(toggle.querySelector(".sidebar-closed-icon")).not.toBeInTheDocument();
     // Mask reflects the open state (sidebar open behind it).
     const mask = screen.getByTestId("sidebar-mask");
     expect(mask).toBeInTheDocument();
@@ -72,6 +80,10 @@ describe("Narrow-screen sidebar (task 12.3)", () => {
     // Clicking the mask closes the sidebar and returns focus to the toggle.
     fireEvent.click(mask);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveAttribute("aria-label", "展开侧边栏");
+    expect(toggle.querySelectorAll("svg")).toHaveLength(1);
+    expect(toggle.querySelector(".sidebar-closed-icon")).toBeInTheDocument();
+    expect(toggle.querySelector(".sidebar-open-icon")).not.toBeInTheDocument();
     await waitFor(() => expect(toggle).toHaveFocus());
   });
 

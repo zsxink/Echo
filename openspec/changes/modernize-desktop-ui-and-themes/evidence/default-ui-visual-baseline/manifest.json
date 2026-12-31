@@ -73,9 +73,9 @@
         "52px topbar; adjacent search/settings; shared library tools",
         "wide sidebar or closed narrow drawer; no horizontal page/list overflow",
         "78px full-width player; current UUID/title/artist match mock data",
-        "album/options collapse and song list scrolls vertically"
+        "one visible state-matched sidebar icon inside the 52px topbar in closed and open states; album/options collapse and song list scrolls vertically"
       ],
-      "sha256": "e68122219c5082a10094c1d5b5da36a4a46b03107dc0dfd879c87974d5c6edc6"
+      "sha256": "c77d5fccca4d958af50180952a64947b16a2c668d7601a0a2ce1bff0a2f4bad5"
     },
     {
       "file": "default-480x844.png",
@@ -97,9 +97,9 @@
         "52px topbar; adjacent search/settings; shared library tools",
         "wide sidebar or closed narrow drawer; no horizontal page/list overflow",
         "78px full-width player; current UUID/title/artist match mock data",
-        "album/options collapse and song list scrolls vertically"
+        "one visible state-matched sidebar icon inside the 52px topbar in closed and open states; album/options collapse and song list scrolls vertically"
       ],
-      "sha256": "d4627a9b224e950e09e5e88dbe53dd892d5e29673f4981a6f7586117baa277f1"
+      "sha256": "9d50cb337048caa3f6c3089ba7dd389adcff8f792cfc68c2678835b5dcb07b0f"
     },
     {
       "file": "empty-1440x900.png",
@@ -164,7 +164,7 @@
         "computed nowrap/hidden/ellipsis clips both long fields with real overflow",
         "long metadata creates no horizontal page or list overflow"
       ],
-      "sha256": "90d8b8355bd2dcccab6661342e07c2234c7a0780bb36f22f83d96f6195a69868"
+      "sha256": "594327659e36b9ee5bf7b8f1181a934e1b5e0f2b196d633275605d850ab9a170"
     },
     {
       "file": "readonly-1100x900.png",

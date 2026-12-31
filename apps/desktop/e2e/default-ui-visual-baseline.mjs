@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-
+import { assertSidebarToggleIcon } from "./sidebar-toggle-icon.mjs";
 const EVIDENCE_DIR = resolve(
   fileURLToPath(new URL(".", import.meta.url)),
   "../../../openspec/changes/modernize-desktop-ui-and-themes/evidence/default-ui-visual-baseline",
@@ -118,6 +118,16 @@ export async function assertDefaultUiVisualBaseline({
     check(scrolled > 0, `${width}px list did not move after a real scrollTop change`);
     await evalJs(`document.querySelector('[data-testid="song-list"]').scrollTop = 0`);
     await settle();
+  };
+  const exerciseSidebarToggle = async (width) => {
+    if (width > 760) return;
+    await evalJs(
+      `(() => { const toggle = document.querySelector('[data-testid="sidebar-toggle"]'); toggle.focus(); toggle.click(); })()`,
+    );
+    await assertSidebarToggleIcon({ assert: rawAssert, expanded: true });
+    await evalJs(`document.querySelector('[data-testid="sidebar-mask"]').click()`);
+    await assertSidebarToggleIcon({ assert: rawAssert, expanded: false });
+    await evalJs(`document.activeElement?.blur()`);
   };
   const assertFrame = async (seed, expectedSongId, expectedCount) => {
     const result = await evalJs(`(() => {
@@ -272,10 +282,9 @@ export async function assertDefaultUiVisualBaseline({
     });
 
     for (const [width, height] of DEFAULT_VIEWPORTS) {
-      const seed = "visual-default";
       const songId = "visual-default-song-04";
       await open(
-        seed,
+        "visual-default",
         width,
         height,
         `(() => {
@@ -286,17 +295,22 @@ export async function assertDefaultUiVisualBaseline({
         })()`,
       );
       await exerciseNarrowScroll(width);
-      const evidence = await assertFrame(seed, songId, 18);
+      await exerciseSidebarToggle(width);
+      const evidence = await assertFrame("visual-default", songId, 18);
       await capture(`default-${width}x${height}.png`, {
         scenario: "default-library-and-player",
-        seed,
+        seed: "visual-default",
         viewport: { width, height },
         mock: evidence,
         assertions: [
           "52px topbar; adjacent search/settings; shared library tools",
           "wide sidebar or closed narrow drawer; no horizontal page/list overflow",
           "78px full-width player; current UUID/title/artist match mock data",
-          ...(width <= 760 ? ["album/options collapse and song list scrolls vertically"] : []),
+          ...(width <= 760
+            ? [
+                "one visible state-matched sidebar icon inside the 52px topbar in closed and open states; album/options collapse and song list scrolls vertically",
+              ]
+            : []),
         ],
       });
     }
