@@ -1,6 +1,6 @@
 import { useLayoutEffect, type RefObject } from "react";
 
-/** The breakpoint at which `player.css` puts the meta and the lyrics in one area. */
+/** The breakpoint at which `live-host.css` puts the meta and the lyrics in one area. */
 const WIDE_LAYOUT_QUERY = "(min-width: 981px)";
 
 /** Breathing room between the metadata block and the first lyric line. */
@@ -15,7 +15,7 @@ const MAX_REDRIVE_PASSES = 3;
 /**
  * Prototype parity for the wide layout: `@media (min-width: 981px)` gives
  * `.now-playing-info` and `.lyrics` the **same** grid area (`"record lyrics"`,
- * see `player.css`), so the lyrics only stop covering the song title because
+ * see `live-host.css`), so the lyrics only stop covering the song title because
  * the prototype measures the metadata block and writes `--lyrics-start-offset`
  * (`alignDesktopLyricsRegion` in the prototype). The offset
  * cannot live in the stylesheet: it depends on the rendered height of the
@@ -92,7 +92,7 @@ export function useLyricsStartOffset(
       frame = 0;
       // ≤980px stacks record / info / lyrics in one column and 歌词专注阅读 hands
       // the whole surface to the lyrics. Neither has a shared area to separate,
-      // and each owns the column's `margin-top` for itself (`responsive.css`
+      // and each owns the column's `margin-top` for itself (`live-host.css`
       // gives the focused column `margin: 0 auto`) — an inline value left here
       // would beat that rule, so it has to come off rather than linger.
       if (focusOpen || !isWideLayout()) {

@@ -41,13 +41,13 @@ describe("immersive transition styles", () => {
     const player = read("player.css");
     expect(player).toContain(".immersive.is-entering");
     expect(player).toContain(".immersive.is-exiting");
-    const flip = readFileSync(
-      resolve(process.cwd(), "src/features/player/useImmersiveCoverFlip.ts"),
-      "utf8",
-    );
-    expect(flip).toContain('"--flip-"');
-    expect(flip).toContain('"--flip-exit-"');
-    expect(player).toMatch(/-motion-exit/);
+    const liveHost = read("live-host.css");
+    expect(liveHost).toContain('.now-playing-popover[data-phase="opening"]');
+    expect(liveHost).toContain('.now-playing-popover[data-phase="closing"]');
+    expect(liveHost).toContain(".now-playing-popover[data-measuring]");
+    expect(liveHost).toContain("--flip-x");
+    expect(liveHost).toContain("--flip-exit-x");
+    expect(liveHost).toMatch(/-motion-exit/);
   });
 
   it("only animates transform/opacity for the surface and cover", () => {

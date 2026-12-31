@@ -18,16 +18,18 @@ import { startPlayerEvents } from "../src/player/playerStore";
 import { App } from "../src/app/App";
 import React from "react";
 import ReactDOM from "react-dom/client";
-// Visual layer: the same extracted prototype stylesheet cascade main.tsx loads
-// (tokens → shell → library → player → responsive → app-extras).
+// Visual layer: keep the same generated, cover-derived and live-host cascade as
+// main.tsx so browser acceptance exercises the production DOM's actual styles.
 import "../src/styles/tokens.css";
 import "../src/styles/selection.css";
 import "../src/styles/shell.css";
 import "../src/styles/library.css";
 import "../src/styles/player.css";
 import "../src/styles/responsive.css";
-import "../src/styles/app-extras.css";
+import "../src/styles/effects.css";
 import "../src/styles/artwork.css";
+import "../src/styles/app-extras.css";
+import "../src/styles/live-host.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Echo E2E: #root missing");

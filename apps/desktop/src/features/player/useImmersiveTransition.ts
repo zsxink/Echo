@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
  *   closed → opening → open → closing → closed
  *
  * React owns the lifecycle (mount, timers, body classes, focus) and the
- * stylesheet owns the visuals (`data-phase` in `player.css`). Deliberately no
+ * stylesheet owns the visuals (`data-phase` in `player.css` / `live-host.css`). Deliberately no
  * `transition-behavior: allow-discrete` / `@starting-style`: their support
  * differs across macOS WebKit, WebView2 and WebKitGTK, and the accessibility
  * contract needs the layer gone from the stack *immediately* — which is a

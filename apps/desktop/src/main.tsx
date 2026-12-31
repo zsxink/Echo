@@ -7,7 +7,8 @@ import { error as logError } from "./logging/log";
 import { startPlayerEvents } from "./player/playerStore";
 import { startLibraryEvents } from "./features/library";
 // Explicit visual cascade: generated prototype declarations first, then the
-// data-heavy effects panel, cover-derived variables and live-state supplements.
+// data-heavy effects panel, cover-derived variables, live-state supplements and
+// compatibility for the production immersive host's current DOM structure.
 import "./styles/tokens.css";
 import "./styles/selection.css";
 import "./styles/shell.css";
@@ -17,6 +18,7 @@ import "./styles/responsive.css";
 import "./styles/effects.css";
 import "./styles/artwork.css";
 import "./styles/app-extras.css";
+import "./styles/live-host.css";
 
 const root = document.getElementById("root");
 if (!root) {

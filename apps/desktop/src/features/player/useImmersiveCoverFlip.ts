@@ -36,7 +36,7 @@ function measurable(rect: FlipRect | null | undefined): rect is FlipRect {
  * `.playing-cover` (target). Pure, so the centre/scale/degenerate arithmetic is
  * unit-testable without a layout engine.
  *
- * `transform-origin: center` (player.css) means the scale is around the target's
+ * `transform-origin: center` (live-host.css) means the scale is around the target's
  * own centre, so the translation is simply the centre-to-centre delta.
  * `surface` only shifts the reported origin into the surface's coordinate
  * space; it does not take part in the transform.

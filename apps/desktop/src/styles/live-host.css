@@ -1,0 +1,459 @@
+/* Compatibility for the production immersive host while it still renders
+ * `.now-playing-popover`, `.ring` and `data-phase` instead of the new prototype
+ * structure. Keep these rules scoped to the live host; the generated cascade
+ * remains the visual source for the migrated `.immersive` structure.
+ */
+
+.now-playing-popover {
+  position: fixed;
+  z-index: 8;
+  inset: 0 0 78px;
+  isolation: isolate;
+  overflow: hidden;
+  overscroll-behavior: none;
+  padding: 80px clamp(28px, 5vw, 152px) clamp(40px, 6vh, 80px);
+  display: grid;
+  grid-template-columns: minmax(280px, 0.9fr) minmax(min(420px, calc(100vw - 760px)), 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "record lyrics";
+  column-gap: clamp(32px, 6vw, 132px);
+  background: var(--player-background);
+  color: var(--player-on);
+  scrollbar-width: none;
+  --transition-origin-x: 50%;
+  --transition-origin-y: 50%;
+  transform-origin: var(--transition-origin-x) var(--transition-origin-y);
+  transition:
+    opacity var(--motion-base) var(--ease-standard),
+    transform var(--motion-base) var(--ease-standard);
+}
+.now-playing-popover::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: radial-gradient(ellipse at 18% 38%, var(--player-glow), transparent 72%);
+  pointer-events: none;
+}
+.now-playing-popover[hidden] {
+  display: none;
+}
+.now-playing-popover .playing-cover {
+  grid-area: record;
+  width: min(100%, 424px, 50vh);
+  margin-left: auto;
+  justify-self: end;
+  align-self: center;
+  transform: none;
+  transform-origin: center;
+  transition:
+    transform var(--motion-base) var(--ease-standard),
+    opacity var(--motion-base) var(--ease-standard),
+    visibility 0s linear 0s;
+}
+.now-playing-popover .playing-cover .ring {
+  position: absolute;
+  z-index: 2;
+  inset: 15.5%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  border: 5px solid #0a0b0c;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--player-tint, var(--accent)), var(--player-background) 58%);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.1),
+    inset 0 0 26px rgba(0, 0, 0, 0.16);
+}
+.now-playing-popover .playing-cover .ring::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    112deg,
+    transparent 0 36%,
+    rgba(114, 77, 68, 0.47) 36.5% 38.5%,
+    transparent 39% 56%,
+    rgba(255, 255, 255, 0.48) 56.5% 59%,
+    transparent 59.5%
+  );
+  transform: rotate(-12deg) scale(1.2);
+}
+.now-playing-popover .playing-cover .ring::after {
+  display: none;
+}
+.now-playing-popover .playing-cover.is-playing .ring {
+  animation: record-spin 12s linear infinite;
+}
+.now-playing-popover .playing-cover .ring-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  border-radius: 50%;
+}
+.now-playing-info {
+  grid-area: lyrics;
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  max-width: 620px;
+  align-self: start;
+  padding-bottom: 0;
+  pointer-events: none;
+  transform: translateY(var(--tonearm-info-offset, 0px));
+  transition:
+    opacity var(--motion-base) var(--ease-standard),
+    transform var(--motion-base) var(--ease-standard),
+    visibility 0s linear 0s;
+}
+.now-playing-popover .now-title {
+  color: var(--player-on);
+  font-size: clamp(var(--text-2xl), 4vw, var(--text-3xl));
+}
+.now-playing-popover .song-meta {
+  margin: var(--space-4) 0 0;
+  color: color-mix(in oklab, var(--player-on), transparent 20%);
+  font-size: var(--text-sm);
+}
+.now-playing-popover .song-meta-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.now-playing-popover .song-meta-link:hover,
+.now-playing-popover .song-meta-link:focus-visible {
+  color: var(--player-on);
+  text-decoration: underline;
+}
+.now-playing-popover .song-meta-link:focus-visible {
+  outline: 2px solid var(--player-on);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.now-playing-popover::-webkit-scrollbar,
+.now-playing-popover .lyrics::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+.now-playing-popover .lyrics {
+  grid-area: lyrics;
+  min-width: 0;
+  min-height: 0;
+  max-width: 620px;
+  height: auto;
+  margin-top: var(--lyrics-start-offset, 0px);
+  padding: 0 var(--space-3) var(--space-2) 0;
+  align-self: stretch;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  scrollbar-width: none;
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+.now-playing-popover .lyrics:focus-visible {
+  outline: none;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--focus-ring);
+}
+.now-playing-popover .lyrics-track {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 0;
+  padding: var(--lyrics-edge-top, 0px) 0 var(--lyrics-edge-bottom, 0px);
+}
+.now-playing-popover .lyric-line {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.25em;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  appearance: none;
+  background: transparent;
+  color: color-mix(in oklab, var(--player-on), transparent 20%);
+  font-size: var(--text-base);
+  line-height: 2.25;
+  text-align: left;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+.now-playing-popover .lyric-line.is-current {
+  color: var(--player-on);
+  font-weight: 650;
+}
+.now-playing-popover .lyrics.is-refocusing {
+  animation: lyrics-refocus var(--motion-base) var(--ease-standard);
+}
+@keyframes lyrics-refocus {
+  from {
+    opacity: 0.72;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* The current production follow-paused action; its removal belongs to task 7.3. */
+.lyrics-resume {
+  position: absolute;
+  z-index: 3;
+  right: clamp(28px, 5vw, 152px);
+  bottom: var(--space-5);
+  min-height: 32px;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent-strong);
+  box-shadow: none;
+  color: var(--accent-on);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.lyrics-resume:hover {
+  background: var(--accent-strong-hover);
+}
+
+/* React's data-phase state machine consumes the measured FLIP variables. */
+.now-playing-popover[data-phase="opening"] {
+  opacity: 0;
+  transform: translateY(10px) scale(0.985);
+  transition: none;
+}
+.now-playing-popover[data-phase="open"] {
+  opacity: 1;
+  transform: none;
+}
+.now-playing-popover[data-phase="closing"] {
+  opacity: 0;
+  transform: translateY(10px) scale(0.985);
+  pointer-events: none;
+  transition:
+    opacity var(--motion-exit) var(--ease-standard),
+    transform var(--motion-exit) var(--ease-standard);
+}
+.now-playing-popover[data-measuring] {
+  opacity: 1;
+  transform: none;
+  transition: none;
+}
+.now-playing-popover[data-phase="opening"] .playing-cover {
+  transform: translate(var(--flip-x, 0px), var(--flip-y, 0px)) scale(var(--flip-scale, 1));
+  transition: none;
+}
+.now-playing-popover[data-phase="open"] .playing-cover {
+  transform: none;
+}
+.now-playing-popover[data-phase="closing"] .playing-cover {
+  transform: translate(var(--flip-exit-x, 0px), var(--flip-exit-y, 0px))
+    scale(var(--flip-exit-scale, 1));
+  transition: transform var(--motion-exit) var(--ease-standard);
+}
+.now-playing-popover[data-measuring] .playing-cover {
+  transform: none;
+  transition: none;
+}
+.now-playing-popover[data-phase="opening"] .now-playing-info {
+  opacity: 0;
+  transition: none;
+}
+.now-playing-popover[data-phase="open"] .now-playing-info {
+  opacity: 1;
+}
+
+body.player-mode-open.lyrics-focus-open .now-playing-popover {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "lyrics";
+  gap: 0;
+  padding: 72px var(--space-5) 152px;
+}
+body.player-mode-open.lyrics-focus-open .now-playing-popover .playing-cover,
+body.player-mode-open.lyrics-focus-open .now-playing-info {
+  position: absolute;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--motion-base) var(--ease-standard),
+    visibility 0s linear var(--motion-base);
+}
+body.player-mode-open.lyrics-focus-open .now-playing-popover .lyrics {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  margin: 0 auto;
+  padding: clamp(72px, 16vh, 160px) 0 var(--space-8);
+  align-self: stretch;
+  cursor: pointer;
+}
+body.player-mode-open.lyrics-focus-open .lyric-line {
+  font-size: clamp(var(--text-lg), 5.5vw, var(--text-xl));
+  line-height: 2.4;
+}
+
+@media (min-width: 761px) and (max-width: 980px) {
+  .now-playing-popover {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-5);
+    overflow-y: auto;
+  }
+  .now-playing-popover .playing-cover {
+    width: min(60vw, 320px, 42vh);
+    margin-left: 0;
+    justify-self: auto;
+    align-self: auto;
+  }
+  .now-playing-info {
+    align-self: center;
+    max-width: min(90vw, 480px);
+    text-align: center;
+    transform: none !important;
+    pointer-events: auto;
+  }
+  .now-playing-popover .song-meta {
+    text-align: center;
+  }
+}
+
+@media (max-width: 760px) {
+  body.player-mode-open .now-playing-popover {
+    inset: 0;
+    display: grid;
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: "info" "record" "lyrics";
+    gap: var(--space-4);
+    overflow: hidden;
+    padding: 72px var(--space-5) 152px;
+    touch-action: none;
+  }
+  body.player-mode-open .now-playing-info {
+    align-self: start;
+    padding: 0;
+    transform: none;
+  }
+  body.player-mode-open .now-playing-popover .now-title {
+    font-size: clamp(var(--text-xl), 8vw, var(--text-2xl));
+  }
+  body.player-mode-open .song-meta {
+    margin-top: var(--space-2);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+  body.player-mode-open .now-playing-popover .playing-cover {
+    width: min(82vw, 330px);
+    margin: 0 auto;
+    justify-self: center;
+    align-self: center;
+  }
+  body.player-mode-open .now-playing-popover .tonearm {
+    display: block;
+  }
+  body.player-mode-open .now-playing-popover .lyrics {
+    width: 100%;
+    max-width: none;
+    height: calc(2.25em * 5);
+    max-height: calc(2.25em * 5);
+    align-self: end;
+    padding: 0;
+    cursor: pointer;
+    touch-action: pan-y;
+  }
+  body.player-mode-open .now-playing-popover .lyric-line {
+    font-size: var(--text-sm);
+    line-height: 2.25;
+  }
+  body.player-mode-open .playerbar {
+    position: fixed;
+    z-index: 9;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    min-height: 132px;
+    grid-template-columns: 1fr;
+    grid-template-rows: 56px 44px;
+    gap: var(--space-1);
+    padding: var(--space-3) var(--space-5) max(var(--space-2), env(safe-area-inset-bottom));
+  }
+  body.player-mode-open .playerbar .player-track {
+    display: none;
+  }
+  body.player-mode-open .playerbar .controls {
+    display: grid;
+    align-self: center;
+  }
+  body.player-mode-open .playerbar .control-buttons {
+    width: min(100%, 360px);
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+  body.player-mode-open .playerbar .control-buttons .control:not(.control-play) {
+    display: grid;
+  }
+  body.player-mode-open .playerbar .control {
+    width: 44px;
+    height: 44px;
+  }
+  body.player-mode-open .playerbar .control-play {
+    width: 52px;
+    height: 52px;
+  }
+  body.player-mode-open .playerbar .player-options {
+    display: flex;
+    justify-content: center;
+    gap: var(--space-3);
+    min-height: 44px;
+  }
+  body.player-mode-open .playerbar .volume-line {
+    width: 68px;
+  }
+  body.player-mode-open .playerbar .progress-line {
+    inset: -4px 0 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .now-playing-popover,
+  .now-playing-popover .playing-cover,
+  .now-playing-popover .now-playing-info,
+  .now-playing-popover .lyrics.is-refocusing {
+    transition: none !important;
+    animation: none !important;
+  }
+  .now-playing-popover[data-phase="opening"],
+  .now-playing-popover[data-phase="closing"],
+  .now-playing-popover[data-phase="opening"] .playing-cover,
+  .now-playing-popover[data-phase="closing"] .playing-cover {
+    opacity: 1;
+    transform: none;
+  }
+  .now-playing-popover .playing-cover.is-playing .ring {
+    animation: record-spin 12s linear infinite !important;
+  }
+}
