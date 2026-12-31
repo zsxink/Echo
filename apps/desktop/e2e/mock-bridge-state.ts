@@ -28,6 +28,7 @@ export interface E2EState {
   theme: Theme;
   closeBehavior: "exit" | "background";
   importMode: "success" | "cancelled" | "mixed" | "failed";
+  allSongsFailure: boolean;
   nowPlaying: { songId: string; position: number; playing: boolean } | null;
   /** Current maximized phase behind `plugin:window|is_maximized` (issue #76). */
   windowMaximized: boolean;
@@ -52,6 +53,7 @@ export function defaultState(): E2EState {
     theme: "coral",
     closeBehavior: "exit",
     importMode: "success",
+    allSongsFailure: false,
     nowPlaying: null,
     windowMaximized: false,
     windowActions: [],
@@ -115,6 +117,46 @@ export function applySeed(state: E2EState, seed: string) {
       applySeed(state, "medium");
       // A8/A13: a song is the now-playing item.
       state.nowPlaying = { songId: "song-3", position: 0, playing: true };
+      break;
+    }
+    case "visual-default":
+    case "visual-empty":
+    case "visual-long-title":
+    case "visual-readonly":
+    case "visual-error": {
+      state.configured = true;
+      state.activeRoot = `/mock/${seed}`;
+      if (seed === "visual-empty") break;
+      state.songs = Array.from({ length: 18 }, (_, i) =>
+        makeSong(i, {
+          id: `${seed}-song-${String(i).padStart(2, "0")}`,
+          title: `基线曲目 ${String(i).padStart(2, "0")}`,
+          artist: `基线歌手 ${i % 3}`,
+          album: `基线专辑 ${i % 4}`,
+          relativePath: `visual-baseline/${seed}/${String(i).padStart(2, "0")}.flac`,
+        }),
+      );
+      state.playlists = [{ id: `${seed}-playlist`, name: "视觉基线歌单", memberCount: 4 }];
+      state.nowPlaying = {
+        songId: `${seed}-song-04`,
+        position: 42,
+        playing: false,
+      };
+      if (seed === "visual-long-title") {
+        Object.assign(state.songs[0], {
+          title:
+            "视觉基线长标题｜夜航西飞与城市回声 · A deliberately extended production-data title for workspace and now-playing truncation · 2026 Remaster · 第二段仍不应撑破布局",
+          artist:
+            "视觉基线超长歌手名｜The Ensemble With An Intentionally Extended Artist Credit And A Second Performing Collective · Featuring Another Long Artist Name",
+          album: "视觉基线超长专辑名｜An Album Title That Must Stay Inside Its Own Table Cell",
+        });
+        state.nowPlaying = { songId: `${seed}-song-00`, position: 42, playing: false };
+      }
+      if (seed === "visual-readonly") state.readOnly = true;
+      if (seed === "visual-error") {
+        state.nowPlaying = null;
+        state.allSongsFailure = true;
+      }
       break;
     }
     default:

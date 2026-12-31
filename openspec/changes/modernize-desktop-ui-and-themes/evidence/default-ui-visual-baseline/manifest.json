@@ -1,0 +1,224 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "productionEntry": "apps/desktop/e2e/e2e-entry.tsx",
+    "mockEntry": "apps/desktop/e2e/mock-bridge-state.ts",
+    "reproduction": "pnpm --dir apps/desktop build && pnpm --dir apps/desktop test:e2e",
+    "pixelGate": false
+  },
+  "captures": [
+    {
+      "file": "default-1440x900.png",
+      "scenario": "default-library-and-player",
+      "seed": "visual-default",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "mock": {
+        "root": "/mock/visual-default",
+        "mockSongCount": 18,
+        "currentSongId": "visual-default-song-04",
+        "currentTitle": "基线曲目 04",
+        "currentArtist": "基线歌手 1",
+        "renderedTitle": "基线曲目 04"
+      },
+      "assertions": [
+        "52px topbar; adjacent search/settings; shared library tools",
+        "wide sidebar or closed narrow drawer; no horizontal page/list overflow",
+        "78px full-width player; current UUID/title/artist match mock data"
+      ],
+      "sha256": "e4d1aacb9751ea74940f1775edd6ef375da3ae9479cdbcedbddd4d7a6b12072c"
+    },
+    {
+      "file": "default-1100x900.png",
+      "scenario": "default-library-and-player",
+      "seed": "visual-default",
+      "viewport": {
+        "width": 1100,
+        "height": 900
+      },
+      "mock": {
+        "root": "/mock/visual-default",
+        "mockSongCount": 18,
+        "currentSongId": "visual-default-song-04",
+        "currentTitle": "基线曲目 04",
+        "currentArtist": "基线歌手 1",
+        "renderedTitle": "基线曲目 04"
+      },
+      "assertions": [
+        "52px topbar; adjacent search/settings; shared library tools",
+        "wide sidebar or closed narrow drawer; no horizontal page/list overflow",
+        "78px full-width player; current UUID/title/artist match mock data"
+      ],
+      "sha256": "d36e2048d0f3353bbff9a2c3dee2be60a37155b204d83985624953b63af99e36"
+    },
+    {
+      "file": "default-760x900.png",
+      "scenario": "default-library-and-player",
+      "seed": "visual-default",
+      "viewport": {
+        "width": 760,
+        "height": 900
+      },
+      "mock": {
+        "root": "/mock/visual-default",
+        "mockSongCount": 18,
+        "currentSongId": "visual-default-song-04",
+        "currentTitle": "基线曲目 04",
+        "currentArtist": "基线歌手 1",
+        "renderedTitle": "基线曲目 04"
+      },
+      "assertions": [
+        "52px topbar; adjacent search/settings; shared library tools",
+        "wide sidebar or closed narrow drawer; no horizontal page/list overflow",
+        "78px full-width player; current UUID/title/artist match mock data",
+        "album/options collapse and song list scrolls vertically"
+      ],
+      "sha256": "e68122219c5082a10094c1d5b5da36a4a46b03107dc0dfd879c87974d5c6edc6"
+    },
+    {
+      "file": "default-480x844.png",
+      "scenario": "default-library-and-player",
+      "seed": "visual-default",
+      "viewport": {
+        "width": 480,
+        "height": 844
+      },
+      "mock": {
+        "root": "/mock/visual-default",
+        "mockSongCount": 18,
+        "currentSongId": "visual-default-song-04",
+        "currentTitle": "基线曲目 04",
+        "currentArtist": "基线歌手 1",
+        "renderedTitle": "基线曲目 04"
+      },
+      "assertions": [
+        "52px topbar; adjacent search/settings; shared library tools",
+        "wide sidebar or closed narrow drawer; no horizontal page/list overflow",
+        "78px full-width player; current UUID/title/artist match mock data",
+        "album/options collapse and song list scrolls vertically"
+      ],
+      "sha256": "d4627a9b224e950e09e5e88dbe53dd892d5e29673f4981a6f7586117baa277f1"
+    },
+    {
+      "file": "empty-1440x900.png",
+      "scenario": "configured-empty-library",
+      "seed": "visual-empty",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "mock": {
+        "root": "/mock/visual-empty",
+        "mockSongCount": 0,
+        "currentSongId": null,
+        "currentTitle": null,
+        "currentArtist": null,
+        "renderedTitle": "—"
+      },
+      "assertions": [
+        "zero mock songs produce an explicit empty state and zero total",
+        "empty player controls are disabled; shared import remains available",
+        "default shell geometry and overflow invariants hold"
+      ],
+      "sha256": "fac2986e5035c33e607d8e121b1e6ce864c6b8e579edd59387bad4d1a686d440"
+    },
+    {
+      "file": "long-title-1440x900.png",
+      "scenario": "long-title-workspace-and-player",
+      "seed": "visual-long-title",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "mock": {
+        "currentSongId": "visual-long-title-song-00",
+        "currentTitle": "视觉基线长标题｜夜航西飞与城市回声 · A deliberately extended production-data title for workspace and now-playing truncation · 2026 Remaster · 第二段仍不应撑破布局",
+        "currentArtist": "视觉基线超长歌手名｜The Ensemble With An Intentionally Extended Artist Credit And A Second Performing Collective · Featuring Another Long Artist Name",
+        "currentAlbum": "视觉基线超长专辑名｜An Album Title That Must Stay Inside Its Own Table Cell"
+      },
+      "assertions": [
+        "full mock title/artist are present in both workspace and player",
+        "computed nowrap/hidden/ellipsis clips both long fields with real overflow",
+        "long metadata creates no horizontal page or list overflow"
+      ],
+      "sha256": "d92de6a7979ca655734ac840a81835aaec0577383edee853637680cd402219f5"
+    },
+    {
+      "file": "long-title-480x844.png",
+      "scenario": "long-title-workspace-and-player",
+      "seed": "visual-long-title",
+      "viewport": {
+        "width": 480,
+        "height": 844
+      },
+      "mock": {
+        "currentSongId": "visual-long-title-song-00",
+        "currentTitle": "视觉基线长标题｜夜航西飞与城市回声 · A deliberately extended production-data title for workspace and now-playing truncation · 2026 Remaster · 第二段仍不应撑破布局",
+        "currentArtist": "视觉基线超长歌手名｜The Ensemble With An Intentionally Extended Artist Credit And A Second Performing Collective · Featuring Another Long Artist Name",
+        "currentAlbum": "视觉基线超长专辑名｜An Album Title That Must Stay Inside Its Own Table Cell"
+      },
+      "assertions": [
+        "full mock title/artist are present in both workspace and player",
+        "computed nowrap/hidden/ellipsis clips both long fields with real overflow",
+        "long metadata creates no horizontal page or list overflow"
+      ],
+      "sha256": "90d8b8355bd2dcccab6661342e07c2234c7a0780bb36f22f83d96f6195a69868"
+    },
+    {
+      "file": "readonly-1100x900.png",
+      "scenario": "read-only-library",
+      "seed": "visual-readonly",
+      "viewport": {
+        "width": 1100,
+        "height": 900
+      },
+      "mock": {
+        "root": "/mock/visual-readonly",
+        "currentSongId": "visual-readonly-song-04",
+        "readOnly": true,
+        "disabledControls": [
+          "import",
+          "create-playlist",
+          "row-favorite",
+          "row-play-next"
+        ]
+      },
+      "assertions": [
+        "read-only mock status reaches disabled import/create/write controls",
+        "disabled import has visible reduced opacity/not-allowed cursor and issues no IPC command",
+        "normal library and player geometry remains stable"
+      ],
+      "sha256": "be40fda4cc51c30517b53c4e256af831f2cf6e1dfaabb0152e7304c84a52f958"
+    },
+    {
+      "file": "error-1100x900.png",
+      "scenario": "real-all-songs-request-failure",
+      "seed": "visual-error",
+      "viewport": {
+        "width": 1100,
+        "height": 900
+      },
+      "mock": {
+        "root": "/mock/visual-error",
+        "failedCommand": "all_songs",
+        "ipcErrorCode": "unavailable",
+        "requestCountBeforeRetry": 1,
+        "feedback": "音乐库暂不可用，请重试"
+      },
+      "assertions": [
+        "typed IPC error rejects the real useSongs request and renders role=alert",
+        "visible uncovered retry button replaces any false empty state",
+        "error feedback stays inside the production library frame"
+      ],
+      "sha256": "6f268bc60b0112943ae92baeb5d423d107f79458cf748817a6c7958e12bc732b",
+      "recovery": {
+        "songId": "visual-error-song-00",
+        "title": "基线曲目 00",
+        "requestCount": 2,
+        "failureArmed": false
+      }
+    }
+  ]
+}

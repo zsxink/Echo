@@ -53,11 +53,13 @@ export function buildLibraryHandlers(state: E2EState): Partial<Record<Command, H
       recoveredOperations: 0,
     }),
 
-    all_songs: ({ cursor, limit }) =>
-      paged(
+    all_songs: ({ cursor, limit }) => {
+      if (state.allSongsFailure) return emptyError("unavailable", "libraryUnavailable", true);
+      return paged(
         state.songs.filter((s) => s.availability === "available"),
         { cursor, limit },
-      ),
+      );
+    },
     search: ({ query, cursor, limit }) => {
       const q = String(query ?? "").toLowerCase();
       const matches = state.songs.filter(
