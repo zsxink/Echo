@@ -10,6 +10,7 @@ import {
 
 import { Icon } from "./Icon";
 import { subscribeSearchFocus } from "./searchFocus";
+import { WorkspaceSearchContext, useWorkspaceSearch } from "./workspaceSearch";
 
 export interface ShellNav {
   readonly sidebarOpen: boolean;
@@ -32,26 +33,12 @@ function useOptionalShellNav(): ShellNav | null {
   return useContext(ShellNavContext);
 }
 
-interface WorkspaceSearch {
-  readonly value: string;
-  readonly setValue: (value: string) => void;
-}
-
-const WorkspaceSearchContext = createContext<WorkspaceSearch | null>(null);
-
 export function WorkspaceSearchProvider({ children }: { readonly children: ReactNode }) {
   const [value, setValue] = useState("");
   const search = useMemo(() => ({ value, setValue }), [value]);
   return (
     <WorkspaceSearchContext.Provider value={search}>{children}</WorkspaceSearchContext.Provider>
   );
-}
-
-/** Standalone view tests retain a local search state; App supplies one shared input. */
-export function useWorkspaceSearch(): WorkspaceSearch {
-  const shared = useContext(WorkspaceSearchContext);
-  const [value, setValue] = useState("");
-  return shared ?? { value, setValue };
 }
 
 export function SidebarToggle() {

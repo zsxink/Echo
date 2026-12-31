@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 
 import { bridge } from "../../bridge";
 import { Icon } from "../../app/Icon";
-import { useWorkspaceSearch } from "../../app/shell";
+import { useWorkspaceSearch } from "../../app/workspaceSearch";
 import { notify } from "../../app/toast";
 import { usePlayerSnapshot } from "../../player/playerStore";
 import type { CatalogCollectionView, SongView } from "../../ipc/ipc-types.generated";
@@ -188,7 +188,7 @@ export function CollectionDirectory({
     setEntries([]);
     setSongs([]);
     exitSelectionMode();
-  }, [exitSelectionMode, kind, root]);
+  }, [exitSelectionMode, kind, root, setSearch]);
 
   useEffect(() => {
     if (!target || target.kind !== kind) return;
@@ -199,7 +199,7 @@ export function CollectionDirectory({
     setSelected(null);
     setOpenedFromTarget(false);
     setRefreshEpoch((epoch) => epoch + 1);
-  }, [target, kind]);
+  }, [target, kind, setSearch]);
 
   useEffect(() => {
     // Opening another artist/album must not inherit the previous directory's

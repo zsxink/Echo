@@ -42,7 +42,7 @@ import { PlaylistNameDialog } from "./PlaylistNameDialog";
 import { AddToPlaylistDialog } from "./AddToPlaylistDialog";
 import { Icon } from "../../app/Icon";
 import type { MenuAnchor } from "../library";
-import { useWorkspaceSearch } from "../../app/shell";
+import { useWorkspaceSearch } from "../../app/workspaceSearch";
 import { notify } from "../../app/toast";
 
 export interface PlaylistsViewProps {
@@ -366,7 +366,7 @@ export function PlaylistsView({
     setSearchText("");
     setMembers([]);
     setLoadError(null);
-  }, [exitSelectionMode, playlistId]);
+  }, [exitSelectionMode, playlistId, setSearchText]);
 
   // The row callbacks are stable: the rows are memoized, so a fresh closure
   // per render would give every visible row a new identity and re-render it

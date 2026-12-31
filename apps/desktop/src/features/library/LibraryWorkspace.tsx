@@ -33,7 +33,7 @@ import { useStoredSongSort } from "./sortPreferences";
 import { useLocateSong } from "./useLocateSong";
 import { LocateButton } from "./LocateButton";
 import { notify } from "../../app/toast";
-import { useWorkspaceSearch } from "../../app/shell";
+import { useWorkspaceSearch } from "../../app/workspaceSearch";
 
 interface LibraryWorkspaceProps {
   readonly view: LibraryViewKind;
@@ -121,7 +121,7 @@ export function LibraryWorkspace({
     // transient old-term request the switch itself issues.
     exitSelectionMode();
     setSearch("");
-  }, [exitSelectionMode, view]);
+  }, [exitSelectionMode, setSearch, view]);
 
   const onFavorite = useCallback(
     (song: SongView, favorite: boolean) => {
