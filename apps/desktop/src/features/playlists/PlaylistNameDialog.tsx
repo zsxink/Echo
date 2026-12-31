@@ -228,161 +228,170 @@ export function PlaylistNameDialog({
   }
 
   return (
-    <section
-      className="playlist-name-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="playlist-name-title"
-      ref={dialogRef}
-    >
+    <section className="modal-layer sub-layer" ref={dialogRef}>
       <form
-        className="playlist-name-panel"
+        className="submodal-panel modal-pop playlist-name-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="playlist-name-title"
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
           void submit();
         }}
       >
-        <h2 id="playlist-name-title">{creating ? "新建歌单" : "编辑歌单"}</h2>
-        <div className="playlist-name-field">
-          <input
-            id="playlist-name-input"
-            type="text"
-            autoComplete="off"
-            placeholder="输入歌单名称"
-            aria-label={creating ? "新歌单名称" : "歌单新名称"}
-            aria-invalid={visible ? true : undefined}
-            aria-describedby="playlist-name-error"
-            value={value}
-            onCompositionStart={() => {
-              composing.current = true;
-            }}
-            onCompositionEnd={(event) => {
-              composing.current = false;
-              const nextValue = event.currentTarget.value;
-              setValue(nextValue);
-              if (touched) setError(validate(nextValue) || null);
-            }}
-            onChange={(event) => {
-              const nextValue = event.target.value;
-              setValue(nextValue);
-              // IMEs emit intermediate Latin text while a CJK character is
-              // still being composed. Keep that composition stable and only
-              // validate the committed value, avoiding visual reflow and
-              // candidate-window jumps.
-              if (touched && !composing.current) setError(validate(nextValue) || null);
-            }}
-            onBlur={() => {
-              setTouched(true);
-              setError(validate(value) || null);
-            }}
-          />
-          <p
-            className="playlist-name-error"
-            id="playlist-name-error"
-            role="alert"
-            hidden={!visible}
-          >
-            {visible}
-          </p>
+        <div className="submodal-head">
+          <div className="submodal-title-block">
+            <div className="submodal-title-line">
+              <h2 id="playlist-name-title">{creating ? "新建歌单" : "编辑歌单"}</h2>
+            </div>
+          </div>
         </div>
-        {!creating ? (
-          <div className="playlist-cover-field">
-            <span>歌单封面</span>
-            <button
-              type="button"
-              className="playlist-cover-preview"
-              aria-label="选择歌单封面图片"
-              onClick={() => coverInputRef.current?.click()}
-            >
-              <span
-                className={`cover playlist-cover ${coverClass(playlistId ?? "playlist")}${coverPreview ? " has-image" : ""}`}
-              >
-                {coverPreview ? (
-                  <img
-                    loading="lazy"
-                    decoding="async"
-                    src={
-                      coverPreview.startsWith("data:")
-                        ? coverPreview
-                        : bridge.assetUrl(coverPreview, "detail")
-                    }
-                    alt="当前歌单封面"
-                  />
-                ) : null}
-              </span>
-              <span className="playlist-cover-hint-overlay">
-                <Icon name="edit" />
-                更换图片
-              </span>
-            </button>
+        <div className="submodal-body">
+          <div className="playlist-name-field">
             <input
-              ref={coverInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              hidden
+              id="playlist-name-input"
+              className="field-input"
+              type="text"
+              autoComplete="off"
+              placeholder="输入歌单名称"
+              aria-label={creating ? "新歌单名称" : "歌单新名称"}
+              aria-invalid={visible ? true : undefined}
+              aria-describedby="playlist-name-error"
+              value={value}
+              onCompositionStart={() => {
+                composing.current = true;
+              }}
+              onCompositionEnd={(event) => {
+                composing.current = false;
+                const nextValue = event.currentTarget.value;
+                setValue(nextValue);
+                if (touched) setError(validate(nextValue) || null);
+              }}
               onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                event.currentTarget.value = "";
-                if (!file) return;
-                if (file.size > 5 * 1024 * 1024) {
-                  setError("封面图片不能超过 5 MB。");
-                  return;
-                }
-                const requestId = ++previewRequestRef.current;
-                const reader = new FileReader();
-                reader.onload = () => {
-                  const dataUrl = typeof reader.result === "string" ? reader.result : "";
-                  // The base64 alphabet never contains `,`, so the first comma
-                  // is always the header separator.
-                  const separator = dataUrl.indexOf(",");
-                  if (separator < 0) {
-                    setError("读取封面图片失败，请重试。");
-                    return;
-                  }
-                  void previewPickedCover(dataUrl.slice(separator + 1), file.type, requestId);
-                };
-                reader.onerror = () => setError("读取封面图片失败，请重试。");
-                reader.readAsDataURL(file);
+                const nextValue = event.target.value;
+                setValue(nextValue);
+                // IMEs emit intermediate Latin text while a CJK character is
+                // still being composed. Keep that composition stable and only
+                // validate the committed value, avoiding visual reflow and
+                // candidate-window jumps.
+                if (touched && !composing.current) setError(validate(nextValue) || null);
+              }}
+              onBlur={() => {
+                setTouched(true);
+                setError(validate(value) || null);
               }}
             />
+            <p
+              className="playlist-name-error"
+              id="playlist-name-error"
+              role="alert"
+              hidden={!visible}
+            >
+              {visible}
+            </p>
           </div>
-        ) : null}
-        <div className="playlist-name-actions">
-          {coverIntent !== "reset" && (coverIntent !== "untouched" || hasCustomCover) ? (
-            <button
-              type="button"
-              className="btn playlist-reset-cover"
-              onClick={() => {
-                coverPayload.current = null;
-                previewRequestRef.current += 1;
-                setCoverIntent("reset");
-                setCoverPreview(automaticCoverKey);
-                setError(null);
-              }}
-            >
-              自动封面
-            </button>
+          {!creating ? (
+            <div className="playlist-cover-field">
+              <span>歌单封面</span>
+              <button
+                type="button"
+                className="playlist-cover-preview"
+                aria-label="选择歌单封面图片"
+                onClick={() => coverInputRef.current?.click()}
+              >
+                <span
+                  className={`cover playlist-cover ${coverClass(playlistId ?? "playlist")}${coverPreview ? " has-image" : ""}`}
+                >
+                  {coverPreview ? (
+                    <img
+                      loading="lazy"
+                      decoding="async"
+                      src={
+                        coverPreview.startsWith("data:")
+                          ? coverPreview
+                          : bridge.assetUrl(coverPreview, "detail")
+                      }
+                      alt="当前歌单封面"
+                    />
+                  ) : null}
+                </span>
+                <span className="playlist-cover-hint-overlay">
+                  <Icon name="edit" />
+                  更换图片
+                </span>
+              </button>
+              <input
+                ref={coverInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                hidden
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (!file) return;
+                  if (file.size > 5 * 1024 * 1024) {
+                    setError("封面图片不能超过 5 MB。");
+                    return;
+                  }
+                  const requestId = ++previewRequestRef.current;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    const dataUrl = typeof reader.result === "string" ? reader.result : "";
+                    // The base64 alphabet never contains `,`, so the first comma
+                    // is always the header separator.
+                    const separator = dataUrl.indexOf(",");
+                    if (separator < 0) {
+                      setError("读取封面图片失败，请重试。");
+                      return;
+                    }
+                    void previewPickedCover(dataUrl.slice(separator + 1), file.type, requestId);
+                  };
+                  reader.onerror = () => setError("读取封面图片失败，请重试。");
+                  reader.readAsDataURL(file);
+                }}
+              />
+            </div>
           ) : null}
-          <button type="button" className="btn" onClick={onClose}>
-            取消
-          </button>
-          {pendingSave && root ? (
-            // The same committed operation, re-projected. Submitting the form
-            // again would be a second intent.
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy}
-              onClick={() => void retryPending()}
-            >
-              {busy ? "正在恢复…" : "恢复已保存资料"}
+        </div>
+        <div className="submodal-foot">
+          <span />
+          <div className="submodal-foot-actions">
+            {coverIntent !== "reset" && (coverIntent !== "untouched" || hasCustomCover) ? (
+              <button
+                type="button"
+                className="btn playlist-reset-cover"
+                onClick={() => {
+                  coverPayload.current = null;
+                  previewRequestRef.current += 1;
+                  setCoverIntent("reset");
+                  setCoverPreview(automaticCoverKey);
+                  setError(null);
+                }}
+              >
+                自动封面
+              </button>
+            ) : null}
+            <button type="button" className="btn" onClick={onClose}>
+              取消
             </button>
-          ) : (
-            <button type="submit" className="btn btn-primary" disabled={busy}>
-              {creating ? "创建歌单" : "保存"}
-            </button>
-          )}
+            {pendingSave && root ? (
+              // The same committed operation, re-projected. Submitting the form
+              // again would be a second intent.
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() => void retryPending()}
+              >
+                {busy ? "正在恢复…" : "恢复已保存资料"}
+              </button>
+            ) : (
+              <button type="submit" className="btn btn-primary" disabled={busy}>
+                {creating ? "创建歌单" : "保存"}
+              </button>
+            )}
+          </div>
         </div>
       </form>
     </section>

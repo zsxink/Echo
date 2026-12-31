@@ -9,7 +9,7 @@
  *
  * Surface: the prototype never draws a batch report (its import only toasts),
  * so this is built entirely from prototype primitives — the
- * `.confirmation-dialog` / `.confirmation-panel` modal anatomy plus the
+ * `.confirm-layer` / `.confirm-panel` modal anatomy plus the
  * `.dialog-results` list. No bespoke dialog chrome.
  */
 
@@ -120,15 +120,13 @@ export function ImportFailureDialog({
   useFocusTrap(dialogRef);
 
   return (
-    <section
-      className="confirmation-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="import-title"
-      data-testid="import-dialog"
-      ref={dialogRef}
-    >
-      <div className="confirmation-panel">
+    <section className="modal-layer confirm-layer" data-testid="import-dialog" ref={dialogRef}>
+      <div
+        className="confirm-panel modal-pop wide"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="import-title"
+      >
         <h2 id="import-title">
           {hasPending ||
           results.some(
@@ -154,8 +152,12 @@ export function ImportFailureDialog({
             />
           ))}
         </ul>
-        {recoveryError ? <p role="alert">{recoveryError}</p> : null}
-        <div className="confirmation-actions">
+        {recoveryError ? (
+          <p className="settings-note is-error" role="alert">
+            {recoveryError}
+          </p>
+        ) : null}
+        <div className="confirm-actions">
           <button type="button" className="btn" onClick={onClose} data-testid="import-close">
             关闭
           </button>

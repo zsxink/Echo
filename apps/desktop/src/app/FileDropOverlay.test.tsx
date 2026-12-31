@@ -25,6 +25,9 @@ describe("Window file-drop feedback", () => {
     });
     expect(overlay()).toBeInTheDocument();
     expect(screen.getByText("松手即播放")).toBeInTheDocument();
+    expect(screen.getByText("仅播放支持的音频文件")).toHaveClass("file-drop-overlay-sub");
+    expect(screen.getByText("松手即播放").parentElement).toHaveClass("file-drop-overlay-card");
+    expect(screen.getByTestId("file-drop-overlay").querySelector("button, [tabindex]")).toBeNull();
     // The hint must never steal hits from the titlebar drag strip, the Windows
     // caption buttons or an open popover.
     expect(screen.getByTestId("file-drop-overlay")).toHaveStyle("pointer-events: none");

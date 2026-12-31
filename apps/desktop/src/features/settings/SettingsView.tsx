@@ -1,7 +1,7 @@
 /**
  * 设置 (task 10.1 theme UI; close behavior surfaced from the desktop preference).
  *
- * Reproduces the prototype's `.settings-dialog`: a centred `.settings-panel`
+ * Reproduces the prototype's `.settings-layer`: a centred `.settings-panel`
  * with a full-height settings sidebar and a right-side `.settings-main` containing
  * the module breadcrumb, close button, and scrolling `.settings-scroll`.
  *
@@ -32,11 +32,7 @@ import { LanSyncSettings } from "../sync/LanSyncSettings";
 import { ObjectStoreSyncSettings } from "../sync/ObjectStoreSyncSettings";
 import type { ScanIssueDto } from "../../ipc/ipc-types.generated";
 
-/**
- * The prototype's three theme options. `swatch` is the prototype's own
- * `.theme-swatch.<name>` class, which carries the brand colour; `value` is the
- * persisted theme id the desktop stores (coral is the prototype's 珊瑚玫红).
- */
+/** Current desktop theme choices; their replacement belongs to the appearance tasks. */
 const THEME_OPTIONS: readonly {
   readonly value: Theme;
   readonly swatch: "wine" | "cobalt" | "green";
@@ -112,6 +108,12 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
   const [choosing, setChoosing] = useState(false);
   const [rescanning, setRescanning] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeError, setNoticeError] = useState(false);
+
+  function showNotice(message: string | null, error = false) {
+    setNotice(message);
+    setNoticeError(message !== null && error);
+  }
   // The macOS notch player: `available` is a runtime hardware fact, so the row
   // renders disabled (and cannot be toggled) on a Mac without a camera housing.
   const [notchPlayer, setNotchPlayer] = useState<{
@@ -172,7 +174,7 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
         }
       })
       .catch(() => {
-        if (current) setNotice("无法读取关闭行为，暂按当前显示设置");
+        if (current) showNotice("无法读取关闭行为，暂按当前显示设置", true);
       });
     return () => {
       current = false;
@@ -182,7 +184,7 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
   function chooseTheme(next: Theme) {
     // setTheme persists + stamps data-echo-theme; selection semantics update.
     setTheme(next);
-    setNotice(`${THEME_OPTIONS.find((option) => option.value === next)?.name ?? ""} 已应用`);
+    showNotice(`${THEME_OPTIONS.find((option) => option.value === next)?.name ?? ""} 已应用`);
   }
 
   async function chooseClose(next: CloseBehavior) {
@@ -192,7 +194,7 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
       await bridge.call("set_close_behavior", { behavior: next });
     } catch {
       setCloseBehavior(previous);
-      setNotice("关闭行为保存失败，已恢复原设置");
+      showNotice("关闭行为保存失败，已恢复原设置", true);
     }
   }
 
@@ -204,7 +206,7 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
       setNotchPlayer(await bridge.call("set_notch_player_enabled", { enabled: next }));
     } catch {
       setNotchPlayer(previous);
-      setNotice("刘海播放器设置保存失败，已恢复原设置");
+      showNotice("刘海播放器设置保存失败，已恢复原设置", true);
     }
   }
 
@@ -216,7 +218,7 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
       // current directory keeps being reported.
       if (result !== null) await status.refresh();
     } catch {
-      setNotice("切换音乐目录失败，已保留当前目录");
+      showNotice("切换音乐目录失败，已保留当前目录", true);
     } finally {
       setChoosing(false);
     }
@@ -227,7 +229,7 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
     if (!root || status.scanning || rescanning) return;
 
     setRescanning(true);
-    setNotice(null);
+    showNotice(null);
     try {
       const snapshot = await bridge.call("start_scan", { root });
       // A rescan can keep the same SongId while replacing metadata and its
@@ -236,9 +238,9 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
       invalidateLibrary();
       await status.refresh();
       setScanIssues(snapshot.issues);
-      setNotice(snapshot.issues.length === 0 ? "音乐库已重新扫描，封面和歌词信息已读取" : null);
+      showNotice(snapshot.issues.length === 0 ? "音乐库已重新扫描，封面和歌词信息已读取" : null);
     } catch {
-      setNotice("音乐库扫描失败，请稍后重试");
+      showNotice("音乐库扫描失败，请稍后重试", true);
     } finally {
       setRescanning(false);
     }
@@ -266,244 +268,254 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
 
   return (
     <>
-      <section
-        className="settings-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="settings-heading"
-        data-testid="settings"
-        ref={panelRef}
-      >
-        <div className="settings-panel">
-          <div className="settings-workspace">
-            <aside className="settings-sidebar" aria-label="设置侧边栏">
-              <div className="settings-brand" aria-label="Echo">
-                <span className="settings-brand-mark" aria-hidden="true">
-                  <Icon name="note" />
-                </span>
-                <span>Echo</span>
-              </div>
-              <div
-                className="settings-nav"
-                ref={navigationRef}
-                role="tablist"
-                aria-label="设置模块"
-                aria-orientation="vertical"
-                onKeyDown={handleModuleKeyDown}
-              >
-                {SETTINGS_MODULES.map((module) => (
-                  <button
-                    key={module.id}
-                    id={`settings-tab-${module.id}`}
-                    type="button"
-                    role="tab"
-                    aria-selected={activeModule === module.id}
-                    aria-controls={`settings-panel-${module.id}`}
-                    tabIndex={activeModule === module.id ? 0 : -1}
-                    onClick={() => setActiveModule(module.id)}
-                  >
-                    <span className="settings-nav-icon" aria-hidden="true">
-                      <Icon name={module.icon} />
-                    </span>
-                    {module.label}
-                  </button>
-                ))}
-              </div>
-            </aside>
-            <div className="settings-main">
-              <header className="settings-dialog-head">
-                <h1 className="settings-breadcrumb" id="settings-heading" tabIndex={-1}>
-                  <span className="settings-breadcrumb-root">设置</span>
-                  <span className="settings-breadcrumb-separator" aria-hidden="true">
-                    /
-                  </span>
-                  <strong className="settings-breadcrumb-current">
-                    {SETTINGS_MODULES.find((module) => module.id === activeModule)?.label ?? "通用"}
-                  </strong>
-                </h1>
+      <section className="modal-layer settings-layer" data-testid="settings" ref={panelRef}>
+        <div
+          className="settings-panel modal-pop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="settings-heading"
+          tabIndex={-1}
+        >
+          <aside className="settings-sidebar" aria-label="设置侧边栏">
+            <div className="settings-brand" aria-label="Echo 设置">
+              <span className="settings-brand-mark" aria-hidden="true">
+                <Icon name="note" />
+              </span>
+              <span>Echo 设置</span>
+            </div>
+            <div
+              className="settings-nav"
+              ref={navigationRef}
+              role="tablist"
+              aria-label="设置模块"
+              aria-orientation="vertical"
+              onKeyDown={handleModuleKeyDown}
+            >
+              {SETTINGS_MODULES.map((module) => (
                 <button
+                  key={module.id}
+                  id={`settings-tab-${module.id}`}
                   type="button"
-                  className="settings-close"
-                  aria-label="关闭设置"
-                  onClick={onClose}
+                  role="tab"
+                  aria-selected={activeModule === module.id}
+                  aria-controls={`settings-panel-${module.id}`}
+                  tabIndex={activeModule === module.id ? 0 : -1}
+                  onClick={() => setActiveModule(module.id)}
                 >
-                  <Icon name="close" />
+                  <Icon name={module.icon} />
+                  <span>{module.label}</span>
                 </button>
-              </header>
-              <div className="settings-scroll">
-                {notice ? (
-                  <p className="settings-note" role="status">
-                    {notice}
-                  </p>
-                ) : null}
-                {activeModule === "general" ? (
-                  <section
-                    className="settings-module"
-                    id="settings-panel-general"
-                    role="tabpanel"
-                    aria-labelledby="settings-tab-general"
-                    tabIndex={0}
-                  >
-                    <header className="settings-module-head">
-                      <h2>通用</h2>
-                      <p>管理本地音乐库、外观和应用行为。</p>
-                    </header>
-                    <section className="settings-section">
-                      <header className="settings-section-head">
-                        <h2>本地存储</h2>
+              ))}
+            </div>
+            <div className="settings-side-foot">Echo · 本地音乐播放器</div>
+          </aside>
+          <div className="settings-main">
+            <header className="settings-head">
+              <div className="settings-breadcrumb">
+                <strong id="settings-heading">设置</strong>
+                <span className="sep" aria-hidden="true">
+                  /
+                </span>
+                <span>
+                  {SETTINGS_MODULES.find((module) => module.id === activeModule)?.label ?? "通用"}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="settings-close"
+                aria-label="关闭设置"
+                onClick={onClose}
+              >
+                <Icon name="close" />
+              </button>
+            </header>
+            <div className="settings-scroll">
+              {notice ? (
+                <p
+                  className={`settings-note${noticeError ? " is-error" : " is-success"}`}
+                  role={noticeError ? "alert" : "status"}
+                >
+                  {notice}
+                </p>
+              ) : null}
+              {activeModule === "general" ? (
+                <section
+                  className="settings-module"
+                  id="settings-panel-general"
+                  role="tabpanel"
+                  aria-labelledby="settings-tab-general"
+                  tabIndex={0}
+                >
+                  <header className="settings-module-head">
+                    <h2>通用</h2>
+                    <p>管理本地音乐库、外观和应用行为。</p>
+                  </header>
+                  <section className="group-card" aria-labelledby="local-storage-title">
+                    <header className="group-card-title">
+                      <div>
+                        <h3 id="local-storage-title">本地存储</h3>
                         <p>选择 Echo 用于扫描、索引和管理音乐文件的文件夹。</p>
-                      </header>
-                      <div className="setting-row">
-                        <div className="storage-value">
-                          <strong>音乐库目录</strong>
-                          <span
-                            className={`storage-path${status.activeRootPath ? "" : " is-empty"}`}
-                            title={status.activeRootPath ?? "尚未选择音乐目录"}
-                            data-selectable-text={status.activeRootPath ? "" : undefined}
-                          >
-                            {status.activeRootPath ?? "尚未选择音乐目录"}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          disabled={choosing || status.scanning || rescanning}
-                          onClick={() => void chooseDirectory()}
-                          data-testid="storage-directory-button"
-                        >
-                          {choosing ? "正在处理…" : "选择文件夹"}
-                        </button>
                       </div>
-                      <p className="setting-note">
-                        <Icon name="info" />
-                        <span>更改目录不会移动或删除现有音乐；Echo 会在下次扫描时更新音乐库。</span>
-                      </p>
-                      <p className="setting-help">
-                        备份请保留完整音乐库，包括 media/ 和
-                        echo/。只保留音频文件无法还原喜欢和歌单；
-                        重装后同步设备需要重新配对。历史缺失的资料会单独报告。
-                      </p>
-                      <div className="setting-row">
-                        <div className="storage-value">
-                          <strong>重新扫描音乐库</strong>
-                          <span className="setting-help">
-                            检查并更新已变化音频文件中的封面、歌词和标签，不会移动或删除原始文件。
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn"
-                          disabled={!status.activeRoot || status.scanning || rescanning || choosing}
-                          onClick={() => void rescanLibrary()}
-                          data-testid="rescan-library-button"
-                        >
-                          {status.scanning || rescanning ? "正在扫描…" : "重新扫描"}
-                        </button>
-                      </div>
-                      <LibraryRecoveryStatus
-                        root={status.activeRoot}
-                        scanning={status.scanning || rescanning}
-                      />
-                    </section>
-                    <section className="settings-section">
-                      <header className="settings-section-head">
-                        <h2>主题</h2>
-                        <p>主题仅影响强调色与主要操作，保持纯白的音乐工作区。</p>
-                      </header>
-                      <div className="theme-choices" role="group" aria-label="选择主题">
-                        {THEME_OPTIONS.map((option) => (
-                          <button
-                            key={option.value}
-                            type="button"
-                            className="theme-option setting-theme-option"
-                            aria-pressed={option.value === theme}
-                            data-theme={option.value}
-                            data-theme-name={option.name}
-                            data-echo-theme-option={option.value}
-                            onClick={() => chooseTheme(option.value)}
-                          >
-                            <span className={`theme-swatch ${option.swatch}`} />
-                            <span className="theme-option-copy">
-                              <strong>{option.name}</strong>
-                              <span>{option.hint}</span>
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </section>
-                    <section className="settings-section">
-                      <header className="settings-section-head">
-                        <h2>应用行为</h2>
-                        <p>关闭主窗口时 Echo 如何结束。</p>
-                      </header>
-                      <div className="setting-row">
-                        <div className="storage-value">
-                          <strong>关闭主窗口时</strong>
-                          <span className="setting-help">
-                            最小化到托盘可继续在后台播放，也可以直接退出应用。
-                          </span>
-                        </div>
-                        <div
-                          className="setting-choices close-behavior-choices"
-                          role="radiogroup"
-                          aria-label="关闭主窗口时"
-                        >
-                          <label className="setting-choice close-behavior-choice">
-                            <input
-                              type="radio"
-                              name="close-behavior"
-                              checked={closeBehavior === "background"}
-                              onChange={() => void chooseClose("background")}
-                            />
-                            最小化到托盘
-                          </label>
-                          <label className="setting-choice close-behavior-choice">
-                            <input
-                              type="radio"
-                              name="close-behavior"
-                              checked={closeBehavior === "exit"}
-                              onChange={() => void chooseClose("exit")}
-                            />
-                            退出应用
-                          </label>
-                        </div>
-                      </div>
-                      {isMacos ? (
-                        <div className="setting-row">
-                          <div className="storage-value">
-                            <strong>刘海播放器</strong>
-                            <span className="setting-help">
-                              {notchPlayer?.available === false
-                                ? "此 Mac 没有刘海屏，无法使用该入口。"
-                                : "在屏幕顶部刘海两侧常驻迷你播放控制：收缩时只占极小宽度，悬浮展开完整控制。"}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            className="switch"
-                            role="switch"
-                            aria-checked={notchPlayer?.enabled ?? false}
-                            aria-label="刘海播放器"
-                            disabled={notchPlayer?.available !== true}
-                            onClick={() => void toggleNotchPlayer(!(notchPlayer?.enabled ?? false))}
-                          />
-                        </div>
-                      ) : null}
-                    </section>
-                  </section>
-                ) : null}
-                {activeModule === "shortcuts" ? (
-                  <section
-                    className="settings-module"
-                    id="settings-panel-shortcuts"
-                    role="tabpanel"
-                    aria-labelledby="settings-tab-shortcuts"
-                    tabIndex={0}
-                  >
-                    <header className="settings-module-head">
-                      <h2>快捷键</h2>
-                      <p>在 Echo 中使用键盘控制播放。</p>
                     </header>
+                    <div className="setting-row">
+                      <div className="setting-copy">
+                        <strong>音乐库目录</strong>
+                        <span
+                          className={`setting-path${status.activeRootPath ? "" : " is-empty"}`}
+                          title={status.activeRootPath ?? "尚未选择音乐目录"}
+                          data-selectable-text={status.activeRootPath ? "" : undefined}
+                        >
+                          {status.activeRootPath ?? "尚未选择音乐目录"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={choosing || status.scanning || rescanning}
+                        onClick={() => void chooseDirectory()}
+                        data-testid="storage-directory-button"
+                      >
+                        {choosing ? "正在处理…" : "选择文件夹"}
+                      </button>
+                    </div>
+                    <p className="setting-note">
+                      <Icon name="info" />
+                      <span>更改目录不会移动或删除现有音乐；Echo 会在下次扫描时更新音乐库。</span>
+                    </p>
+                    <p className="setting-help">
+                      备份请保留完整音乐库，包括 media/ 和 echo/。只保留音频文件无法还原喜欢和歌单；
+                      重装后同步设备需要重新配对。历史缺失的资料会单独报告。
+                    </p>
+                    <div className="setting-row">
+                      <div className="setting-copy">
+                        <strong>重新扫描音乐库</strong>
+                        <span className="setting-help">
+                          检查并更新已变化音频文件中的封面、歌词和标签，不会移动或删除原始文件。
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={!status.activeRoot || status.scanning || rescanning || choosing}
+                        onClick={() => void rescanLibrary()}
+                        data-testid="rescan-library-button"
+                      >
+                        {status.scanning || rescanning ? "正在扫描…" : "重新扫描"}
+                      </button>
+                    </div>
+                    <LibraryRecoveryStatus
+                      root={status.activeRoot}
+                      scanning={status.scanning || rescanning}
+                    />
+                  </section>
+                  <section className="group-card" aria-labelledby="legacy-theme-title">
+                    <header className="group-card-title">
+                      <div>
+                        <h3 id="legacy-theme-title">主题</h3>
+                        <p>主题仅影响强调色与主要操作，保持纯白的音乐工作区。</p>
+                      </div>
+                    </header>
+                    <div
+                      className="theme-choices legacy-theme-choices"
+                      role="group"
+                      aria-label="选择主题"
+                    >
+                      {THEME_OPTIONS.map((option) => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          className="legacy-theme-option setting-theme-option"
+                          aria-pressed={option.value === theme}
+                          data-theme={option.value}
+                          data-theme-name={option.name}
+                          data-echo-theme-option={option.value}
+                          onClick={() => chooseTheme(option.value)}
+                        >
+                          <span className={`theme-swatch ${option.swatch}`} />
+                          <span className="theme-option-copy">
+                            <strong>{option.name}</strong>
+                            <span>{option.hint}</span>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                  <section className="group-card" aria-labelledby="app-behavior-title">
+                    <header className="group-card-title">
+                      <div>
+                        <h3 id="app-behavior-title">应用行为</h3>
+                        <p>关闭主窗口时 Echo 如何结束。</p>
+                      </div>
+                    </header>
+                    <div className="setting-row">
+                      <div className="setting-copy">
+                        <strong>关闭主窗口时</strong>
+                        <span className="setting-help">
+                          最小化到托盘可继续在后台播放，也可以直接退出应用。
+                        </span>
+                      </div>
+                      <div
+                        className="setting-choices close-behavior-choices"
+                        role="radiogroup"
+                        aria-label="关闭主窗口时"
+                      >
+                        <label className="setting-choice close-behavior-choice">
+                          <input
+                            type="radio"
+                            name="close-behavior"
+                            checked={closeBehavior === "background"}
+                            onChange={() => void chooseClose("background")}
+                          />
+                          最小化到托盘
+                        </label>
+                        <label className="setting-choice close-behavior-choice">
+                          <input
+                            type="radio"
+                            name="close-behavior"
+                            checked={closeBehavior === "exit"}
+                            onChange={() => void chooseClose("exit")}
+                          />
+                          退出应用
+                        </label>
+                      </div>
+                    </div>
+                    {isMacos ? (
+                      <div className="setting-row">
+                        <div className="setting-copy">
+                          <strong>刘海播放器</strong>
+                          <span className="setting-help">
+                            {notchPlayer?.available === false
+                              ? "此 Mac 没有刘海屏，无法使用该入口。"
+                              : "在屏幕顶部刘海两侧常驻迷你播放控制：收缩时只占极小宽度，悬浮展开完整控制。"}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="switch"
+                          role="switch"
+                          aria-checked={notchPlayer?.enabled ?? false}
+                          aria-label="刘海播放器"
+                          disabled={notchPlayer?.available !== true}
+                          onClick={() => void toggleNotchPlayer(!(notchPlayer?.enabled ?? false))}
+                        />
+                      </div>
+                    ) : null}
+                  </section>
+                </section>
+              ) : null}
+              {activeModule === "shortcuts" ? (
+                <section
+                  className="settings-module"
+                  id="settings-panel-shortcuts"
+                  role="tabpanel"
+                  aria-labelledby="settings-tab-shortcuts"
+                  tabIndex={0}
+                >
+                  <header className="settings-module-head">
+                    <h2>快捷键</h2>
+                    <p>在 Echo 中使用键盘控制播放。</p>
+                  </header>
+                  <div className="shortcut-grid">
                     <div className="shortcut-list" aria-label="当前播放快捷键">
                       {SHORTCUTS.map((shortcut) => (
                         <div className="shortcut-row" key={shortcut.action}>
@@ -538,105 +550,104 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
                         ))}
                       </div>
                     ) : null}
-                    <p className="shortcut-note">
-                      在输入框中输入时快捷键不会触发；打开播放队列或音效面板时，方向键和字母键由当前界面处理。
-                      {isMacPlatform()
-                        ? "带 ⌘ 的组合来自菜单栏应用菜单，可直接按下，无需先打开菜单。"
-                        : ""}
-                    </p>
-                  </section>
-                ) : null}
+                  </div>
+                  <p className="shortcut-note">
+                    在输入框中输入时快捷键不会触发；打开播放队列或音效面板时，方向键和字母键由当前界面处理。
+                    {isMacPlatform()
+                      ? "带 ⌘ 的组合来自菜单栏应用菜单，可直接按下，无需先打开菜单。"
+                      : ""}
+                  </p>
+                </section>
+              ) : null}
 
-                {activeModule === "sync" ? (
-                  <section
-                    className="settings-module"
-                    id="settings-panel-sync"
-                    role="tabpanel"
-                    aria-labelledby="settings-tab-sync"
-                    tabIndex={0}
+              {activeModule === "sync" ? (
+                <section
+                  className="settings-module"
+                  id="settings-panel-sync"
+                  role="tabpanel"
+                  aria-labelledby="settings-tab-sync"
+                  tabIndex={0}
+                >
+                  <header className="settings-module-head">
+                    <h2>同步</h2>
+                    <p>选择局域网同步或对象存储同步，管理配置、同步状态和冲突处理。</p>
+                  </header>
+                  <div
+                    className="sync-tabs"
+                    role="tablist"
+                    aria-label="同步方式"
+                    onKeyDown={handleSyncTabKeyDown}
                   >
-                    <header className="settings-module-head">
-                      <h2>同步</h2>
-                      <p>选择局域网同步或对象存储同步，管理配置、同步状态和冲突处理。</p>
-                    </header>
+                    {SYNC_TABS.map((tab) => (
+                      <button
+                        key={tab.id}
+                        id={`sync-tab-${tab.id}`}
+                        type="button"
+                        role="tab"
+                        className="sync-tab"
+                        aria-selected={activeSyncTab === tab.id}
+                        aria-controls={`sync-panel-${tab.id}`}
+                        tabIndex={activeSyncTab === tab.id ? 0 : -1}
+                        onClick={() => setActiveSyncTab(tab.id)}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  {activeSyncTab === "lan" ? (
                     <div
-                      className="sync-tabs"
-                      role="tablist"
-                      aria-label="同步方式"
-                      onKeyDown={handleSyncTabKeyDown}
+                      className="sync-tab-panel"
+                      id="sync-panel-lan"
+                      role="tabpanel"
+                      aria-labelledby="sync-tab-lan"
+                      tabIndex={0}
                     >
-                      {SYNC_TABS.map((tab) => (
-                        <button
-                          key={tab.id}
-                          id={`sync-tab-${tab.id}`}
-                          type="button"
-                          role="tab"
-                          className="sync-tab"
-                          aria-selected={activeSyncTab === tab.id}
-                          aria-controls={`sync-panel-${tab.id}`}
-                          tabIndex={activeSyncTab === tab.id ? 0 : -1}
-                          onClick={() => setActiveSyncTab(tab.id)}
-                        >
-                          {tab.label}
-                        </button>
-                      ))}
+                      <LanSyncSettings
+                        libraryRoot={status.activeRoot}
+                        libraryRootPath={status.activeRootPath}
+                      />
                     </div>
-                    {activeSyncTab === "lan" ? (
-                      <div
-                        className="sync-tab-panel"
-                        id="sync-panel-lan"
-                        role="tabpanel"
-                        aria-labelledby="sync-tab-lan"
-                        tabIndex={0}
-                      >
-                        <LanSyncSettings
-                          libraryRoot={status.activeRoot}
-                          libraryRootPath={status.activeRootPath}
-                        />
-                      </div>
-                    ) : (
-                      <div
-                        className="sync-tab-panel"
-                        id="sync-panel-object-store"
-                        role="tabpanel"
-                        aria-labelledby="sync-tab-object-store"
-                        tabIndex={0}
-                      >
-                        <ObjectStoreSyncSettings libraryRoot={status.activeRoot} />
-                      </div>
-                    )}
-                  </section>
-                ) : null}
-                {activeModule === "about" ? (
-                  <section
-                    className="settings-module settings-module-about"
-                    id="settings-panel-about"
-                    role="tabpanel"
-                    aria-labelledby="settings-tab-about"
-                    tabIndex={0}
-                  >
-                    <div className="settings-about-pane">
-                      <span className="settings-about-mark" aria-hidden="true">
+                  ) : (
+                    <div
+                      className="sync-tab-panel"
+                      id="sync-panel-object-store"
+                      role="tabpanel"
+                      aria-labelledby="sync-tab-object-store"
+                      tabIndex={0}
+                    >
+                      <ObjectStoreSyncSettings libraryRoot={status.activeRoot} />
+                    </div>
+                  )}
+                </section>
+              ) : null}
+              {activeModule === "about" ? (
+                <section
+                  className="settings-module settings-module-about"
+                  id="settings-panel-about"
+                  role="tabpanel"
+                  aria-labelledby="settings-tab-about"
+                  tabIndex={0}
+                >
+                  <div className="about-content">
+                    <div className="about-hero">
+                      <span className="about-mark" aria-hidden="true">
                         <Icon name="note" />
                       </span>
-                      <p>专注于本地音乐体验</p>
-                      <div className="settings-about-copy">
-                        <p className="settings-about-lead">
-                          一个本地优先的音乐播放器，为自己的音乐库而设计。
-                        </p>
-                        <p>
-                          <strong>本地优先</strong>
-                          管理自己的音乐文件、封面、歌词和歌单，不依赖账号或流媒体目录。
-                        </p>
-                        <p>
-                          <strong>桌面优先</strong>
-                          面向 macOS、Windows 和 Linux 的个人音乐管理与播放体验。
-                        </p>
-                      </div>
+                      <p className="about-slogan">专注于本地音乐体验</p>
                     </div>
-                  </section>
-                ) : null}
-              </div>
+                    <div className="about-principles">
+                      <p>
+                        <strong>本地优先</strong>
+                        管理自己的音乐文件、封面、歌词和歌单，不依赖账号或流媒体目录。
+                      </p>
+                      <p>
+                        <strong>桌面优先</strong>
+                        面向 macOS、Windows 和 Linux 的个人音乐管理与播放体验。
+                      </p>
+                    </div>
+                  </div>
+                </section>
+              ) : null}
             </div>
           </div>
         </div>

@@ -24,6 +24,7 @@ import { assertLyricsFocusRoundTrip } from "./a9-lyrics-focus.mjs";
 import { assertLyricsGapSettles, assertLyricsOffsetAfterTrackChange } from "./a9-lyrics-offset.mjs";
 import { assertWindowControlsScenarios } from "./a76-window-controls.mjs";
 import { assertLibraryWindowing } from "./a106-library-windowing.mjs";
+import { assertOverlaysResponsive } from "./a34-overlays-responsive.mjs";
 
 // This file lives at `apps/desktop/e2e/run-e2e.mjs`, so the app root is the
 // e2e directory's parent — one level up, not two. `vite.config.ts` builds to
@@ -999,6 +1000,13 @@ async function main() {
     await assertWindowControlsScenarios({ goto, assert, evalJs, pass });
   } catch (e) {
     abort("#76 window controls", e);
+  }
+
+  // ---------- Task 3.4: overlays and responsive states ----------
+  try {
+    await assertOverlaysResponsive({ cdp, goto, assert, evalJs, sleep, pass });
+  } catch (e) {
+    abort("3.4 overlays and responsive states", e);
   }
 
   // Cleanup.

@@ -194,100 +194,117 @@ export function AddToPlaylistDialog({
   return (
     <>
       <section
-        className="playlist-picker-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="playlist-picker-title"
+        className="modal-layer picker-layer"
         data-testid="add-to-playlist-dialog"
         ref={dialogRef}
       >
-        <div className="playlist-picker-panel">
-          <div className="playlist-picker-head">
-            <h2 id="playlist-picker-title">添加到歌单</h2>
-          </div>
-          <p className="playlist-picker-sub" id="playlist-picker-sub">
-            {selectedSongIds.length === 1
-              ? `将「${songTitle ?? "歌曲"}」添加到：`
-              : `将已选 ${selectedSongIds.length} 首歌曲添加到：`}
-          </p>
-
-          <div className="playlist-picker-list" role="listbox" aria-label="选择歌单" tabIndex={0}>
-            {playlists.length === 0 ? (
-              <div className="playlist-picker-empty">
-                <p>还没有歌单，先创建一个吧。</p>
+        <div
+          className="submodal-panel modal-pop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="playlist-picker-title"
+          aria-describedby="playlist-picker-sub"
+        >
+          <div className="submodal-head">
+            <div className="submodal-title-block">
+              <div className="submodal-title-line">
+                <h2 id="playlist-picker-title">添加到歌单</h2>
               </div>
-            ) : (
-              playlists.map((playlist) => {
-                const alreadyMember = existingMemberships.has(playlist.id);
-                const added = alreadyMember || selected.has(playlist.id);
-                return (
-                  <button
-                    key={playlist.id}
-                    type="button"
-                    role="option"
-                    aria-selected={added}
-                    aria-label={`${playlist.name}${alreadyMember ? "，已在其中" : ""}`}
-                    aria-disabled={readOnly || alreadyMember}
-                    disabled={readOnly || alreadyMember}
-                    className={`playlist-picker-option${added ? " added" : ""}${alreadyMember ? " existing-membership" : ""}`}
-                    onClick={() => {
-                      if (alreadyMember) return;
-                      toggle(playlist.id);
-                      setError(null);
-                    }}
-                  >
-                    <span
-                      className={`cover ${coverClass(playlist.id)}${playlist.coverKey ? " has-image" : ""}`}
-                      aria-hidden="true"
-                    >
-                      {playlist.coverKey ? (
-                        <img
-                          loading="lazy"
-                          decoding="async"
-                          src={bridge.assetUrl(playlist.coverKey, "list")}
-                          alt=""
-                        />
-                      ) : null}
-                    </span>
-                    <span className="playlist-picker-copy">
-                      <strong>{playlist.name}</strong>
-                      <span>{alreadyMember ? "已在其中" : `${playlist.memberCount} 首歌曲`}</span>
-                    </span>
-                    <span className="playlist-picker-check" aria-hidden="true">
-                      <Icon name="check" />
-                    </span>
-                  </button>
-                );
-              })
-            )}
+              <p className="submodal-sub" id="playlist-picker-sub">
+                {selectedSongIds.length === 1
+                  ? `将「${songTitle ?? "歌曲"}」添加到：`
+                  : `将已选 ${selectedSongIds.length} 首歌曲添加到：`}
+              </p>
+            </div>
           </div>
+          <div className="submodal-body">
+            <div
+              className="playlist-picker-list"
+              role="listbox"
+              aria-label="选择歌单"
+              aria-multiselectable="true"
+              tabIndex={0}
+            >
+              {playlists.length === 0 && error !== "无法加载歌单" ? (
+                <div className="playlist-picker-empty">
+                  <p>还没有歌单，先创建一个吧。</p>
+                </div>
+              ) : (
+                playlists.map((playlist) => {
+                  const alreadyMember = existingMemberships.has(playlist.id);
+                  const added = alreadyMember || selected.has(playlist.id);
+                  return (
+                    <button
+                      key={playlist.id}
+                      type="button"
+                      role="option"
+                      aria-selected={added}
+                      aria-label={`${playlist.name}${alreadyMember ? "，已在其中" : ""}`}
+                      aria-disabled={readOnly || alreadyMember}
+                      disabled={readOnly || alreadyMember}
+                      className={`playlist-option${added ? " added" : ""}${alreadyMember ? " existing-membership" : ""}`}
+                      onClick={() => {
+                        if (alreadyMember) return;
+                        toggle(playlist.id);
+                        setError(null);
+                      }}
+                    >
+                      <span
+                        className={`cover playlist-option-cover ${coverClass(playlist.id)}${playlist.coverKey ? " has-image" : ""}`}
+                        aria-hidden="true"
+                      >
+                        {playlist.coverKey ? (
+                          <img
+                            loading="lazy"
+                            decoding="async"
+                            src={bridge.assetUrl(playlist.coverKey, "list")}
+                            alt=""
+                          />
+                        ) : null}
+                      </span>
+                      <span>
+                        <b>{playlist.name}</b>
+                        <small>
+                          {alreadyMember ? "已在其中" : `${playlist.memberCount} 首歌曲`}
+                        </small>
+                      </span>
+                      {added ? (
+                        <Icon name="checkCircle" />
+                      ) : (
+                        <span className="playlist-option-unchecked" aria-hidden="true" />
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
 
-          {membershipStatus === "loading" ? (
-            <p className="playlist-picker-membership-notice" role="status">
-              正在读取歌曲的歌单归属…
-            </p>
-          ) : null}
-          {membershipStatus === "failed" ? (
-            <p className="playlist-picker-membership-notice warning" role="status">
-              无法读取当前归属；仍可继续添加。
-            </p>
-          ) : null}
-          {selectedSongIds.length > 1 ? (
-            <p className="playlist-picker-membership-notice" role="status">
-              所选歌单将应用于全部 {selectedSongIds.length} 首歌曲；已有成员保持不变。
-            </p>
-          ) : null}
+            {membershipStatus === "loading" ? (
+              <p className="playlist-picker-membership-notice" role="status">
+                正在读取歌曲的歌单归属…
+              </p>
+            ) : null}
+            {membershipStatus === "failed" ? (
+              <p className="playlist-picker-membership-notice warning" role="status">
+                无法读取当前归属；仍可继续添加。
+              </p>
+            ) : null}
+            {selectedSongIds.length > 1 ? (
+              <p className="playlist-picker-membership-notice" role="status">
+                所选歌单将应用于全部 {selectedSongIds.length} 首歌曲；已有成员保持不变。
+              </p>
+            ) : null}
 
-          {error ? (
-            <p className="playlist-name-error" role="alert">
-              {error}
-            </p>
-          ) : null}
-
-          <div className="playlist-picker-footer">
+            {error ? (
+              <p className="playlist-name-error" role="alert">
+                {error}
+              </p>
+            ) : null}
+          </div>
+          <div className="submodal-foot">
             <button
               type="button"
-              className="playlist-picker-new"
+              className="btn"
               disabled={readOnly}
               title={readOnly ? "当前音乐库为只读状态" : undefined}
               onClick={() => setCreating(true)}
@@ -296,13 +313,13 @@ export function AddToPlaylistDialog({
               <Icon name="plus" />
               新建歌单
             </button>
-            <div className="playlist-picker-footer-actions">
-              <button type="button" className="playlist-picker-cancel" onClick={onClose}>
+            <div className="submodal-foot-actions">
+              <button type="button" className="btn" onClick={onClose}>
                 取消
               </button>
               <button
                 type="button"
-                className="playlist-picker-confirm"
+                className="btn btn-primary"
                 disabled={readOnly || membershipStatus === "loading"}
                 onClick={() => void confirm()}
               >

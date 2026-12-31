@@ -490,6 +490,188 @@ body.player-mode-open .dock-panel {
   user-select: text;
 }
 
+/* Current settings and dialog state that the new prototype does not own yet. */
+.settings-section {
+  min-width: 0;
+}
+.settings-section-head {
+  margin-bottom: var(--space-3);
+}
+.settings-section-head h2,
+.settings-section-head h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-base);
+}
+.settings-section-head p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+}
+.storage-value {
+  min-width: 0;
+  flex: 1;
+}
+.storage-value > strong {
+  display: block;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+.legacy-theme-choices {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.legacy-theme-option {
+  min-width: 0;
+  min-height: 64px;
+  padding: var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--fg-2);
+  text-align: left;
+}
+.legacy-theme-option:hover {
+  border-color: var(--border);
+  background: var(--surface);
+}
+.legacy-theme-option[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--surface-warm);
+  color: var(--accent-strong);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 10%, transparent);
+}
+.legacy-theme-option .theme-swatch {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+  background: var(--surface-warm);
+}
+.legacy-theme-option[aria-pressed="true"] .theme-swatch {
+  background: var(--accent-strong);
+}
+.theme-option-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.theme-option-copy strong,
+.theme-option-copy span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.theme-option-copy strong {
+  font-size: 13px;
+}
+.theme-option-copy span {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.shortcut-grid > :only-child {
+  grid-column: 1 / -1;
+}
+.dialog-results {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+}
+.dialog-results > li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dialog-results > li > p {
+  margin: 0 0 var(--space-1);
+}
+.playlist-name-panel {
+  width: min(520px, 100%);
+}
+.playlist-name-field {
+  display: grid;
+  gap: var(--space-2);
+}
+.playlist-cover-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+}
+.playlist-cover-preview {
+  position: relative;
+  flex: none;
+}
+.playlist-cover-hint-overlay {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  left: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 5px;
+  background: var(--preview-caption-material);
+  color: var(--fg);
+  font-size: 10px;
+}
+.playlist-cover-hint-overlay .ic {
+  width: 11px;
+  height: 11px;
+}
+.playlist-option > span:nth-child(2) {
+  min-width: 0;
+}
+.playlist-option-unchecked {
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--border);
+  border-radius: 50%;
+}
+.playlist-picker-membership-notice {
+  margin: var(--space-2) 0 0;
+  color: var(--fg-2);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+}
+.playlist-picker-membership-notice.warning {
+  color: var(--warn);
+}
+.toast-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .legacy-theme-choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .file-drop-overlay-card {
+    max-width: calc(100vw - 32px);
+    padding: var(--space-6);
+    text-align: center;
+  }
+  .file-drop-overlay-label {
+    font-size: var(--text-xl);
+  }
+  .toast-wrap {
+    width: calc(100vw - 24px);
+  }
+  .toast {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .toast-text {
+    flex: 1 1 160px;
+  }
+}
+
 @media (max-width: 760px) {
   .object-store-buckets,
   .object-store-space,

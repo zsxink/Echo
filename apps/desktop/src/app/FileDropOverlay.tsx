@@ -56,7 +56,10 @@ export function FileDropOverlay() {
       data-testid="file-drop-overlay"
       style={{ pointerEvents: "none" }}
     >
-      <span className="file-drop-overlay-label">松手即播放</span>
+      <div className="file-drop-overlay-card">
+        <span className="file-drop-overlay-label">松手即播放</span>
+        <span className="file-drop-overlay-sub">仅播放支持的音频文件</span>
+      </div>
     </div>
   );
 }

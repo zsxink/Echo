@@ -314,52 +314,101 @@ body.player-mode-open.lyrics-focus-open .lyric-line {
   line-height: 2.4;
 }
 
+@media (min-width: 981px) and (max-width: 1100px) {
+  .now-playing-popover {
+    grid-template-columns: minmax(240px, 340px) minmax(0, 560px);
+    column-gap: 40px;
+    justify-content: center;
+    padding: 40px 36px 30px;
+  }
+  .now-playing-popover .now-title {
+    font-size: 32px;
+  }
+  .now-playing-popover .lyric-line {
+    font-size: 17.5px;
+    font-weight: 500;
+  }
+  .now-playing-popover .lyric-line.is-current {
+    font-size: 22.5px;
+    font-weight: 750;
+  }
+}
+
 @media (min-width: 761px) and (max-width: 980px) {
   .now-playing-popover {
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
-    gap: var(--space-5);
+    justify-content: flex-start;
+    gap: 20px;
     overflow-y: auto;
+    padding: 60px 32px 28px;
   }
-  .now-playing-popover .playing-cover {
-    width: min(60vw, 320px, 42vh);
-    margin-left: 0;
-    justify-self: auto;
-    align-self: auto;
-  }
-  .now-playing-info {
+  .now-playing-popover .now-playing-info {
+    order: 0;
+    width: 100%;
+    max-width: 640px;
+    margin: 0 auto;
+    flex: none;
     align-self: center;
-    max-width: min(90vw, 480px);
     text-align: center;
     transform: none !important;
     pointer-events: auto;
   }
+  .now-playing-popover .playing-cover {
+    order: 1;
+    width: min(40vw, 300px);
+    max-width: 300px;
+    margin: 0 auto;
+    flex: none;
+    justify-self: auto;
+    align-self: auto;
+  }
+  .now-playing-popover .lyrics {
+    order: 2;
+    width: min(100%, 640px);
+    min-height: 38vh;
+    height: 38vh;
+    margin: 0 auto;
+    flex: 1 1 38vh;
+    align-self: stretch;
+    padding-inline: 16px;
+  }
   .now-playing-popover .song-meta {
     text-align: center;
+  }
+  .now-playing-popover .lyric-line {
+    font-size: 17.5px;
+  }
+  .now-playing-popover .lyric-line.is-current {
+    font-size: 22.5px;
   }
 }
 
 @media (max-width: 760px) {
   body.player-mode-open .now-playing-popover {
     inset: 0;
-    display: grid;
-    grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr) auto;
-    grid-template-areas: "info" "record" "lyrics";
-    gap: var(--space-4);
-    overflow: hidden;
-    padding: 72px var(--space-5) 152px;
-    touch-action: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 16px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: 56px 20px calc(152px + env(safe-area-inset-bottom, 0px));
+    touch-action: pan-y;
   }
   body.player-mode-open .now-playing-info {
-    align-self: start;
+    order: 0;
+    width: 100%;
+    flex: none;
+    align-self: stretch;
     padding: 0;
     transform: none;
   }
   body.player-mode-open .now-playing-popover .now-title {
-    font-size: clamp(var(--text-xl), 8vw, var(--text-2xl));
+    margin-bottom: 6px;
+    font-size: 23px;
   }
   body.player-mode-open .song-meta {
     margin-top: var(--space-2);
@@ -367,8 +416,11 @@ body.player-mode-open.lyrics-focus-open .lyric-line {
     overflow-wrap: anywhere;
   }
   body.player-mode-open .now-playing-popover .playing-cover {
-    width: min(82vw, 330px);
+    order: 1;
+    width: min(56vw, 210px);
+    max-width: 210px;
     margin: 0 auto;
+    flex: none;
     justify-self: center;
     align-self: center;
   }
@@ -376,18 +428,28 @@ body.player-mode-open.lyrics-focus-open .lyric-line {
     display: block;
   }
   body.player-mode-open .now-playing-popover .lyrics {
+    order: 2;
     width: 100%;
     max-width: none;
-    height: calc(2.25em * 5);
-    max-height: calc(2.25em * 5);
-    align-self: end;
-    padding: 0;
+    height: 176px;
+    max-height: none;
+    flex: none;
+    align-self: stretch;
+    padding: 0 6px;
     cursor: pointer;
     touch-action: pan-y;
   }
   body.player-mode-open .now-playing-popover .lyric-line {
-    font-size: var(--text-sm);
-    line-height: 2.25;
+    padding: 8px 0;
+    font-size: 18.5px;
+    line-height: 1.45;
+  }
+  body.player-mode-open .now-playing-popover .lyric-line.is-current {
+    font-size: 22.5px;
+  }
+  body.player-mode-open.lyrics-focus-open .now-playing-popover .lyrics {
+    height: 100%;
+    flex: 1 1 auto;
   }
   body.player-mode-open .playerbar {
     position: fixed;

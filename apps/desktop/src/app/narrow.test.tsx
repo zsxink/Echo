@@ -14,6 +14,8 @@
  */
 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 
@@ -51,6 +53,7 @@ describe("Narrow-screen sidebar (task 12.3)", () => {
     // @ts-expect-error test hook
     globalThis.__echoTest?.reset();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("opens the sidebar from the menu button and closes it via the mask, restoring focus", async () => {
@@ -94,5 +97,44 @@ describe("Narrow-screen sidebar (task 12.3)", () => {
     expect((screen.getByTestId("search-input") as HTMLInputElement).value).toBe("lacquer");
     expect(screen.getByRole("heading", { name: "喜欢的音乐" })).toBeInTheDocument();
     expect(favorites).toHaveAttribute("aria-current", "page");
+  });
+
+  it("uses horizontal settings tabs and independent narrow scrolling at 760px", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        media: query,
+        matches: query === "(max-width: 760px)",
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    );
+    renderConfiguredShell();
+    await screen.findByTestId("search-input");
+    fireEvent.click(screen.getByTestId("topbar-settings"));
+
+    const navigation = await screen.findByRole("tablist", { name: "设置模块" });
+    expect(navigation).toHaveAttribute("aria-orientation", "horizontal");
+    fireEvent.click(screen.getByRole("tab", { name: "关于" }));
+    expect(screen.getByRole("tabpanel", { name: "关于" })).toBeInTheDocument();
+
+    const responsive = readFileSync(resolve(process.cwd(), "src/styles/responsive.css"), "utf8");
+    const shell = readFileSync(resolve(process.cwd(), "src/styles/shell.css"), "utf8");
+    const liveHost = readFileSync(resolve(process.cwd(), "src/styles/live-host.css"), "utf8");
+    expect(responsive).toContain(".settings-nav { display: flex; width: 100%; overflow-x: auto;");
+    expect(responsive).toContain(".settings-panel { width: 100%; height: 100%;");
+    expect(shell).toContain(".settings-scroll { overflow-y: auto;");
+    expect(shell).toContain(".confirm-panel {");
+    expect(shell).toContain("max-height: calc(100dvh - 48px); overflow-y: auto;");
+    expect(liveHost).toMatch(
+      /body\.player-mode-open \.now-playing-popover \{[\s\S]*?overflow-y: auto;/,
+    );
+    expect(liveHost).toMatch(/body\.player-mode-open \.now-playing-info \{[\s\S]*?order: 0;/);
+    expect(liveHost).toMatch(
+      /body\.player-mode-open \.now-playing-popover \.playing-cover \{[\s\S]*?order: 1;/,
+    );
+    expect(liveHost).toMatch(
+      /body\.player-mode-open \.now-playing-popover \.lyrics \{[\s\S]*?order: 2;[\s\S]*?height: 176px;/,
+    );
   });
 });

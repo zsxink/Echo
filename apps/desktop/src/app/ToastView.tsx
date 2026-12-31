@@ -51,35 +51,35 @@ export function ToastView() {
   if (!toast) return null;
 
   return (
-    <div
-      className={`toast show${toast.error ? " is-error" : ""}`}
-      role="status"
-      aria-live="polite"
-      data-testid="toast"
-      onMouseEnter={() => setPausedToastId(id)}
-      onMouseLeave={() => setPausedToastId(null)}
-      onFocus={() => setPausedToastId(id)}
-      onBlur={() => setPausedToastId(null)}
-    >
-      <span className="toast-icon" aria-hidden="true">
-        <Icon name="note" />
-      </span>
-      <span className="toast-message" title={toast.message}>
-        {toast.message}
-      </span>
-      {toast.onAction ? (
-        <button
-          type="button"
-          className="toast-action"
-          onClick={() => {
-            const action = toast.onAction;
-            toastStore.dismiss();
-            action?.();
-          }}
-        >
-          {toast.actionLabel ?? "撤销"}
-        </button>
-      ) : null}
+    <div className="toast-wrap">
+      <div
+        className={`toast${toast.error ? " is-error" : ""}`}
+        role={toast.error ? "alert" : "status"}
+        aria-live={toast.error ? "assertive" : "polite"}
+        data-testid="toast"
+        onMouseEnter={() => setPausedToastId(id)}
+        onMouseLeave={() => setPausedToastId(null)}
+        onFocus={() => setPausedToastId(id)}
+        onBlur={() => setPausedToastId(null)}
+      >
+        <Icon name={toast.error ? "alertCircle" : "checkCircle"} />
+        <span className="toast-text" title={toast.message}>
+          {toast.message}
+        </span>
+        {toast.onAction ? (
+          <button
+            type="button"
+            className="toast-action"
+            onClick={() => {
+              const action = toast.onAction;
+              toastStore.dismiss();
+              action?.();
+            }}
+          >
+            {toast.actionLabel ?? "撤销"}
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

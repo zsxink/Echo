@@ -55,7 +55,14 @@ function makeSnapshot(overrides: Partial<UiPlayerSnapshot> = {}): UiPlayerSnapsh
 
 function Harness() {
   useGlobalPlayerHotkeys();
-  return <input data-testid="focus-input" placeholder="search" />;
+  return (
+    <>
+      <input data-testid="focus-input" placeholder="search" />
+      <button type="button" data-testid="native-action">
+        原生操作
+      </button>
+    </>
+  );
 }
 
 describe("useGlobalPlayerHotkeys (task 11.8)", () => {
@@ -77,6 +84,13 @@ describe("useGlobalPlayerHotkeys (task 11.8)", () => {
     const input = screen.getByTestId("focus-input");
     input.focus();
     fireEvent.keyDown(input, { code: "Space", key: " " });
+    expect(call).not.toHaveBeenCalledWith("player_control", { action: "toggle" });
+  });
+
+  it("leaves Space on a focused button to its native action", () => {
+    const button = screen.getByTestId("native-action");
+    button.focus();
+    fireEvent.keyDown(button, { code: "Space", key: " " });
     expect(call).not.toHaveBeenCalledWith("player_control", { action: "toggle" });
   });
 

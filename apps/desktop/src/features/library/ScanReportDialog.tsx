@@ -15,15 +15,13 @@ export function ScanReportDialog({
   useFocusTrap(dialogRef);
 
   return (
-    <section
-      className="confirmation-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="scan-report-title"
-      data-testid="scan-report-dialog"
-      ref={dialogRef}
-    >
-      <div className="confirmation-panel">
+    <section className="modal-layer confirm-layer" data-testid="scan-report-dialog" ref={dialogRef}>
+      <div
+        className="confirm-panel modal-pop wide"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="scan-report-title"
+      >
         <h2 id="scan-report-title">扫描结果</h2>
         <p className="dialog-summary">{issues.length} 个文件需要查看。其他文件仍按扫描结果处理。</p>
         <ul className="dialog-results">
@@ -35,7 +33,7 @@ export function ScanReportDialog({
             </li>
           ))}
         </ul>
-        <div className="confirmation-actions">
+        <div className="confirm-actions">
           <button type="button" className="btn" onClick={onClose} data-testid="scan-report-close">
             关闭
           </button>

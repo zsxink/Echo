@@ -131,6 +131,7 @@ describe("SettingsView library rescan", () => {
     );
     expect(scanCall).toEqual(["start_scan", { root: "root-1" }]);
     expect(screen.getByRole("status")).toHaveTextContent("音乐库已重新扫描");
+    expect(screen.getByRole("status")).toHaveClass("settings-note", "is-success");
   });
 
   it("shows individual scan diagnostics from settings", async () => {
@@ -216,7 +217,9 @@ describe("SettingsView library rescan", () => {
     });
     fireEvent.click(button);
 
-    expect(await screen.findByRole("status")).toHaveTextContent("音乐库扫描失败");
+    const failure = await screen.findByText("音乐库扫描失败，请稍后重试");
+    expect(failure).toHaveAttribute("role", "alert");
+    expect(failure).toHaveClass("settings-note", "is-error");
   });
 });
 
@@ -939,6 +942,35 @@ describe("SettingsView shortcuts", () => {
     expect(screen.queryByTestId("menu-shortcut-list")).not.toBeInTheDocument();
     expect(screen.getByLabelText("当前播放快捷键")).toBeInTheDocument();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("SettingsView prototype shell", () => {
+  it("uses the generated modal host and keyboard tabs, with a flat About surface", async () => {
+    const onClose = vi.fn();
+    render(<SettingsView onClose={onClose} />);
+
+    expect(screen.getByTestId("settings")).toHaveClass("modal-layer", "settings-layer");
+    expect(await screen.findByRole("dialog", { name: "设置" })).toHaveClass(
+      "settings-panel",
+      "modal-pop",
+    );
+    const general = screen.getByRole("tab", { name: "通用" });
+    await waitFor(() => expect(general).toHaveFocus());
+
+    fireEvent.keyDown(general, { key: "End" });
+    const about = screen.getByRole("tab", { name: "关于" });
+    expect(about).toHaveAttribute("aria-selected", "true");
+    expect(about).toHaveFocus();
+    expect(screen.getByRole("tabpanel", { name: "关于" }).querySelector("h2")).toBeNull();
+    expect(document.querySelector(".about-content")).toBeInTheDocument();
+    expect(document.querySelector(".about-principles")).toHaveTextContent("本地优先");
+    expect(document.querySelector(".about-principles")).toHaveTextContent("桌面优先");
+
+    fireEvent.keyDown(about, { key: "Home" });
+    expect(general).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });
 

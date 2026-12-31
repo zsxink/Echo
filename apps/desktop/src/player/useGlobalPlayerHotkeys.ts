@@ -32,6 +32,15 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return tag === "input" || tag === "textarea" || tag === "select";
 }
 
+function hasNativeSpaceAction(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest(
+      'button, a[href], summary, [role="button"], [role="slider"], [role="switch"], [role="menuitem"], [role="tab"], [role="option"], [tabindex]',
+    ) !== null
+  );
+}
+
 /** Settings owns arrow and letter navigation while its dialog has focus. */
 function isSettingsTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[data-testid="settings"]') !== null;
@@ -62,7 +71,7 @@ export function useGlobalPlayerHotkeys(): void {
       // panel) is open where Space would activate a focused button. It *does*
       // keep working inside the immersive player (the primary playback surface).
       if (event.code === "Space") {
-        if (hasQueueDialogOpen()) return;
+        if (hasQueueDialogOpen() || hasNativeSpaceAction(event.target)) return;
         const snap = playerStore.getSnapshot();
         if (snap.currentQueueEntryId === null) return;
         event.preventDefault();

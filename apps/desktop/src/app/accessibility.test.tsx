@@ -11,7 +11,7 @@
  *    the rendered shell (single sidebar/visible workspace at a time).
  */
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -141,5 +141,29 @@ describe("axe scan (task 12.2)", () => {
     const violations = blockingViolations(await scan(container));
     const summary = violations.map((v) => `${v.id}: ${v.help}`).join("; ");
     expect(violations, `axe blocking violations: ${summary}`).toEqual([]);
+  });
+
+  it("scans settings and About, and restores focus to the settings trigger", async () => {
+    const { container } = renderConfiguredShell();
+    await screen.findByTestId("search-input");
+    const trigger = screen.getByTestId("topbar-settings");
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    await screen.findByRole("dialog", { name: "设置" });
+    await waitFor(() => expect(screen.getByRole("tab", { name: "通用" })).toHaveFocus());
+    expect(screen.getByTestId("workspace-topbar")).toHaveAttribute("inert", "");
+    let violations = blockingViolations(await scan(container));
+    expect(violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "关于" }));
+    expect(screen.getByRole("tabpanel", { name: "关于" })).toBeInTheDocument();
+    violations = blockingViolations(await scan(container));
+    expect(violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("settings")).not.toBeInTheDocument();
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(screen.getByTestId("workspace-topbar")).not.toHaveAttribute("inert");
   });
 });

@@ -50,14 +50,13 @@ export function SongDetail({
   };
 
   return (
-    <section
-      className="confirmation-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-label="歌曲详情"
-      ref={detailRef}
-    >
-      <div className="confirmation-panel">
+    <section className="modal-layer picker-layer" ref={detailRef}>
+      <div
+        className="confirm-panel modal-pop"
+        role="dialog"
+        aria-modal="true"
+        aria-label="歌曲详情"
+      >
         <h2>{song.title ?? "未命名歌曲"}</h2>
         <dl className="detail-grid">
           <dt>艺人</dt>
@@ -91,16 +90,18 @@ export function SongDetail({
             )}
           </dd>
           <dt>音乐库相对路径</dt>
-          <dd data-testid="detail-relative-path">{song.relativePath}</dd>
+          <dd className="detail-relative-path" data-testid="detail-relative-path">
+            {song.relativePath}
+          </dd>
           <dt>播放次数</dt>
           <dd>{song.playCount}</dd>
         </dl>
         {revealError ? (
-          <p className="menu-error" role="alert">
+          <p className="settings-note is-error" role="alert">
             {revealError}
           </p>
         ) : null}
-        <div className="confirmation-actions">
+        <div className="confirm-actions">
           <button type="button" className="btn" onClick={onClose}>
             关闭
           </button>

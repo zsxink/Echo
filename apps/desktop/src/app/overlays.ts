@@ -92,6 +92,67 @@ const open = new Map<string, Registration>();
 let nextId = 0;
 let seqCounter = 0;
 
+const managedInert = new Map<HTMLElement, boolean>();
+
+function restoreManagedInert(): void {
+  for (const [element, wasInert] of managedInert) {
+    if (!wasInert) element.removeAttribute("inert");
+  }
+  managedInert.clear();
+}
+
+function makeInert(element: HTMLElement): void {
+  if (!managedInert.has(element)) managedInert.set(element, element.hasAttribute("inert"));
+  element.setAttribute("inert", "");
+}
+
+function isModalTier(tier: OverlayTier): boolean {
+  return tier === OverlayTier.BlockingDialog || tier === OverlayTier.Picker;
+}
+
+function syncModalInert(): void {
+  restoreManagedInert();
+  let top: Registration | null = null;
+  for (const registration of open.values()) {
+    if (!isModalTier(registration.tier) || !registration.containerRef.current?.isConnected)
+      continue;
+    if (
+      top === null ||
+      registration.tier < top.tier ||
+      (registration.tier === top.tier && registration.seq > top.seq)
+    ) {
+      top = registration;
+    }
+  }
+  const topContainer = top?.containerRef.current;
+  if (!top || !topContainer) return;
+
+  for (const registration of open.values()) {
+    const container = registration.containerRef.current;
+    if (isModalTier(registration.tier) && container && container !== topContainer) {
+      makeInert(container);
+    }
+  }
+
+  let branch: HTMLElement = topContainer;
+  while (branch.parentElement) {
+    const parent: HTMLElement = branch.parentElement;
+    for (const sibling of Array.from(parent.children)) {
+      if (
+        sibling === branch ||
+        !(sibling instanceof HTMLElement) ||
+        sibling.classList.contains("toast-wrap") ||
+        sibling.classList.contains("window-controls")
+      ) {
+        continue;
+      }
+      makeInert(sibling);
+    }
+    if (parent === document.body) break;
+    branch = parent;
+  }
+}
+
 /** The highest-priority open tier, or null when the stack is empty. */
 function topTier(): OverlayTier | null {
   if (open.size === 0) return null;
@@ -122,7 +183,7 @@ function installEscapeHandler(): void {
   if (escapeInstalled) return;
   escapeInstalled = true;
   window.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
     const id = topId();
     if (id !== null) {
       event.stopPropagation();
@@ -215,6 +276,7 @@ export function useOverlay({
       seq: seqCounter,
     };
     open.set(id, registration);
+    syncModalInert();
 
     // Move focus into the overlay (spec: 打开时焦点进入其内容). Prefer an
     // autofocus element, else the first focusable, else the container.
@@ -238,6 +300,7 @@ export function useOverlay({
     return () => {
       document.removeEventListener("focusin", onFocusOutside);
       open.delete(id);
+      syncModalInert();
       // Restore focus to the trigger (spec: 关闭后焦点恢复到触发控件), only if it
       // is still in the document (not an element we unmounted this very call).
       const trigger = restoreFocus.current;
@@ -313,7 +376,7 @@ function focusableIn(container: HTMLElement): HTMLElement[] {
   ].join(",");
   return Array.from(container.querySelectorAll<HTMLElement>(selector)).filter((el) => {
     if (el.getAttribute("aria-hidden") === "true") return false;
-    if (el.closest('[aria-hidden="true"]')) return false;
+    if (el.closest('[aria-hidden="true"], [inert]')) return false;
     return true;
   });
 }

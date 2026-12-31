@@ -60,12 +60,12 @@ export async function assertCoverPreviewScenarios({ goto, assert, evalJs, pass, 
   })()`);
   if (!edited) fail("#133: 编辑歌单 entry is missing");
   await assert(
-    `!!document.querySelector('.playlist-name-dialog input[type="file"]')`,
+    `!!document.querySelector('.playlist-name-panel input[type="file"]')`,
     "#133: edit dialog did not open",
   );
 
   await evalJs(`(() => {
-    const input = document.querySelector('.playlist-name-dialog input[type="file"]');
+    const input = document.querySelector('.playlist-name-panel input[type="file"]');
     const file = new File([new Uint8Array([1, 2, 3, 4])], 'cover.png', { type: 'image/png' });
     const transfer = new DataTransfer();
     transfer.items.add(file);
@@ -75,7 +75,7 @@ export async function assertCoverPreviewScenarios({ goto, assert, evalJs, pass, 
   })()`);
   await assert(
     `(() => {
-      const img = document.querySelector('.playlist-name-dialog img');
+      const img = document.querySelector('.playlist-name-panel img');
       return !!img && img.src.startsWith('data:image/jpeg;base64,') && img.naturalWidth > 0;
     })()`,
     "#133: picked cover preview did not render as a bounded data: JPEG",

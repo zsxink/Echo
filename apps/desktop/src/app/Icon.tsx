@@ -157,6 +157,22 @@ const GLYPHS: Record<string, Glyph> = {
     ),
   },
   check: { strokeWidth: 2.4, nodes: <path d="m5 12 4.2 4.2L19 6.8" /> },
+  checkCircle: {
+    nodes: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="m8 12 2.7 2.7L16.5 9" />
+      </>
+    ),
+  },
+  alertCircle: {
+    nodes: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7.5v5M12 16.5h.01" />
+      </>
+    ),
+  },
   selectAll: {
     nodes: (
       <>

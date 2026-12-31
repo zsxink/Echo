@@ -167,7 +167,7 @@ export function LibraryRecoveryStatus({
   return (
     <div className="library-recovery-status" aria-label="音乐库恢复状态">
       <div className="setting-row">
-        <div className="storage-value">
+        <div className="setting-copy">
           <strong>音乐库恢复状态</strong>
           <span className="setting-help" aria-live="polite">
             {status ? outcomeMessage(status) : error ? "恢复状态尚未确认。" : "正在读取恢复状态…"}
@@ -199,7 +199,7 @@ export function LibraryRecoveryStatus({
         </p>
       ) : null}
       {error ? (
-        <p className="setting-help" role="alert">
+        <p className="settings-note is-error" role="alert">
           {error}
         </p>
       ) : null}
@@ -281,7 +281,7 @@ export function PlaybackRetryDiagnostics({
 
   return (
     <div className="setting-row" aria-label="待记录的播放统计">
-      <div className="storage-value">
+      <div className="setting-copy">
         <strong>播放统计</strong>
         <span className="setting-help" aria-live="polite">
           {error

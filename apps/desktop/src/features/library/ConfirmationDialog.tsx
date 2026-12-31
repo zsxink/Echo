@@ -1,12 +1,8 @@
-import { useRef } from "react";
+import { useId, useRef } from "react";
 
 import { OverlayTier, useFocusTrap, useOverlay } from "../../app/overlays";
 
-/**
- * The prototype's `.confirmation-dialog`: a blocking panel used for the delete
- * confirmation. It is the `BlockingDialog` tier, so Escape closes it before
- * anything beneath it.
- */
+/** Blocking confirmation in the prototype's highest modal layer. */
 export function ConfirmationDialog(props: {
   readonly title: string;
   readonly description: string;
@@ -16,27 +12,30 @@ export function ConfirmationDialog(props: {
   readonly cancelLabel?: string;
   readonly testId?: string;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLElement>(null);
+  const titleId = useId();
+  const descriptionId = useId();
   useOverlay({ tier: OverlayTier.BlockingDialog, onClose: props.onCancel, containerRef: ref });
   useFocusTrap(ref);
 
   return (
-    <section
-      className="confirmation-dialog"
-      role="alertdialog"
-      aria-modal="true"
-      aria-labelledby="confirmation-title"
-      data-testid={props.testId}
-      ref={ref}
-    >
-      <div className="confirmation-panel">
-        <h2 id="confirmation-title">{props.title}</h2>
-        <p>{props.description}</p>
-        <div className="confirmation-actions">
+    <section className="modal-layer confirm-layer" data-testid={props.testId} ref={ref}>
+      <div
+        className="confirm-panel modal-pop"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+      >
+        <h2 id={titleId}>{props.title}</h2>
+        <p className="dialog-body-text" id={descriptionId}>
+          {props.description}
+        </p>
+        <div className="confirm-actions">
           <button type="button" className="btn" onClick={props.onCancel}>
             {props.cancelLabel ?? "取消"}
           </button>
-          <button type="button" className="btn btn-danger" onClick={props.onConfirm}>
+          <button type="button" className="btn btn-danger-solid" onClick={props.onConfirm}>
             {props.confirmLabel}
           </button>
         </div>

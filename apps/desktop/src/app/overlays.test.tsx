@@ -128,6 +128,41 @@ describe("Overlay manager (task 12.1)", () => {
     fireEvent.pointerDown(screen.getByTestId("open-dialog"));
     expect(screen.queryByTestId("overlay-menu")).not.toBeInTheDocument();
   });
+
+  it("makes background and lower modal layers inert, then restores them", async () => {
+    render(<StackHost />);
+    fireEvent.click(screen.getByTestId("open-menu"));
+    fireEvent.click(screen.getByTestId("open-dialog"));
+
+    const menu = screen.getByTestId("overlay-menu");
+    const dialog = screen.getByTestId("overlay-dialog");
+    expect(menu).toHaveAttribute("inert", "");
+    expect(screen.getByTestId("open-menu")).toHaveAttribute("inert", "");
+    expect(dialog).not.toHaveAttribute("inert");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(menu).not.toHaveAttribute("inert"));
+    expect(screen.getByTestId("open-menu")).not.toHaveAttribute("inert");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("overlay-menu")).not.toBeInTheDocument());
+    expect(screen.getByTestId("open-dialog")).not.toHaveAttribute("inert");
+  });
+
+  it("leaves the stack unchanged for Escape during IME composition", () => {
+    render(<StackHost />);
+    fireEvent.click(screen.getByTestId("open-menu"));
+    fireEvent.click(screen.getByTestId("open-dialog"));
+
+    fireEvent.keyDown(window, { key: "Escape", isComposing: true });
+    fireEvent.keyDown(window, { key: "Escape", keyCode: 229 });
+    expect(screen.getByTestId("overlay-dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("overlay-menu")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("overlay-dialog")).not.toBeInTheDocument();
+    expect(screen.getByTestId("overlay-menu")).toBeInTheDocument();
+  });
 });
 
 describe("Overlay trigger control (fix-queue-trigger-toggle)", () => {
