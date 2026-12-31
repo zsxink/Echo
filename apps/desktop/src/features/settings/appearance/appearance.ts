@@ -68,9 +68,20 @@ export function resolveAppearance(value: unknown): ResolvedAppearance {
 
 export const DEFAULT_APPEARANCE = resolveAppearance(DEFAULT_APPEARANCE_SELECTION);
 
+const LEGACY_THEME_STORAGE_KEY = "echo-theme";
+
+function clearLegacyThemePreference(): void {
+  try {
+    localStorage.removeItem(LEGACY_THEME_STORAGE_KEY);
+  } catch {
+    // Storage may be unavailable; the restored native appearance remains valid.
+  }
+}
+
 export async function restoreAppearance(): Promise<ResolvedAppearance> {
   try {
     const restored = resolveAppearance(await bridge.call("get_appearance_state"));
+    clearLegacyThemePreference();
     if (restored.recoveryNotice) notify({ message: restored.recoveryNotice, error: true });
     return restored;
   } catch (error) {

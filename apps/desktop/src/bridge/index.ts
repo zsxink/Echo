@@ -29,7 +29,6 @@ import type {
   NormalizationPreference,
   ObjectStoreSyncCommandArguments,
   SyncCommandArguments,
-  Theme,
 } from "../ipc/ipc-types.generated";
 
 type EmptyArgs = [args?: Record<string, never>];
@@ -116,7 +115,6 @@ interface BridgeCommandArguments extends SyncCommandArguments, ObjectStoreSyncCo
   cancel_scan: [args: { root: string }];
   /** Shell bookkeeping: the macOS app menu mirrors the active view's check state. */
   report_library_view: [args: { view: string }];
-  set_theme: [args: { theme: Theme }];
   set_close_behavior: [args: { behavior: CloseBehavior }];
   /** The macOS notch player: hardware availability + persisted preference. */
   get_notch_player_state: EmptyArgs;

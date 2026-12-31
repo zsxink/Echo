@@ -608,31 +608,6 @@ pub fn cancel_scan(services: State<'_, AppServices>, root: String) -> bool {
 }
 
 #[tauri::command]
-pub fn set_theme(
-    local_state: State<'_, Arc<echo_desktop::platform::local_state::DesktopStateStore>>,
-    theme: String,
-) -> Result<(), IpcErrorDto> {
-    let theme = match theme.as_str() {
-        "coral" => echo_desktop::platform::local_state::DesktopTheme::Coral,
-        "cobalt" => echo_desktop::platform::local_state::DesktopTheme::Cobalt,
-        "turquoise" => echo_desktop::platform::local_state::DesktopTheme::Turquoise,
-        _ => {
-            return Err(IpcErrorDto::from(&echo_core::error::Error::validation(
-                echo_core::error::Subject::Other,
-                "theme",
-                "unknown theme".to_owned(),
-            )))
-        }
-    };
-    local_state.set_theme(theme).map_err(|_| {
-        IpcErrorDto::from(&echo_core::error::Error::unavailable(
-            "preferences",
-            "write failed",
-        ))
-    })
-}
-
-#[tauri::command]
 pub fn set_close_behavior(
     local_state: State<'_, Arc<echo_desktop::platform::local_state::DesktopStateStore>>,
     behavior: String,

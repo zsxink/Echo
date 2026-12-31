@@ -132,9 +132,6 @@ describe("built-in theme registry", () => {
     "ECHO-VINYL",
     "echo-vinyl ",
     "echo-square ",
-    "coral",
-    "cobalt",
-    "turquoise",
     "__proto__",
     "constructor",
     "toString",
@@ -148,6 +145,14 @@ describe("built-in theme registry", () => {
     expect(resolveBuiltInTheme(candidate)).toBe(DEFAULT_THEME);
     expect(resolveBuiltInTheme(candidate)).toBe(resolveBuiltInTheme(candidate));
   });
+
+  it.each(["coral", "cobalt", "turquoise"])(
+    "migrates legacy theme ID %s to the vinyl definition",
+    (legacyThemeId) => {
+      expect(isBuiltInThemeId(legacyThemeId)).toBe(false);
+      expect(resolveBuiltInTheme(legacyThemeId)).toBe(DEFAULT_THEME);
+    },
+  );
 
   it("uses stable IDs rather than display names for resolution", () => {
     expect(resolveBuiltInTheme("方寸律动")).toBe(DEFAULT_THEME);

@@ -960,7 +960,6 @@ export interface SongLyricsDto {
   readonly parseError?: string | null;
 }
 
-export type Theme = 'coral' | 'cobalt' | 'turquoise';
 export type CloseBehavior = 'exit' | 'background';
 
 export interface NotchPlayerState {
@@ -1038,7 +1037,6 @@ export interface IpcCommandResultMap {
   readonly reveal_song: RevealResultDto;
   readonly start_scan: ScanSnapshot;
   readonly cancel_scan: boolean;
-  readonly set_theme: void;
   readonly set_close_behavior: void;
   readonly get_close_behavior: CloseBehavior;
   readonly get_notch_player_state: NotchPlayerState;

@@ -62,7 +62,7 @@ impl Fixture {
             .clone()
     }
 
-    fn set_theme(&self, theme_id: &str) -> Result<AppearanceSelection, IpcErrorDto> {
+    fn set_theme_id(&self, theme_id: &str) -> Result<AppearanceSelection, IpcErrorDto> {
         set_appearance_theme(
             self.app.handle().clone(),
             self.app.state(),
@@ -101,7 +101,7 @@ fn valid_commands_return_authoritative_state_and_publish_once_after_commit() {
     let mut expected_events = 0;
 
     for theme_id in ["echo-vinyl", "echo-square"] {
-        let returned = fixture.set_theme(theme_id).expect("commit valid theme");
+        let returned = fixture.set_theme_id(theme_id).expect("commit valid theme");
         assert_eq!(returned, selection(theme_id, "light"));
         expected_events += 1;
         let published = fixture.published();
@@ -161,7 +161,7 @@ fn invalid_command_values_are_rejected_before_write_or_publication() {
     fs::write(fixture.store.path(), &original).expect("seed valid appearance");
 
     let invalid_theme = fixture
-        .set_theme("coral")
+        .set_theme_id("removed-theme")
         .expect_err("unknown theme must fail");
     assert_eq!(invalid_theme.code, "validation");
     assert_eq!(invalid_theme.message_key, "appearance.invalidTheme");
@@ -208,7 +208,9 @@ fn future_version_reads_safely_and_rejects_both_writes_without_publication() {
     assert!(fixture.published().is_empty());
 
     for error in [
-        fixture.set_theme("echo-square").expect_err("future theme"),
+        fixture
+            .set_theme_id("echo-square")
+            .expect_err("future theme"),
         fixture.set_style("dark").expect_err("future background"),
     ] {
         assert_eq!(error.code, "conflict");

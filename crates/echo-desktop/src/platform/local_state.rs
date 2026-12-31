@@ -15,10 +15,10 @@
 //! accumulate or collide with a reused process id.
 //!
 //! Reads are forgiving *per field*: each field is extracted from the JSON
-//! independently, so an unknown theme, a wrong-typed close value, or a
-//! degenerate window falls back to its safe default — the **coral** theme and
-//! the caller's **platform default close behavior** (macOS keeps running in the
-//! background, Windows/Linux exit) — without taking down the window state or
+//! independently, so an unknown legacy theme, a wrong-typed close value, or a
+//! degenerate window falls back to its safe default — the legacy **coral** value
+//! and the caller's **platform default close behavior** (macOS keeps running in
+//! the background, Windows/Linux exit) — without taking down the window state or
 //! playback session that were stored alongside it. A whole file that is not
 //! valid JSON at all (e.g. truncated mid-write) falls back wholesale; there is
 //! nothing recoverable inside it.
@@ -62,10 +62,8 @@ pub use normalization::NormalizationStoreState;
 /// inert because the window is never created.
 pub const DEFAULT_SHOW_NOTCH_PLAYER: bool = true;
 
-/// The three themes (spec `desktop-app-shell`: 珊瑚玫红默认 / 深钴蓝 / 松石绿).
-/// A theme only changes accent and primary action colors; it never changes the
-/// pure-white music workspace surface (the interface terminology is
-/// authoritative, `docs/interface-terminology.md`).
+/// Legacy raw `theme` values retained for downgrade compatibility.
+/// Built-in appearance selections use [`AppearanceThemeId`] and preserve this field.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DesktopTheme {
@@ -75,7 +73,7 @@ pub enum DesktopTheme {
 }
 
 impl DesktopTheme {
-    /// The design default (珊瑚玫红).
+    /// The fallback for the legacy raw field, independent of appearance recovery.
     #[must_use]
     pub const fn default_theme() -> Self {
         Self::Coral
@@ -351,7 +349,8 @@ impl DesktopStateStore {
         Ok(parse_doc(&bytes).to_resolved(self.platform))
     }
 
-    /// Durable, atomic mutation of the **theme**.
+    /// Durable, atomic mutation of the legacy raw **theme** for rollback compatibility.
+    /// New built-in selections use [`Self::set_appearance_theme`] and preserve this field.
     ///
     /// # Errors
     ///
@@ -403,7 +402,7 @@ impl DesktopStateStore {
         self.mutate(|raw| raw.playback_session = session)
     }
 
-    /// The currently-valid theme, falling back to coral.
+    /// The currently-valid legacy raw theme, falling back to coral.
     ///
     /// # Errors
     ///

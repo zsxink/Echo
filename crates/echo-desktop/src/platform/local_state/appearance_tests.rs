@@ -36,30 +36,41 @@ fn read_document(store: &DesktopStateStore) -> serde_json::Value {
 }
 
 #[test]
-fn missing_appearance_defaults_to_vinyl_and_light_without_corruption() {
-    let (_dir, store) = store();
-    let original = write_document(
-        &store,
-        &serde_json::json!({
-            "theme": "cobalt",
-            "closeBehavior": "background",
-            "window": {"x": 1, "y": 2, "width": 800, "height": 600, "maximized": false}
-        }),
-    );
+fn legacy_themes_without_appearance_default_to_vinyl_without_corruption() {
+    for (legacy_theme, expected_legacy) in [
+        ("coral", DesktopTheme::Coral),
+        ("cobalt", DesktopTheme::Cobalt),
+        ("turquoise", DesktopTheme::Turquoise),
+    ] {
+        let (_dir, store) = store();
+        let original = write_document(
+            &store,
+            &serde_json::json!({
+                "theme": legacy_theme,
+                "closeBehavior": "background",
+                "window": {"x": 1, "y": 2, "width": 800, "height": 600, "maximized": false}
+            }),
+        );
 
-    let state = store.appearance_state().expect("read appearance");
-    assert_eq!(
-        state.selection,
-        selection(
-            AppearanceThemeId::EchoVinyl,
-            ImmersiveBackgroundStyle::Light,
-        )
-    );
-    assert_eq!(state.recovery_reason, None);
-    let legacy = store.load().expect("read legacy state");
-    assert_eq!(legacy.theme, DesktopTheme::Cobalt);
-    assert!(!legacy.had_corruption);
-    assert_eq!(fs::read(&store.path).expect("unchanged bytes"), original);
+        let state = store.appearance_state().expect("read appearance");
+        assert_eq!(
+            state.selection,
+            selection(
+                AppearanceThemeId::EchoVinyl,
+                ImmersiveBackgroundStyle::Light,
+            ),
+            "legacy theme {legacy_theme}"
+        );
+        assert_eq!(state.recovery_reason, None, "legacy theme {legacy_theme}");
+        let legacy = store.load().expect("read legacy state");
+        assert_eq!(legacy.theme, expected_legacy, "legacy theme {legacy_theme}");
+        assert!(!legacy.had_corruption, "legacy theme {legacy_theme}");
+        assert_eq!(
+            fs::read(&store.path).expect("unchanged bytes"),
+            original,
+            "legacy theme {legacy_theme}"
+        );
+    }
 }
 
 #[test]

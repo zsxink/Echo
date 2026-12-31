@@ -155,7 +155,6 @@ pub(super) fn bootstrap_main() {
             commands::reveal_song,
             commands::start_scan,
             commands::cancel_scan,
-            commands::set_theme,
             commands::set_close_behavior,
             commands::get_close_behavior,
             commands_notch::get_notch_player_state,

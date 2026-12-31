@@ -518,61 +518,6 @@ body.player-mode-open .dock-panel {
   font-size: 13px;
   font-weight: 600;
 }
-.legacy-theme-choices {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-.legacy-theme-option {
-  min-width: 0;
-  min-height: 64px;
-  padding: var(--space-3);
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-md);
-  background: var(--surface-raised);
-  color: var(--fg-2);
-  text-align: left;
-}
-.legacy-theme-option:hover {
-  border-color: var(--border);
-  background: var(--surface);
-}
-.legacy-theme-option[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--surface-warm);
-  color: var(--accent-strong);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 10%, transparent);
-}
-.legacy-theme-option .theme-swatch {
-  width: 28px;
-  height: 28px;
-  flex: none;
-  border: 1px solid var(--border-soft);
-  border-radius: 9px;
-  background: var(--surface-warm);
-}
-.legacy-theme-option[aria-pressed="true"] .theme-swatch {
-  background: var(--accent-strong);
-}
-.theme-option-copy {
-  min-width: 0;
-  display: grid;
-  gap: 2px;
-}
-.theme-option-copy strong,
-.theme-option-copy span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.theme-option-copy strong {
-  font-size: 13px;
-}
-.theme-option-copy span {
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
 .shortcut-grid > :only-child {
   grid-column: 1 / -1;
 }
@@ -649,9 +594,6 @@ body.player-mode-open .dock-panel {
 }
 
 @media (max-width: 760px) {
-  .legacy-theme-choices {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .file-drop-overlay-card {
     max-width: calc(100vw - 32px);
     padding: var(--space-6);

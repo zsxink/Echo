@@ -296,7 +296,6 @@ pub fn generated_typescript() -> String {
     out.push_str("  readonly parseError?: string | null;\n");
     out.push_str("}\n\n");
 
-    out.push_str("export type Theme = 'coral' | 'cobalt' | 'turquoise';\n");
     out.push_str("export type CloseBehavior = 'exit' | 'background';\n");
     // The macOS notch player: `available` is a runtime hardware fact, `enabled`
     // is the persisted preference. A Mac without a notch reports available=false
@@ -389,7 +388,6 @@ pub fn generated_typescript() -> String {
     out.push_str("  readonly reveal_song: RevealResultDto;\n");
     out.push_str("  readonly start_scan: ScanSnapshot;\n");
     out.push_str("  readonly cancel_scan: boolean;\n");
-    out.push_str("  readonly set_theme: void;\n");
     out.push_str("  readonly set_close_behavior: void;\n");
     out.push_str("  readonly get_close_behavior: CloseBehavior;\n");
     out.push_str("  readonly get_notch_player_state: NotchPlayerState;\n");

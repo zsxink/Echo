@@ -46,7 +46,7 @@ describe("desktop appearance startup", () => {
     mocks.setInvoke("get_appearance_state", appearance.promise);
     mocks.setInvoke("restore_playback_session", "paused");
     mocks.setInvoke("player_sync", null);
-    document.documentElement.dataset.echoTheme = "coral";
+    document.documentElement.dataset.echoTheme = "echo-vinyl";
     document.documentElement.dataset.artworkKind = "vinyl";
     const host = container();
     let themeAtRootCreation: string | undefined;
@@ -81,9 +81,6 @@ describe("desktop appearance startup", () => {
     expect(document.documentElement.dataset.colorScheme).toBe("light");
     expect(document.documentElement.dataset.immersiveBackgroundStyle).toBe("dark");
     expect(within(host).getByTestId("echo-shell")).toBeInTheDocument();
-    expect(host.innerHTML).not.toContain("coral");
-    expect(host.innerHTML).not.toContain("cobalt");
-    expect(host.innerHTML).not.toContain("turquoise");
     createRoot.mockRestore();
   });
 

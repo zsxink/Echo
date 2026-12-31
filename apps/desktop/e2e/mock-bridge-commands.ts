@@ -44,7 +44,6 @@ export type Command =
   | "reveal_song"
   | "start_scan"
   | "cancel_scan"
-  | "set_theme"
   | "set_close_behavior"
   | "get_close_behavior"
   | "get_notch_player_state"

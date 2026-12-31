@@ -4,10 +4,10 @@
  * Everything the app asks the backend about the *library*: the song catalog
  * (lists, search, favorites, counts), the artist/album catalog, playlists, the
  * per-song detail surface, the library root and its scan/import commands, and
- * the window/theme preferences. The handlers share the mock's `E2EState`, so a
+ * the close preference. The handlers share the mock's `E2EState`, so a
  * mutation a scenario drives is visible to the next command.
  */
-import type { LibraryRootStatusDto, Theme } from "../src/ipc/ipc-types.generated";
+import type { LibraryRootStatusDto } from "../src/ipc/ipc-types.generated";
 import { makeSong } from "./mock-bridge-state";
 import type { E2EState, MockSong } from "./mock-bridge-state";
 import type { Command, Handler } from "./mock-bridge-commands";
@@ -308,10 +308,6 @@ export function buildLibraryHandlers(state: E2EState): Partial<Record<Command, H
     }),
     cancel_scan: () => ({ generation: 1, cancelled: true }),
 
-    set_theme: ({ theme }, st) => {
-      st.theme = theme as Theme;
-      return { theme: st.theme };
-    },
     set_close_behavior: ({ behavior }, st) => {
       st.closeBehavior = behavior as "exit" | "background";
       return { behavior: st.closeBehavior };

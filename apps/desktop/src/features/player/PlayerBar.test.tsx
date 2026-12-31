@@ -626,14 +626,14 @@ describe("PlayerBar — 非沉浸播放模式视觉语义 (DP-R12)", () => {
 
   it("keeps 随机播放 neutral while the theme changes", () => {
     publishMode("shuffle");
-    const { rerender } = renderWithTheme("coral");
+    const { rerender } = renderWithTheme("echo-vinyl");
 
     expect(modeButton()).toHaveAttribute("data-mode", "shuffle");
     expect(modeButton()).toHaveAttribute("aria-pressed", "true");
     const before = modeButton().outerHTML;
 
     rerender(
-      <div data-echo-theme="cobalt">
+      <div data-echo-theme="echo-square">
         <PlayerBar />
       </div>,
     );
