@@ -14,8 +14,8 @@ pub mod dialogs;
 /// (task 11.7): imports a desktop-owned absolute path into the active library
 /// without the WebView ever receiving that path.
 pub mod import;
-/// Desktop local-state persistence (theme / close / window / playback session),
-/// stored atomically and durably (task 7.6).
+/// Desktop local-state persistence (appearance / theme / close / window /
+/// playback session), stored atomically and durably.
 pub mod local_state;
 /// Media-control seam (macOS Now Playing / Windows SMTC / Linux MPRIS): key
 /// vocabulary, exactly-one command mapping and the degrade path (task 9.4).

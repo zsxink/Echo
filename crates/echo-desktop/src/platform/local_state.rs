@@ -1,5 +1,5 @@
-//! Desktop local-state store: theme, close behavior, window state and the
-//! playback session, persisted to an application-private JSON file (task 7.6).
+//! Desktop local-state store: appearance, legacy theme, close behavior, window
+//! state and the playback session, persisted to an application-private JSON file.
 //!
 //! This is the **storage primitive** the desktop shell's preferences and the
 //! playback coordinator share. It is deliberately *not* the Core schema — it
@@ -28,8 +28,12 @@
 //! Because a mutation preserves every *validly-extracted* field from the prior
 //! file, fixing the theme after a corrupt close value never erases the session.
 //!
+//! Versioned effects, normalization and appearance slots remain opaque during
+//! unrelated mutations. Their dedicated APIs own validation and slot-local
+//! recovery, so an invalid appearance does not mark the whole document corrupt.
+//!
 //! The structured playback-session *schema* is owned and consumed by task 8.9;
-//! this task provides its durable, atomic storage slot (an opaque value) so
+//! this store provides its durable, atomic storage slot (an opaque value) so
 //! the coordinator never has to touch a raw file.
 
 use std::fs::{self, OpenOptions};
@@ -43,9 +47,14 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+mod appearance;
 mod effects;
 mod normalization;
 
+pub use appearance::{
+    AppearanceSelection, AppearanceStoreState, AppearanceThemeId, ImmersiveBackgroundStyle,
+    APPEARANCE_SCHEMA_VERSION,
+};
 pub use normalization::NormalizationStoreState;
 
 /// The notch player defaults to on: on a notched Mac it is the intended
@@ -251,6 +260,10 @@ struct RawDoc {
     /// the normalization service, not to this storage primitive.
     #[serde(skip_serializing_if = "Option::is_none")]
     normalization: Option<serde_json::Value>,
+    /// Versioned appearance selection, kept opaque here so invalid and future
+    /// payloads survive unrelated desktop-state writes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appearance: Option<serde_json::Value>,
     /// Future desktop fields survive writes from older applications.
     #[serde(flatten)]
     unknown: serde_json::Map<String, serde_json::Value>,
@@ -460,13 +473,25 @@ impl DesktopStateStore {
     /// Returns the underlying io error; on failure the previous file is left
     /// intact (the temp file is best-effort removed).
     fn mutate(&self, edit: impl FnOnce(&mut RawDoc)) -> Result<(), StateError> {
+        self.mutate_with(|raw| {
+            edit(raw);
+            Ok(())
+        })
+    }
+
+    /// Return a mutation's value only after its updated document is committed.
+    fn mutate_with<T>(
+        &self,
+        edit: impl FnOnce(&mut RawDoc) -> Result<T, StateError>,
+    ) -> Result<T, StateError> {
         let _guard = self
             .write_lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut raw = self.read_raw()?;
-        edit(&mut raw);
-        self.save(&raw)
+        let result = edit(&mut raw)?;
+        self.save(&raw)?;
+        Ok(result)
     }
 
     /// Read the raw persisted doc. A missing file yields a blank doc (first
@@ -539,6 +564,7 @@ struct ParsedDoc {
     corruption: bool,
     effects: Option<serde_json::Value>,
     normalization: Option<serde_json::Value>,
+    appearance: Option<serde_json::Value>,
     unknown: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -567,6 +593,7 @@ impl ParsedDoc {
                 "playbackSession",
                 "effects",
                 "normalization",
+                "appearance",
             ] {
                 doc.unknown.remove(key);
             }
@@ -575,6 +602,7 @@ impl ParsedDoc {
         }
         doc.effects = value.get("effects").cloned();
         doc.normalization = value.get("normalization").cloned();
+        doc.appearance = value.get("appearance").cloned();
 
         match value.get("theme") {
             Some(serde_json::Value::String(s)) => match s.as_str() {
@@ -630,9 +658,8 @@ impl ParsedDoc {
         }
     }
 
-    /// The serializable raw doc, keeping only the fields that parsed valid. An
-    /// invalid field is dropped entirely (it is untrustworthy and a fallback
-    /// writes the default on next load), so a mutation never resurrects it.
+    /// Build the serializable raw doc. Invalid legacy fields are dropped, while
+    /// opaque versioned slots survive verbatim for their own recovery flows.
     fn into_raw(self) -> RawDoc {
         RawDoc {
             theme: self.theme.map(String::from),
@@ -642,6 +669,7 @@ impl ParsedDoc {
             playback_session: self.playback_session,
             effects: self.effects,
             normalization: self.normalization,
+            appearance: self.appearance,
             unknown: self.unknown,
         }
     }
@@ -755,15 +783,18 @@ fn sync_directory(dir: &Path) {
 #[allow(clippy::missing_const_for_fn)]
 fn sync_directory(_dir: &Path) {}
 
-/// The desktop-state storage error surface. Kept minimal: callers only need
-/// to distinguish "io" from "could not serialize the schema".
+/// The desktop-state storage error surface.
 #[derive(Debug, thiserror::Error)]
 pub enum StateError {
     #[error("desktop-state io error: {0}")]
     Io(#[from] io::Error),
     #[error("desktop-state serialization error: {0}")]
     Serialize(String),
+    #[error("appearance state uses a future schema version")]
+    FutureAppearanceVersion,
 }
+#[cfg(test)]
+mod appearance_tests;
 #[cfg(test)]
 mod effects_tests;
 #[cfg(test)]

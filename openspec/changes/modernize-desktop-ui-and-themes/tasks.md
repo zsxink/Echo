@@ -25,7 +25,7 @@
 ## 4. 双内置注册表、选择与首屏恢复
 
 - [x] 4.1 在前端实现完整 `BuiltInThemeDefinition`、`echo-vinyl` 与 `echo-square` 注册表，逐项固化 design 中的共享字段和封面差异；运行 `pnpm --dir apps/desktop test -- src/features/settings/themes/`，确认定义完整、ID 稳定且组件不读取主题名字符串分支。
-- [ ] 4.2 在 `DesktopStateStore` 增加版本化 `appearance.selectedThemeId` 与 `appearance.immersiveBackgroundStyle` 原始槽、原子保存、非法值回退和未来版本保护；运行 `cargo test -p echo-desktop platform::local_state`，证明 theme/window/playbackSession/effects/normalization 与未知字段互不丢失，默认主题/背景分别为 `echo-vinyl`/`light`。
+- [x] 4.2 在 `DesktopStateStore` 增加版本化 `appearance.selectedThemeId` 与 `appearance.immersiveBackgroundStyle` 原始槽、原子保存、非法值回退和未来版本保护；运行 `cargo test -p echo-desktop platform::local_state`，证明 theme/window/playbackSession/effects/normalization 与未知字段互不丢失，默认主题/背景分别为 `echo-vinyl`/`light`。
 - [ ] 4.3 实现 `get_appearance_state`、`set_appearance_theme`、`set_immersive_background_style` 与 `appearance://changed`，加入 `apps/desktop/src/bridge/index.ts` 并运行 `pnpm --dir apps/desktop generate:ipc`；用集成测试验证两个合法主题 ID、light/dark、非法值拒绝和事件仅在提交后发布。
 - [ ] 4.4 实现单一 `AppearanceProvider` 管理主题选择与背景偏好，并在 `main.tsx` 首屏并行恢复，先解析内置定义和背景风格再挂载 React；运行 `pnpm --dir apps/desktop test -- src/features/settings/ src/app/App.test.tsx`，确认“方寸律动”首帧无旧主题闪烁、读取失败回退“黑胶沉浸”与素白且不阻塞资料库。
 - [ ] 4.5 退役旧 `useTheme`、旧主题选项、`set_theme` 和 `echo-theme` 键，保留旧桌面 `theme` 原始字段用于降级；运行引用搜索、IPC 生成漂移检查、`pnpm --dir apps/desktop typecheck` 与 `cargo test -p echo-app`，验证旧值只迁移到“黑胶沉浸”且不误报损坏。
