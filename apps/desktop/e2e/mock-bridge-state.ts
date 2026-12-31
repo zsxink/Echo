@@ -1,5 +1,5 @@
 /** Deterministic library states shared by browser E2E scenarios. */
-import type { Theme } from "../src/ipc/ipc-types.generated";
+import type { AppearanceSelection, Theme } from "../src/ipc/ipc-types.generated";
 
 /** Window-plugin actions the scenarios can assert against (issue #76). */
 export type WindowAction = "minimize" | "toggle_maximize" | "close";
@@ -26,6 +26,7 @@ export interface E2EState {
   songs: MockSong[];
   playlists: { id: string; name: string; memberCount: number }[];
   theme: Theme;
+  appearance: AppearanceSelection;
   closeBehavior: "exit" | "background";
   importMode: "success" | "cancelled" | "mixed" | "failed";
   allSongsFailure: boolean;
@@ -51,6 +52,7 @@ export function defaultState(): E2EState {
     songs: [],
     playlists: [],
     theme: "coral",
+    appearance: { selectedThemeId: "echo-vinyl", immersiveBackgroundStyle: "light" },
     closeBehavior: "exit",
     importMode: "success",
     allSongsFailure: false,

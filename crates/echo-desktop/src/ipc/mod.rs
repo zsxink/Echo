@@ -8,6 +8,7 @@
 //! forbids it.
 #![forbid(unsafe_code)]
 
+pub mod appearance;
 pub mod dto;
 pub mod effects;
 pub mod error;

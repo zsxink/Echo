@@ -20,8 +20,10 @@ import { error as logError } from "../logging/log";
 import { libraryPersistenceMessage } from "./libraryPersistence";
 
 import type {
+  AppearanceThemeId,
   CloseBehavior,
   EqCurve,
+  ImmersiveBackgroundStyle,
   IpcCommandResultMap,
   IpcErrorDto,
   NormalizationPreference,
@@ -49,6 +51,9 @@ interface BridgeCommandArguments extends SyncCommandArguments, ObjectStoreSyncCo
   retry_audio_effects: EmptyArgs;
   get_loudness_normalization: EmptyArgs;
   set_loudness_normalization: [args: { preference: NormalizationPreference }];
+  get_appearance_state: EmptyArgs;
+  set_appearance_theme: [args: { themeId: AppearanceThemeId }];
+  set_immersive_background_style: [args: { style: ImmersiveBackgroundStyle }];
   get_bootstrap_state: EmptyArgs;
   library_status: EmptyArgs;
   retry_library_operation: [args: { root: string; operation: string }];

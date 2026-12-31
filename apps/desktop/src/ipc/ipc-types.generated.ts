@@ -22,6 +22,13 @@ export type LibraryDurabilityOutcomeDto =
   | { readonly kind: 'complete'; readonly operationId: string | null }
   | { readonly kind: 'recoveryPartial'; readonly reason: LibraryDurabilityReasonDto };
 
+export type AppearanceThemeId = 'echo-vinyl' | 'echo-square';
+export type ImmersiveBackgroundStyle = 'light' | 'dark';
+export interface AppearanceSelection {
+  readonly selectedThemeId: AppearanceThemeId;
+  readonly immersiveBackgroundStyle: ImmersiveBackgroundStyle;
+  readonly recoveryReason?: string | null;
+}
 export type EffectsSelection = { readonly kind: 'none' } | { readonly kind: 'preset'; readonly id: string } | { readonly kind: 'draft' };
 export interface EqCurve {
   readonly gainsDb: readonly number[];
@@ -724,6 +731,7 @@ export interface ObjectStoreSyncCommandArguments {
   readonly object_store_sync_inventory_cleanup: [args: { previewId: string; selection: ObjectStoreCleanupSelectionDto; confirm: boolean }];
 }
 
+export const APPEARANCE_CHANGED_EVENT = "appearance://changed";
 export const PLAYER_SNAPSHOT_EVENT = "player://snapshot";
 export const PLAYER_QUEUE_EVENT = "player://queue";
 export const PLAYER_EFFECTS_EVENT = "player://effects";
@@ -984,6 +992,9 @@ export interface IpcCommandResultMap {
   readonly request_sync_pairing: SyncStatus;
   readonly get_loudness_normalization: NormalizationSnapshotDto;
   readonly set_loudness_normalization: NormalizationSnapshotDto;
+  readonly get_appearance_state: AppearanceSelection;
+  readonly set_appearance_theme: AppearanceSelection;
+  readonly set_immersive_background_style: AppearanceSelection;
   readonly get_audio_effects_snapshot: EffectsSnapshotDto;
   readonly select_audio_effects_preset: EffectsSnapshotDto;
   readonly edit_audio_equalizer: EffectsSnapshotDto;

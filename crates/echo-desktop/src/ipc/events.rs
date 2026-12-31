@@ -25,6 +25,9 @@
 
 use serde::Serialize;
 
+/// The event carrying a committed built-in appearance selection.
+pub const APPEARANCE_CHANGED_EVENT: &str = "appearance://changed";
+
 /// The event carrying the 10 Hz transport snapshot to the frontend.
 pub const PLAYER_SNAPSHOT_EVENT: &str = "player://snapshot";
 

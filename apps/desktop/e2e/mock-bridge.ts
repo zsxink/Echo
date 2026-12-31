@@ -21,12 +21,13 @@
  * - `mock-bridge-commands.ts` — the command contract (the name union, the
  *   shared handler signature and the two DTO helpers).
  * - `mock-bridge-handlers-library.ts` / `-playback.ts` / `-sync.ts` /
- *   `-effects.ts` — the handler tables, one per domain.
+ *   `-effects.ts` / `-appearance.ts` — the handler tables, one per domain.
  * - `mock-bridge-player-streams.ts` — the position/queue/effects stream
  *   projections, mirroring the runtime's split streams.
  */
 
 import {
+  APPEARANCE_CHANGED_EVENT,
   PLAYER_EFFECTS_EVENT,
   PLAYER_QUEUE_EVENT,
   PLAYER_SNAPSHOT_EVENT,
@@ -37,6 +38,7 @@ export type { MockSong } from "./mock-bridge-state";
 import { coverAssetUrl } from "./mock-cover";
 import type { AnyRecord, Command, Handler } from "./mock-bridge-commands";
 import { MOCK_NAMES_EVERY_COMMAND } from "./mock-bridge-commands";
+import { buildAppearanceHandlers } from "./mock-bridge-handlers-appearance";
 import { buildEffectsHandlers } from "./mock-bridge-handlers-effects";
 import { buildLibraryHandlers } from "./mock-bridge-handlers-library";
 import { buildPlaybackHandlers } from "./mock-bridge-handlers-playback";
@@ -63,6 +65,7 @@ function buildHandlers(state: E2EState): Partial<Record<Command, Handler>> {
     ...buildPlaybackHandlers(state),
     ...buildSyncHandlers(state),
     ...buildEffectsHandlers(),
+    ...buildAppearanceHandlers(),
   };
 }
 
@@ -187,6 +190,9 @@ export class MockBridge {
       throw new Error(`mock-bridge: \`${cmd}\` has no handler`);
     }
     const result = handler((args ?? {}) as AnyRecord, this.state);
+    if (cmd === "set_appearance_theme" || cmd === "set_immersive_background_style") {
+      this.emit(APPEARANCE_CHANGED_EVENT, result);
+    }
     // The catch-up entry point of the split streams (issue #112): the frontend
     // asks for the current queue projection and effects snapshot once, after it
     // registered its listeners.

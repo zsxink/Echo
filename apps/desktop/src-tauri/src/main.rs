@@ -67,6 +67,7 @@ use tauri::{Emitter, Manager, RunEvent};
 #[cfg(any(target_os = "macos", test))]
 mod app_menu;
 mod commands;
+mod commands_appearance;
 mod commands_audio_effects;
 mod commands_file_open;
 mod commands_normalization;
