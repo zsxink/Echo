@@ -47,10 +47,10 @@
     position: fixed; top: 0; bottom: var(--player-h); left: 0;
     width: min(78vw, 280px); z-index: 50; padding-top: 38px;
     transform: translateX(-100%); transition: transform var(--motion-base) var(--ease);
-    box-shadow: var(--shadow-modal); background: #f8f7f6;
+    box-shadow: var(--shadow-modal); background: var(--sidebar-mobile-bg);
   }
   body.sidebar-open .sidebar { transform: translateX(0); }
-  .sidebar-scrim:not([hidden]) { display: block; position: fixed; inset: 0 0 var(--player-h) 0; z-index: 49; border: 0; background: rgba(24,18,22,0.28); }
+  .sidebar-scrim:not([hidden]) { display: block; position: fixed; inset: 0 0 var(--player-h) 0; z-index: 49; border: 0; background: var(--scrim-sidebar); }
   .workspace { grid-column: 1; }
   .icon-btn.sidebar-toggle { display: inline-grid; flex: none; }
   .topbar { height: var(--topbar-h); min-height: var(--topbar-h); padding: 0 12px; gap: 8px; }

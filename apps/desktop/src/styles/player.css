@@ -64,18 +64,18 @@
 .square-stage { position: relative; isolation: isolate; width: 100%; aspect-ratio: 1; display: grid; place-items: center; }
 .square-shadow {
   position: absolute; left: 8%; right: 8%; bottom: -5%; height: 12%; border-radius: 50%;
-  background: rgba(18, 10, 16, 0.22); filter: blur(22px); pointer-events: none;
+  background: var(--square-shadow-light); filter: blur(22px); pointer-events: none;
 }
-body.player-mode-dark .square-shadow { background: rgba(0, 0, 0, 0.52); }
+body.player-mode-dark .square-shadow { background: var(--square-shadow-dark); }
 .square-cover {
   width: 100%; height: 100%; border-radius: 24px; overflow: hidden; position: relative;
   transform: scale(.82);
   transition: transform var(--motion-base) var(--ease);
-  box-shadow: 0 24px 48px -20px rgba(0,0,0,.32), 0 8px 20px -10px rgba(0,0,0,.22);
+  box-shadow: var(--square-cover-shadow);
   background: var(--surface-2);
 }
 .square-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.square-cover-fallback { width: 100%; height: 100%; display: grid; place-items: center; background: radial-gradient(circle at 34% 28%, color-mix(in oklab, var(--player-tint) 55%, #ffffff), var(--player-tint)); color: rgba(255,255,255,0.92); }
+.square-cover-fallback { width: 100%; height: 100%; display: grid; place-items: center; background: radial-gradient(circle at 34% 28%, color-mix(in oklab, var(--player-tint) 55%, var(--on-accent)), var(--player-tint)); color: var(--artwork-fallback-on); }
 .square-cover-fallback .ic { width: 26%; height: 26%; }
 body.player-mode-open .square-cover.is-playing,
 body.player-mode-open .artwork-stage[data-artwork-kind="square"][data-playing="true"] .square-cover { transform: scale(1); }
@@ -88,9 +88,9 @@ body.player-mode-open .artwork-stage[data-artwork-kind="square"][data-playing="t
 }
 .vinyl-shadow {
   position: absolute; left: 9%; right: 5%; bottom: -5%; height: 14%; border-radius: 50%;
-  background: rgba(20, 16, 24, 0.22); filter: blur(22px); transform: rotate(-3deg); pointer-events: none;
+  background: var(--vinyl-shadow-light); filter: blur(22px); transform: rotate(-3deg); pointer-events: none;
 }
-body.player-mode-dark .vinyl-shadow { background: rgba(0, 0, 0, 0.55); }
+body.player-mode-dark .vinyl-shadow { background: var(--vinyl-shadow-dark); }
 
 /* Immersive surface */
 .immersive {
@@ -166,16 +166,16 @@ body.lyrics-focus-open #btn-toggle-lyrics-focus[aria-pressed="true"] { backgroun
   height: 100%; max-height: 100%; overflow-y: auto; overflow-x: hidden;
   cursor: default; scrollbar-width: none; outline: none;
   scroll-behavior: auto; white-space: normal;
-  mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 82%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 82%, transparent 100%);
+  mask-image: var(--lyric-edge-mask);
+  -webkit-mask-image: var(--lyric-edge-mask);
 }
 body.player-mode-dark .lyrics, body.player-mode-dark .immersive .lyrics {
-  mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 84%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 84%, transparent 100%);
+  mask-image: var(--lyric-edge-mask);
+  -webkit-mask-image: var(--lyric-edge-mask);
 }
 body.player-mode-light .lyrics, body.player-mode-light .immersive .lyrics {
-  mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 82%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 82%, transparent 100%);
+  mask-image: var(--lyric-edge-mask);
+  -webkit-mask-image: var(--lyric-edge-mask);
 }
 .lyrics::-webkit-scrollbar { display: none; }
 .lyrics:focus-visible { box-shadow: none; }
@@ -184,16 +184,16 @@ body.player-mode-light .lyrics, body.player-mode-light .immersive .lyrics {
   display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
   padding: 11px 0; border: 0; background: transparent;
   white-space: normal; overflow-wrap: break-word; word-break: break-word;
-  color: color-mix(in oklab, var(--player-on) var(--lyric-line-alpha, var(--lyric-alpha-1)), transparent);
-  font-size: 18.5px; font-weight: 500; line-height: 1.45; letter-spacing: -0.005em;
+  color: color-mix(in oklab, var(--lyric-color) var(--lyric-line-alpha, var(--lyric-alpha-1)), transparent);
+  font-size: var(--lyric-size); font-weight: var(--lyric-weight); line-height: var(--lyric-leading); letter-spacing: -0.005em;
   transition: font-size 240ms var(--ease), font-weight 240ms var(--ease), color 240ms var(--ease);
 }
 .lyric-line[data-lyric-distance="1"] { --lyric-line-alpha: var(--lyric-alpha-1); }
 .lyric-line[data-lyric-distance="2"] { --lyric-line-alpha: var(--lyric-alpha-2); }
 .lyric-line[data-lyric-distance="3"] { --lyric-line-alpha: var(--lyric-alpha-3); }
 .lyric-line[data-lyric-distance="4"] { --lyric-line-alpha: var(--lyric-alpha-4); }
-.lyric-line:not(.is-current):hover, .lyric-line:not(.is-current):focus-visible { color: var(--player-on); }
-.lyric-line.is-current { color: var(--player-on); font-size: 24px; font-weight: 750; letter-spacing: -0.02em; }
+.lyric-line:not(.is-current):hover, .lyric-line:not(.is-current):focus-visible { color: var(--lyric-current-color); }
+.lyric-line.is-current { color: var(--lyric-current-color); font-size: var(--lyric-current-size); font-weight: var(--lyric-current-weight); letter-spacing: -0.02em; }
 .lyric-line.lyrics-line-plain { color: var(--player-on); cursor: default; font-weight: 500; }
 .lyric-line.lyrics-line-plain:hover { color: var(--player-on); }
 .lyric-text { min-width: 0; flex: 0 1 auto; white-space: normal; overflow-wrap: break-word; }
@@ -201,10 +201,10 @@ body.player-mode-light .lyrics, body.player-mode-light .immersive .lyrics {
 .lyric-line.is-current .lyric-char {
   color: transparent; -webkit-text-fill-color: transparent;
   background-image: linear-gradient(90deg,
-    var(--player-on) 0%,
-    var(--player-on) var(--lyric-fill),
-    color-mix(in oklab, var(--player-on) var(--lyric-alpha-1), transparent) calc(var(--lyric-fill) + 1.5%),
-    color-mix(in oklab, var(--player-on) var(--lyric-alpha-1), transparent) 100%);
+    var(--lyric-fill-color) 0%,
+    var(--lyric-fill-color) var(--lyric-fill),
+    color-mix(in oklab, var(--lyric-color) var(--lyric-alpha-1), transparent) calc(var(--lyric-fill) + 1.5%),
+    color-mix(in oklab, var(--lyric-color) var(--lyric-alpha-1), transparent) 100%);
   background-clip: text;
   -webkit-background-clip: text;
   transition: --lyric-fill 240ms linear;
@@ -261,13 +261,13 @@ body.lyrics-focus-open .lyric-line.lyrics-line-plain { font-size: 20px; }
 .mini-cover, .mini-cover-fallback {
   width: 48px; height: 48px; border-radius: 10px; object-fit: cover; display: block;
   background: var(--surface-2);
-  box-shadow: 0 6px 16px -4px color-mix(in oklab, var(--player-tint, var(--accent)) 40%, transparent), 0 1px 3px rgba(0,0,0,0.16);
+  box-shadow: 0 6px 16px -4px color-mix(in oklab, var(--player-tint, var(--accent)) 40%, transparent), var(--shadow-mini-cover);
 }
 .mini-cover-fallback { display: grid; place-items: center; color: var(--muted); }
 .mini-cover-fallback .ic { width: 22px; height: 22px; }
 .mini-cover-overlay {
-  position: absolute; inset: 0; border-radius: 10px; border: 0; background: rgba(18, 12, 16, 0.42);
-  color: #fff; display: grid; place-items: center; opacity: 0; cursor: pointer;
+  position: absolute; inset: 0; border-radius: 10px; border: 0; background: var(--artwork-overlay);
+  color: var(--on-accent); display: grid; place-items: center; opacity: 0; cursor: pointer;
   transition: opacity var(--motion-fast); padding: 0;
 }
 .mini-cover-overlay:disabled { cursor: default; }
@@ -311,7 +311,7 @@ body.lyrics-focus-open .lyric-line.lyrics-line-plain { font-size: 20px; }
 .progress-thumb-dot {
   position: absolute; top: 50%; left: var(--play-progress); width: 10px; height: 10px;
   transform: translate(-50%, -50%) scale(0.6); border-radius: 50%; opacity: 0;
-  background: var(--accent); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  background: var(--accent); box-shadow: var(--shadow-thumb);
   transition: opacity 120ms var(--ease), transform 120ms var(--ease);
 }
 .progress-line:hover .progress-track, .progress-line:hover .progress-fill { height: 5px; top: 3px; }
@@ -330,7 +330,7 @@ body.lyrics-focus-open .lyric-line.lyrics-line-plain { font-size: 20px; }
 .volume-fill { height: 100%; background: var(--accent); width: 72%; border-radius: inherit; }
 .volume-thumb {
   position: absolute; top: 50%; left: var(--volume-pct, 72%); width: 10px; height: 10px; margin-left: -5px; border-radius: 50%;
-  background: var(--accent); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  background: var(--accent); box-shadow: var(--shadow-thumb);
   opacity: 0; transform: translateY(-50%); transition: opacity 120ms var(--ease); pointer-events: none;
 }
 .volume-line:hover .volume-thumb, .volume-line:focus-within .volume-thumb { opacity: 1; }
@@ -379,7 +379,7 @@ body.player-mode-open .playerbar .control.favorite.active { color: var(--danger)
   position: fixed; right: 24px; bottom: calc(var(--player-h) + 12px); z-index: 40;
   width: 356px; max-height: calc(100dvh - var(--player-h) - 88px);
   display: flex; flex-direction: column; overflow: hidden;
-  border-radius: 18px; background: rgba(255,255,255,0.97);
+  border-radius: 18px; background: var(--panel-material);
   backdrop-filter: blur(28px) saturate(170%); -webkit-backdrop-filter: blur(28px) saturate(170%);
   box-shadow: var(--shadow-modal);
   transform-origin: bottom right; animation: pop-in 180ms var(--ease);
@@ -398,7 +398,7 @@ body.player-mode-open .dock-panel .dock-tabs { background: color-mix(in oklab, v
 body.player-mode-open .dock-panel .dock-tabs button { color: color-mix(in oklab, var(--player-on) 75%, transparent); }
 body.player-mode-open .dock-panel .dock-tabs button[aria-selected="true"] { background: color-mix(in oklab, var(--player-background) 95%, var(--player-on)); color: var(--player-on); }
 body.player-mode-open .dock-panel .btn { background: color-mix(in oklab, var(--player-background) 92%, var(--player-on)); border-color: color-mix(in oklab, var(--player-on) 18%, transparent); color: var(--player-on); }
-body.player-mode-open .dock-panel .btn-primary { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
+body.player-mode-open .dock-panel .btn-primary { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }
 body.player-mode-open .dock-panel .fx-preset { background: color-mix(in oklab, var(--player-background) 94%, var(--player-on)); border-color: color-mix(in oklab, var(--player-on) 14%, transparent); color: var(--player-on); }
 body.player-mode-open .dock-panel .fx-preset[aria-pressed="true"] { background: color-mix(in oklab, var(--accent) 18%, var(--player-background)); border-color: var(--accent); color: var(--player-on); }
 body.player-mode-open .dock-panel .fx-curve { background: color-mix(in oklab, var(--player-on) 7%, transparent); }
@@ -428,7 +428,7 @@ body.player-mode-open .dock-panel .field-input { background: color-mix(in oklab,
 .queue-item.is-blocked .q-artist { color: var(--warn); }
 .queue-item.is-failed .q-artist { color: var(--danger); }
 body.player-mode-open .queue-item.is-blocked .q-artist { color: var(--warn); }
-body.player-mode-open .queue-item.is-failed .q-artist { color: #ef4444; }
+body.player-mode-open .queue-item.is-failed .q-artist { color: var(--danger-immersive); }
 .queue-empty { padding: 28px 12px; text-align: center; color: var(--muted); font-size: 12.5px; display: grid; gap: 10px; justify-items: center; }
 
 /* Effects panel */
@@ -438,14 +438,14 @@ body.player-mode-open .queue-item.is-failed .q-artist { color: #ef4444; }
 .fx-head-title { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 650; }
 .dock-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; background: var(--surface); border-radius: var(--r-md); }
 .dock-tabs button { height: 30px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; }
-.dock-tabs button[aria-selected="true"] { background: #fff; color: var(--fg); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+.dock-tabs button[aria-selected="true"] { background: var(--surface-raised); color: var(--fg); box-shadow: var(--shadow-tab); }
 
 .fx-body { padding: 10px 16px 14px; overflow-y: auto; min-height: 0; display: grid; gap: 10px; }
 .fx-group-label { font-size: 11.5px; font-weight: 600; color: var(--muted); margin: 2px 0 6px; }
 .fx-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 4px; }
 .fx-preset {
   min-height: 34px; padding: 4px 6px; border: 1px solid var(--border-soft); border-radius: var(--r-sm);
-  background: #fff; color: var(--fg-2); font-family: inherit; font-size: 12px; font-weight: 550; line-height: 1.25;
+  background: var(--surface-raised); color: var(--fg-2); font-family: inherit; font-size: 12px; font-weight: 550; line-height: 1.25;
   cursor: pointer; text-align: left;
 }
 .fx-preset:disabled { opacity: .45; cursor: not-allowed; }
