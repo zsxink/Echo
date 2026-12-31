@@ -342,18 +342,18 @@ async function main() {
   await goto("medium", "windows");
   try {
     await assert(
-      `!!document.querySelector('[data-testid="titlebar-import"]')`,
+      `!!document.querySelector('[data-testid="import-button"]')`,
       "import: import button is missing",
     );
     const before = await evalJs(
-      `document.querySelector('[data-testid="titlebar-import"]')?.getAttribute('aria-label')`,
+      `document.querySelector('[data-testid="import-button"]')?.getAttribute('aria-label')`,
     );
     if (before !== "导入") fail("import: button is not idle before picking");
 
     await evalJs(`window.__echoE2E__.state.importMode = 'mixed'`);
-    await evalJs(`document.querySelector('[data-testid="titlebar-import"]').click()`);
+    await evalJs(`document.querySelector('[data-testid="import-button"]').click()`);
     await assert(
-      `document.querySelector('[data-testid="titlebar-import"]')?.getAttribute('aria-label') === '导入'`,
+      `document.querySelector('[data-testid="import-button"]')?.getAttribute('aria-label') === '导入'`,
       "import: button did not return to idle after completion",
     );
     await assert(
@@ -364,7 +364,7 @@ async function main() {
 
     await evalJs(`document.querySelector('[data-testid="import-close"]')?.click()`);
     await evalJs(`window.__echoE2E__.state.importMode = 'failed'`);
-    await evalJs(`document.querySelector('[data-testid="titlebar-import"]').click()`);
+    await evalJs(`document.querySelector('[data-testid="import-button"]').click()`);
     await assert(
       `!!document.querySelector('[data-testid="import-dialog"]')`,
       "import: all-failure batch did not show a dialog",

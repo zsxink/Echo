@@ -7,8 +7,8 @@
  *   div.app
  *     aside.sidebar  品牌区 / 音乐库导航 / 歌单导航 / 应用工具区
  *     button.sidebar-scrim
- *     section.workspace        ← the routed view renders `header.topbar` +
- *                                `main.content` into this column
+ *     section.workspace        ← shared `header.topbar` + routed
+ *                                `main.content` in this column
  *     设置 (`.settings-dialog`) is rendered here as a floating layer of the
  *     workspace, exactly where the prototype puts it. It is `position: fixed;
  *     inset: 0`, so it covers the whole window from that position.
@@ -21,16 +21,14 @@
  * snapshot and renders the workspace / read-only / unavailable / first-launch
  * states accordingly.
  *
- * The Echo brand row owns compact Settings and Import actions. Theme switching
- * stays in 设置, which is where the prototype puts it.
+ * Settings lives in the shared workspace topbar. Import is shared by every
+ * routed library toolbar and stays disabled for a read-only library.
  *
  * There is deliberately **no** sync control in this shell. The prototype has no
  * `.sync-button` markup either, and sync's UI lives in 设置 → 同步
  * (`LanSyncSettings`); a shell-level sync button would duplicate that entry.
  *
- * Navigation and overlay/focus behaviour are orchestrated by `useAppShell`
- * (task 6.6); the titlebar-strip import/settings entry (TitlebarActions) also
- * lives here.
+ * Navigation and overlay/focus behaviour are orchestrated by `useAppShell`.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -56,11 +54,11 @@ import { PlayerBar } from "../features/player/PlayerBar";
 import { ImmersivePlayer } from "../features/player/ImmersivePlayer";
 import { QueuePanel } from "../features/player/QueuePanel";
 import { Icon } from "./Icon";
-import { ShellNavProvider } from "./shell";
+import { LibraryImportButton, ShellNavProvider, Topbar, WorkspaceSearchProvider } from "./shell";
 import { WindowControls } from "./WindowControls";
-import { TitlebarActions } from "./TitlebarActions";
 import { EffectsPanel } from "../features/player";
 import { ToastView } from "./ToastView";
+import { notify } from "./toast";
 import { FileDropOverlay } from "./FileDropOverlay";
 import { useAppShell } from "./useAppShell";
 import { invalidateCovers } from "./coverArt";
@@ -132,9 +130,7 @@ export function App() {
   // 菜单动作处理器只需要这三个状态切片（原始值 + 稳定的 refresh），避免
   // 整个 status 对象身份变化导致订阅反复重建。
   const { activeRoot, scanning, refresh: statusRefresh } = status;
-  // The import entry is shell-owned (playlist-search-locate-import 5.2): it is
-  // rendered into the sidebar brand area, so the action stays available under
-  // every library view — 歌单, 歌手/专辑目录 and their details included.
+  // The import action is shell-owned and shared by every library toolbar.
   const { importing, runImport, renderImportDialog } = useImport({
     libraryRoot: status.activeRoot,
     onImportCommitted: reloadPlaylists,
@@ -223,7 +219,11 @@ export function App() {
         }
         switch (action) {
           case "import":
-            void runImport();
+            if (status.readOnly) {
+              notify({ message: "当前音乐库为只读状态，无法导入音乐", error: true });
+            } else {
+              void runImport();
+            }
             break;
           case "settings":
             setSettingsOpen(true);
@@ -244,9 +244,20 @@ export function App() {
       },
       () => logError("菜单事件订阅失败", "menu-action"),
     );
-  }, [selectView, runImport, setSettingsOpen, settingsOpen, activeRoot, scanning, statusRefresh]);
+  }, [
+    selectView,
+    runImport,
+    setSettingsOpen,
+    settingsOpen,
+    activeRoot,
+    scanning,
+    status.readOnly,
+    statusRefresh,
+  ]);
 
   const activePlaylist = playlists.find((playlist) => playlist.id === activePlaylistId) ?? null;
+  const [collectionTitle, setCollectionTitle] = useState<string | null>(null);
+  useEffect(() => setCollectionTitle(null), [libraryView, activePlaylistId]);
   const viewTitle = libraryViewTitle(libraryView, activePlaylist?.name ?? null);
   // The detail's back entry names the view the link jump came from, so
   // “返回” never leaves the user guessing which view will appear.
@@ -284,216 +295,224 @@ export function App() {
     </button>
   );
 
+  const importButton = (
+    <LibraryImportButton
+      importing={importing}
+      readOnly={status.readOnly}
+      onImport={() => void runImport()}
+    />
+  );
+
   return (
-    <ShellNavProvider value={nav}>
-      <CollectionNavigationProvider openArtist={openArtist} openAlbum={openAlbum}>
-        <div
-          className={`app${status.configured ? "" : " app-initial"}`}
-          id="app-shell"
-          data-testid="echo-shell"
-          data-echo-theme={theme}
-        >
-          {/* macOS overlay titlebar drag handle — see `.titlebar-drag` in
+    <WorkspaceSearchProvider>
+      <ShellNavProvider value={nav}>
+        <CollectionNavigationProvider openArtist={openArtist} openAlbum={openAlbum}>
+          <div
+            className={`app${status.configured ? "" : " app-initial"}`}
+            id="app-shell"
+            data-testid="echo-shell"
+            data-echo-theme={theme}
+          >
+            {/* macOS overlay titlebar drag handle — see `.titlebar-drag` in
             app-extras.css. `tauri.conf.json` sets `titleBarStyle: "Overlay"` +
             `hiddenTitle: true`, so no native titlebar drags the window and the
             top `--titlebar-inset` strip (28px in the WebView, 0px in a plain
             browser preview) must declare itself draggable instead. */}
-          <div className="titlebar-drag" data-tauri-drag-region aria-hidden="true" />
+            <div className="titlebar-drag" data-tauri-drag-region aria-hidden="true" />
 
-          {/* Windows caption buttons (issue #76): `decorations: false` leaves no
+            {/* Windows caption buttons (issue #76): `decorations: false` leaves no
             native — □ ×, so the shell draws them in the top-right safe-area
             strip. Renders nothing on macOS/Linux/web. */}
-          <WindowControls />
+            <WindowControls />
 
-          {/* 标题栏导入/设置：Windows 在窗口控件左侧，macOS 在右上角安全区条。
-            未配置资料库前入口无意义（设置浮层只在工作区渲染），随侧边栏一起
-            出现；导入在只读库同样隐藏。 */}
-          {status.configured ? (
-            <TitlebarActions
-              importing={importing}
-              showImport={!status.readOnly}
-              onImport={() => void runImport()}
-              onSettings={() => setSettingsOpen(true)}
-            />
-          ) : null}
-
-          {status.configured ? (
-            <>
-              <aside
-                id="app-sidebar"
-                className="sidebar"
-                data-testid="sidebar"
-                aria-label="音乐库导航"
-                ref={sidebarRef}
-              >
-                <div className="brand-area" data-testid="brand-area">
-                  <div className="brand" aria-label="Echo，本地音乐播放器">
-                    <span className="brand-mark" aria-hidden="true">
-                      <Icon name="note" />
-                    </span>
-                    <span className="brand-name">Echo</span>
+            {status.configured ? (
+              <>
+                <aside
+                  id="app-sidebar"
+                  className="sidebar"
+                  data-testid="sidebar"
+                  aria-label="音乐库导航"
+                  ref={sidebarRef}
+                >
+                  <div className="brand-area" data-testid="brand-area">
+                    <div className="brand" aria-label="Echo，本地音乐播放器">
+                      <span className="brand-mark" aria-hidden="true">
+                        <Icon name="note" />
+                      </span>
+                      <span className="brand-name">Echo</span>
+                    </div>
                   </div>
-                </div>
 
-                <nav className="nav-group" aria-label="主导航">
-                  <span className="nav-label">音乐库</span>
-                  {navItem("all", "全部歌曲", "library", "all")}
-                  {navItem("recent", "最近添加", "recent", "recent")}
-                  {navItem("favorites", "喜欢的音乐", "heart", "favorites")}
-                  {navItem("artists", "歌手", "artist", "artists")}
-                  {navItem("albums", "专辑", "album", "albums")}
-                </nav>
+                  <nav className="nav-group" aria-label="主导航">
+                    <span className="nav-label">音乐库</span>
+                    {navItem("all", "全部歌曲", "library", "all")}
+                    {navItem("recent", "最近添加", "recent", "recent")}
+                    {navItem("favorites", "喜欢的音乐", "heart", "favorites")}
+                    {navItem("artists", "歌手", "artist", "artists")}
+                    {navItem("albums", "专辑", "album", "albums")}
+                  </nav>
 
-                <nav className="nav-group playlist-navigation" aria-label="歌单">
-                  <div className="nav-section-head">
-                    <span className="nav-label">歌单</span>
-                    <button
-                      type="button"
-                      className="playlist-create"
-                      aria-label="添加歌单"
-                      title="添加歌单"
-                      disabled={status.readOnly || !status.activeRoot || status.unavailable}
-                      onClick={() => setPlaylistNameOpen(true)}
-                      data-testid="create-playlist"
-                    >
-                      <Icon name="plus" />
-                    </button>
-                  </div>
-                  <div className="playlist-list" role="list">
-                    {playlists.map((playlist) => (
+                  <nav className="nav-group playlist-navigation" aria-label="歌单">
+                    <div className="nav-section-head">
+                      <span className="nav-label">歌单</span>
                       <button
-                        key={playlist.id}
                         type="button"
-                        role="listitem"
-                        className={`nav-item playlist-item${
-                          libraryView === "playlist" && activePlaylistId === playlist.id
-                            ? " active"
-                            : ""
-                        }`}
-                        aria-current={
-                          libraryView === "playlist" && activePlaylistId === playlist.id
-                            ? "page"
-                            : undefined
-                        }
-                        onClick={() => selectView("playlist", playlist.id)}
+                        className="playlist-create"
+                        aria-label="添加歌单"
+                        title="添加歌单"
+                        disabled={status.readOnly || !status.activeRoot || status.unavailable}
+                        onClick={() => setPlaylistNameOpen(true)}
+                        data-testid="create-playlist"
                       >
-                        <span
-                          className={`cover playlist-cover ${coverClass(playlist.id)}${playlist.coverKey ? " has-image" : ""}`}
-                          aria-hidden="true"
-                        >
-                          {playlist.coverKey ? (
-                            <img
-                              loading="lazy"
-                              decoding="async"
-                              src={bridge.assetUrl(playlist.coverKey, "list")}
-                              alt=""
-                            />
-                          ) : null}
-                        </span>
-                        <span className="playlist-name">{playlist.name}</span>
-                        {/* `memberCount` is authoritative from the backend — no
-                          need to open the playlist to know its size. */}
-                        <span className="nav-count" data-testid={`playlist-count-${playlist.id}`}>
-                          {playlist.memberCount}
-                        </span>
+                        <Icon name="plus" />
                       </button>
-                    ))}
-                  </div>
-                </nav>
-              </aside>
+                    </div>
+                    <div className="playlist-list" role="list">
+                      {playlists.map((playlist) => (
+                        <button
+                          key={playlist.id}
+                          type="button"
+                          role="listitem"
+                          className={`nav-item playlist-item${
+                            libraryView === "playlist" && activePlaylistId === playlist.id
+                              ? " active"
+                              : ""
+                          }`}
+                          aria-current={
+                            libraryView === "playlist" && activePlaylistId === playlist.id
+                              ? "page"
+                              : undefined
+                          }
+                          onClick={() => selectView("playlist", playlist.id)}
+                        >
+                          <span
+                            className={`cover playlist-cover ${coverClass(playlist.id)}${playlist.coverKey ? " has-image" : ""}`}
+                            aria-hidden="true"
+                          >
+                            {playlist.coverKey ? (
+                              <img
+                                loading="lazy"
+                                decoding="async"
+                                src={bridge.assetUrl(playlist.coverKey, "list")}
+                                alt=""
+                              />
+                            ) : null}
+                          </span>
+                          <span className="playlist-name">{playlist.name}</span>
+                          {/* `memberCount` is authoritative from the backend — no
+                          need to open the playlist to know its size. */}
+                          <span className="nav-count" data-testid={`playlist-count-${playlist.id}`}>
+                            {playlist.memberCount}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </nav>
+                </aside>
 
-              <button
-                type="button"
-                className="sidebar-scrim"
-                aria-label="关闭侧边栏"
-                hidden={!sidebarOpen}
-                onClick={() => closeSidebar()}
-                data-testid="sidebar-mask"
+                <button
+                  type="button"
+                  className="sidebar-scrim"
+                  aria-label="关闭侧边栏"
+                  hidden={!sidebarOpen}
+                  onClick={() => closeSidebar()}
+                  data-testid="sidebar-mask"
+                />
+
+                <section className="workspace" data-testid="workspace">
+                  <Topbar
+                    title={collectionTitle ?? viewTitle}
+                    settingsOpen={settingsOpen}
+                    onSettings={() => setSettingsOpen(true)}
+                  />
+                  {status.unavailable ? (
+                    <LibraryStatusView status={status} />
+                  ) : libraryView === "playlist" && activePlaylistId ? (
+                    <PlaylistsView
+                      playlistId={activePlaylistId}
+                      title={viewTitle}
+                      coverKey={
+                        playlists.find((playlist) => playlist.id === activePlaylistId)?.coverKey
+                      }
+                      automaticCoverKey={
+                        playlists.find((playlist) => playlist.id === activePlaylistId)
+                          ?.automaticCoverKey
+                      }
+                      hasCustomCover={
+                        playlists.find((playlist) => playlist.id === activePlaylistId)
+                          ?.hasCustomCover
+                      }
+                      root={status.activeRoot ?? ""}
+                      existingNames={playlists.map((playlist) => playlist.name)}
+                      readOnly={status.readOnly}
+                      onDeleted={() => {
+                        selectView("all");
+                        reloadPlaylists();
+                      }}
+                      onLibraryChanged={reloadPlaylists}
+                      importAction={importButton}
+                    />
+                  ) : libraryView === "artists" || libraryView === "albums" ? (
+                    <CollectionDirectory
+                      kind={libraryView === "artists" ? "artist" : "album"}
+                      root={status.activeRoot ?? ""}
+                      readOnly={status.readOnly}
+                      onLibraryChanged={reloadPlaylists}
+                      target={collectionTarget}
+                      onTargetConsumed={consumeCollectionTarget}
+                      onReturnToSource={collectionSource ? returnToSource : undefined}
+                      returnLabel={returnLabel}
+                      importAction={importButton}
+                      onTitleChange={setCollectionTitle}
+                    />
+                  ) : (
+                    <LibraryWorkspace
+                      view={libraryView}
+                      title={viewTitle}
+                      root={status.activeRoot ?? ""}
+                      readOnly={status.readOnly}
+                      onLibraryChanged={reloadPlaylists}
+                      importAction={importButton}
+                    />
+                  )}
+
+                  {settingsOpen ? <SettingsView onClose={() => setSettingsOpen(false)} /> : null}
+                  {renderImportDialog()}
+                </section>
+              </>
+            ) : (
+              <ChooseRootView onActivated={status.refresh} />
+            )}
+
+            <ImmersivePlayer />
+
+            <QueuePanel triggerRef={queueTriggerRef} />
+            <EffectsPanel />
+
+            <PlayerBar root={status.activeRoot ?? undefined} queueTriggerRef={queueTriggerRef} />
+
+            <ToastView />
+            <FileDropOverlay />
+            {scanIssues.length > 0 ? (
+              <ScanReportDialog issues={scanIssues} onClose={() => setScanIssues([])} />
+            ) : null}
+
+            {playlistNameOpen ? (
+              <PlaylistCreateDialog
+                existingNames={playlists.map((playlist) => playlist.name)}
+                root={status.activeRoot}
+                onClose={() => setPlaylistNameOpen(false)}
+                onCreated={(_name, createdId) => {
+                  setPlaylistNameOpen(false);
+                  reloadPlaylists();
+                  if (createdId) selectView("playlist", createdId);
+                }}
               />
-
-              <section className="workspace" data-testid="workspace">
-                {status.unavailable ? (
-                  <LibraryStatusView status={status} />
-                ) : libraryView === "playlist" && activePlaylistId ? (
-                  <PlaylistsView
-                    playlistId={activePlaylistId}
-                    title={viewTitle}
-                    coverKey={
-                      playlists.find((playlist) => playlist.id === activePlaylistId)?.coverKey
-                    }
-                    automaticCoverKey={
-                      playlists.find((playlist) => playlist.id === activePlaylistId)
-                        ?.automaticCoverKey
-                    }
-                    hasCustomCover={
-                      playlists.find((playlist) => playlist.id === activePlaylistId)?.hasCustomCover
-                    }
-                    root={status.activeRoot ?? ""}
-                    existingNames={playlists.map((playlist) => playlist.name)}
-                    readOnly={status.readOnly}
-                    onDeleted={() => {
-                      selectView("all");
-                      reloadPlaylists();
-                    }}
-                    onLibraryChanged={reloadPlaylists}
-                  />
-                ) : libraryView === "artists" || libraryView === "albums" ? (
-                  <CollectionDirectory
-                    kind={libraryView === "artists" ? "artist" : "album"}
-                    root={status.activeRoot ?? ""}
-                    readOnly={status.readOnly}
-                    onLibraryChanged={reloadPlaylists}
-                    target={collectionTarget}
-                    onTargetConsumed={consumeCollectionTarget}
-                    onReturnToSource={collectionSource ? returnToSource : undefined}
-                    returnLabel={returnLabel}
-                  />
-                ) : (
-                  <LibraryWorkspace
-                    view={libraryView}
-                    title={viewTitle}
-                    root={status.activeRoot ?? ""}
-                    readOnly={status.readOnly}
-                    onLibraryChanged={reloadPlaylists}
-                  />
-                )}
-
-                {settingsOpen ? <SettingsView onClose={() => setSettingsOpen(false)} /> : null}
-                {renderImportDialog()}
-              </section>
-            </>
-          ) : (
-            <ChooseRootView onActivated={status.refresh} />
-          )}
-
-          <ImmersivePlayer />
-
-          <QueuePanel triggerRef={queueTriggerRef} />
-          <EffectsPanel />
-
-          <PlayerBar root={status.activeRoot ?? undefined} queueTriggerRef={queueTriggerRef} />
-
-          <ToastView />
-          <FileDropOverlay />
-          {scanIssues.length > 0 ? (
-            <ScanReportDialog issues={scanIssues} onClose={() => setScanIssues([])} />
-          ) : null}
-
-          {playlistNameOpen ? (
-            <PlaylistCreateDialog
-              existingNames={playlists.map((playlist) => playlist.name)}
-              root={status.activeRoot}
-              onClose={() => setPlaylistNameOpen(false)}
-              onCreated={(_name, createdId) => {
-                setPlaylistNameOpen(false);
-                reloadPlaylists();
-                if (createdId) selectView("playlist", createdId);
-              }}
-            />
-          ) : null}
-        </div>
-      </CollectionNavigationProvider>
-    </ShellNavProvider>
+            ) : null}
+          </div>
+        </CollectionNavigationProvider>
+      </ShellNavProvider>
+    </WorkspaceSearchProvider>
   );
 }
 

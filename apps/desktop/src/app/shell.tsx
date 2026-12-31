@@ -1,16 +1,15 @@
-/**
- * Shell navigation context + the workspace topbar.
- *
- * The prototype keeps the narrow-screen sidebar toggle as the first child of
- * `.topbar`, which lives inside whichever view is routed into the workspace.
- * Rather than threading the toggle callback through every view, `App` publishes
- * it on this context and the views render `<Topbar>` — the same DOM the
- * prototype has, with the sidebar state owned in one place.
- */
-
-import { createContext, useContext, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { Icon } from "./Icon";
+import { subscribeSearchFocus } from "./searchFocus";
 
 export interface ShellNav {
   readonly sidebarOpen: boolean;
@@ -29,22 +28,38 @@ function useShellNav(): ShellNav {
   return nav;
 }
 
-/** The shell's navigation state, or null when rendered outside the shell. */
 function useOptionalShellNav(): ShellNav | null {
   return useContext(ShellNavContext);
 }
 
-/**
- * Narrow-screen sidebar toggle (`≤760px` only — the stylesheet hides it on wide
- * windows). `aria-expanded` reflects the sidebar state and focus returns here
- * when the sidebar closes.
- */
+interface WorkspaceSearch {
+  readonly value: string;
+  readonly setValue: (value: string) => void;
+}
+
+const WorkspaceSearchContext = createContext<WorkspaceSearch | null>(null);
+
+export function WorkspaceSearchProvider({ children }: { readonly children: ReactNode }) {
+  const [value, setValue] = useState("");
+  const search = useMemo(() => ({ value, setValue }), [value]);
+  return (
+    <WorkspaceSearchContext.Provider value={search}>{children}</WorkspaceSearchContext.Provider>
+  );
+}
+
+/** Standalone view tests retain a local search state; App supplies one shared input. */
+export function useWorkspaceSearch(): WorkspaceSearch {
+  const shared = useContext(WorkspaceSearchContext);
+  const [value, setValue] = useState("");
+  return shared ?? { value, setValue };
+}
+
 export function SidebarToggle() {
   const { sidebarOpen, onToggleSidebar } = useShellNav();
   return (
     <button
       type="button"
-      className="icon-button sidebar-toggle"
+      className="icon-btn sidebar-toggle"
       aria-label={sidebarOpen ? "收起侧边栏" : "展开侧边栏"}
       title={sidebarOpen ? "收起侧边栏" : "展开侧边栏"}
       aria-expanded={sidebarOpen}
@@ -58,19 +73,105 @@ export function SidebarToggle() {
   );
 }
 
-/** 工作区顶栏: sidebar toggle + breadcrumb + view-specific controls. */
-export function Topbar(props: { readonly title: string; readonly children?: ReactNode }) {
-  // The toggle only exists inside the shell (it needs the shell's sidebar
-  // state). A view rendered on its own — as the component tests do — still gets
-  // the prototype's breadcrumb without it.
+export function Topbar({
+  title,
+  settingsOpen,
+  onSettings,
+}: {
+  readonly title: string;
+  readonly settingsOpen: boolean;
+  readonly onSettings: () => void;
+}) {
   const nav = useOptionalShellNav();
+  const search = useWorkspaceSearch();
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(
+    () =>
+      subscribeSearchFocus(() => {
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      }),
+    [],
+  );
+  const directory = title === "歌手" || title === "专辑";
+  const label = title === "歌手" ? "搜索歌手" : title === "专辑" ? "搜索专辑或歌手" : "搜索歌曲";
+  const placeholder = directory ? label : "搜索歌曲、艺人或专辑";
+
   return (
-    <header className="topbar" data-od-id="workspace-topbar">
+    <header className="topbar" data-od-id="workspace-topbar" data-testid="workspace-topbar">
       {nav ? <SidebarToggle /> : null}
       <div className="crumb">
-        <strong>音乐库</strong> / <span>{props.title}</span>
+        <strong>音乐库</strong>
+        <span className="sep" aria-hidden="true">
+          /
+        </span>
+        <span id="topbar-title">{title}</span>
       </div>
-      {props.children}
+      <label className="search header-search" data-testid="search-field">
+        <Icon name="search" />
+        <input
+          ref={inputRef}
+          type="search"
+          placeholder={placeholder}
+          aria-label={label}
+          autoComplete="off"
+          value={search.value}
+          onChange={(event) => search.setValue(event.target.value)}
+          data-testid="search-input"
+        />
+        {search.value ? (
+          <button
+            type="button"
+            className="search-clear-x"
+            aria-label="清除搜索"
+            onClick={() => {
+              search.setValue("");
+              inputRef.current?.focus();
+            }}
+          >
+            <Icon name="close" />
+          </button>
+        ) : null}
+      </label>
+      <button
+        type="button"
+        className="icon-btn"
+        id="topbar-settings"
+        aria-label="设置"
+        title="设置"
+        aria-haspopup="dialog"
+        aria-expanded={settingsOpen}
+        onClick={onSettings}
+        data-testid="topbar-settings"
+      >
+        <Icon name="settingsNut" />
+      </button>
     </header>
+  );
+}
+
+export function LibraryImportButton({
+  importing,
+  readOnly,
+  onImport,
+}: {
+  readonly importing: boolean;
+  readonly readOnly: boolean;
+  readonly onImport: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="tool-button import-button"
+      aria-label="导入"
+      title={readOnly ? "当前音乐库为只读状态" : "导入音乐文件"}
+      aria-busy={importing}
+      disabled={importing || readOnly}
+      onClick={onImport}
+      data-testid="import-button"
+    >
+      <Icon name="import" />
+      <span>{importing ? "正在导入…" : "导入"}</span>
+    </button>
   );
 }

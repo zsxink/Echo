@@ -268,8 +268,7 @@ describe("Sync opt-in guard", () => {
     }
   ).__echoTest;
 
-  // 设置入口住在标题栏条（TitlebarActions），它带 windows/macos 平台门；
-  // jsdom 里预设 platform 数据集让壳层渲染这条带，结束即清除。
+  // Windows 同时挂载自绘窗口控件，覆盖设置按钮的安全区。
   beforeEach(() => {
     document.documentElement.dataset.platform = "windows";
   });
@@ -324,7 +323,7 @@ describe("Sync opt-in guard", () => {
 
     // 同步入口住在 设置 → 同步（应用工具区不再有常驻同步按钮）。未启用时
     // 它必须是只读状态：状态显示「已关闭」，且没有可用的同步操作。
-    fireEvent.click(screen.getByTestId("titlebar-settings"));
+    fireEvent.click(screen.getByTestId("topbar-settings"));
     fireEvent.click(await screen.findByRole("tab", { name: "同步" }));
     expect(await screen.findByTestId("lan-sync-state")).toHaveTextContent("已关闭");
     expect(screen.queryByTestId("lan-sync-now")).not.toBeInTheDocument();
@@ -518,21 +517,19 @@ describe("Collection navigation links (issue #118)", () => {
 });
 
 /**
- * SHELL-IMP 品牌区导入入口 (playlist-search-locate-import 5.2).
+ * SHELL-IMP shared library-toolbar import.
  *
- * The import entry moved from `LibraryWorkspace` up to the shell's brand area,
- * so it must stay rendered under 歌单/歌手/专辑 views — never vanish with the
- * routed view — and stay disabled/hidden for a read-only library.
+ * The import entry is shell-owned and rendered inside every routed library
+ * toolbar, including 歌单/歌手/专辑 views and collection details.
  */
-describe("标题栏导入/设置入口所有视图可用 (SHELL-IMP)", () => {
+describe("共享资料库工具区导入与顶栏设置入口 (SHELL-IMP)", () => {
   const mocks = (
     globalThis as unknown as {
       __echoTest: { setInvoke: (command: string, value: unknown) => void };
     }
   ).__echoTest;
 
-  // 导入/设置入口现在只住在标题栏条（TitlebarActions），它带 windows/macos
-  // 平台门；jsdom 里预设 platform 数据集让壳层渲染这条带，结束即清除。
+  // Windows 同时挂载自绘窗口控件，覆盖顶栏右侧安全区场景。
   beforeEach(() => {
     document.documentElement.dataset.platform = "windows";
   });
@@ -594,10 +591,10 @@ describe("标题栏导入/设置入口所有视图可用 (SHELL-IMP)", () => {
     await screen.findByTestId("workspace");
   }
 
-  it("keeps the import entry in the titlebar strip under the playlist view", async () => {
+  it("keeps the import entry in the shared library toolbar under the playlist view", async () => {
     await activateLibrary();
     await screen.findByText("已有歌曲");
-    expect(screen.getByTestId("titlebar-import")).toBeInTheDocument();
+    expect(screen.getByTestId("import-button")).toBeInTheDocument();
 
     // The sidebar's playlist items carry `role="listitem"` (they live in a
     // `role="list"`); they are not queryable by button role, so click through
@@ -611,23 +608,57 @@ describe("标题栏导入/设置入口所有视图可用 (SHELL-IMP)", () => {
     );
     fireEvent.click(playlistButton);
     await screen.findByTestId("playlist-view");
-    expect(screen.getByTestId("titlebar-import")).toBeInTheDocument();
+    expect(screen.getByTestId("import-button")).toBeInTheDocument();
   });
 
-  it("keeps the import entry in the titlebar strip under the artist directory", async () => {
+  it("keeps the import entry in the shared library toolbar under the artist directory", async () => {
     await activateLibrary();
     await screen.findByText("已有歌曲");
-    expect(screen.getByTestId("titlebar-import")).toBeInTheDocument();
+    expect(screen.getByTestId("import-button")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /^歌手/ }));
     await screen.findByRole("button", { name: "打开歌手 Alice" });
-    expect(screen.getByTestId("titlebar-import")).toBeInTheDocument();
+    expect(screen.getByTestId("import-button")).toBeInTheDocument();
   });
 
-  it("hides the import entry for a read-only library", async () => {
+  it("disables the shared import entry for a read-only library", async () => {
     await activateLibrary(true);
     await screen.findByText("已有歌曲");
-    expect(screen.getByTestId("titlebar-settings")).toBeInTheDocument();
-    expect(screen.queryByTestId("titlebar-import")).not.toBeInTheDocument();
+    expect(screen.getByTestId("topbar-settings")).toBeInTheDocument();
+    expect(screen.getByTestId("import-button")).toBeDisabled();
+    expect(screen.getByTestId("import-button")).toHaveAttribute("title", "当前音乐库为只读状态");
+  });
+
+  it("uses one App-owned workspace topbar with only search and settings actions", async () => {
+    await activateLibrary();
+    await screen.findByText("已有歌曲");
+    const workspace = screen.getByTestId("workspace");
+    const topbar = screen.getByTestId("workspace-topbar");
+    expect(workspace.firstElementChild).toBe(topbar);
+    expect(topbar.querySelectorAll('[data-testid="search-input"]')).toHaveLength(1);
+    expect(topbar.querySelectorAll("kbd")).toHaveLength(0);
+    expect(topbar.querySelector('[data-testid="import-button"]')).toBeNull();
+    expect(topbar.querySelector(".titlebar-actions")).toBeNull();
+    expect(
+      Array.from(topbar.querySelectorAll("button")).map((button) =>
+        button.getAttribute("data-testid"),
+      ),
+    ).toEqual(["sidebar-toggle", "topbar-settings"]);
+    expect(
+      screen
+        .getByTestId("search-input")
+        .compareDocumentPosition(screen.getByTestId("topbar-settings")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("renders import inside the current library toolbar instead of the topbar or brand", async () => {
+    await activateLibrary();
+    await screen.findByText("已有歌曲");
+    const importButton = screen.getByTestId("import-button");
+    expect(importButton.closest(".library-tools")).not.toBeNull();
+    expect(importButton.closest(".topbar")).toBeNull();
+    expect(importButton.closest(".brand-area")).toBeNull();
+    expect(screen.getByTestId("brand-area").querySelectorAll("button")).toHaveLength(0);
   });
 });

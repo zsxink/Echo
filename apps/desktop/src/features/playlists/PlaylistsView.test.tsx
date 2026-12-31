@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PlaylistsView } from "./PlaylistsView";
 import type { SongView } from "../../ipc/ipc-types.generated";
 import { ToastView } from "../../app/ToastView";
+import { Topbar, WorkspaceSearchProvider } from "../../app/shell";
 import { playerStore } from "../../player/playerStore";
 
 // `assetUrl` and `fireAndForget` are part of the surface the row menu and the
@@ -103,14 +104,11 @@ function renderView(
     />
   );
   return render(
-    withToast ? (
-      <>
-        {view}
-        <ToastView />
-      </>
-    ) : (
-      view
-    ),
+    <WorkspaceSearchProvider>
+      <Topbar title="深夜" settingsOpen={false} onSettings={() => {}} />
+      {view}
+      {withToast ? <ToastView /> : null}
+    </WorkspaceSearchProvider>,
   );
 }
 
@@ -282,13 +280,16 @@ describe("PlaylistsView (task 10.9)", () => {
     expect(screen.getByTestId("selection-mode-button")).toHaveAttribute("aria-pressed", "true");
 
     rerender(
-      <PlaylistsView
-        playlistId="pl-2"
-        title="通勤"
-        root=""
-        existingNames={["深夜", "通勤"]}
-        readOnly={false}
-      />,
+      <WorkspaceSearchProvider>
+        <Topbar title="通勤" settingsOpen={false} onSettings={() => {}} />
+        <PlaylistsView
+          playlistId="pl-2"
+          title="通勤"
+          root=""
+          existingNames={["深夜", "通勤"]}
+          readOnly={false}
+        />
+      </WorkspaceSearchProvider>,
     );
 
     await waitFor(() =>
@@ -641,7 +642,7 @@ describe("PlaylistsView — 歌单内搜索 (PLA-SRCH)", () => {
     renderView();
     await screen.findByTestId("song-row-song-1");
 
-    const searchInput = within(screen.getByTestId("playlist-search-field")).getByRole("searchbox");
+    const searchInput = within(screen.getByTestId("search-field")).getByRole("searchbox");
     fireEvent.change(searchInput, { target: { value: "晴天" } });
 
     await waitFor(() =>
@@ -670,7 +671,7 @@ describe("PlaylistsView — 歌单内搜索 (PLA-SRCH)", () => {
     renderView();
     await screen.findByTestId("song-row-song-1");
 
-    const searchInput = within(screen.getByTestId("playlist-search-field")).getByRole("searchbox");
+    const searchInput = within(screen.getByTestId("search-field")).getByRole("searchbox");
     fireEvent.change(searchInput, { target: { value: "晴天" } });
     await waitFor(() => expect(screen.queryByTestId("song-row-song-2")).not.toBeInTheDocument());
 
@@ -697,27 +698,28 @@ describe("PlaylistsView — 歌单内搜索 (PLA-SRCH)", () => {
     const { rerender } = renderView();
     await screen.findByTestId("song-row-song-1");
 
-    const searchInput = within(screen.getByTestId("playlist-search-field")).getByRole("searchbox");
+    const searchInput = within(screen.getByTestId("search-field")).getByRole("searchbox");
     fireEvent.change(searchInput, { target: { value: "晴天" } });
     await waitFor(() => expect(screen.queryByTestId("song-row-song-2")).not.toBeInTheDocument());
     expect(searchInput).toHaveValue("晴天");
 
     rerender(
-      <PlaylistsView
-        playlistId="pl-2"
-        title="通勤"
-        root=""
-        existingNames={["深夜", "通勤"]}
-        readOnly={false}
-      />,
+      <WorkspaceSearchProvider>
+        <Topbar title="通勤" settingsOpen={false} onSettings={() => {}} />
+        <PlaylistsView
+          playlistId="pl-2"
+          title="通勤"
+          root=""
+          existingNames={["深夜", "通勤"]}
+          readOnly={false}
+        />
+      </WorkspaceSearchProvider>,
     );
 
     // 通勤 opens with an empty search box and its full member list — the
     // transient “pl-2 + 晴天” request the switch itself issues is dropped by
     // the search request counter, so only the empty-query state commits.
-    const switchedInput = within(screen.getByTestId("playlist-search-field")).getByRole(
-      "searchbox",
-    );
+    const switchedInput = within(screen.getByTestId("search-field")).getByRole("searchbox");
     await waitFor(() => expect(switchedInput).toHaveValue(""));
     await waitFor(() => screen.findByTestId("song-row-song-2"));
     expect(screen.getByTestId("song-row-song-1")).toBeInTheDocument();
@@ -732,7 +734,7 @@ describe("PlaylistsView — 歌单内搜索 (PLA-SRCH)", () => {
     renderView();
     await screen.findByTestId("song-row-song-1");
 
-    const searchInput = within(screen.getByTestId("playlist-search-field")).getByRole("searchbox");
+    const searchInput = within(screen.getByTestId("search-field")).getByRole("searchbox");
     fireEvent.change(searchInput, { target: { value: "不存在" } });
 
     await waitFor(() => expect(screen.getByTestId("list-empty")).toBeInTheDocument());
@@ -790,7 +792,7 @@ describe("PlaylistsView — 歌单内搜索 (PLA-SRCH)", () => {
     renderView();
     await screen.findByTestId("song-row-song-1");
 
-    const searchInput = within(screen.getByTestId("playlist-search-field")).getByRole("searchbox");
+    const searchInput = within(screen.getByTestId("search-field")).getByRole("searchbox");
     fireEvent.change(searchInput, { target: { value: "周杰伦" } });
     await screen.findByTestId("song-row-song-1");
 
@@ -815,7 +817,7 @@ describe("PlaylistsView — 歌单内搜索 (PLA-SRCH)", () => {
     renderView();
     await screen.findByTestId("song-row-song-1");
 
-    const searchInput = within(screen.getByTestId("playlist-search-field")).getByRole("searchbox");
+    const searchInput = within(screen.getByTestId("search-field")).getByRole("searchbox");
     fireEvent.change(searchInput, { target: { value: "周杰伦" } });
     await screen.findByTestId("song-row-song-1");
 
@@ -865,7 +867,7 @@ describe("PlaylistsView — 歌单内搜索 (PLA-SRCH)", () => {
     renderView();
     await screen.findByTestId("song-row-song-1");
 
-    const searchInput = within(screen.getByTestId("playlist-search-field")).getByRole("searchbox");
+    const searchInput = within(screen.getByTestId("search-field")).getByRole("searchbox");
     fireEvent.change(searchInput, { target: { value: "周杰伦" } });
     await screen.findByTestId("song-row-song-1");
 
@@ -924,7 +926,7 @@ describe("PlaylistsView — 歌单内搜索 (PLA-SRCH)", () => {
     renderView();
     await screen.findByTestId("song-row-song-1");
 
-    const searchInput = within(screen.getByTestId("playlist-search-field")).getByRole("searchbox");
+    const searchInput = within(screen.getByTestId("search-field")).getByRole("searchbox");
     fireEvent.change(searchInput, { target: { value: "周杰伦" } });
     await screen.findByTestId("song-row-song-1");
 

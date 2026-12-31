@@ -1,18 +1,16 @@
 /**
  * Playlist content view (task 10.9).
  *
- * A playlist is *the same workspace view* the prototype shows for 全部歌曲 —
- * `header.topbar` + `main.content` + `.library-view` (`.library-head` with the
- * playlist title, its member count and the view tools, then the shared
- * `.table-wrap` song table). It used to sit inside its own `.workspace` grid,
- * which is why it read as a different application.
+ * A playlist is the same content view as 全部歌曲: `main.content` +
+ * `.library-view`, below the App-level shared topbar. The toolbar contains the
+ * playlist title, member count, view tools and shared import action.
  *
  * Playlist-level actions live in `.library-tools` as prototype `.tool-button`s
  * (编辑歌单 / 删除歌单), matching the standalone prototype. Deleting a playlist
  * never deletes a song file.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { BridgeError, bridge } from "../../bridge";
 import { usePlayerSnapshot } from "../../player/playerStore";
@@ -44,9 +42,8 @@ import { PlaylistNameDialog } from "./PlaylistNameDialog";
 import { AddToPlaylistDialog } from "./AddToPlaylistDialog";
 import { Icon } from "../../app/Icon";
 import type { MenuAnchor } from "../library";
-import { Topbar } from "../../app/shell";
+import { useWorkspaceSearch } from "../../app/shell";
 import { notify } from "../../app/toast";
-import { subscribeSearchFocus } from "../../app/searchFocus";
 
 export interface PlaylistsViewProps {
   readonly playlistId: string;
@@ -63,6 +60,7 @@ export interface PlaylistsViewProps {
   readonly onDeleted?: () => void;
   /** A playlist mutation landed; the shell re-reads the sidebar list. */
   readonly onLibraryChanged?: () => void;
+  readonly importAction?: ReactNode;
 }
 
 export function PlaylistsView({
@@ -76,15 +74,13 @@ export function PlaylistsView({
   readOnly,
   onDeleted,
   onLibraryChanged,
+  importAction,
 }: PlaylistsViewProps) {
   const [members, setMembers] = useState<readonly SongView[]>([]);
   const [catalogRevision, setCatalogRevision] = useState(0);
   const [sort, setSort] = useStoredSongSort(`playlist:${playlistId}`);
   const [name, setName] = useState(title);
-  const [searchText, setSearchText] = useState("");
-  // 视图 → 搜索（Cmd+F，issue #73）聚焦歌单详情自己的搜索框。
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => subscribeSearchFocus(() => searchInputRef.current?.focus()), []);
+  const { value: searchText, setValue: setSearchText } = useWorkspaceSearch();
   const [searching, setSearching] = useState(false);
   // 歌单内搜索（playlist-search-locate-import）：非空搜索词由后端 `search`
   // 命令在“当前歌单”范围内分页返回；空词时 `searched` 为 null，视图回退到
@@ -388,19 +384,6 @@ export function PlaylistsView({
 
   return (
     <>
-      <Topbar title={name}>
-        <label className="search" data-testid="playlist-search-field">
-          <Icon name="search" />
-          <input
-            ref={searchInputRef}
-            type="search"
-            placeholder="搜索歌曲、艺人或专辑"
-            value={searchText}
-            onChange={(event) => setSearchText(event.target.value)}
-          />
-        </label>
-      </Topbar>
-
       <main className="content">
         <div className="library-view" data-testid="playlist-view">
           <div className="library-head">
@@ -420,6 +403,7 @@ export function PlaylistsView({
               />
               <LocateButton onClick={onLocate} />
               <SelectionModeButton active={selectionMode} onToggle={toggleSelectionMode} />
+              {importAction}
               <button
                 type="button"
                 className="tool-button"

@@ -16,7 +16,7 @@
 
 ## 3. 默认界面垂直迁移
 
-- [ ] 3.1 按新原型迁移 `App.tsx` 的侧栏、52px 工作区顶栏和常驻框架，顶栏仅保留面包屑/搜索/设置，导入迁入所有视图共享的资料库工具区；运行 `pnpm --dir apps/desktop test -- src/app/App.test.tsx src/app/TitlebarActions.test.tsx src/app/WindowControls.test.tsx`，更新位置断言并验证 macOS/Windows 安全区不重叠、搜索无快捷键提示。
+- [x] 3.1 按新原型迁移 `App.tsx` 的侧栏、52px 工作区顶栏和常驻框架，顶栏仅保留面包屑/搜索/设置，导入迁入所有视图共享的资料库工具区；运行 `pnpm --dir apps/desktop test -- src/app/App.test.tsx src/app/TitlebarActions.test.tsx src/app/WindowControls.test.tsx`，更新位置断言并验证 macOS/Windows 安全区不重叠、搜索无快捷键提示。
 - [ ] 3.2 迁移歌曲表格、歌手/专辑目录、歌单表面、搜索、排序、多选、定位、空态和批量菜单样式，保持 UUID、分页、虚拟列表、选择集和导航行为不变；运行 `pnpm --dir apps/desktop test -- src/features/library/ src/features/playlists/`，并用 50k mock 曲库滚动确认窗口化行数没有退化。
 - [ ] 3.3 迁移常驻播放栏、进度/音量、当前播放区、队列与音效浮层的默认视觉：副标题仅歌手、独立歌手链接、来源返回、进度/音量填充与 10px 圆钮遵循注意事项，保持传输命令、面板互斥和队列窗口化；运行 `pnpm --dir apps/desktop test -- src/features/player/PlayerBar.test.tsx src/features/player/QueuePanel.test.tsx src/features/player/EffectsPanel.test.tsx`。
 - [ ] 3.4 迁移设置、确认、Toast、文件投放层和 ≤1100/760px 响应式布局，逐一核对键盘焦点、Escape 分层、可读名称与窄屏滚动；运行 `pnpm --dir apps/desktop test -- src/app/accessibility.test.tsx src/app/overlays.test.tsx src/app/narrow.test.tsx src/app/FileDropOverlay.test.tsx` 和 axe 检查。

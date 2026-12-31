@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { ToastView } from "../../app/ToastView";
+import { Topbar, WorkspaceSearchProvider } from "../../app/shell";
 import { LibraryWorkspace } from "./LibraryWorkspace";
 
 const mocks = (
@@ -37,10 +38,11 @@ const SONGS = [
 
 function renderWorkspace() {
   return render(
-    <>
+    <WorkspaceSearchProvider>
+      <Topbar title="全部歌曲" settingsOpen={false} onSettings={() => {}} />
       <LibraryWorkspace view="all" title="全部歌曲" root="root-1" readOnly={false} />
       <ToastView />
-    </>,
+    </WorkspaceSearchProvider>,
   );
 }
 

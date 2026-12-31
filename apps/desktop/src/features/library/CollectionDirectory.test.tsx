@@ -6,6 +6,7 @@ import { CollectionDirectory } from "./CollectionDirectory";
 import { invalidateLibrary } from "./libraryInvalidation";
 import { playerStore } from "../../player/playerStore";
 import { ToastView } from "../../app/ToastView";
+import { Topbar, WorkspaceSearchProvider } from "../../app/shell";
 
 /** The last `catalog_collections` request the directory issued. The fixed
  * return-value mock cannot emulate filtering, so “未被旧词过滤” is asserted on
@@ -44,7 +45,12 @@ describe("CollectionDirectory", () => {
       },
     ]);
 
-    const { rerender, unmount } = render(<CollectionDirectory kind="artist" root="root-1" />);
+    const { rerender, unmount } = render(
+      <WorkspaceSearchProvider>
+        <Topbar title="歌手" settingsOpen={false} onSettings={() => {}} />
+        <CollectionDirectory kind="artist" root="root-1" />
+      </WorkspaceSearchProvider>,
+    );
     const artistCards = () =>
       screen.getAllByRole("button", { name: /打开歌手/ }).map((button) => button.textContent);
     await screen.findByRole("button", { name: /打开歌手 Alpha/ });
@@ -66,7 +72,12 @@ describe("CollectionDirectory", () => {
       { kind: "album", artistKey: "a", albumKey: "z", artist: "A", name: "Zulu", songCount: 1 },
       { kind: "album", artistKey: "a", albumKey: "a", artist: "A", name: "Alpha", songCount: 5 },
     ]);
-    rerender(<CollectionDirectory kind="album" root="root-1" />);
+    rerender(
+      <WorkspaceSearchProvider>
+        <Topbar title="专辑" settingsOpen={false} onSettings={() => {}} />
+        <CollectionDirectory kind="album" root="root-1" />
+      </WorkspaceSearchProvider>,
+    );
     const albumCards = () =>
       screen.getAllByRole("button", { name: /打开专辑/ }).map((button) => button.textContent);
     await screen.findByRole("button", { name: /打开专辑 Alpha/ });
@@ -94,7 +105,12 @@ describe("CollectionDirectory", () => {
         songCount: 1,
       },
     ]);
-    rerender(<CollectionDirectory kind="artist" root="root-1" />);
+    rerender(
+      <WorkspaceSearchProvider>
+        <Topbar title="歌手" settingsOpen={false} onSettings={() => {}} />
+        <CollectionDirectory kind="artist" root="root-1" />
+      </WorkspaceSearchProvider>,
+    );
     await screen.findByRole("button", { name: /打开歌手 Beta/ });
     expect(artistCards()[0]).toContain("Beta");
     unmount();
@@ -126,7 +142,12 @@ describe("CollectionDirectory", () => {
       },
     ]);
 
-    render(<CollectionDirectory kind="artist" root="root-1" />);
+    render(
+      <WorkspaceSearchProvider>
+        <Topbar title="歌手" settingsOpen={false} onSettings={() => {}} />
+        <CollectionDirectory kind="artist" root="root-1" />
+      </WorkspaceSearchProvider>,
+    );
 
     const card = await screen.findByRole("button", { name: /打开.*Alice/ });
     expect(card.querySelector("img")?.getAttribute("src")).toBe("cover://cv1-alice?s=list");
@@ -175,7 +196,12 @@ describe("CollectionDirectory", () => {
         hasCustomCover: true,
       },
     ]);
-    const { rerender } = render(<CollectionDirectory kind="artist" root="root-1" />);
+    const { rerender } = render(
+      <WorkspaceSearchProvider>
+        <Topbar title="歌手" settingsOpen={false} onSettings={() => {}} />
+        <CollectionDirectory kind="artist" root="root-1" />
+      </WorkspaceSearchProvider>,
+    );
     await screen.findByRole("button", { name: /打开.*Alice/ });
 
     mockCommand("catalog_collections", [
@@ -190,7 +216,12 @@ describe("CollectionDirectory", () => {
         hasCustomCover: false,
       },
     ]);
-    rerender(<CollectionDirectory kind="album" root="root-1" />);
+    rerender(
+      <WorkspaceSearchProvider>
+        <Topbar title="专辑" settingsOpen={false} onSettings={() => {}} />
+        <CollectionDirectory kind="album" root="root-1" />
+      </WorkspaceSearchProvider>,
+    );
 
     // Synchronously after the switch the artist cards must already be gone —
     // the refetch lands later, and a failed refetch must never resurrect the
@@ -217,7 +248,12 @@ describe("CollectionDirectory", () => {
         songCount: 1,
       },
     ]);
-    const { rerender } = render(<CollectionDirectory kind="artist" root="root-1" />);
+    const { rerender } = render(
+      <WorkspaceSearchProvider>
+        <Topbar title="歌手" settingsOpen={false} onSettings={() => {}} />
+        <CollectionDirectory kind="artist" root="root-1" />
+      </WorkspaceSearchProvider>,
+    );
     await screen.findByRole("button", { name: /打开歌手 Alice/ });
 
     fireEvent.change(screen.getByPlaceholderText("搜索歌手"), { target: { value: "Alice" } });
@@ -243,7 +279,12 @@ describe("CollectionDirectory", () => {
         songCount: 1,
       },
     ]);
-    rerender(<CollectionDirectory kind="album" root="root-1" />);
+    rerender(
+      <WorkspaceSearchProvider>
+        <Topbar title="专辑" settingsOpen={false} onSettings={() => {}} />
+        <CollectionDirectory kind="album" root="root-1" />
+      </WorkspaceSearchProvider>,
+    );
 
     // The term belongs to the directory being left: the album directory opens
     // with an empty box, and its query carries no leftover artist term (the
@@ -279,7 +320,12 @@ describe("CollectionDirectory", () => {
         relativePath: "first.flac",
       },
     ]);
-    const { rerender } = render(<CollectionDirectory kind="artist" root="root-1" />);
+    const { rerender } = render(
+      <WorkspaceSearchProvider>
+        <Topbar title="歌手" settingsOpen={false} onSettings={() => {}} />
+        <CollectionDirectory kind="artist" root="root-1" />
+      </WorkspaceSearchProvider>,
+    );
     fireEvent.click(await screen.findByRole("button", { name: /打开歌手 Alice/ }));
     await screen.findByText("First song");
 
@@ -295,7 +341,12 @@ describe("CollectionDirectory", () => {
         hasCustomCover: false,
       },
     ]);
-    rerender(<CollectionDirectory kind="album" root="root-1" />);
+    rerender(
+      <WorkspaceSearchProvider>
+        <Topbar title="专辑" settingsOpen={false} onSettings={() => {}} />
+        <CollectionDirectory kind="album" root="root-1" />
+      </WorkspaceSearchProvider>,
+    );
 
     // The open artist must not swallow the album directory's refetch: the two
     // queries (directory vs. detail songs) are independent, so a late detail
@@ -315,11 +366,21 @@ describe("CollectionDirectory", () => {
         hasCustomCover: false,
       },
     ]);
-    const { rerender } = render(<CollectionDirectory kind="artist" root="root-1" />);
+    const { rerender } = render(
+      <WorkspaceSearchProvider>
+        <Topbar title="歌手" settingsOpen={false} onSettings={() => {}} />
+        <CollectionDirectory kind="artist" root="root-1" />
+      </WorkspaceSearchProvider>,
+    );
     await screen.findByRole("button", { name: /打开.*Alice/ });
 
     mockCommand("catalog_collections", new Error("catalog_collections failed"));
-    rerender(<CollectionDirectory kind="album" root="root-1" />);
+    rerender(
+      <WorkspaceSearchProvider>
+        <Topbar title="专辑" settingsOpen={false} onSettings={() => {}} />
+        <CollectionDirectory kind="album" root="root-1" />
+      </WorkspaceSearchProvider>,
+    );
 
     await screen.findByText("加载目录失败，请重试");
     expect(screen.queryByRole("button", { name: /打开.*Alice/ })).not.toBeInTheDocument();
@@ -405,7 +466,12 @@ describe("CollectionDirectory — 聚合详情定位 (DIR-LOC)", () => {
   it("offers the locate control only in the opened collection detail", async () => {
     mockCommand("catalog_collections", [album]);
     mockCommand("catalog_collection_songs", [SONG]);
-    render(<CollectionDirectory kind="album" root="root-1" />);
+    render(
+      <WorkspaceSearchProvider>
+        <Topbar title="专辑" settingsOpen={false} onSettings={() => {}} />
+        <CollectionDirectory kind="album" root="root-1" />
+      </WorkspaceSearchProvider>,
+    );
     // The card grid has no song list — no locate control yet.
     expect(screen.queryByTestId("locate-song")).not.toBeInTheDocument();
 
@@ -502,7 +568,12 @@ describe("CollectionDirectory — 歌曲链接跳转目标 (issue #118)", () => 
     mockCommand("catalog_collections", [OTHER_ARTIST, ARTIST]);
     mockCommand("catalog_collection_songs", [SONG]);
     const onTargetConsumed = vi.fn();
-    const { rerender } = render(<CollectionDirectory kind="artist" root="root-1" />);
+    const { rerender } = render(
+      <WorkspaceSearchProvider>
+        <Topbar title="歌手" settingsOpen={false} onSettings={() => {}} />
+        <CollectionDirectory kind="artist" root="root-1" />
+      </WorkspaceSearchProvider>,
+    );
 
     // The user had typed a filter that excludes 周杰伦 before clicking a link.
     const search = screen.getByRole("searchbox", { name: "搜索歌手" });

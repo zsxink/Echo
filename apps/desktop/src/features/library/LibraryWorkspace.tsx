@@ -1,19 +1,17 @@
 /**
- * Library workspace: 工作区顶栏 + 音乐库工具栏 + 歌曲列表 (task 10.4 / 10.5 / 10.6).
+ * Library workspace: 音乐库工具栏 + 歌曲列表 (task 10.4 / 10.5 / 10.6).
  *
- * Reproduces the prototype's `.workspace` (topbar → content → library-view):
- *   topbar      面包屑 · 搜索 · 导入
- *   library-head 当前视图标题 + 计数 + 排序方式（图标按钮 + 排序菜单）
+ * The App-level shared topbar owns search; this view owns its query behavior.
+ *   library-head 当前视图标题 + 计数 + 排序方式 + 共享导入
  *   table-wrap   歌曲表格（`.track-table`）
  *
  * It owns the search text, this view's persisted sort, selection, row/batch
  * action menus, and the import / add-to-playlist dialogs.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { bridge } from "../../bridge";
-import { subscribeSearchFocus } from "../../app/searchFocus";
 import { usePlayerSnapshot } from "../../player/playerStore";
 import type { SongView } from "../../ipc/ipc-types.generated";
 import { formatSongSort, type LibraryViewKind } from "./types";
@@ -34,9 +32,8 @@ import { SongSortControl } from "./SongSortControl";
 import { useStoredSongSort } from "./sortPreferences";
 import { useLocateSong } from "./useLocateSong";
 import { LocateButton } from "./LocateButton";
-import { Icon } from "../../app/Icon";
 import { notify } from "../../app/toast";
-import { Topbar } from "../../app/shell";
+import { useWorkspaceSearch } from "../../app/shell";
 
 interface LibraryWorkspaceProps {
   readonly view: LibraryViewKind;
@@ -45,6 +42,7 @@ interface LibraryWorkspaceProps {
   readonly readOnly: boolean;
   /** A mutation the sidebar also reflects (playlist membership, imports). */
   readonly onLibraryChanged?: () => void;
+  readonly importAction?: ReactNode;
 }
 
 export function LibraryWorkspace({
@@ -53,12 +51,9 @@ export function LibraryWorkspace({
   root,
   readOnly,
   onLibraryChanged,
+  importAction,
 }: LibraryWorkspaceProps) {
-  const [search, setSearch] = useState("");
-  // 视图 → 搜索（Cmd+F，issue #73）聚焦当前视图自己的搜索框：只有被路由的
-  // 视图订阅生效，所以一次请求恰好聚焦一个输入。
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => subscribeSearchFocus(() => searchInputRef.current?.focus()), []);
+  const { value: search, setValue: setSearch } = useWorkspaceSearch();
   const [sort, setSort] = useStoredSongSort(view);
   // The menu is anchored to the `.song-more` control that opened it, as the
   // prototype does — never to a fixed corner. The shared controller owns the
@@ -194,21 +189,6 @@ export function LibraryWorkspace({
 
   return (
     <>
-      <Topbar title={title}>
-        <label className="search" data-testid="search-field">
-          <Icon name="search" />
-          <input
-            ref={searchInputRef}
-            type="search"
-            placeholder="搜索歌曲、艺人或专辑"
-            aria-label="搜索歌曲"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            data-testid="search-input"
-          />
-        </label>
-      </Topbar>
-
       <main className="content" data-testid="library-workspace">
         <div className="library-view">
           <div className="library-head">
@@ -222,6 +202,7 @@ export function LibraryWorkspace({
               {showSort ? <SongSortControl sort={sort} onChange={setSort} /> : null}
               <LocateButton onClick={onLocate} />
               <SelectionModeButton active={selectionMode} onToggle={toggleSelectionMode} />
+              {importAction}
             </div>
           </div>
 

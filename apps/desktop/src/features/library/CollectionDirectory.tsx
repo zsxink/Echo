@@ -11,11 +11,11 @@
  * 收藏 / 删除 — behaves identically here.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { bridge } from "../../bridge";
 import { Icon } from "../../app/Icon";
-import { Topbar } from "../../app/shell";
+import { useWorkspaceSearch } from "../../app/shell";
 import { notify } from "../../app/toast";
 import { usePlayerSnapshot } from "../../player/playerStore";
 import type { CatalogCollectionView, SongView } from "../../ipc/ipc-types.generated";
@@ -38,7 +38,6 @@ import { directorySortOptions, type DirectorySortField } from "./types";
 import { useStoredDirectorySort } from "./sortPreferences";
 import { useLocateSong } from "./useLocateSong";
 import { LocateButton } from "./LocateButton";
-import { subscribeSearchFocus } from "../../app/searchFocus";
 import type { CollectionTarget } from "../../app/useAppShell";
 
 export interface CollectionDirectoryProps {
@@ -56,6 +55,8 @@ export interface CollectionDirectoryProps {
   readonly onReturnToSource?: () => void;
   /** Accessible name for the back entry when returning to the source view. */
   readonly returnLabel?: string;
+  readonly importAction?: ReactNode;
+  readonly onTitleChange?: (title: string | null) => void;
 }
 
 export function CollectionDirectory({
@@ -67,11 +68,10 @@ export function CollectionDirectory({
   onTargetConsumed,
   onReturnToSource,
   returnLabel,
+  importAction,
+  onTitleChange,
 }: CollectionDirectoryProps) {
-  const [search, setSearch] = useState("");
-  // 视图 → 搜索（Cmd+F，issue #73）聚焦当前目录视图自己的搜索框。
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => subscribeSearchFocus(() => searchInputRef.current?.focus()), []);
+  const { value: search, setValue: setSearch } = useWorkspaceSearch();
   const [entries, setEntries] = useState<readonly CatalogCollectionView[]>([]);
   const [selected, setSelected] = useState<CatalogCollectionView | null>(null);
   // Whether the open detail came from a link jump (back returns to the source
@@ -328,6 +328,11 @@ export function CollectionDirectory({
       : `${selected.artist} · ${selected.songCount} 首歌曲`
     : null;
 
+  useEffect(() => {
+    onTitleChange?.(detailTitle);
+    return () => onTitleChange?.(null);
+  }, [detailTitle, onTitleChange]);
+
   // The row callbacks are stable: the rows are memoized, so a fresh closure
   // per render would give every visible row a new identity and re-render it
   // (design §2.5).
@@ -353,20 +358,6 @@ export function CollectionDirectory({
 
   return (
     <>
-      <Topbar title={detailTitle}>
-        <label className="search" data-testid="collection-search-field">
-          <Icon name="search" />
-          <input
-            ref={searchInputRef}
-            type="search"
-            placeholder={kind === "artist" ? "搜索歌手" : "搜索专辑或歌手"}
-            aria-label={kind === "artist" ? "搜索歌手" : "搜索专辑"}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </label>
-      </Topbar>
-
       <main className="content" data-testid={`${kind}-directory`}>
         <div className="library-view">
           <div className="library-head">
@@ -394,10 +385,12 @@ export function CollectionDirectory({
               <div className="library-tools">
                 <LocateButton onClick={onLocate} />
                 <SelectionModeButton active={selectionMode} onToggle={toggleSelectionMode} />
+                {importAction}
               </div>
             ) : (
               <div className="library-tools">
                 <SortMenu sort={sort} options={sortOptions} onChange={setSort} />
+                {importAction}
               </div>
             )}
           </div>

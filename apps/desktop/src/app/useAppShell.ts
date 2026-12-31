@@ -164,6 +164,11 @@ export function useAppShell(): AppShell {
   });
   useFocusTrap(sidebarRef, sidebarOpen);
 
+  useEffect(() => {
+    document.body.classList.toggle("sidebar-open", sidebarOpen);
+    return () => document.body.classList.remove("sidebar-open");
+  }, [sidebarOpen]);
+
   const nav: ShellNav = {
     sidebarOpen,
     onToggleSidebar: () => setSidebarOpen((open) => !open),
