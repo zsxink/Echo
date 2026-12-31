@@ -50,6 +50,7 @@ import { CollectionNavigationProvider } from "../features/library";
 import { PlaylistCreateDialog } from "../features/playlists/PlaylistNameDialog";
 import { PlaylistsView } from "../features/playlists/PlaylistsView";
 import { SettingsView } from "../features/settings/SettingsView";
+import { AppearanceProvider, type ResolvedAppearance } from "../features/settings/appearance";
 import { PlayerBar } from "../features/player/PlayerBar";
 import { ImmersivePlayer } from "../features/player/ImmersivePlayer";
 import { QueuePanel } from "../features/player/QueuePanel";
@@ -103,10 +104,17 @@ function libraryViewTitle(view: LibraryViewKind, playlistName: string | null): s
   }
 }
 
-export function App() {
+export function App({ initialAppearance }: { readonly initialAppearance?: ResolvedAppearance }) {
+  return (
+    <AppearanceProvider initialAppearance={initialAppearance}>
+      <AppContent />
+    </AppearanceProvider>
+  );
+}
+
+function AppContent() {
   const [scanIssues, setScanIssues] = useState<readonly ScanIssueDto[]>([]);
   const {
-    theme,
     status,
     libraryView,
     activePlaylistId,
@@ -311,7 +319,6 @@ export function App() {
             className={`app${status.configured ? "" : " app-initial"}`}
             id="app-shell"
             data-testid="echo-shell"
-            data-echo-theme={theme}
           >
             {/* macOS overlay titlebar drag handle — see `.titlebar-drag` in
             app-extras.css. `tauri.conf.json` sets `titleBarStyle: "Overlay"` +

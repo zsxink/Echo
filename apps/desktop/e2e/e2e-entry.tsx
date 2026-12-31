@@ -12,12 +12,8 @@ import { installMockBridge } from "./mock-bridge";
 
 installMockBridge();
 
-// Boot the real app shell (same as main.tsx but guarded so this file can be a
-// module entry on its own).
-import { startPlayerEvents } from "../src/player/playerStore";
-import { App } from "../src/app/App";
-import React from "react";
-import ReactDOM from "react-dom/client";
+// Boot the same startup coordinator as the production entry after installing IPC.
+import { startDesktopApp } from "../src/app/startDesktopApp";
 // Visual layer: keep the same generated, cover-derived and live-host cascade as
 // main.tsx so browser acceptance exercises the production DOM's actual styles.
 import "../src/styles/tokens.css";
@@ -33,7 +29,4 @@ import "../src/styles/live-host.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Echo E2E: #root missing");
-void startPlayerEvents();
-ReactDOM.createRoot(root).render(
-  React.createElement(React.StrictMode, null, React.createElement(App)),
-);
+void startDesktopApp(root);

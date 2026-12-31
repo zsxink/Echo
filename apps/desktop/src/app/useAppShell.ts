@@ -2,8 +2,8 @@
  * App shell data + interaction orchestration (task 6.6).
  *
  * The shell's single job is to compose the routed view, the sidebar/workspace
- * and the floating layers. All of the state it used to hold inline — theme,
- * library status, the active view/playlist, the playlist list, the count-sync
+ * and the floating layers. All of the state it used to hold inline — library
+ * status, the active view/playlist, the playlist list, the count-sync
  * subscription, the global hotkeys and the single Escape-stack `Sidebar` layer
  * with its focus trap — is the "多个 hook 编排" the brief calls out. Pulling it
  * here keeps `App.tsx` to the layout alone and makes the wiring independently
@@ -26,7 +26,6 @@ import {
 import { lanSyncAdapter } from "../features/sync/lanSyncAdapter";
 import { compareSyncStatus } from "../features/sync/syncStatusOrder";
 import type { SyncStatus } from "../ipc/ipc-types.generated";
-import { useTheme } from "../features/settings/useTheme";
 import { useGlobalPlayerHotkeys } from "../player/useGlobalPlayerHotkeys";
 import { OverlayTier, useFocusTrap, useOverlay } from "./overlays";
 import { type ShellNav } from "./shell";
@@ -50,7 +49,6 @@ export interface CollectionSource {
 }
 
 export interface AppShell {
-  readonly theme: string;
   readonly status: LibraryStatus;
   readonly libraryView: LibraryViewKind;
   readonly activePlaylistId: string | null;
@@ -73,7 +71,6 @@ export interface AppShell {
 }
 
 export function useAppShell(): AppShell {
-  const { theme } = useTheme();
   const status = useLibraryStatus();
   const [libraryView, setLibraryView] = useState<LibraryViewKind>("all");
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
@@ -175,7 +172,6 @@ export function useAppShell(): AppShell {
   };
 
   return {
-    theme,
     status,
     libraryView,
     activePlaylistId,

@@ -1,5 +1,5 @@
 /**
- * 设置 (task 10.1 theme UI; close behavior surfaced from the desktop preference).
+ * 设置 (close behavior surfaced from the desktop preference).
  *
  * Reproduces the prototype's `.settings-layer`: a centred `.settings-panel`
  * with a full-height settings sidebar and a right-side `.settings-main` containing
@@ -27,22 +27,9 @@ import { OverlayTier, useFocusTrap, useOverlay } from "../../app/overlays";
 import type { CloseBehavior } from "../../ipc/ipc-types.generated";
 import { invalidateLibrary, ScanReportDialog } from "../library";
 import { useLibraryStatus } from "../workspace";
-import { useTheme, type Theme } from "./useTheme";
 import { LanSyncSettings } from "../sync/LanSyncSettings";
 import { ObjectStoreSyncSettings } from "../sync/ObjectStoreSyncSettings";
 import type { ScanIssueDto } from "../../ipc/ipc-types.generated";
-
-/** Current desktop theme choices; their replacement belongs to the appearance tasks. */
-const THEME_OPTIONS: readonly {
-  readonly value: Theme;
-  readonly swatch: "wine" | "cobalt" | "green";
-  readonly name: string;
-  readonly hint: string;
-}[] = [
-  { value: "cobalt", swatch: "cobalt", name: "深钴蓝", hint: "冷静、专注" },
-  { value: "coral", swatch: "wine", name: "珊瑚玫红", hint: "明快、温暖" },
-  { value: "turquoise", swatch: "green", name: "松石绿", hint: "平衡、舒缓" },
-];
 
 const SETTINGS_MODULES = [
   { id: "general", label: "通用", icon: "sliders" },
@@ -102,7 +89,6 @@ function nextTabIndex(
 }
 
 export function SettingsView({ onClose }: { readonly onClose: () => void }) {
-  const { theme, setTheme } = useTheme();
   const status = useLibraryStatus();
   const [closeBehavior, setCloseBehavior] = useState<CloseBehavior>("background");
   const [choosing, setChoosing] = useState(false);
@@ -180,12 +166,6 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
       current = false;
     };
   }, []);
-
-  function chooseTheme(next: Theme) {
-    // setTheme persists + stamps data-echo-theme; selection semantics update.
-    setTheme(next);
-    showNotice(`${THEME_OPTIONS.find((option) => option.value === next)?.name ?? ""} 已应用`);
-  }
 
   async function chooseClose(next: CloseBehavior) {
     const previous = closeBehavior;
@@ -348,7 +328,7 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
                 >
                   <header className="settings-module-head">
                     <h2>通用</h2>
-                    <p>管理本地音乐库、外观和应用行为。</p>
+                    <p>管理本地音乐库和应用行为。</p>
                   </header>
                   <section className="group-card" aria-labelledby="local-storage-title">
                     <header className="group-card-title">
@@ -407,38 +387,6 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
                       root={status.activeRoot}
                       scanning={status.scanning || rescanning}
                     />
-                  </section>
-                  <section className="group-card" aria-labelledby="legacy-theme-title">
-                    <header className="group-card-title">
-                      <div>
-                        <h3 id="legacy-theme-title">主题</h3>
-                        <p>主题仅影响强调色与主要操作，保持纯白的音乐工作区。</p>
-                      </div>
-                    </header>
-                    <div
-                      className="theme-choices legacy-theme-choices"
-                      role="group"
-                      aria-label="选择主题"
-                    >
-                      {THEME_OPTIONS.map((option) => (
-                        <button
-                          key={option.value}
-                          type="button"
-                          className="legacy-theme-option setting-theme-option"
-                          aria-pressed={option.value === theme}
-                          data-theme={option.value}
-                          data-theme-name={option.name}
-                          data-echo-theme-option={option.value}
-                          onClick={() => chooseTheme(option.value)}
-                        >
-                          <span className={`theme-swatch ${option.swatch}`} />
-                          <span className="theme-option-copy">
-                            <strong>{option.name}</strong>
-                            <span>{option.hint}</span>
-                          </span>
-                        </button>
-                      ))}
-                    </div>
                   </section>
                   <section className="group-card" aria-labelledby="app-behavior-title">
                     <header className="group-card-title">
