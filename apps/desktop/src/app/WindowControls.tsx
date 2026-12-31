@@ -75,7 +75,8 @@ function useWindowMaximized(): boolean {
 /**
  * The Windows-only caption strip. Rendered as the first child of `.app`
  * (after `.titlebar-drag`), fixed to the top-right of the window inside the
- * safe-area strip; styling lives in `.window-controls` (app-extras.css).
+ * safe-area strip; shared styling lives in `shell.css`, with React-only SVG
+ * and close-class supplements in `app-extras.css`.
  */
 export function WindowControls() {
   if (currentPlatform() !== "windows") {

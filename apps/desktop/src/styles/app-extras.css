@@ -1,153 +1,43 @@
-/* Small implementation-only additions on top of the prototype stylesheet layer.
+/* Live-application supplements to the generated prototype cascade.
  *
- * Everything visual comes from the extracted prototype CSS (tokens / shell /
- * library / player / responsive). The prototype now includes first-launch,
- * unavailable-library and desktop lyrics-focus previews. This file holds the
- * remaining states that depend on real library data:
- *
- *  - 真实曲库中的只读状态、缺失歌曲状态和后台查询状态。
- *  - 真实曲库状态: a missing / pending-delete song must stay visible and
- *    unplayable, so the prototype's `.track-row` gains two explicit modifiers.
- *  - 列表加载/错误横幅: paged loading and a recoverable query failure.
- *  - `.sr-only`: accessibility helper.
+ * Scope: real library/sync states, data-dense object-store panels, artwork
+ * crossfades and React-only platform class names. Prototype visuals, theme
+ * patches, titlebar actions, legacy progress thumbs and lyric behavior do not
+ * belong here.
  */
 
-/* --- accessibility helper ------------------------------------------------- */
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
+/* Geometry aliases shared with data-dense panels and effects.css. Color values
+ * always come from the generated semantic token layer. */
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --text-2xs: 10px;
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-base: 16px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 32px;
+  --font-body: var(--font-sans);
+  --font-display: var(--font-sans);
+  --leading-tight: 1.08;
+  --leading-relaxed: 1.65;
+  --tracking-display: -0.018em;
+  --radius-sm: var(--r-xs);
+  --radius-md: var(--r-md);
+  --radius-lg: 16px;
+  --radius-pill: var(--r-pill);
+  --elev-raised: var(--shadow-menu);
+  --accent-soft: var(--surface-warm);
 }
 
-/* WebKit repaints a large backing surface as the native thumb advances.
- * Composite the same 12px thumb while playing and let the native range draw
- * itself on interaction. The range always handles input and accessibility. */
-.progress-thumb {
-  display: none;
-}
-
-@media (forced-colors: none) {
-  :root[data-platform="macos"] .playerbar[data-playing="true"] .progress-fill {
-    will-change: transform;
-  }
-
-  :root[data-platform="macos"]
-    .playerbar[data-playing="true"]
-    .progress:enabled:not(:hover, :focus-visible, :active) {
-    opacity: 0;
-  }
-
-  :root[data-platform="macos"]
-    .playerbar[data-playing="true"]
-    .progress:enabled:not(:hover, :focus-visible, :active)
-    + .progress-thumb {
-    display: block;
-    position: absolute;
-    top: -2px;
-    left: 0;
-    width: calc(100% - 12px);
-    height: 12px;
-    pointer-events: none;
-    will-change: transform;
-  }
-
-  .progress-thumb::before {
-    content: "";
-    display: block;
-    box-sizing: border-box;
-    width: 12px;
-    height: 12px;
-    border: 2px solid var(--bg);
-    background: var(--accent);
-    border-radius: 50%;
-    box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent), var(--border) 62%);
-  }
-
-  body.player-mode-open .progress-thumb::before {
-    background: var(--accent-strong);
-  }
-}
-
-/* --- real-library states the prototype's sample data never shows ---------- */
-.track-row.is-missing,
-.track-row.is-pending-delete {
-  cursor: default;
-}
-.track-row.is-missing .track-title,
-.track-row.is-pending-delete .track-title {
-  color: var(--muted);
-}
-.availability-tag {
-  margin-left: var(--space-2);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--warn);
-  border-radius: var(--radius-pill);
-  color: var(--warn);
-  font: 500 var(--text-xs)/1.6 var(--font-mono);
-  white-space: nowrap;
-}
-.track-row.is-pending-delete .availability-tag {
-  border-color: var(--danger);
-  color: var(--danger);
-}
-
-/* --- paged load / recoverable query failure ------------------------------ */
-.list-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--fg-2);
-  font-size: var(--text-sm);
-}
-.list-banner.is-error {
-  border-color: var(--danger);
-  color: var(--danger);
-}
-.list-status {
-  padding: var(--space-12) var(--space-5);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-3);
-  text-align: center;
-  color: var(--fg-2);
-}
-.list-status.is-error {
-  color: var(--danger);
-}
-.list-status p {
-  margin: 0;
-}
-
-/* 内置封面 (内置优先): a real cover fills the same round slot the
- * vinyl placeholder draws; the placeholder's centre-hole ring is dropped
- * because it would read as a stray circle on top of artwork. */
-.mini-cover.has-image {
-  overflow: hidden;
-}
-.mini-cover.has-image::after {
-  display: none;
-}
-.mini-cover img {
-  width: 100%;
-  height: 100%;
-  display: block;
-  object-fit: cover;
-  border-radius: 50%;
-}
-
-/* --- settings: real desktop preference rows ------------------------------ */
+/* Real desktop preference choices and sync conflict data. */
 .setting-choices {
   display: flex;
   flex-wrap: wrap;
@@ -169,6 +59,17 @@
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--fg);
+}
+.setting-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--fg-2);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.setting-choice input {
+  accent-color: var(--accent);
 }
 .sync-conflicts {
   display: grid;
@@ -216,27 +117,17 @@
   overflow-wrap: anywhere;
   font-size: var(--text-xs);
 }
-.setting-choice {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--fg-2);
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-.setting-choice input {
-  accent-color: var(--accent);
-}
-.settings-note {
-  margin: var(--space-2) 0 0;
-  color: var(--success);
-  font-size: var(--text-sm);
-}
 
-/* --- object-store library sync ------------------------------------------- */
-.object-store-sync {
+/* Object-store data and maintenance surfaces not represented by demo cards. */
+.object-store-sync,
+.object-store-panel,
+.object-store-config,
+.object-store-advanced,
+.object-store-preview,
+.object-store-subsection {
   display: grid;
   gap: var(--space-3);
+  min-width: 0;
 }
 .object-store-status-head {
   display: flex;
@@ -245,7 +136,7 @@
   gap: var(--space-2);
 }
 .object-store-status-head strong {
-  font-size: var(--text-md);
+  font-size: var(--text-sm);
 }
 .object-store-buckets {
   display: grid;
@@ -270,8 +161,6 @@
   overflow-wrap: anywhere;
 }
 .object-store-panel {
-  display: grid;
-  gap: var(--space-3);
   padding-top: var(--space-3);
   border-top: 1px solid var(--border);
 }
@@ -294,9 +183,7 @@
 .object-store-advanced,
 .object-store-preview,
 .object-store-subsection {
-  display: grid;
   gap: var(--space-2);
-  min-width: 0;
 }
 .object-store-config {
   padding: var(--space-3);
@@ -369,33 +256,15 @@
   border-radius: var(--radius-sm);
 }
 .object-store-mono {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
-@media (max-width: 760px) {
-  .object-store-buckets,
-  .object-store-space,
-  .object-store-two-col,
-  .object-store-form-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 .playlist-row-actions {
   display: flex;
   align-items: center;
   gap: var(--space-2);
 }
-/* --- song action menu: inline failure ------------------------------------ */
-.menu-error {
-  margin: var(--space-2) 0 0;
-  padding: 0 var(--space-3);
-  color: var(--danger);
-  font-size: var(--text-xs);
-}
-
-/* --- dialogs that carry real import / playlist results ------------------- */
 .dialog-summary {
   margin: 0 0 var(--space-3);
   color: var(--fg-2);
@@ -403,11 +272,6 @@
 }
 .dialog-results {
   list-style: none;
-  margin: 0 0 var(--space-4);
-  padding: 0;
-  max-height: 260px;
-  overflow-y: auto;
-  font-size: var(--text-sm);
 }
 .dialog-results li {
   padding: 3px 0;
@@ -427,27 +291,7 @@
   font-size: var(--text-xs);
 }
 
-/* --- immersive player: embedded artwork as the record label ---------------
- *
- * 内置优先 (内置优先): the artwork embedded in the playing file fills the
- * vinyl's label area. The label is a circle inset 15.5% inside the record, so
- * the image is clipped to it; the drawn label and its light streak stay in the
- * cascade for a song with no embedded artwork.
- */
-.playing-cover .ring-art {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-  object-fit: cover;
-  border-radius: 50%;
-}
-
-/* Issue #85 — 切歌 continuity: the outgoing label stays painted underneath the
- * incoming one for one short crossfade instead of blinking through the drawn
- * placeholder. Only opacity animates; the old <img> is unmounted by the
- * surface after `--motion-exit`. */
+/* Live cover crossfade: opacity only, with no layout animation. */
 .playing-cover .ring-art.is-crossfading-out {
   opacity: 1;
   z-index: 0;
@@ -461,107 +305,23 @@
     opacity: 0;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .playing-cover .ring-art.is-crossfading-in {
-    animation: none;
-  }
-}
-
-/* --- immersive player: React-only lyric behaviour -------------------------
- *
- * The prototype renders lyric rows as spans, while the app uses buttons so a
- * timed row can seek and remain keyboard accessible. Keep the button semantics
- * without leaking the platform's native button chrome into the lyric column.
- * These rules intentionally live in the app-only layer: player.css is generated
- * from the prototype and may be replaced by the extraction script.
- */
-.now-playing-popover .lyrics {
-  scroll-behavior: smooth;
-}
-button.lyric-line {
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  appearance: none;
-  -webkit-appearance: none;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-}
-
-/* --- immersive player: 回到当前行 while auto-follow is paused -------------
- *
- * The prototype draws no control above the lyrics — it ships a `.lyrics-label`
- * rule but never renders the element, and the product drops the source label
- * entirely, so the lyrics own the whole block. The spec still requires a
- * reachable "回到当前行" entry once manual scrolling pauses auto-follow
- * (`immersive-lyrics`: 显示可操作的“回到当前行”入口或等价提示), so the control
- * is an app-only surface and lives here, not in the extracted player layer.
- *
- * It floats *over* the column instead of claiming a row: absolutely positioned
- * against the immersive surface — `.now-playing-popover` is `position: fixed`,
- * while neither `.lyrics` nor `.lyrics-track` is positioned, so the containing
- * block sits outside the scroller and `overflow-y: auto` neither clips nor
- * moves it. It is rendered only while the follow is paused, so the lyrics get
- * the row back the moment the reader is in sync again.
- */
-.lyrics-resume {
-  position: absolute;
-  z-index: 3;
-  right: clamp(28px, 5vw, 152px);
-  bottom: var(--space-5);
-  min-height: 32px;
-  padding: 0 var(--space-4);
-  border: 1px solid color-mix(in oklab, var(--accent-on), transparent 62%);
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--player-tint, var(--accent)), var(--fg) 72%);
-  box-shadow: 0 8px 20px rgb(0 0 0 / 0.3);
-  color: var(--accent-on);
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-.lyrics-resume:hover {
-  background: color-mix(in oklab, var(--accent-on), transparent 82%);
-}
-
-/* --- immersive player: empty / no-lyrics states -------------------------- */
-.now-playing-empty {
-  grid-column: 1 / -1;
-  align-self: center;
-  justify-self: center;
-  margin: 0;
-  color: color-mix(in oklab, var(--accent-on), transparent 34%);
-}
 .now-playing-empty-state {
   grid-column: 1 / -1;
   display: grid;
   place-items: center;
   gap: var(--space-2);
   align-self: center;
-  color: color-mix(in oklab, var(--accent-on), transparent 34%);
+  color: var(--player-on);
   text-align: center;
 }
 .now-playing-meta-warn {
   margin: var(--space-2) 0 0;
-  color: color-mix(in oklab, var(--accent-on), transparent 34%);
+  color: var(--player-on);
   font-size: var(--text-sm);
-}
-
-/* --- queue popover: failed / blocked entries ------------------------------ */
-.queue-item.is-failed .queue-name b,
-.queue-item.is-failed .queue-time {
-  color: var(--danger);
-}
-.queue-item.is-current .queue-name b {
-  color: var(--accent-strong);
-  font-weight: 700;
 }
 .queue-empty p {
   color: var(--fg-2);
 }
-
-/* --- player bar: compact import action ----------------------------------- */
 .player-import-button {
   min-height: 26px;
   padding: 0 var(--space-2);
@@ -575,329 +335,73 @@ button.lyric-line {
   background: color-mix(in oklab, currentColor, transparent 90%);
 }
 
-/* --- reduced motion: stop smooth scrolling too (task 12.4) -----------------
- *
- * The prototype clamps `animation-duration` / `animation-iteration-count` /
- * `transition-duration` on every element under reduced motion (its
- * `@media (prefers-reduced-motion: reduce)` block, shipped in responsive.css),
- * but it never clamps `scroll-behavior` — the prototype sets no smooth scrolling
- * at all, so it has nothing to clamp. Task 12.4 additionally requires reduced
- * motion to stop *smooth lyric scrolling*, so the app adds the missing clamp
- * here rather than editing the extracted prototype declarations. A future
- * `scroll-behavior: smooth` anywhere in the cascade is neutralised by this rule.
- */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-  }
+/* First-launch and unavailable-library states use the real React host class. */
+.app-initial {
+  grid-template-columns: minmax(0, 1fr);
 }
-
-/* --- macOS overlay titlebar: safe-area inset -------------------------------
- *
- * `tauri.conf.json` sets `titleBarStyle: "Overlay"` + `hiddenTitle: true` on
- * macOS: the native white titlebar disappears and the web content extends to
- * the window top, but the traffic lights keep floating over the top-left
- * corner (≈8–20px from the top). `main.tsx` flips `--titlebar-inset` inside
- * the Tauri WebView — 18px on both desktop platforms (issue #83: Echo 图标/
- * 搜索框与 Windows 同高，macOS 侧由 `.sidebar` 自己的 8px 顶距躲避交通灯) —
- * so a plain browser preview of the frontend stays prototype-identical. Rules
- * that reach the window's top edge offset themselves with this variable
- * instead of a fixed value.
- *
- * Lives here, not in tokens.css: it is app-only state, and the extracted
- * prototype layer must stay re-generable from the prototype HTML.
- */
-:root {
-  --titlebar-inset: 0px;
+.app-initial .sidebar {
+  display: none;
 }
-
-/* The shell grid: sidebar + workspace start below the traffic lights. */
-.app {
-  padding-top: var(--titlebar-inset);
-}
-
-/* 上边空白 = 安全区条 + 内容内边距：两平台内容内边距一致为 18px（main.tsx，
- * issue #83）。Windows 零侧边栏顶距、内容贴条；macOS 的交通灯浮在左上角
- * （底缘约 20px），侧边栏留 8px 顶距让品牌行落在灯下方 8px，搜索行与
- * Windows 完全对齐。浏览器预览 inset 为 0，保持原型间距不动。 */
-:root[data-platform="windows"] .sidebar {
-  padding-top: 0;
-}
-
-:root[data-platform="windows"] .topbar {
-  min-height: 48px;
-}
-
-:root[data-platform="macos"] .sidebar {
-  padding-top: var(--space-2);
-}
-
-:root[data-platform="macos"] .topbar {
-  min-height: 48px;
-}
-
-/* Initialize/status screens occupy the same workspace grid column as the library. */
+.app-initial .workspace,
+.app-initial .playerbar,
 .workspace-empty {
-  grid-area: workspace;
+  grid-column: 1;
 }
-
-/* Window drag handle. With `hiddenTitle: true` there is no native titlebar to
- * drag the window by, so the inset strip above the shell is the handle — its
- * height *is* `--titlebar-inset`, so it collapses to nothing in a plain
- * browser preview (0px) and covers the native-chrome band in the WebView
- * (18px Windows). macOS overrides to 22px below: the traffic lights reach
- * down to ≈20px, past the shared 18px inset, and the band right of them stays
- * drag surface. Rendered as the first child of `.app` so it sits above the
- * shell grid without participating in it.
- *
- * Higher than every overlay (the tallest today is 32, `.playlist-picker-
- * dialog`) so the window stays movable while a sheet is open — every sheet is
- * `place-items: center`, so nothing interactive lives in the strip. The
- * traffic lights are native views stacked above the WebView and stay clickable
- * under it, exactly as in Tauri's own custom-titlebar example. */
-.titlebar-drag {
-  position: fixed;
-  inset: 0 0 auto 0;
-  z-index: 40;
-  height: var(--titlebar-inset);
-  user-select: none;
-}
-
-:root[data-platform="macos"] .titlebar-drag {
-  height: 22px;
-}
-
-/* Brand-row gap to the traffic lights: the sidebar's 8px top padding puts the
- * Echo 图标 top at 28px — ≈8px below the lights' bottom edge (20px), as close
- * as the lights allow while the 搜索行 sits at the same 22px as Windows. */
-
-/* Sidebar hugs the window edge: left padding halves 16px → 8px. */
-.sidebar {
-  padding-block: var(--space-3);
-  padding-right: var(--space-3);
-  padding-left: calc(var(--space-4) * 0.5);
-}
-.sidebar .nav-item {
-  min-height: 40px;
-}
-
-/* The immersive surface is position:fixed, so .app padding does not reach it.
- * The 收起 button's desktop placement lives in the chrome section below
- * (titlebar strip); the prototype's top-left look (player.css) stays for the
- * plain browser preview. */
-
-/* --- Windows caption buttons (issue #76) ----------------------------------
- *
- * Windows runs the main window with `decorations: false`: no native — □ ×,
- * content starts at the window top. These are the self-drawn replacements,
- * rendered by `.window-controls` (WindowControls.tsx, Windows platform only)
- * and floating fixed to the top-right of the window — the corner macOS
- * reserves for its traffic lights. The buttons are fixed 28×28 squares and do
- * NOT stretch with `--titlebar-inset` (both platforms pad content by only
- * 18px, so their lower half overlays the topbar's empty right padding).
- * 0px inset in browser previews, where the component never renders.
- *
- * Sits above `.titlebar-drag` (z-index 40) so clicks reach the buttons; the
- * buttons are clickable elements, so Tauri's drag-region handler exempts them
- * from dragging and the strip below stays the drag surface. Palette is
- * theme-driven via the shared fg/surface tokens; the close hover is the one
- * red semantic Windows' own caption carries.
- */
-:root {
-  /* 标题栏按钮的统一档位：caption 三键、标题栏 导入/设置、沉浸模式的收起
-   * 按钮共用同一宽度（等宽等距，视觉统一的要求来源）。按钮固定 28×28 方块、
-   * 不随 --titlebar-inset 伸缩（两平台 inset 均为 18px，按钮下缘盖过顶栏的
-   * 空白右内边距）：悬停背景铺满整键（8px 圆角），相邻键紧贴、背景首尾
-   * 相连。 */
-  --caption-button-width: 28px;
-  /* macOS 交通灯的右边界：20px 边距 + 3×12px 灯 + 2×8px 间距（系统默认
-   * 摆放，tauri.conf.json 未自定义 trafficLightPosition）。 */
-  --macos-traffic-end: 72px;
-}
-.window-controls {
-  position: fixed;
-  top: 0;
-  right: 0;
-  z-index: 45;
+.workspace-empty {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
   display: flex;
-  user-select: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-12) var(--space-6);
+  text-align: center;
+  background: var(--bg);
 }
-
-.window-control {
-  width: var(--caption-button-width);
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  background: transparent;
+.workspace-empty h1,
+.workspace-empty p {
+  margin: 0;
+}
+.workspace-empty p {
+  max-width: 520px;
   color: var(--fg-2);
-  cursor: default;
-  /* 悬停反馈近乎即时：40ms，明显快于全局 --motion-fast（140ms）。 */
-  transition:
-    background 40ms var(--ease-standard),
-    color 40ms var(--ease-standard);
 }
-
-.window-control svg {
-  width: 16px;
-  height: 16px;
+.workspace-empty .status-error {
+  color: var(--danger);
+  font-size: var(--text-sm);
 }
-
-.window-control:hover,
-.window-control:focus-visible {
-  /* --surface 对纯白 --bg 只深约 3%，悬停块几乎不可见，红键因此显得更大；
-   * 改用 10% 前景调出的中性灰，与 --danger 同级可见，三键观感一致。 */
-  background: color-mix(in oklab, var(--fg), transparent 90%);
-  color: var(--fg);
+.workspace-empty .btn {
+  margin-top: var(--space-2);
 }
-
-.window-control-close:hover,
-.window-control-close:focus-visible {
-  background: var(--danger);
-  color: #fff;
-}
-
-/* --- 标题栏 导入 / 设置（Windows / macOS）----------------------------------
- *
- * 与窗口控件同一条安全区带、同一层（z-index 45）：Windows 排在 caption 三键
- * 的左侧（导入 设置 — □ ×），macOS 右上角没有原生控件，直接贴右缘。组件
- * （TitlebarActions.tsx）只在 windows / macos 渲染。
- *
- * 与 caption 三键完全同款：固定 28×28、8px 圆角，悬浮/聚焦亮起与最小化键
- * 相同的中性底（--fg 10% 混色），40ms 即时反馈。沉浸表面打开时
- * （body.player-mode-open）盖过整条窗口，导入/设置随标题栏带一起隐藏，
- * 只留 caption 三键与收起按钮。
- */
-.titlebar-actions {
-  position: fixed;
-  top: 0;
-  right: calc(var(--caption-button-width) * 3);
-  z-index: 45;
-  display: flex;
-  user-select: none;
-}
-
-:root[data-platform="macos"] .titlebar-actions {
-  right: 0;
-}
-
-.titlebar-action {
-  width: var(--caption-button-width);
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  background: transparent;
-  color: var(--fg-2);
-  cursor: default;
-  /* 与 .window-control 同节奏：40ms，明显快于全局 --motion-fast（140ms）。 */
-  transition:
-    background 40ms var(--ease-standard),
-    color 40ms var(--ease-standard);
-}
-
-.titlebar-action svg {
-  width: 16px;
-  height: 16px;
-}
-
-.titlebar-action:hover:not(:disabled),
-.titlebar-action:focus-visible {
-  background: color-mix(in oklab, var(--fg), transparent 90%);
-  color: var(--fg);
-}
-
-.titlebar-action:disabled {
-  color: var(--muted);
-}
-
-/* 沉浸模式：导入/设置随标题栏带一起隐藏，右上角只留 caption 三键；
- * 收起按钮（.mode-dismiss）落位在最小化键左侧。 */
-body.player-mode-open .titlebar-actions {
+.workspace-empty[hidden] {
   display: none;
 }
 
-:root[data-platform="macos"] body.player-mode-open .titlebar-actions {
-  right: 0;
+/* React's WindowControls uses this close class and direct SVG children. */
+.window-control > svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.5;
 }
-
-body.player-mode-open .window-control {
-  color: color-mix(in oklab, var(--player-on), transparent 30%);
-}
-
-body.player-mode-open .window-control:hover,
-body.player-mode-open .window-control:focus-visible {
-  background: color-mix(in oklab, var(--player-on), transparent 90%);
-  color: var(--player-on);
-}
-
-body.player-mode-open .window-control-close:hover,
-body.player-mode-open .window-control-close:focus-visible {
+.window-control-close:hover,
+.window-control-close:focus-visible {
   background: var(--danger);
-  color: #fff;
+  color: var(--on-accent);
 }
 
-/* --- 沉浸模式 收起 按钮（桌面平台 chrome 化）--------------------------------
- *
- * 按钮本体由 ImmersivePlayer portal 到 body：沉浸表面是 z-index 8 的独立
- * stacking context，按钮留在表面内部就永远压不过 .titlebar-drag（40），进
- * 不了标题栏带。portal 后它升到与窗口控件相同的 45 层，这里按平台落位：
- *  - Windows：右上角，紧挨最小化键左侧（导入/设置在沉浸模式已隐藏）；
- *  - macOS：左上角，紧挨交通灯右侧。
- *
- * 尺寸与窗口控件完全同款：固定 28×28、8px 圆角、16px 图标；悬浮亮起最小化
- * 键同款的底色——沉浸表面上以 --player-on 调 10% 混色（随封面自适应），与
- * body.player-mode-open .window-control:hover 一致。选择器特异性
- * （:root[data-platform] + 类）高于 artwork.css 的 body.player-mode-open
- * 圆形底色规则，与文件引入顺序无关。非桌面平台（浏览器预览、Linux）不匹配
- * 这些规则，保持原型的左上角圆形按钮外观。 */
-/* portal 对所有平台生效：按钮脱离了沉浸表面的 stacking context，需要明确
- * 层级才不会被表面（z-index 8）或拖拽条（40）盖住——包括保持原型外观的
- * 浏览器预览。 */
-.mode-dismiss {
-  z-index: 45;
-}
-:root[data-platform="windows"] .mode-dismiss,
-:root[data-platform="macos"] .mode-dismiss {
-  position: fixed;
-  top: 0;
-  left: auto;
-  right: auto;
-  z-index: 45;
-  width: var(--caption-button-width);
-  height: 28px;
-  border-radius: 8px;
-  background: transparent;
-  color: color-mix(in oklab, var(--player-on), transparent 30%);
-  transition:
-    background 40ms var(--ease-standard),
-    color 40ms var(--ease-standard);
+@media (max-width: 760px) {
+  .object-store-buckets,
+  .object-store-space,
+  .object-store-two-col,
+  .object-store-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
-:root[data-platform="windows"] .mode-dismiss {
-  right: calc(var(--caption-button-width) * 3);
-}
-
-:root[data-platform="macos"] .mode-dismiss {
-  left: var(--macos-traffic-end);
-}
-
-:root[data-platform="windows"] .mode-dismiss:hover,
-:root[data-platform="windows"] .mode-dismiss:focus-visible,
-:root[data-platform="macos"] .mode-dismiss:hover,
-:root[data-platform="macos"] .mode-dismiss:focus-visible {
-  background: color-mix(in oklab, var(--player-on), transparent 90%);
-  color: var(--player-on);
-}
-
-:root[data-platform="windows"] .mode-dismiss svg,
-:root[data-platform="macos"] .mode-dismiss svg {
-  width: 16px;
-  height: 16px;
+@media (prefers-reduced-motion: reduce) {
+  .playing-cover .ring-art.is-crossfading-in {
+    animation: none;
+  }
 }

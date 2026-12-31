@@ -31,30 +31,30 @@ describe("playback compositor styles", () => {
 
   it("draws the record's light streaks with a static gradient", () => {
     const player = read("player.css");
-    const overlay = player.match(/^\.playing-cover::after \{.*\}$/m);
+    const overlay = player.match(/^\.playing-cover::before \{[\s\S]*?^\}/m);
     expect(overlay, "the record overlay rule must exist").not.toBeNull();
     expect(overlay?.[0]).toContain("conic-gradient");
     expect(overlay?.[0]).not.toContain("mix-blend-mode");
   });
 
   it("drives the progress fill through the ticker's custom property", () => {
-    expect(read("player.css")).toContain(
-      ".progress-fill { left: 0; width: 100%; background: var(--accent); transform: scaleX(var(--play-progress, 0));",
-    );
+    const progress = read("player.css").match(/^\.progress-fill \{.*\}$/m)?.[0] ?? "";
+    expect(progress).toContain("width: var(--play-progress)");
+    expect(progress).toContain("background: var(--accent)");
     expect(read("notch.css")).toContain(
       ".panel-progress .progress-fill { left: 0; width: 100%; background: var(--accent); transform: scaleX(var(--play-progress, 0));",
     );
   });
 
-  it("only replaces the idle thumb painting while playing on macOS", () => {
-    const css = read("app-extras.css").replace(/\s+/g, " ");
-    const range =
-      ':root[data-platform="macos"] .playerbar[data-playing="true"] .progress:enabled:not(:hover, :focus-visible, :active)';
-    expect(css).toContain(".progress-thumb { display: none; }");
-    expect(css).toContain(`${range} { opacity: 0; }`);
-    const thumb = css.split(`${range} + .progress-thumb {`)[1]?.split("}")[0];
-    expect(thumb).toContain("pointer-events: none");
-    expect(thumb).toContain("will-change: transform");
+  it("keeps the progress thumb on the shared 10px accent contract", () => {
+    const player = read("player.css");
+    const thumb = player.match(/^\.progress-thumb-dot \{[\s\S]*?^\}/m)?.[0] ?? "";
+    expect(thumb).toContain("width: 10px");
+    expect(thumb).toContain("height: 10px");
+    expect(thumb).toContain("background: var(--accent)");
+    expect(thumb).toContain("opacity: 0");
+    expect(player).toContain(".progress-line:hover .progress-thumb-dot");
+    expect(read("app-extras.css")).not.toContain(".progress-thumb");
   });
 
   it("keeps the playing bars free of filters and blends", () => {
@@ -66,7 +66,10 @@ describe("playback compositor styles", () => {
       }
       // The bars are animated with a transform only, so the compositor can
       // move them without re-rasterizing.
-      expect(css).toContain("@keyframes playing-bars { to { transform: scaleY(.38); } }");
+      expect(css).toContain(
+        file === "library.css" ? "@keyframes eq-bounce" : "@keyframes playing-bars",
+      );
+      expect(css).toContain("transform: scaleY");
     }
   });
 });

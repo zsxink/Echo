@@ -16,7 +16,6 @@ import { EffectsPresets } from "./EffectsPresets";
 import { EqualizerEditor } from "./EqualizerEditor";
 import { NEUTRAL_CURVE } from "./eqCurve";
 import { effectsTriggerRef } from "./effectsTriggerRef";
-import "../../styles/effects.css";
 
 function effectsStatus(effects: EffectsSnapshotDto): string {
   const { runtime, document } = effects;

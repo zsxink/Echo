@@ -8,8 +8,8 @@
  * 是唯一的导入/设置常驻入口；沉浸模式整条隐藏。
  *
  * 平台门与 `WindowControls` 同源：只有 windows / macos 渲染（浏览器预览与
- * jsdom 保持原型一致）。样式见 `.titlebar-actions`（app-extras.css）：悬浮/
- * 聚焦亮起与窗口控件同款底色，40ms 过渡。
+ * jsdom 保持原型一致）。新的共享顶栏与资料库工具区级联集中在 `main.tsx`，
+ * 不再由 app-extras.css 提供独立悬浮动作补丁。
  */
 
 import { Icon } from "./Icon";

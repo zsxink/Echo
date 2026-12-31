@@ -13,16 +13,13 @@ const properties = [
  * Why the immersive surface ended up without a cover colour, published on
  * `<body data-artwork-tint>`.
  *
- * All three states paint identically — `artwork.css` falls back to
- * `var(--accent)`, so no cover colour *is* the theme colour — which means a
- * broken extraction is indistinguishable from a song that simply has no
- * embedded artwork. That is not a theoretical gap: the extraction reads
- * pixels through a canvas, so a refused cross-origin grant (`cover://` is a
- * different origin from the `tauri://localhost` document) makes the image
- * load fail, the palette come back `null`, and the background stay on the
- * theme — the exact rendering of "封面取色没生效", with nothing to see
- * anywhere. Recording the outcome turns that silent degradation into a fact
- * the browser suite can assert and a person can read off DevTools.
+ * The generated tokens and `artwork.css` provide safe fallbacks, so a broken
+ * extraction must not silently masquerade as a song with no embedded artwork.
+ * The extraction reads pixels through a canvas: a refused cross-origin grant
+ * (`cover://` is a different origin from the `tauri://localhost` document) can
+ * make the image load fail and return a `null` palette. Recording the outcome
+ * turns that degradation into a fact the browser suite can assert and a person
+ * can read off DevTools.
  *
  * `<body>` already carries this kind of observability contract for the shell
  * (`data-playing`, `data-empty`, `data-focus` — all asserted in

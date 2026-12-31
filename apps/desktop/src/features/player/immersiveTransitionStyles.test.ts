@@ -39,28 +39,35 @@ describe("immersive transition styles", () => {
 
   it("styles both painted phases and both FLIP variable families", () => {
     const player = read("player.css");
-    expect(player).toContain('.now-playing-popover[data-phase="opening"]');
-    expect(player).toContain('.now-playing-popover[data-phase="closing"]');
-    expect(player).toContain(".now-playing-popover[data-measuring]");
-    expect(player).toContain("--flip-x");
-    expect(player).toContain("--flip-exit-x");
+    expect(player).toContain(".immersive.is-entering");
+    expect(player).toContain(".immersive.is-exiting");
+    const flip = readFileSync(
+      resolve(process.cwd(), "src/features/player/useImmersiveCoverFlip.ts"),
+      "utf8",
+    );
+    expect(flip).toContain('"--flip-"');
+    expect(flip).toContain('"--flip-exit-"');
     expect(player).toMatch(/-motion-exit/);
   });
 
   it("only animates transform/opacity for the surface and cover", () => {
     const player = read("player.css");
-    const surface = player.match(/\.now-playing-popover \{[^}]*transition:[^;]*;?\s*\}/)?.[0] ?? "";
-    expect(surface).toContain("opacity");
-    expect(surface).toContain("transform");
-    expect(surface).not.toMatch(/filter|height|font-size/);
+    const entering = player.match(/^\.immersive\.is-entering \{.*\}$/m)?.[0] ?? "";
+    const exiting = player.match(/^\.immersive\.is-exiting \{.*\}$/m)?.[0] ?? "";
+    for (const phase of [entering, exiting]) {
+      expect(phase).toContain("opacity");
+      expect(phase).toContain("transform");
+      expect(phase).not.toMatch(/filter|height|font-size/);
+    }
+    const square = player.match(/^\.square-cover \{[\s\S]*?^\}/m)?.[0] ?? "";
+    expect(square).toContain("transition: transform");
+    expect(square).not.toMatch(/transition:[^;]*(?:height|font-size|filter)/);
   });
 
   it("hides the focused metadata by visibility/opacity, never display:none", () => {
     const player = read("player.css");
     const focusRule =
-      player.match(
-        /body\.player-mode-open\.lyrics-focus-open \.now-playing-popover \.playing-cover,[\s\S]*?\{([\s\S]*?)\}/,
-      )?.[1] ?? "";
+      player.match(/body\.lyrics-focus-open \.now-playing-info\s*\{([\s\S]*?)\}/)?.[1] ?? "";
     expect(focusRule).not.toBe("");
     expect(focusRule).not.toContain("display: none");
     expect(focusRule).toContain("visibility: hidden");
@@ -84,10 +91,12 @@ describe("immersive transition styles", () => {
     const artwork = read("artwork.css");
     const rule =
       artwork.match(
-        /body\.player-mode-open\.player-mode-closing \.playerbar \{([\s\S]*?)\}/,
+        /body\.player-mode-open\.player-mode-closing:not\(\.player-mode-dark\) \{([\s\S]*?)\}/,
       )?.[1] ?? "";
-    expect(rule).toContain("background: var(--bg)");
-    expect(rule).toMatch(/transition: background-color var\(--motion-exit\)/);
+    expect(rule).toContain("--player-tint: var(--accent)");
+    expect(rule).toContain("--player-background:");
+    expect(rule).toContain("--player-on: var(--fg)");
+    expect(artwork).not.toContain(".playerbar");
   });
 
   it("crossfades the record label without animating layout", () => {
@@ -104,7 +113,7 @@ describe("immersive transition styles", () => {
 
   it("keeps the record rotation exempt under reduced motion", () => {
     expect(read("responsive.css")).toMatch(
-      /prefers-reduced-motion: reduce[\s\S]*?\.playing-cover\.is-playing \.ring \{ animation: record-spin 12s linear infinite !important; \}/,
+      /prefers-reduced-motion: reduce[\s\S]*?\.playing-cover\.is-playing \.vinyl-ring \{\s*animation: record-spin 12s linear infinite !important;\s*\}/,
     );
   });
 });
