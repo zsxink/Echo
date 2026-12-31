@@ -61,6 +61,7 @@ export interface PlaylistsViewProps {
   /** A playlist mutation landed; the shell re-reads the sidebar list. */
   readonly onLibraryChanged?: () => void;
   readonly importAction?: ReactNode;
+  readonly onImport?: () => void;
 }
 
 export function PlaylistsView({
@@ -75,8 +76,10 @@ export function PlaylistsView({
   onDeleted,
   onLibraryChanged,
   importAction,
+  onImport,
 }: PlaylistsViewProps) {
   const [members, setMembers] = useState<readonly SongView[]>([]);
+  const [membersLoading, setMembersLoading] = useState(true);
   const [catalogRevision, setCatalogRevision] = useState(0);
   const [sort, setSort] = useStoredSongSort(`playlist:${playlistId}`);
   const [name, setName] = useState(title);
@@ -101,7 +104,7 @@ export function PlaylistsView({
   const request = useRef(0);
   const snapshot = usePlayerSnapshot();
   const { locateSongId, onLocate, onLocateSettled } = useLocateSong();
-  const selectionKey = `${playlistId}|${sort.field}|${sort.direction}`;
+  const selectionKey = `${playlistId}|${sort.field}|${sort.direction}|${searchText.trim().toLowerCase()}`;
   const selection = useSongSelection(selectionKey);
   const clearSelection = selection.clear;
 
@@ -110,6 +113,7 @@ export function PlaylistsView({
 
   const loadMembers = useCallback(() => {
     const id = ++request.current;
+    setMembersLoading(true);
     void bridge
       .call("playlist_members", { playlistId })
       // A malformed payload degrades to an empty list instead of tearing down
@@ -126,6 +130,9 @@ export function PlaylistsView({
       })
       .catch(() => {
         if (id === request.current) setLoadError("加载歌单失败，请重试");
+      })
+      .finally(() => {
+        if (id === request.current) setMembersLoading(false);
       });
   }, [clearSelection, playlistId]);
 
@@ -357,6 +364,8 @@ export function PlaylistsView({
     // effect's empty-query branch, exactly as a manual clear does.
     exitSelectionMode();
     setSearchText("");
+    setMembers([]);
+    setLoadError(null);
   }, [exitSelectionMode, playlistId]);
 
   // The row callbacks are stable: the rows are memoized, so a fresh closure
@@ -377,9 +386,11 @@ export function PlaylistsView({
     [openBatchMenu, selectionMode, setMenuFor],
   );
   const onOpenMenu = useCallback(
-    (song: SongView, anchor: MenuAnchor) =>
-      setMenuFor({ song, anchor }, { songId: song.id, control: true }),
-    [setMenuFor],
+    (song: SongView, anchor: MenuAnchor) => {
+      if (selectionMode) openBatchMenu(song, anchor);
+      else setMenuFor({ song, anchor }, { songId: song.id, control: true });
+    },
+    [openBatchMenu, selectionMode, setMenuFor],
   );
 
   return (
@@ -393,6 +404,7 @@ export function PlaylistsView({
               </h1>
               <span className="library-total">
                 {searched ? `${searched.totalCount} 首` : `${members.length} 首`}
+                {!searched && unavailableCount > 0 ? ` · ${unavailableCount} 首不可用` : ""}
               </span>
             </div>
             <div className="library-tools">
@@ -425,21 +437,15 @@ export function PlaylistsView({
             </div>
           </div>
 
-          <p className="playlist-summary">
-            共 {searched ? searched.totalCount : members.length} 首
-            {!searched && unavailableCount > 0 ? `（${unavailableCount} 首不可用）` : ""}
-          </p>
-          {loadError ? (
-            <button type="button" className="btn" onClick={loadMembers}>
-              {loadError}
-            </button>
-          ) : null}
-
           <SongList
             songs={displayedSongs}
             search={searchText}
-            loading={searching}
+            emptyTitle="这个歌单还没有歌曲"
+            emptyDescription="从曲库挑选歌曲加入歌单，或导入新的音乐。"
+            loading={membersLoading || searching}
             isLast={searched ? searched.isLast : true}
+            error={loadError}
+            onRetry={loadMembers}
             readOnly={readOnly}
             currentSongId={snapshot.currentSongId}
             playing={snapshot.state === "playing"}
@@ -455,6 +461,7 @@ export function PlaylistsView({
             onContextMenu={onContextMenu}
             onLoadMore={loadMoreSearchResults}
             onClearSearch={() => setSearchText("")}
+            onImport={onImport}
             onPlay={onPlay}
             onFavorite={onFavorite}
             onPlayNext={onPlayNext}

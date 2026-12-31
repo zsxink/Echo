@@ -105,11 +105,13 @@ export function SongMenu({
   const [detailOpen, setDetailOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [artworkUnavailable, setArtworkUnavailable] = useState(false);
   const menuRef = useRef<HTMLElement>(null);
   // The menu shows the same artwork the row does. Asking for this one id is
   // free when the list already resolved it (the store de-duplicates) and is the
   // only source when the menu is opened from somewhere else.
   const coverKey = useCoverKeys([song.id]).get(song.id) || null;
+  const artwork = coverKey && !artworkUnavailable ? assetUrl(coverKey, "list") : null;
   // Hook order is fixed: placement is computed before any early return, so the
   // menu never changes its hook count between renders.
   const style = usePlacement(anchor, menuRef);
@@ -141,6 +143,7 @@ export function SongMenu({
   const unavailable = song.availability !== "available";
 
   async function reveal() {
+    setError(null);
     try {
       const result = await bridge.call("reveal_song", { songId: song.id });
       if (!result.revealed) {
@@ -277,7 +280,7 @@ export function SongMenu({
   return (
     <>
       <section
-        className="song-menu"
+        className="popover-menu song-menu"
         role="menu"
         aria-label="歌曲操作菜单"
         ref={menuRef}
@@ -286,14 +289,20 @@ export function SongMenu({
         data-testid="song-menu"
       >
         <div className="menu-song">
-          <div
-            className={`cover ${coverClass(song.id)}${coverKey ? " has-image" : ""}`}
-            aria-hidden="true"
-          >
-            {coverKey ? (
-              <img loading="lazy" decoding="async" src={assetUrl(coverKey, "list")} alt="" />
-            ) : null}
-          </div>
+          {artwork ? (
+            <img
+              className={`cover ${coverClass(song.id)} has-image`}
+              loading="lazy"
+              decoding="async"
+              src={artwork}
+              alt=""
+              onError={() => setArtworkUnavailable(true)}
+            />
+          ) : (
+            <span className={`menu-song-fallback cover ${coverClass(song.id)}`} aria-hidden="true">
+              <Icon name="note" />
+            </span>
+          )}
           <div>
             <b id="menu-title">{title}</b>
             <span id="menu-artist">{artist}</span>
@@ -318,7 +327,7 @@ export function SongMenu({
           </button>
         ))}
 
-        {error ? (
+        {error && !detailOpen ? (
           <p className="menu-error" role="alert">
             {error}
           </p>
@@ -331,6 +340,7 @@ export function SongMenu({
           song={song}
           onClose={() => setDetailOpen(false)}
           onReveal={() => void reveal()}
+          revealError={error}
           // Issue #118: a link inside the detail navigates away, so both layers
           // this component owns must close first — the dialog and the menu.
           onNavigate={() => {

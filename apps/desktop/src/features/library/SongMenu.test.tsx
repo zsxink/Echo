@@ -71,6 +71,18 @@ describe("SongMenu task 10.8", () => {
     expect(screen.queryByText(/^C:/)).toBeNull();
   });
 
+  it("keeps a reveal failure visible inside the open song detail", async () => {
+    renderMenu(makeSong());
+    fireEvent.click(screen.getByText("显示歌曲详情"));
+    const dialog = screen.getByRole("dialog", { name: "歌曲详情" });
+
+    fireEvent.click(screen.getByRole("button", { name: "打开本地目录" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("无法定位该文件");
+    expect(dialog).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("无法定位该文件");
+  });
+
   it("renders the menu thumbnail through the list tier", async () => {
     // @ts-expect-error -- test-only global declared by src/test/setup.ts
     globalThis.__echoTest.setInvoke("song_cover_keys", { "song-1": "cv1-menu" });

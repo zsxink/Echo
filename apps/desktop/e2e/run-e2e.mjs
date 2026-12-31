@@ -23,6 +23,7 @@ import { assertImmersiveTransitionScenarios } from "./a85-immersive-transition.m
 import { assertLyricsFocusRoundTrip } from "./a9-lyrics-focus.mjs";
 import { assertLyricsGapSettles, assertLyricsOffsetAfterTrackChange } from "./a9-lyrics-offset.mjs";
 import { assertWindowControlsScenarios } from "./a76-window-controls.mjs";
+import { assertLibraryWindowing } from "./a106-library-windowing.mjs";
 
 // This file lives at `apps/desktop/e2e/run-e2e.mjs`, so the app root is the
 // e2e directory's parent — one level up, not two. `vite.config.ts` builds to
@@ -241,6 +242,13 @@ async function main() {
     pass("A1: empty first launch renders the choose-library entry (no network/account)");
   } catch (e) {
     abort("boot/A1", e);
+  }
+
+  // ---------- Task 3.2: real 50k library scrolling and windowing ----------
+  try {
+    await assertLibraryWindowing({ cdp, goto, evalJs, waitFor, sleep, pass, fail });
+  } catch (e) {
+    abort("50k library windowing", e);
   }
 
   // ---------- A6: search / favorites over a medium library ----------

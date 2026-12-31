@@ -19,7 +19,7 @@ import { useWorkspaceSearch } from "../../app/shell";
 import { notify } from "../../app/toast";
 import { usePlayerSnapshot } from "../../player/playerStore";
 import type { CatalogCollectionView, SongView } from "../../ipc/ipc-types.generated";
-import { coverClass } from "./coverClass";
+import { CollectionCard } from "./CollectionCard";
 import { invalidateLibraryCounts } from "./libraryCounts";
 import { subscribeLibraryInvalidations } from "./libraryInvalidation";
 import { patchSongList, subscribeSongUpdates } from "./songUpdates";
@@ -56,6 +56,7 @@ export interface CollectionDirectoryProps {
   /** Accessible name for the back entry when returning to the source view. */
   readonly returnLabel?: string;
   readonly importAction?: ReactNode;
+  readonly onImport?: () => void;
   readonly onTitleChange?: (title: string | null) => void;
 }
 
@@ -69,6 +70,7 @@ export function CollectionDirectory({
   onReturnToSource,
   returnLabel,
   importAction,
+  onImport,
   onTitleChange,
 }: CollectionDirectoryProps) {
   const { value: search, setValue: setSearch } = useWorkspaceSearch();
@@ -78,7 +80,7 @@ export function CollectionDirectory({
   // view) rather than from a directory card (back returns to the directory).
   const [openedFromTarget, setOpenedFromTarget] = useState(false);
   const [songs, setSongs] = useState<readonly SongView[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
   // Directory and detail queries are independent resources: each keeps its own
@@ -351,9 +353,11 @@ export function CollectionDirectory({
     [openBatchMenu, selectionMode, setMenuFor],
   );
   const onOpenMenu = useCallback(
-    (song: SongView, anchor: MenuAnchor) =>
-      setMenuFor({ song, anchor }, { songId: song.id, control: true }),
-    [setMenuFor],
+    (song: SongView, anchor: MenuAnchor) => {
+      if (selectionMode) openBatchMenu(song, anchor);
+      else setMenuFor({ song, anchor }, { songId: song.id, control: true });
+    },
+    [openBatchMenu, selectionMode, setMenuFor],
   );
 
   return (
@@ -374,11 +378,18 @@ export function CollectionDirectory({
                   }}
                 >
                   <Icon name="chevronLeft" />
+                  <span>返回</span>
                 </button>
               ) : null}
               <div>
                 <h1>{detailTitle}</h1>
-                {detailSub ? <span className="library-total">{detailSub}</span> : null}
+                {detailSub ? (
+                  <span className="library-total">{detailSub}</span>
+                ) : entries.length > 0 ? (
+                  <span className="library-total">
+                    {orderedEntries.length} {kind === "artist" ? "位歌手" : "张专辑"}
+                  </span>
+                ) : null}
               </div>
             </div>
             {selected ? (
@@ -418,6 +429,7 @@ export function CollectionDirectory({
               onRetry={refreshSongs}
               onLoadMore={() => {}}
               onClearSearch={() => setSearch("")}
+              onImport={onImport}
               onPlay={play}
               onFavorite={onFavorite}
               onPlayNext={onPlayNext}
@@ -425,58 +437,63 @@ export function CollectionDirectory({
             />
           ) : (
             <section className="collection-directory" aria-busy={loading}>
-              <div className="collection-grid">
-                {orderedEntries.map((entry) => (
-                  <article
-                    className="collection-card"
-                    key={`${entry.artistKey}:${entry.albumKey ?? ""}`}
-                  >
-                    <button
-                      type="button"
-                      className="collection-open"
-                      aria-label={`打开${title} ${entry.name}`}
-                      onClick={() => {
-                        setOpenedFromTarget(false);
-                        setSelected(entry);
-                      }}
-                    >
-                      <span
-                        className={`collection-art cover ${coverClass(entry.artistKey)}${entry.coverKey ? " has-image" : ""}`}
-                        aria-hidden="true"
-                      >
-                        {entry.coverKey ? (
-                          <img
-                            loading="lazy"
-                            decoding="async"
-                            src={bridge.assetUrl(entry.coverKey, "list")}
-                            alt=""
-                          />
-                        ) : null}
-                      </span>
-                      <span className="collection-copy">
-                        <strong>{entry.name}</strong>
-                        <span>
-                          {kind === "artist"
-                            ? `${entry.songCount} 首歌曲`
-                            : `${entry.artist} · ${entry.songCount} 首歌曲`}
-                        </span>
-                      </span>
-                      <span className="collection-chevron" aria-hidden="true">
-                        <Icon name="chevronRight" />
-                      </span>
+              {loading && entries.length === 0 ? (
+                <div className="list-status" role="status" data-testid="collection-loading">
+                  <h2>正在载入…</h2>
+                </div>
+              ) : null}
+              {!loading && error && entries.length === 0 ? (
+                <div className="collection-error" role="alert">
+                  <p>{error}</p>
+                  <button type="button" className="btn" onClick={refreshSongs}>
+                    重试
+                  </button>
+                </div>
+              ) : null}
+              {entries.length > 0 ? (
+                <>
+                  {error ? (
+                    <div className="list-banner is-error" role="alert">
+                      <span>{error}</span>
+                      <button type="button" className="btn" onClick={refreshSongs}>
+                        重试
+                      </button>
+                    </div>
+                  ) : null}
+                  <div className="collection-grid">
+                    {orderedEntries.map((entry) => (
+                      <CollectionCard
+                        key={`${entry.artistKey}:${entry.albumKey ?? ""}`}
+                        entry={entry}
+                        kind={kind}
+                        onOpen={(next) => {
+                          setOpenedFromTarget(false);
+                          setSelected(next);
+                        }}
+                      />
+                    ))}
+                  </div>
+                </>
+              ) : null}
+              {!loading && !error && entries.length === 0 ? (
+                <div className="collection-empty show" role="status">
+                  <h2>{search.trim() ? "没有找到匹配的内容" : `暂无${title}`}</h2>
+                  <p>{search.trim() ? "试试其他关键词。" : `导入音乐后将在这里按${title}整理。`}</p>
+                  {search.trim() ? (
+                    <button type="button" className="btn btn-primary" onClick={() => setSearch("")}>
+                      清除搜索
                     </button>
-                  </article>
-                ))}
-              </div>
-              {!loading && entries.length === 0 ? (
-                <div className="collection-empty show">
-                  <h2>没有找到匹配的内容</h2>
-                  <p>试试其他{title}名称。</p>
+                  ) : readOnly ? (
+                    <p className="setting-help">当前音乐库为只读状态</p>
+                  ) : onImport ? (
+                    <button type="button" className="btn btn-primary" onClick={onImport}>
+                      导入歌曲
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
             </section>
           )}
-          {!selected && error ? <p className="collection-error">{error}</p> : null}
         </div>
       </main>
 

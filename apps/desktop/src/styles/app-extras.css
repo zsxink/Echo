@@ -391,6 +391,67 @@
   color: var(--on-accent);
 }
 
+/* Live library data states and native-control adaptations. */
+.track-num .num-play {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-strong);
+  cursor: pointer;
+}
+.track-num .num-play .ic {
+  width: 16px;
+  height: 16px;
+}
+.cover.cover-b {
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklab, var(--accent) 12%, var(--surface-raised)),
+    color-mix(in oklab, var(--accent) 32%, var(--surface-2))
+  );
+}
+.cover.cover-c {
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklab, var(--quality-hq) 12%, var(--surface-raised)),
+    color-mix(in oklab, var(--accent) 24%, var(--surface-2))
+  );
+}
+.cover.cover-d {
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklab, var(--quality-sq-bg) 20%, var(--surface-raised)),
+    color-mix(in oklab, var(--accent) 22%, var(--surface-2))
+  );
+}
+.cover.cover-e {
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklab, var(--player-glow-2) 58%, var(--surface-raised)),
+    color-mix(in oklab, var(--accent) 20%, var(--surface-2))
+  );
+}
+.menu-song-fallback .ic {
+  width: 18px;
+  height: 18px;
+}
+.detail-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-strong);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.detail-relative-path {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 @media (max-width: 760px) {
   .object-store-buckets,
   .object-store-space,

@@ -150,6 +150,9 @@ describe("CollectionDirectory", () => {
     );
 
     const card = await screen.findByRole("button", { name: /打开.*Alice/ });
+    expect(card).toHaveClass("collection-card");
+    expect(card.querySelector("button")).toBeNull();
+    expect(card.querySelector(".collection-chevron")).toBeNull();
     expect(card.querySelector("img")?.getAttribute("src")).toBe("cover://cv1-alice?s=list");
     expect(screen.queryByRole("button", { name: "编辑Alice的封面" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "恢复专辑封面" })).not.toBeInTheDocument();
@@ -176,8 +179,13 @@ describe("CollectionDirectory", () => {
     expect(screen.getByRole("button", { name: "取消全选当前已加载歌曲" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "取消选择First song" })).toBeInTheDocument();
 
-    // The row's ⋯ control opens the same 歌曲操作菜单 as 全部歌曲, including
-    // 添加到歌单.
+    // Multi-select uses the same row control for the batch menu; leaving that
+    // mode restores the single-song menu and its add-to-playlist action.
+    fireEvent.click(screen.getByRole("button", { name: "歌曲操作" }));
+    expect(await screen.findByTestId("batch-song-menu")).toHaveTextContent("已选 1 首歌曲");
+    expect(screen.queryByTestId("song-menu")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("selection-mode-button"));
     fireEvent.click(screen.getByRole("button", { name: "歌曲操作" }));
     const menu = await screen.findByTestId("song-menu");
     expect(menu).toBeInTheDocument();
@@ -354,6 +362,27 @@ describe("CollectionDirectory", () => {
     await screen.findByRole("button", { name: /打开专辑 First album/ });
   });
 
+  it("clears a directory search from its empty state", async () => {
+    mockCommand("catalog_collections", []);
+    render(
+      <WorkspaceSearchProvider>
+        <Topbar title="歌手" settingsOpen={false} onSettings={() => {}} />
+        <CollectionDirectory kind="artist" root="root-1" />
+      </WorkspaceSearchProvider>,
+    );
+    expect(await screen.findByText("暂无歌手")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "搜索歌手" }), {
+      target: { value: "不存在" },
+    });
+    expect(await screen.findByText("没有找到匹配的内容")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("清除搜索"));
+
+    await waitFor(() => expect(lastCollectionQuery().search).toBe(""));
+    expect(screen.getByRole("searchbox", { name: "搜索歌手" })).toHaveValue("");
+    expect(await screen.findByText("暂无歌手")).toBeInTheDocument();
+  });
+
   it("shows the error over an empty grid when the album directory fails", async () => {
     mockCommand("catalog_collections", [
       {
@@ -384,7 +413,10 @@ describe("CollectionDirectory", () => {
 
     await screen.findByText("加载目录失败，请重试");
     expect(screen.queryByRole("button", { name: /打开.*Alice/ })).not.toBeInTheDocument();
-    expect(screen.getByText("没有找到匹配的内容")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("加载目录失败，请重试");
+    expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+    expect(screen.queryByText("没有找到匹配的内容")).not.toBeInTheDocument();
+    expect(screen.queryByText("暂无专辑")).not.toBeInTheDocument();
   });
 });
 

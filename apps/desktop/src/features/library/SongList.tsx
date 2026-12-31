@@ -2,9 +2,8 @@
  * Song table (prototype `.table-wrap` + `.track-table`) with windowed rows.
  *
  * The prototype's DOM is reproduced exactly: one `.table-wrap` scroll container
- * holding the `.track-table` (`colgroup` / `thead` / `tbody.track-body`) and the
- * `.empty-results` block that is toggled with the `show` class rather than
- * swapped in.
+ * holding the `.track-table` (`colgroup` / `thead` / `tbody`) or a state-specific
+ * `.empty-results` / `.list-status` block.
  *
  * Windowing (task 10.6): a large library must never materialize tens of
  * thousands of rows, so only the viewport slice (plus overscan) renders, padded
@@ -24,8 +23,8 @@ import { Icon } from "../../app/Icon";
 import { SongRow } from "./SongRow";
 import type { MenuAnchor } from "./SongMenu";
 
-/** `.track-table td { height: 44px }` — kept in sync with the stylesheet. */
-const ROW_HEIGHT = 44;
+/** `.track-table tbody td { height: 46px }` — kept in sync with the stylesheet. */
+const ROW_HEIGHT = 46;
 const OVERSCAN = 6;
 
 export interface SongListProps {
@@ -51,6 +50,8 @@ export interface SongListProps {
   readonly onRetry?: () => void;
   /** An optional "导入歌曲" entry shown on an empty (unsearched) library. */
   readonly onImport?: () => void;
+  readonly emptyTitle?: string;
+  readonly emptyDescription?: string;
   readonly onLoadMore: () => void;
   readonly onClearSearch: () => void;
   /** A locate intent (task 4.2): scroll the row for this SongId to the top of
@@ -155,8 +156,8 @@ export function SongList(props: SongListProps) {
 
   if (loading && songs.length === 0) {
     return (
-      <div className="list-status" role="status" data-testid="list-loading">
-        正在载入…
+      <div className="list-status" role="status" aria-busy="true" data-testid="list-loading">
+        <h2>正在载入…</h2>
       </div>
     );
   }
@@ -176,11 +177,38 @@ export function SongList(props: SongListProps) {
     );
   }
 
+  if (songs.length === 0) {
+    return (
+      <div className="table-wrap" data-testid="song-list" ref={viewportRef}>
+        <div className="empty-results show" role="status" data-testid="list-empty">
+          <h2>{searching ? "没有找到匹配的音乐" : (props.emptyTitle ?? "曲库为空")}</h2>
+          <p>
+            {searching
+              ? "试试歌名、艺人或专辑中的其他关键词。"
+              : (props.emptyDescription ?? "导入本机音乐文件后，Echo 会扫描、整理并在这里列出。")}
+          </p>
+          {searching ? (
+            <button type="button" className="btn btn-primary" onClick={props.onClearSearch}>
+              清除搜索
+            </button>
+          ) : readOnly ? (
+            <p className="setting-help">当前音乐库为只读状态</p>
+          ) : props.onImport ? (
+            <button type="button" className="btn btn-primary" onClick={props.onImport}>
+              导入歌曲
+            </button>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className="table-wrap"
       data-testid="song-list"
       ref={viewportRef}
+      aria-busy={loading}
       onScroll={(event) => {
         const el = event.currentTarget;
         setScrollTop(el.scrollTop);
@@ -204,12 +232,12 @@ export function SongList(props: SongListProps) {
       ) : null}
       <table className="track-table">
         <colgroup>
-          {selectionMode ? <col className="selection" /> : null}
-          <col className="number" />
-          <col className="title" />
-          <col className="album" />
-          <col className="time" />
-          <col className="actions" />
+          {selectionMode ? <col className="col-sel selection-column" /> : null}
+          <col className="col-num" />
+          <col className="col-title" />
+          <col className="col-album" />
+          <col className="col-time" />
+          <col className="col-actions" />
         </colgroup>
         <thead>
           <tr>
@@ -227,16 +255,19 @@ export function SongList(props: SongListProps) {
                 </button>
               </th>
             ) : null}
-            {/* Prototype thead: `<th>#</th><th>歌曲</th><th class="album">专辑</th>
-                <th>时长</th><th aria-label="歌曲操作"></th>`. The `#` cell is
-                required: `table-layout: fixed` assigns thead cells to colgroup
-                columns in order, so dropping it shifted every header one column
-                to the left (歌曲 over 序号, 时长 over 专辑). */}
-            <th aria-label="序号" />
-            <th>歌曲</th>
-            <th className="album">专辑</th>
-            <th>时长</th>
-            <th aria-label="歌曲操作" />
+            <th className="col-num" scope="col" aria-label="序号">
+              <span aria-hidden="true">#</span>
+            </th>
+            <th className="col-title" scope="col">
+              歌曲
+            </th>
+            <th className="col-album" scope="col">
+              专辑
+            </th>
+            <th className="col-time" scope="col">
+              时长
+            </th>
+            <th className="col-actions" scope="col" aria-label="歌曲操作" />
           </tr>
         </thead>
         <tbody id="track-body">
@@ -272,26 +303,11 @@ export function SongList(props: SongListProps) {
         </tbody>
       </table>
 
-      {/* The prototype keeps `.empty-results` inside `.table-wrap` and toggles it
-          with `.show` instead of swapping the table out. An unsearched empty
-          library offers the import entry point rather than a dead end. */}
-      <div className={`empty-results${songs.length === 0 ? " show" : ""}`} data-testid="list-empty">
-        <h2>{searching ? "没有找到匹配的音乐" : "曲库为空"}</h2>
-        <p>
-          {searching
-            ? "试试歌名、艺人或专辑中的其他关键词。"
-            : "导入本机音乐文件后，Echo 会扫描、整理并在这里列出。"}
-        </p>
-        {searching ? (
-          <button type="button" className="btn" onClick={props.onClearSearch}>
-            清除搜索
-          </button>
-        ) : !readOnly && props.onImport ? (
-          <button type="button" className="btn btn-primary" onClick={props.onImport}>
-            导入歌曲
-          </button>
-        ) : null}
-      </div>
+      {loading ? (
+        <div className="list-loading-more" role="status" data-testid="list-loading-more">
+          正在加载更多…
+        </div>
+      ) : null}
     </div>
   );
 }

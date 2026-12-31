@@ -1,27 +1,8 @@
-/**
- * One song row of the library table (prototype `.track-row`).
+/** One song row of the library table (prototype `.track-row`).
  *
- * Mirrors the prototype's row anatomy: `序号 / 歌曲（封面 + 歌名 + 艺人）/ 专辑 /
- * 时长 / 行内操作`. The number cell is also where playback shows: the playing
- * row gains `.selected`, hides its number and animates the three playing bars —
- * the prototype's only in-table playback indicator, bound to the row's stable
- * SongId so scrolling can never rebind it to another song.
- *
- * Playback binding follows the prototype exactly: the **row itself** is the play
- * target. A click anywhere in the row that does not land on one of the row's own
- * controls starts the song, and the row is focusable (`tabindex="0"`) so
- * Enter/Space do the same — the prototype's `row.addEventListener('click' …)`
- * + `tabindex` pair. The title is therefore a plain `<div class="track-title">`
- * like the prototype's, not a button: a `<button>` there inherits the platform
- * button background/border, which paints a box behind the song name.
- *
- * Deviations from the prototype, both deliberate:
- *  - Real-library availability states (`missing` / `pending-delete`) add an
- *    explicit 不可用 tag, refuse playback and leave the row out of the tab
- *    order; the prototype only ever shows playable sample rows.
- *  - The prototype sets `aria-selected` on the row; here the same fact is
- *    published as `aria-current`, so the playing row is announced without
- *    claiming the table implements the ARIA grid selection model.
+ * Rows are keyed by stable SongId. The row is the pointer/keyboard play target;
+ * nested controls stop that gesture and retain their own behavior. Real-library
+ * availability states disable playback without hiding the row's details/menu.
  */
 
 import { memo, useState, type KeyboardEvent, type MouseEvent } from "react";
@@ -135,7 +116,7 @@ function SongRowView({
     <tr
       className={[
         "track-row",
-        nowPlaying ? "selected" : "",
+        nowPlaying ? "is-current" : "",
         bulkSelected ? "bulk-selected" : "",
         // The stylesheet gates the bars' animation on `.is-playing`, so the
         // indicator only dances while playback actually runs (frozen when
@@ -195,16 +176,14 @@ function SongRowView({
           </button>
         </td>
       ) : null}
-      <td className="track-number">
-        <span>{String(index).padStart(2, "0")}</span>
+      <td className="track-num">
+        <span className="num-text">{String(index).padStart(2, "0")}</span>
         <button
           type="button"
-          className="track-play"
+          className="num-play"
           aria-label={`播放${title}`}
           disabled={unavailable}
           onClick={(event) => {
-            // The prototype stops the propagation so the row handler does not
-            // fire a second time for the same gesture.
             event.stopPropagation();
             play();
           }}
@@ -218,32 +197,36 @@ function SongRowView({
         </span>
       </td>
 
-      <td>
+      <td className="col-title">
         <div className="track-main">
-          {/* The prototype swaps the palette placeholder for the artwork by
-              adding `.has-image` and nesting the `<img>` (see `.cover.has-image`
-              in the sheet); the tint class stays either way so a late-arriving
-              artwork never reflows the row. */}
-          <div
-            className={`cover ${coverClass(song.id)}${artwork ? " has-image" : ""}`}
-            aria-hidden="true"
-          >
-            {artwork ? (
-              <img
-                loading="lazy"
-                decoding="async"
-                src={artwork}
-                alt=""
-                onError={() => setArtworkUnavailable(true)}
-              />
-            ) : null}
-          </div>
+          {artwork ? (
+            <img
+              className={`cover ${coverClass(song.id)} has-image`}
+              loading="lazy"
+              decoding="async"
+              src={artwork}
+              alt=""
+              onError={() => setArtworkUnavailable(true)}
+            />
+          ) : (
+            <span
+              className={`track-cover-fallback cover ${coverClass(song.id)}`}
+              aria-hidden="true"
+            >
+              <Icon name="note" />
+            </span>
+          )}
           <div className="track-text">
             <div className="track-title">
               <span className="track-title-text">{title}</span>
               {song.quality ? (
                 <span className={`quality-badge q-${song.quality}`} aria-hidden="true">
                   {song.quality.toUpperCase()}
+                </span>
+              ) : null}
+              {unavailable ? (
+                <span className={`availability-tag${pendingDelete ? " is-pending" : ""}`}>
+                  {missing ? "不可用" : "待删除"}
                 </span>
               ) : null}
             </div>
@@ -254,8 +237,6 @@ function SongRowView({
                   className="track-artist-link"
                   aria-label={`打开歌手 ${artist}`}
                   onClick={(event) => {
-                    // A link is a row control: it must not also start playback
-                    // or toggle the row's bulk selection.
                     event.stopPropagation();
                     navigation.openArtist(artistKey);
                   }}
@@ -265,37 +246,32 @@ function SongRowView({
               ) : (
                 artist
               )}
-              {unavailable ? (
-                <span className="availability-tag">{missing ? "不可用" : "待删除"}</span>
-              ) : null}
             </div>
           </div>
         </div>
       </td>
 
-      <td className="album">
-        <div className="track-album">
-          {albumKey && song.album && navigation ? (
-            <button
-              type="button"
-              className="track-album-link"
-              aria-label={`打开专辑 ${song.album}`}
-              onClick={(event) => {
-                event.stopPropagation();
-                navigation.openAlbum(albumKey);
-              }}
-            >
-              {song.album}
-            </button>
-          ) : (
-            (song.album ?? "")
-          )}
-        </div>
+      <td className="col-album track-album">
+        {albumKey && song.album && navigation ? (
+          <button
+            type="button"
+            className="track-album-link"
+            aria-label={`打开专辑 ${song.album}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              navigation.openAlbum(albumKey);
+            }}
+          >
+            {song.album}
+          </button>
+        ) : (
+          (song.album ?? "")
+        )}
       </td>
 
-      <td className="track-time">{formatTrackDuration(song.durationS)}</td>
+      <td className="col-time track-time">{formatTrackDuration(song.durationS)}</td>
 
-      <td>
+      <td className="col-actions">
         <div className="row-actions">
           <button
             type="button"
@@ -309,8 +285,9 @@ function SongRowView({
           </button>
           <button
             type="button"
-            className="row-action add-queue"
+            className="row-action play-next"
             aria-label={`将${title}设为下一首播放`}
+            title="下一首播放"
             disabled={readOnly || unavailable}
             onClick={() => onPlayNext(song)}
           >
@@ -321,6 +298,7 @@ function SongRowView({
             className="row-action song-more"
             aria-label="歌曲操作"
             title="歌曲操作"
+            aria-haspopup="menu"
             onClick={(event: MouseEvent<HTMLButtonElement>) => {
               const box = event.currentTarget.getBoundingClientRect();
               onOpenMenu(song, {

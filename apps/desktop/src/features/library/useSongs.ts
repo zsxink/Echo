@@ -110,7 +110,7 @@ export function useSongs(query: SongQuery): {
   readonly patchSong: (update: SongUpdate, phase?: SongUpdatePhase) => void;
 } {
   const [page, setPage] = useState<SongPage>({ songs: [], totalCount: 0, isLast: false });
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // Mutations such as an import keep the query itself unchanged. Keep a
   // separate revision so `reset()` can invalidate the loaded page *and* issue
@@ -185,6 +185,16 @@ export function useSongs(query: SongQuery): {
           nextCursor: result.nextCursor,
           isLast: result.isLast,
         }));
+      }
+    } catch (err) {
+      if (requests.current.get(key) === reqId) {
+        if (err instanceof Error && "code" in err && err.code === "conflict") {
+          cursorRef.current = undefined;
+          setError(null);
+          void retryRef.current();
+        } else {
+          setError(messageOf(err));
+        }
       }
     } finally {
       if (requests.current.get(key) === reqId) setLoading(false);

@@ -78,6 +78,12 @@ describe("SongList windowing (task 10.6)", () => {
     // The prototype's scroll container and table are what is rendered…
     expect(container.querySelector(".table-wrap")).toBeInTheDocument();
     expect(container.querySelector(".track-table")).toBeInTheDocument();
+    expect(
+      container.querySelectorAll(
+        "col.col-num, col.col-title, col.col-album, col.col-time, col.col-actions",
+      ),
+    ).toHaveLength(5);
+    expect(screen.getByRole("columnheader", { name: "序号" })).toHaveClass("col-num");
     // …but only a viewport-sized slice of DOM rows materializes.
     const renderedRows = container.querySelectorAll(".track-row");
     expect(renderedRows.length).toBeGreaterThan(0);
@@ -93,19 +99,19 @@ describe("SongList windowing (task 10.6)", () => {
     const { container } = renderList(songs, current.id);
 
     // The playing row reports aria-current and carries the prototype's
-    // `.selected` state, which is what reveals the playing bars.
+    // `.is-current` state, which is what reveals the playing bars.
     const playingRow = screen.getByTestId(`song-row-${current.id}`);
     expect(playingRow).toHaveAttribute("aria-current", "true");
-    expect(playingRow).toHaveClass("selected");
+    expect(playingRow).toHaveClass("is-current");
     expect(playingRow.querySelector(".playing-bars")).toBeInTheDocument();
 
     // Exactly one row is selected, and it is that one — a scroll or a re-render
     // can never rebind the indicator to another song.
-    const selected = Array.from(container.querySelectorAll<HTMLElement>(".track-row.selected"));
+    const selected = Array.from(container.querySelectorAll<HTMLElement>(".track-row.is-current"));
     expect(selected).toHaveLength(1);
     expect(selected[0].dataset.songId).toBe(current.id);
     for (const row of Array.from(
-      container.querySelectorAll<HTMLElement>(".track-row:not(.selected)"),
+      container.querySelectorAll<HTMLElement>(".track-row:not(.is-current)"),
     )) {
       expect(row).not.toHaveAttribute("aria-current");
     }
@@ -115,17 +121,17 @@ describe("SongList windowing (task 10.6)", () => {
     const songs = makeSongs(10);
     const current = songs[3];
 
-    // Paused: the bars are revealed (`.selected`) but frozen — no animation.
+    // Paused: the bars are revealed (`.is-current`) but frozen — no animation.
     const paused = renderList(songs, current.id, false);
     const pausedRow = screen.getByTestId(`song-row-${current.id}`);
-    expect(pausedRow).toHaveClass("selected");
+    expect(pausedRow).toHaveClass("is-current");
     expect(pausedRow).not.toHaveClass("is-playing");
     paused.unmount();
 
     // Playing: the stylesheet's `.is-playing` binding makes the bars dance.
     renderList(songs, current.id, true);
     const playingRow = screen.getByTestId(`song-row-${current.id}`);
-    expect(playingRow).toHaveClass("selected");
+    expect(playingRow).toHaveClass("is-current");
     expect(playingRow).toHaveClass("is-playing");
   });
 
@@ -137,20 +143,20 @@ describe("SongList windowing (task 10.6)", () => {
     expect(firstRow!.dataset.songId).toBe("song-0");
     expect(firstRow!.querySelector(".track-title")?.textContent).toBe("Song 0");
     // The first row carries the table's own numbering, not a transform offset.
-    expect(firstRow!.querySelector(".track-number span")?.textContent).toBe("01");
+    expect(firstRow!.querySelector(".track-num .num-text")?.textContent).toBe("01");
   });
 
-  it("uses the rendered 44px row height when choosing the scrolled window", () => {
+  it("uses the rendered 46px row height when choosing the scrolled window", () => {
     const songs = makeSongs(100);
     const { container } = renderList(songs, null);
     const viewport = screen.getByTestId("song-list");
     // jsdom has no layout engine, so provide the scroll container's viewport
-    // height explicitly. At 440px, the first rendered row after six rows of
+    // height explicitly. At 460px, the first rendered row after six rows of
     // overscan must be song 4: a stale 52px virtual-row value would render song
     // 2 instead, leaving visible controls bound to the wrong song after scroll.
-    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 440 });
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 460 });
 
-    fireEvent.scroll(viewport, { target: { scrollTop: 440 } });
+    fireEvent.scroll(viewport, { target: { scrollTop: 460 } });
 
     const firstRow = container.querySelector<HTMLElement>(".track-row");
     expect(firstRow).toHaveAttribute("data-song-id", "song-4");
@@ -162,7 +168,7 @@ describe("SongList windowing (task 10.6)", () => {
     const viewport = screen.getByTestId("song-list");
     Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 440 });
 
-    fireEvent.scroll(viewport, { target: { scrollTop: 880 } });
+    fireEvent.scroll(viewport, { target: { scrollTop: 920 } });
     expect(rendered.container.querySelector(".track-row")).toHaveAttribute(
       "data-song-id",
       "song-14",
@@ -219,6 +225,7 @@ describe("SongList windowing (task 10.6)", () => {
     expect(empty).toHaveClass("empty-results", "show");
     expect(empty).toBeInTheDocument();
     expect(container.querySelectorAll(".track-row").length).toBe(0);
+    expect(container.querySelector(".track-table")).toBeNull();
   });
 
   it("restores a controlled bulk selection after a virtual row leaves and re-enters", () => {
@@ -317,6 +324,29 @@ describe("SongList windowing (task 10.6)", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
+  it("shows a non-destructive loading indicator while another page is in flight", () => {
+    render(
+      <SongList
+        songs={makeSongs(8)}
+        search=""
+        loading
+        isLast={false}
+        readOnly={false}
+        currentSongId={null}
+        playing={false}
+        onLoadMore={noop}
+        onClearSearch={noop}
+        onPlay={noop}
+        onFavorite={noop}
+        onPlayNext={noop}
+        onOpenMenu={noop}
+      />,
+    );
+
+    expect(screen.getByTestId("list-loading-more")).toHaveTextContent("正在加载更多");
+    expect(document.querySelectorAll(".track-row")).toHaveLength(8);
+  });
+
   it("offers an import entry when the library is empty (task 10.7)", () => {
     const onImport = vi.fn();
     render(
@@ -362,6 +392,7 @@ describe("SongList windowing (task 10.6)", () => {
       />,
     );
     expect(screen.queryByText("导入歌曲")).not.toBeInTheDocument();
+    expect(screen.getByText("当前音乐库为只读状态")).toBeInTheDocument();
   });
 });
 
@@ -370,7 +401,7 @@ describe("SongList windowing (task 10.6)", () => {
  *  The getters are spied on `HTMLElement.prototype` *before* render, so the
  *  effect's first run already reads the fixed dimensions; `afterEach` restores
  *  them so no measurement leaks into the following test. */
-const ROW_HEIGHT = 44;
+const ROW_HEIGHT = 46;
 
 function renderLocated(
   songs: readonly SongView[],
@@ -448,7 +479,7 @@ describe("SongList locate (playlist-search-locate-import 4.2)", () => {
     const loaded = makeSongs(10);
     const onLoadMore = vi.fn();
     // `isLast=false`, `loading=false` → the intent triggers `onLoadMore`, not a
-    // scroll. A 44px viewport leaves room for the incoming page to reach the
+    // scroll. A 46px viewport leaves room for the incoming page to reach the
     // target's absolute top once it is found.
     const { view, viewport } = renderLocated(loaded, "song-12", {
       isLast: false,

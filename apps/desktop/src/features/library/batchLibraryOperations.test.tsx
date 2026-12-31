@@ -78,6 +78,19 @@ describe("LibraryWorkspace batch operations", () => {
     expect(screen.getByTestId("batch-song-menu")).toHaveTextContent("已选 2 首歌曲");
   });
 
+  it("opens the selection-aware batch menu from a row's more button", async () => {
+    renderWorkspace();
+    await screen.findByTestId("song-row-song-1");
+
+    await enterSelectionMode();
+    fireEvent.click(screen.getByTestId("song-select-song-1"));
+    fireEvent.click(screen.getAllByRole("button", { name: "歌曲操作" })[0]);
+
+    expect(screen.getByTestId("batch-song-menu")).toHaveTextContent("已选 1 首歌曲");
+    expect(screen.getByTestId("song-select-song-1")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByTestId("song-menu")).not.toBeInTheDocument();
+  });
+
   it("clears selection when the search scope changes", async () => {
     mocks.setInvoke("search", { items: [], isLast: true, nextCursor: null });
     renderWorkspace();

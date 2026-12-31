@@ -43,6 +43,7 @@ interface LibraryWorkspaceProps {
   /** A mutation the sidebar also reflects (playlist membership, imports). */
   readonly onLibraryChanged?: () => void;
   readonly importAction?: ReactNode;
+  readonly onImport?: () => void;
 }
 
 export function LibraryWorkspace({
@@ -52,6 +53,7 @@ export function LibraryWorkspace({
   readOnly,
   onLibraryChanged,
   importAction,
+  onImport,
 }: LibraryWorkspaceProps) {
   const { value: search, setValue: setSearch } = useWorkspaceSearch();
   const [sort, setSort] = useStoredSongSort(view);
@@ -123,7 +125,14 @@ export function LibraryWorkspace({
 
   const onFavorite = useCallback(
     (song: SongView, favorite: boolean) => {
-      void setSongFavorite(song, favorite, { root, onRecovered: reset, onFailure: reset });
+      void setSongFavorite(song, favorite, {
+        root,
+        onRecovered: reset,
+        onFailure: () => {
+          reset();
+          notify({ message: "收藏失败，请重试", error: true });
+        },
+      });
     },
     [reset, root],
   );
@@ -160,9 +169,9 @@ export function LibraryWorkspace({
       .catch(() => notify({ message: "加入播放队列失败，请重试", error: true }));
   }, []);
 
-  // 最近添加 is intentionally a fixed chronological view. 全部歌曲 and 喜欢的
-  // 音乐 each own a saved menu selection rather than sharing one global sort.
-  const showSort = view !== "recent";
+  // Only 全部歌曲 accepts the full-library sort control. 最近添加 and 喜欢的
+  // 音乐 keep their view-defined deterministic order.
+  const showSort = view === "all";
 
   // The row callbacks are stable: the rows are memoized, so a fresh closure
   // per render would give every visible row a new identity and re-render it
@@ -182,9 +191,11 @@ export function LibraryWorkspace({
     [openBatchMenu, selectionMode, setMenuFor],
   );
   const onOpenMenu = useCallback(
-    (song: SongView, anchor: MenuAnchor) =>
-      setMenuFor({ song, anchor }, { songId: song.id, control: true }),
-    [setMenuFor],
+    (song: SongView, anchor: MenuAnchor) => {
+      if (selectionMode) openBatchMenu(song, anchor);
+      else setMenuFor({ song, anchor }, { songId: song.id, control: true });
+    },
+    [openBatchMenu, selectionMode, setMenuFor],
   );
 
   return (
@@ -209,6 +220,10 @@ export function LibraryWorkspace({
           <SongList
             songs={page.songs}
             search={search}
+            emptyTitle={view === "favorites" ? "还没有喜欢的音乐" : undefined}
+            emptyDescription={
+              view === "favorites" ? "点歌曲右侧的心形收藏后，音乐会出现在这里。" : undefined
+            }
             loading={loading}
             isLast={page.isLast}
             readOnly={readOnly}
@@ -226,6 +241,7 @@ export function LibraryWorkspace({
             onRetry={retry}
             onLoadMore={loadMore}
             onClearSearch={() => setSearch("")}
+            onImport={onImport}
             onPlay={onPlay}
             onFavorite={onFavorite}
             onPlayNext={onPlayNext}

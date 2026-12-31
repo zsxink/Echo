@@ -451,6 +451,7 @@ export function App() {
                       }}
                       onLibraryChanged={reloadPlaylists}
                       importAction={importButton}
+                      onImport={() => void runImport()}
                     />
                   ) : libraryView === "artists" || libraryView === "albums" ? (
                     <CollectionDirectory
@@ -463,6 +464,7 @@ export function App() {
                       onReturnToSource={collectionSource ? returnToSource : undefined}
                       returnLabel={returnLabel}
                       importAction={importButton}
+                      onImport={() => void runImport()}
                       onTitleChange={setCollectionTitle}
                     />
                   ) : (
@@ -473,6 +475,7 @@ export function App() {
                       readOnly={status.readOnly}
                       onLibraryChanged={reloadPlaylists}
                       importAction={importButton}
+                      onImport={() => void runImport()}
                     />
                   )}
 

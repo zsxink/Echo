@@ -32,14 +32,15 @@ export function SelectionModeButton({
   return (
     <button
       type="button"
-      className="tool-button tool-icon selection-mode-toggle"
+      className="tool-button selection-mode-toggle"
       aria-label={active ? "退出多选" : "进入多选"}
       title={active ? "退出多选" : "进入多选"}
       aria-pressed={active}
       onClick={onToggle}
       data-testid="selection-mode-button"
     >
-      <Icon name={active ? "close" : "selectAll"} />
+      <Icon name="check" />
+      <span>{active ? "退出多选" : "多选"}</span>
     </button>
   );
 }
@@ -86,7 +87,7 @@ export function BatchSongMenu({
 
   return (
     <section
-      className="song-menu batch-song-menu"
+      className="popover-menu song-menu batch-song-menu"
       role="menu"
       aria-label="批量歌曲操作菜单"
       ref={menuRef}
@@ -96,7 +97,7 @@ export function BatchSongMenu({
     >
       <div className="batch-menu-head">
         <strong>已选 {songs.length} 首歌曲</strong>
-        <span>批量操作</span>
+        <span>批量操作不会打断当前播放</span>
       </div>
       {actions.map((action) => (
         <button

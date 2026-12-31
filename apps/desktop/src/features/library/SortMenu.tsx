@@ -10,6 +10,8 @@ export interface SortOption<Field extends string> {
   readonly label: string;
 }
 
+const SORT_MENU_WIDTH = 216;
+
 interface SortMenuProps<Field extends string> {
   readonly sort: SortValue<Field>;
   readonly options: ReadonlyArray<SortOption<Field>>;
@@ -34,7 +36,7 @@ export function SortMenu<Field extends string>({ sort, options, onChange }: Sort
     const openBelow = below >= desiredHeight || below >= above;
     const available = Math.max(120, openBelow ? below : above);
     setMenuPosition({
-      left: Math.max(margin, anchor.right - 160),
+      left: Math.max(margin, anchor.right - SORT_MENU_WIDTH),
       top: openBelow
         ? anchor.bottom + gap
         : Math.max(margin, anchor.top - gap - Math.min(desiredHeight, available)),
@@ -64,10 +66,11 @@ export function SortMenu<Field extends string>({ sort, options, onChange }: Sort
     <div className="sort-wrap" ref={wrapRef}>
       <button
         type="button"
-        className="tool-button tool-icon"
+        className="tool-button"
         ref={buttonRef}
         aria-label="排序方式"
         title="排序方式"
+        aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => {
           if (!open) positionMenu();
@@ -76,9 +79,10 @@ export function SortMenu<Field extends string>({ sort, options, onChange }: Sort
         data-testid="sort-button"
       >
         <Icon name="sort" />
+        <span>排序</span>
       </button>
       <div
-        className="sort-popover"
+        className="popover-menu sort-popover"
         role="menu"
         aria-label="排序选项"
         hidden={!open}
@@ -87,7 +91,6 @@ export function SortMenu<Field extends string>({ sort, options, onChange }: Sort
           left: menuPosition.left,
           right: "auto",
           top: menuPosition.top,
-          width: 160,
           maxHeight: menuPosition.maxHeight,
           overflowY: "auto",
         }}
@@ -98,32 +101,31 @@ export function SortMenu<Field extends string>({ sort, options, onChange }: Sort
             type="button"
             role="menuitemradio"
             aria-checked={option.value === sort.field}
-            className={`sort-option${option.value === sort.field ? " active" : ""}`}
+            className={`menu-action sort-option${option.value === sort.field ? " active" : ""}`}
             onClick={() => {
               onChange({ ...sort, field: option.value });
               setOpen(false);
             }}
           >
-            <Icon className="sort-check" name="check" />
             <span>{option.label}</span>
           </button>
         ))}
-        <div className="sort-divider" role="separator" />
+        <div className="menu-separator" role="separator" />
         {(["asc", "desc"] as const).map((direction) => (
           <button
             key={direction}
             type="button"
             role="menuitemradio"
             aria-checked={direction === sort.direction}
-            className={`sort-option${direction === sort.direction ? " active" : ""}`}
+            className={`menu-action sort-option${direction === sort.direction ? " active" : ""}`}
             data-sort-direction={direction}
             onClick={() => {
               onChange({ ...sort, direction });
               setOpen(false);
             }}
           >
-            <Icon className="sort-check" name="check" />
             <span>{direction === "asc" ? "升序" : "降序"}</span>
+            {direction === sort.direction ? <span className="dir">✓</span> : null}
           </button>
         ))}
       </div>

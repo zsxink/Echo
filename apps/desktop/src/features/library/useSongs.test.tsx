@@ -49,6 +49,61 @@ describe("useSongs search command", () => {
     expect(result.current.page.totalCount).toBe(274);
   });
 
+  it("keeps loaded rows and reports a failed continuation", async () => {
+    mocks.setInvoke("all_songs", {
+      items: [{ id: "song-1" }],
+      totalCount: 2,
+      isLast: false,
+      nextCursor: "cursor-2",
+    });
+    const { result } = renderHook(() => useSongs(query));
+    await waitFor(() => expect(result.current.page.songs).toHaveLength(1));
+
+    mocks.setInvoke("all_songs", new Error("continuation failed"));
+    await act(async () => result.current.loadMore());
+
+    await waitFor(() => expect(result.current.error).toBe("加载歌曲失败，请重试"));
+    expect(result.current.page.songs.map((song) => song.id)).toEqual(["song-1"]);
+    expect(result.current.loading).toBe(false);
+  });
+
+  it("restarts from the first page when a continuation cursor conflicts", async () => {
+    mocks.setInvoke("all_songs", {
+      items: [{ id: "song-1" }],
+      totalCount: 2,
+      isLast: false,
+      nextCursor: "cursor-2",
+    });
+    const { result } = renderHook(() => useSongs(query));
+    await waitFor(() => expect(result.current.page.songs).toHaveLength(1));
+
+    const defaultImplementation = vi.mocked(invoke).getMockImplementation();
+    try {
+      vi.mocked(invoke).mockImplementation(((command: string, args: { cursor?: unknown }) => {
+        if (command === "all_songs" && args.cursor) {
+          return Promise.reject(Object.assign(new Error("stale cursor"), { code: "conflict" }));
+        }
+        if (command === "all_songs") {
+          return Promise.resolve({
+            items: [{ id: "restarted" }],
+            totalCount: 1,
+            isLast: true,
+            nextCursor: null,
+          });
+        }
+        return Promise.resolve([]);
+      }) as never);
+      await act(async () => result.current.loadMore());
+
+      await waitFor(() => expect(result.current.page.songs[0]?.id).toBe("restarted"));
+      expect(result.current.page.isLast).toBe(true);
+      expect(result.current.error).toBeNull();
+      expect(invoke).toHaveBeenCalledWith("all_songs", expect.objectContaining({ cursor: null }));
+    } finally {
+      if (defaultImplementation) vi.mocked(invoke).mockImplementation(defaultImplementation);
+    }
+  });
+
   it("uses the filtered favorites search total", async () => {
     mocks.setInvoke("search", {
       items: [{ id: "favorite-1" }],

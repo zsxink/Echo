@@ -11,6 +11,11 @@ describe("SongSortControl", () => {
     render(<SongSortControl sort={{ field: "artist", direction: "asc" }} onChange={onChange} />);
 
     fireEvent.click(screen.getByTestId("sort-button"));
+    expect(screen.getByTestId("sort-button")).toHaveTextContent("排序");
+    expect(screen.getByRole("menu", { name: "排序选项" })).toHaveClass(
+      "popover-menu",
+      "sort-popover",
+    );
     expect(screen.getByRole("menuitemradio", { name: "歌手" })).toHaveAttribute(
       "aria-checked",
       "true",

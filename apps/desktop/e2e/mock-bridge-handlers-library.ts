@@ -19,12 +19,22 @@ const PREVIEW_JPEG_BASE64 =
 
 /** Build the library-side handler table for the mock backend. */
 export function buildLibraryHandlers(state: E2EState): Partial<Record<Command, Handler>> {
-  const paged = (songs: MockSong[]) => ({
-    items: songs.slice(0, 100).map(toView),
-    totalCount: songs.length,
-    nextCursor: undefined,
-    isLast: true,
-  });
+  const paged = (songs: MockSong[], args: { cursor?: unknown; limit?: unknown } = {}) => {
+    const offset = Number(args.cursor ?? 0);
+    const start = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
+    const requestedLimit = Number(args.limit ?? 100);
+    const limit =
+      Number.isSafeInteger(requestedLimit) && requestedLimit > 0
+        ? Math.min(requestedLimit, 500)
+        : 100;
+    const end = Math.min(start + limit, songs.length);
+    return {
+      items: songs.slice(start, end).map(toView),
+      totalCount: songs.length,
+      nextCursor: end < songs.length ? String(end) : undefined,
+      isLast: end >= songs.length,
+    };
+  };
 
   return {
     library_status: (): LibraryRootStatusDto =>
@@ -43,19 +53,26 @@ export function buildLibraryHandlers(state: E2EState): Partial<Record<Command, H
       recoveredOperations: 0,
     }),
 
-    all_songs: () => paged(state.songs.filter((s) => s.availability === "available")),
-    search: ({ query }) => {
+    all_songs: ({ cursor, limit }) =>
+      paged(
+        state.songs.filter((s) => s.availability === "available"),
+        { cursor, limit },
+      ),
+    search: ({ query, cursor, limit }) => {
       const q = String(query ?? "").toLowerCase();
-      if (!q) return paged(state.songs.filter((s) => s.availability === "available"));
-      return paged(
-        state.songs.filter(
-          (s) =>
-            s.availability === "available" &&
-            [s.title, s.artist, s.album].filter(Boolean).some((f) => f!.toLowerCase().includes(q)),
-        ),
+      const matches = state.songs.filter(
+        (s) =>
+          s.availability === "available" &&
+          (!q ||
+            [s.title, s.artist, s.album].filter(Boolean).some((f) => f!.toLowerCase().includes(q))),
       );
+      return paged(matches, { cursor, limit });
     },
-    favorites: () => paged(state.songs.filter((s) => s.favorite && s.availability === "available")),
+    favorites: ({ cursor, limit }) =>
+      paged(
+        state.songs.filter((s) => s.favorite && s.availability === "available"),
+        { cursor, limit },
+      ),
     recent: () => paged(state.songs.filter((s) => s.availability === "available").slice(0, 100)),
     catalog_collections: ({ kind, search }) => {
       const query = String(search ?? "")

@@ -18,10 +18,12 @@ export function SongDetail({
   onClose,
   onReveal,
   onNavigate,
+  revealError = null,
 }: {
   song: SongView;
   onClose: () => void;
   onReveal: () => void;
+  revealError?: string | null;
   /** Dismisses the detail and whatever opened it, before navigating. */
   onNavigate?: () => void;
 }) {
@@ -93,6 +95,11 @@ export function SongDetail({
           <dt>播放次数</dt>
           <dd>{song.playCount}</dd>
         </dl>
+        {revealError ? (
+          <p className="menu-error" role="alert">
+            {revealError}
+          </p>
+        ) : null}
         <div className="confirmation-actions">
           <button type="button" className="btn" onClick={onClose}>
             关闭

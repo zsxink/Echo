@@ -141,9 +141,13 @@ describe("PlaylistsView (task 10.9)", () => {
   });
 
   it("renders the playlist inside the prototype's library-view DOM", async () => {
-    mockBridge();
+    mockBridge({
+      playlist_members: [
+        { id: "song-1", title: "晴天", favorite: false, playCount: 0, availability: "available" },
+      ],
+    });
     const { container } = renderView();
-    await screen.findByTestId("playlist-view");
+    await screen.findByTestId("song-row-song-1");
 
     expect(container.querySelector(".workspace")).toBeNull();
     expect(container.querySelector(".library-head")).toBeInTheDocument();
@@ -765,8 +769,8 @@ describe("PlaylistsView — 歌单内搜索 (PLA-SRCH)", () => {
     }) as never);
   }
 
-  /** `.track-table td { height: 44px }` — mirrors `SongList.ROW_HEIGHT`. */
-  const ROW_HEIGHT = 44;
+  /** `.track-table tbody td { height: 46px }` — mirrors `SongList.ROW_HEIGHT`. */
+  const ROW_HEIGHT = 46;
 
   /**
    * Scroll the list to its end. jsdom has no layout engine, so the scroll

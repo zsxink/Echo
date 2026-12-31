@@ -105,6 +105,12 @@ export function applySeed(state: E2EState, seed: string) {
       state.songs[3].title = "歌曲 3";
       break;
     }
+    case "library-50k": {
+      state.configured = true;
+      state.activeRoot = "/mock/library-50k";
+      state.songs = Array.from({ length: 50_000 }, (_, i) => makeSong(i));
+      break;
+    }
     case "playing": {
       applySeed(state, "medium");
       // A8/A13: a song is the now-playing item.

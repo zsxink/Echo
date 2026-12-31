@@ -336,7 +336,7 @@ export function Icon({
   const solid = glyph.solid || filled;
   return (
     <svg
-      className={className}
+      className={className ? `ic ${className}` : "ic"}
       viewBox={box}
       aria-hidden="true"
       fill={solid ? "currentColor" : "none"}

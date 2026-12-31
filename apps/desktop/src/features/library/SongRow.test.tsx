@@ -8,7 +8,7 @@
  *     border — so the name painted inside a box the prototype never draws. The
  *     prototype's own keyboard path is the *row* (`tabindex="0"` +
  *     Enter/Space), so the row carries it instead.
- *  2. Clicking a row must start the song. Only the invisible `.track-play`
+ *  2. Clicking a row must start the song. Only the invisible `.num-play`
  *     control and the title were bound, so a click anywhere else in the row did
  *     nothing at all.
  *
@@ -221,7 +221,8 @@ describe("SongRow title and artwork", () => {
     expect(cover).not.toBeNull();
     expect(cover).toHaveClass("has-image");
     // The key is opaque and composes into the cover:// scheme — never a path.
-    expect(cover?.querySelector("img")?.getAttribute("src")).toBe("cover://cv1-abc123?s=list");
+    expect(cover?.getAttribute("src")).toBe("cover://cv1-abc123?s=list");
+    expect(cover?.tagName).toBe("IMG");
   });
 
   it("keeps the palette placeholder when the file carries no embedded artwork", () => {
