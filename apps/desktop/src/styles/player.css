@@ -298,8 +298,8 @@ body.lyrics-focus-open .lyric-line.lyrics-line-plain { font-size: 20px; }
 .control .ic { width: 19px; height: 19px; }
 .control:hover:not(:disabled) { background: color-mix(in oklab, var(--fg) 6%, transparent); color: var(--fg); }
 .control:active:not(:disabled) { transform: scale(0.93); }
-.control.favorite.active { color: var(--danger); }
-.control.favorite.active .ic { fill: var(--danger); }
+.control.favorite.active { color: var(--favorite-fg); }
+.control.favorite.active .ic { fill: var(--favorite-fg); }
 .control-play { width: 44px; height: 44px; color: var(--accent); background: transparent; box-shadow: none; }
 .control-play .ic { width: 30px; height: 30px; }
 .control-play:hover:not(:disabled) { color: var(--accent-hover); background: transparent; }
@@ -345,7 +345,7 @@ body.lyrics-focus-open .lyric-line.lyrics-line-plain { font-size: 20px; }
 .effect-trigger .ic { width: 16px; height: 16px; }
 .effect-trigger:hover { background: var(--surface); color: var(--fg); }
 .effect-trigger[aria-pressed="true"] { background: var(--surface-warm); color: var(--accent-strong); }
-#btn-mode { color: var(--fg-2); }
+#btn-mode { color: var(--playback-mode-fg); }
 
 /* Playerbar while immersive is open */
 body.player-mode-open .playerbar {
@@ -356,7 +356,8 @@ body.player-mode-open .playerbar {
 body.player-mode-open .playerbar .player-track-title-btn b { color: var(--player-on); }
 body.player-mode-open .playerbar .control { color: var(--player-on); }
 body.player-mode-open .playerbar .control:hover:not(:disabled) { background: color-mix(in oklab, var(--player-on) 8%, transparent); color: var(--player-on); }
-body.player-mode-open .playerbar .control.favorite.active { color: var(--danger); }
+body.player-mode-open .playerbar .control.favorite.active { color: var(--favorite-fg); }
+body.player-mode-open .playerbar .control.favorite.active .ic { fill: var(--favorite-fg); }
 body.player-mode-open .playerbar .control-play { color: var(--player-on); background: transparent; }
 body.player-mode-open .playerbar .player-track-sub { color: color-mix(in oklab, var(--player-on) 74%, transparent); }
 body.player-mode-open .player-track-artist-link { color: color-mix(in oklab, var(--player-on) 74%, transparent); }
@@ -372,7 +373,8 @@ body.player-mode-open .playerbar .volume-track { background: color-mix(in oklab,
 body.player-mode-open .playerbar .options-divider { background: color-mix(in oklab, var(--player-on) 14%, transparent); }
 body.player-mode-open .playerbar .effect-trigger:hover { background: color-mix(in oklab, var(--player-on) 9%, transparent); }
 body.player-mode-open .playerbar .effect-trigger[aria-pressed="true"] { background: color-mix(in oklab, var(--player-on) 12%, transparent); }
-body.player-mode-open .playerbar .control.favorite.active { color: var(--danger); }
+body.player-mode-open .playerbar .control.favorite.active { color: var(--favorite-fg); }
+body.player-mode-open .playerbar .control.favorite.active .ic { fill: var(--favorite-fg); }
 
 /* Queue & Effects floating dock panels */
 .dock-panel {
@@ -425,10 +427,10 @@ body.player-mode-open .dock-panel .field-input { background: color-mix(in oklab,
 .queue-item .q-time { font: 500 11px var(--font-mono); color: var(--muted); white-space: nowrap; }
 .queue-item.current b, .queue-item.is-current b { color: var(--accent-strong); }
 .queue-item.is-blocked b, .queue-item.is-failed b { color: var(--muted); }
-.queue-item.is-blocked .q-artist { color: var(--warn); }
-.queue-item.is-failed .q-artist { color: var(--danger); }
-body.player-mode-open .queue-item.is-blocked .q-artist { color: var(--warn); }
-body.player-mode-open .queue-item.is-failed .q-artist { color: var(--danger-immersive); }
+.queue-item.is-blocked .q-artist { color: var(--warning-fg); }
+.queue-item.is-failed .q-artist { color: var(--danger-fg); }
+body.player-mode-open .queue-item.is-blocked .q-artist { color: var(--warning-fg); }
+body.player-mode-open .queue-item.is-failed .q-artist { color: var(--danger-fg); }
 .queue-empty { padding: 28px 12px; text-align: center; color: var(--muted); font-size: 12.5px; display: grid; gap: 10px; justify-items: center; }
 
 /* Effects panel */
@@ -469,6 +471,6 @@ body.player-mode-open .queue-item.is-failed .q-artist { color: var(--danger-imme
 .fx-user-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; border: 1px solid var(--border-soft); border-radius: var(--r-sm); font-size: 12px; }
 .fx-user-item-actions { display: flex; gap: 4px; }
 .fx-status, .effects-feedback { font-size: 11.5px; color: var(--fg-2); line-height: 1.5; margin: 0; min-height: 17px; }
-.effects-feedback.is-error { color: var(--danger); }
+.effects-feedback.is-error { color: var(--danger-fg); }
 .fx-norm-status { margin: 0; padding: 7px 10px; border-radius: var(--r-sm); background: var(--surface); color: var(--fg-2); font-size: 11.5px; font-weight: 550; }
 body.player-mode-open .fx-norm-status { background: color-mix(in oklab, var(--player-on) 8%, transparent); color: var(--player-on); }

@@ -81,6 +81,9 @@
 .immersive-background-choices .immersive-style-choice[aria-checked="true"] {
   color: var(--accent-strong);
 }
+.immersive-background-choices .immersive-style-choice:focus-visible {
+  box-shadow: var(--focus-ring);
+}
 .sync-conflicts {
   display: grid;
   gap: var(--space-3);
@@ -222,9 +225,9 @@
   display: grid;
   gap: var(--space-1);
   padding: var(--space-2);
-  border: 1px solid color-mix(in oklab, var(--warning, var(--accent)) 45%, var(--border));
+  border: 1px solid color-mix(in oklab, var(--warn) 45%, var(--border));
   border-radius: var(--radius-sm);
-  background: color-mix(in oklab, var(--warning, var(--accent)) 8%, var(--surface));
+  background: color-mix(in oklab, var(--warn) 8%, var(--surface));
   color: var(--fg);
 }
 .object-store-conflict {
@@ -287,17 +290,17 @@
   padding: 3px 0;
 }
 .dialog-results .is-ok {
-  color: var(--success);
+  color: var(--success-fg);
 }
 .dialog-results .is-dup {
   color: var(--fg-2);
 }
 .dialog-results .is-fail {
-  color: var(--danger);
+  color: var(--danger-fg);
 }
 .dialog-field-error {
   margin: var(--space-2) 0 0;
-  color: var(--danger);
+  color: var(--danger-fg);
   font-size: var(--text-xs);
 }
 
@@ -417,7 +420,7 @@ body.player-mode-open .dock-panel {
   color: var(--fg-2);
 }
 .workspace-empty .status-error {
-  color: var(--danger);
+  color: var(--danger-fg);
   font-size: var(--text-sm);
 }
 .workspace-empty .btn {
@@ -616,7 +619,7 @@ body.player-mode-open .dock-panel {
   line-height: 1.55;
 }
 .playlist-picker-membership-notice.warning {
-  color: var(--warn);
+  color: var(--warning-fg);
 }
 .toast-text {
   min-width: 0;

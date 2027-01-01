@@ -478,12 +478,11 @@ describe("PlayerBar (task 11.8) — range keyboard stepping", () => {
  * afterwards) must leave the current song and the queue untouched. Selection is
  * carried by readable semantics (`aria-pressed` / `data-mode`), not by paint.
  *
- * The bar paints the theme accent through exactly one class — `.control.active`
- * (styles/player.css), the 喜欢 heart's selected state — and gives
- * `#btn-mode` no colour of its own. So "the mode button never carries
- * `active`" *is* "shuffle is never painted with the accent", and the first test
- * here pins both halves of that in the same render: the heart has the class, the
- * mode button does not.
+ * The bar gives exactly one transport control a selected paint class —
+ * `.control.active` (styles/player.css), the 喜欢 heart's product-status state —
+ * while `#btn-mode` uses only the neutral playback-mode foreground. So "the mode
+ * button never carries `active`" keeps shuffle visually distinct from favorite,
+ * and the first test here pins both halves in the same render.
  */
 describe("PlayerBar — 非沉浸播放模式视觉语义 (DP-R12)", () => {
   const MODE_QUEUE: UiQueueProjection["entries"] = [
@@ -580,9 +579,8 @@ describe("PlayerBar — 非沉浸播放模式视觉语义 (DP-R12)", () => {
     });
     render(<PlayerBar />);
 
-    // The bar paints the theme accent through exactly one selected class —
-    // `.control.active` (styles/player.css) — and the 喜欢 heart owns it. This
-    // is the control the spec calls 已定义为强调的选中语义.
+    // Exactly one transport control owns the selected paint class: the 喜欢
+    // heart uses the product favorite foreground, never the theme accent.
     const heart = await screen.findByRole("button", { name: "取消喜欢当前歌曲" });
     expect(heart).toHaveClass("active");
 

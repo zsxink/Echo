@@ -11,7 +11,7 @@
  *    the rendered shell (single sidebar/visible workspace at a time).
  */
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -165,5 +165,47 @@ describe("axe scan (task 12.2)", () => {
     expect(screen.queryByTestId("settings")).not.toBeInTheDocument();
     await waitFor(() => expect(trigger).toHaveFocus());
     expect(screen.getByTestId("workspace-topbar")).not.toHaveAttribute("inert");
+  });
+
+  it("keeps theme cards and independent background radios keyboard-accessible", async () => {
+    // @ts-expect-error test hook
+    globalThis.__echoTest.setInvoke("set_appearance_theme", {
+      selectedThemeId: "echo-square",
+      immersiveBackgroundStyle: "light",
+    });
+    // @ts-expect-error test hook
+    globalThis.__echoTest.setInvoke("set_immersive_background_style", {
+      selectedThemeId: "echo-square",
+      immersiveBackgroundStyle: "dark",
+    });
+    const { container } = renderConfiguredShell();
+    await screen.findByTestId("search-input");
+    fireEvent.click(screen.getByTestId("topbar-settings"));
+    await screen.findByRole("dialog", { name: "设置" });
+
+    fireEvent.click(screen.getByRole("tab", { name: "外观" }));
+    const themeGroup = screen.getByRole("radiogroup", { name: "选择主题" });
+    const vinyl = within(themeGroup).getByRole("radio", { name: /黑胶沉浸/ });
+    const square = within(themeGroup).getByRole("radio", { name: /方寸律动/ });
+    vinyl.focus();
+    fireEvent.keyDown(vinyl, { key: "ArrowRight" });
+    expect(square).toHaveFocus();
+    expect(square).toHaveAttribute("aria-checked", "true");
+    expect(vinyl).toHaveAttribute("tabindex", "-1");
+
+    fireEvent.click(screen.getByRole("tab", { name: "通用" }));
+    const backgroundGroup = screen.getByRole("radiogroup", {
+      name: "沉浸式播放器背景风格",
+    });
+    const light = within(backgroundGroup).getByRole("radio", { name: "素白" });
+    const dark = within(backgroundGroup).getByRole("radio", { name: "深邃" });
+    light.focus();
+    fireEvent.keyDown(light, { key: "End" });
+    expect(dark).toHaveFocus();
+    expect(dark).toHaveAttribute("aria-checked", "true");
+    expect(light).toHaveAttribute("tabindex", "-1");
+
+    const violations = blockingViolations(await scan(container));
+    expect(violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   });
 });

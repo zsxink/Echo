@@ -72,7 +72,7 @@
 .track-table tbody tr.track-row td:first-child { border-radius: 8px 0 0 8px; }
 .track-table tbody tr.track-row td:last-child { border-radius: 0 8px 8px 0; }
 .track-table tbody tr.track-row:hover td { background: var(--surface-row-hover); }
-.track-table tbody tr.track-row:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--accent) 55%, transparent); }
+.track-table tbody tr.track-row:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent-strong); }
 .track-table tbody tr.track-row.bulk-selected td, .track-table tbody tr.track-row[aria-selected="true"] td { background: color-mix(in oklab, var(--accent) 8%, var(--surface-raised)); }
 .track-table tbody tr.track-row.bulk-selected:hover td, .track-table tbody tr.track-row[aria-selected="true"]:hover td { background: color-mix(in oklab, var(--accent) 12%, var(--surface-raised)); }
 .track-table tbody tr.track-row.is-missing td, .track-table tbody tr.track-row.is-pending-delete td { color: var(--muted); }
@@ -114,8 +114,8 @@
 .track-title { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; color: var(--fg); line-height: 1.25; }
 .track-title-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 tr.track-row.is-current .track-title-text, tr.track-row.bulk-selected .track-title-text { color: var(--accent-strong); }
-.availability-tag { flex: none; font-size: 10.5px; font-weight: 600; padding: 1px 5px; border-radius: 4px; background: var(--warn-bg); color: var(--warn); }
-.availability-tag.is-pending { background: var(--danger-soft); color: var(--danger); }
+.availability-tag { flex: none; font-size: 10.5px; font-weight: 600; padding: 1px 5px; border-radius: 4px; background: var(--warn-bg); color: var(--warning-fg); }
+.availability-tag.is-pending { background: var(--danger-soft); color: var(--danger-fg); }
 .track-artist { font-size: 11.5px; line-height: 1.3; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .track-artist-link, .track-album-link {
   padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer;
@@ -130,8 +130,8 @@ tr.track-row.is-current .track-title-text, tr.track-row.bulk-selected .track-tit
   display: inline-flex; align-items: center;
   font: 700 9.5px/1 var(--font-mono); letter-spacing: 0.03em;
 }
-.q-sq { color: var(--quality-sq); background: color-mix(in oklab, var(--quality-sq-bg) 15%, var(--surface-raised)); }
-.q-hq { color: var(--quality-hq); background: color-mix(in oklab, var(--quality-hq) 11%, var(--surface-raised)); }
+.q-sq { color: var(--quality-sq-fg); background: color-mix(in oklab, var(--quality-sq-bg) 15%, var(--surface-raised)); }
+.q-hq { color: var(--quality-hq-fg); background: color-mix(in oklab, var(--quality-hq) 11%, var(--surface-raised)); }
 
 .row-actions { display: flex; justify-content: flex-end; align-items: center; gap: 1px; }
 .row-action {
@@ -142,9 +142,9 @@ tr.track-row.is-current .track-title-text, tr.track-row.bulk-selected .track-tit
 .row-action .ic { width: 16px; height: 16px; }
 tr:hover .row-action, .row-action:focus-visible { opacity: 1; }
 .row-action:hover:not(:disabled) { color: var(--accent-strong); background: var(--row-action-material); }
-.row-action.favorite.active { color: var(--danger); opacity: 1; }
-.row-action.favorite.active .ic { fill: var(--danger); }
-.row-action.favorite:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
+.row-action.favorite.active { color: var(--favorite-fg); opacity: 1; }
+.row-action.favorite.active .ic { fill: var(--favorite-fg); }
+.row-action.favorite:hover:not(:disabled) { background: var(--danger-soft); color: var(--favorite-fg); }
 
 /* Song, batch & context menus */
 .song-menu { width: 248px; }
@@ -161,10 +161,10 @@ tr:hover .row-action, .row-action:focus-visible { opacity: 1; }
 }
 .menu-action:hover:not(:disabled), .menu-action:focus-visible { background: var(--surface); color: var(--fg); }
 .menu-action .ic { width: 15px; height: 15px; }
-.menu-action.danger { color: var(--danger); }
-.menu-action.danger:hover:not(:disabled), .menu-action.danger:focus-visible { background: var(--danger-soft); color: var(--danger); }
+.menu-action.danger { color: var(--danger-fg); }
+.menu-action.danger:hover:not(:disabled), .menu-action.danger:focus-visible { background: var(--danger-soft); color: var(--danger-fg); }
 .menu-action:disabled { cursor: not-allowed; opacity: 0.45; }
-.menu-error { margin: 6px 6px 2px; padding: 7px 9px; border-radius: var(--r-sm); background: var(--danger-soft); color: var(--danger); font-size: 11.5px; line-height: 1.5; }
+.menu-error { margin: 6px 6px 2px; padding: 7px 9px; border-radius: var(--r-sm); background: var(--danger-soft); color: var(--danger-fg); font-size: 11.5px; line-height: 1.5; }
 .batch-menu-head { padding: 7px 10px 11px; margin-bottom: 4px; border-bottom: 1px solid var(--border-soft); display: grid; gap: 2px; }
 .batch-menu-head strong { font-size: 13px; }
 .batch-menu-head span { color: var(--muted); font-size: 11.5px; }
@@ -175,9 +175,9 @@ tr:hover .row-action, .row-action:focus-visible { opacity: 1; }
 .list-status h2, .empty-results h2 { font-size: 17px; margin: 0 0 6px; color: var(--fg); }
 .list-status p, .empty-results p { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
 .list-status.is-error .ic, .empty-results .ic { width: 32px; height: 32px; margin: 0 auto 12px; color: var(--muted); }
-.list-status.is-error .ic { color: var(--danger); }
-.list-banner { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 9px 13px; margin-bottom: 10px; border-radius: var(--r-md); background: var(--danger-soft); color: var(--danger); font-size: 12.5px; }
-.list-banner.is-info { background: var(--warn-bg); color: var(--warn); }
+.list-status.is-error .ic { color: var(--danger-fg); }
+.list-banner { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 9px 13px; margin-bottom: 10px; border-radius: var(--r-md); background: var(--danger-soft); color: var(--danger-fg); font-size: 12.5px; }
+.list-banner.is-info { background: var(--warn-bg); color: var(--warning-fg); }
 .list-loading-more { flex: none; padding: 8px; text-align: center; font-size: 12px; color: var(--muted); }
 
 /* Collection directory (artists / albums) */
@@ -198,7 +198,7 @@ tr:hover .row-action, .row-action:focus-visible { opacity: 1; }
 .collection-empty, .collection-error { padding: 56px 20px; text-align: center; color: var(--fg-2); }
 .collection-empty h2 { margin: 0 0 6px; font-size: 17px; }
 .collection-empty p { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
-.collection-error { color: var(--danger); }
+.collection-error { color: var(--danger-fg); }
 .collection-error p { margin: 0 0 14px; }
 
 /* Playlist picker */
@@ -224,7 +224,7 @@ tr:hover .row-action, .row-action:focus-visible { opacity: 1; }
 }
 .playlist-cover-preview img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .playlist-cover-preview:hover { border-color: var(--accent); color: var(--accent-strong); }
-.playlist-name-error { margin: 8px 0 0; color: var(--danger); font-size: 12px; line-height: 1.5; }
+.playlist-name-error { margin: 8px 0 0; color: var(--danger-fg); font-size: 12px; line-height: 1.5; }
 
 /* Sync overview cards in Settings */
 .sync-rule-note { display: flex; align-items: flex-start; gap: 7px; margin-bottom: 12px; font-size: 12px; color: var(--muted); line-height: 1.55; }
@@ -252,7 +252,7 @@ button.sync-summary-card:hover { box-shadow: var(--shadow-sync-card-hover); bord
 /* Object store status buckets & lifecycle */
 .os-status-hero { background: var(--surface-raised); border-radius: var(--r-lg); padding: 16px 18px; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .os-hero-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.os-state-dot { width: 38px; height: 38px; border-radius: 11px; background: color-mix(in oklab, var(--success-dot) 11%, var(--surface-raised)); color: var(--success); display: grid; place-items: center; flex: none; }
+.os-state-dot { width: 38px; height: 38px; border-radius: 11px; background: color-mix(in oklab, var(--success-dot) 11%, var(--surface-raised)); color: var(--success-fg); display: grid; place-items: center; flex: none; }
 .os-state-dot .ic { width: 19px; height: 19px; }
 .os-state-title { font-size: 14.5px; font-weight: 700; }
 .os-state-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }

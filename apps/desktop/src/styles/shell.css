@@ -162,7 +162,7 @@ body.player-mode-open .window-control:hover { background: color-mix(in oklab, va
 .library-banner {
   flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   padding: 9px 13px; margin-bottom: 10px; border-radius: var(--r-md);
-  background: var(--warn-bg); color: var(--warn); font-size: 12.5px; line-height: 1.5;
+  background: var(--warn-bg); color: var(--warning-fg); font-size: 12.5px; line-height: 1.5;
 }
 .library-banner.is-info { background: var(--surface); color: var(--fg-2); }
 
@@ -266,17 +266,17 @@ body.player-mode-open .window-control:hover { background: color-mix(in oklab, va
 }
 .settings-note .ic, .setting-note .ic { width: 15px; height: 15px; flex: none; margin-top: 1px; color: var(--accent-strong); }
 .setting-note { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; margin: 10px 0; border-radius: var(--r-md); background: var(--surface); color: var(--fg-2); font-size: 12px; line-height: 1.55; }
-.settings-note.is-error, .setting-note.is-error, .setting-note.danger { background: var(--danger-soft); color: var(--danger); }
-.settings-note.is-error .ic, .setting-note.is-error .ic, .setting-note.danger .ic { color: var(--danger); }
-.setting-note.warn { background: var(--warn-bg); color: var(--warn); }
-.setting-note.warn .ic { color: var(--warn); }
-.settings-note.is-success, .setting-note.is-success { background: color-mix(in oklab, var(--success-dot) 10%, var(--surface-raised)); color: var(--success); }
-.settings-note.is-success .ic { color: var(--success); }
+.settings-note.is-error, .setting-note.is-error, .setting-note.danger { background: var(--danger-soft); color: var(--danger-fg); }
+.settings-note.is-error .ic, .setting-note.is-error .ic, .setting-note.danger .ic { color: var(--danger-fg); }
+.setting-note.warn { background: var(--warn-bg); color: var(--warning-fg); }
+.setting-note.warn .ic { color: var(--warning-fg); }
+.settings-note.is-success, .setting-note.is-success { background: color-mix(in oklab, var(--success-dot) 10%, var(--surface-raised)); color: var(--success-fg); }
+.settings-note.is-success .ic { color: var(--success-fg); }
 
 .normalization-status { margin: 8px 0 0; font-size: 12.5px; color: var(--fg-2); line-height: 1.6; }
 .normalization-status strong { color: var(--fg); font-weight: 650; }
-.normalization-error { margin: 8px 0 0; font-size: 12.5px; color: var(--danger); line-height: 1.55; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.normalization-recovery { margin: 10px 0 0; padding: 10px 12px; border-radius: var(--r-md); background: var(--warn-bg); color: var(--warn); font-size: 12px; line-height: 1.55; }
+.normalization-error { margin: 8px 0 0; font-size: 12.5px; color: var(--danger-fg); line-height: 1.55; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.normalization-recovery { margin: 10px 0 0; padding: 10px 12px; border-radius: var(--r-md); background: var(--warn-bg); color: var(--warning-fg); font-size: 12px; line-height: 1.55; }
 .normalization-range-row { display: flex; align-items: center; gap: 10px; }
 .normalization-range-row input[type="range"] { width: 160px; accent-color: var(--accent-strong); }
 .normalization-preamp-value { min-width: 52px; font: 600 12px var(--font-mono); color: var(--fg); text-align: right; }
@@ -441,5 +441,5 @@ body.player-mode-open .window-control:hover { background: color-mix(in oklab, va
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 body.player-mode-open .toast { background: var(--player-background); color: var(--player-on); border: 1px solid color-mix(in oklab, var(--player-on) 16%, transparent); }
 body.player-mode-open .toast .ic { color: var(--accent-strong); }
-body.player-mode-open .toast.is-error { background: var(--player-background); color: var(--danger); }
+body.player-mode-open .toast.is-error { background: var(--player-background); color: var(--danger-fg); }
 body.player-mode-open .toast-action { border-color: color-mix(in oklab, var(--player-on) 28%, transparent); background: color-mix(in oklab, var(--player-on) 8%, transparent); color: var(--player-on); }
