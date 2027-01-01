@@ -1,10 +1,11 @@
-import { SYNC_STATUS_EVENT } from "../../ipc/ipc-types.generated";
+import { APPEARANCE_CHANGED_EVENT, SYNC_STATUS_EVENT } from "../../ipc/ipc-types.generated";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SettingsView } from "./SettingsView";
+import { AppearanceProvider } from "./appearance";
 
 const mocks = (
   globalThis as unknown as {
@@ -14,6 +15,14 @@ const mocks = (
     };
   }
 ).__echoTest;
+
+function renderSettings(onClose: () => void = () => undefined) {
+  return render(
+    <AppearanceProvider>
+      <SettingsView onClose={onClose} />
+    </AppearanceProvider>,
+  );
+}
 
 beforeEach(() => {
   localStorage.clear();
@@ -101,7 +110,7 @@ beforeEach(() => {
 
 describe("SettingsView close behavior", () => {
   it("shows the persisted exit preference instead of the background default", async () => {
-    render(<SettingsView onClose={() => undefined} />);
+    renderSettings();
 
     await waitFor(() => {
       expect(screen.getByLabelText("退出应用")).toBeChecked();
@@ -112,7 +121,7 @@ describe("SettingsView close behavior", () => {
 
 describe("SettingsView library rescan", () => {
   it("starts a scan for the active library and reports completion", async () => {
-    render(<SettingsView onClose={() => undefined} />);
+    renderSettings();
 
     const button = await screen.findByTestId("rescan-library-button");
     // The button stays disabled until the asynchronous `library_status` read
@@ -155,7 +164,7 @@ describe("SettingsView library rescan", () => {
         },
       ],
     });
-    render(<SettingsView onClose={() => undefined} />);
+    renderSettings();
 
     const button = await screen.findByTestId("rescan-library-button");
     await waitFor(() => {
@@ -174,7 +183,7 @@ describe("SettingsView library rescan", () => {
       unavailable: false,
       scanning: false,
     });
-    render(<SettingsView onClose={() => undefined} />);
+    renderSettings();
 
     expect(await screen.findByTestId("rescan-library-button")).toBeDisabled();
   });
@@ -187,7 +196,7 @@ describe("SettingsView library rescan", () => {
       scanning: true,
       activeRoot: "root-1",
     });
-    render(<SettingsView onClose={() => undefined} />);
+    renderSettings();
 
     const button = await screen.findByTestId("rescan-library-button");
     expect(button).toBeDisabled();
@@ -200,7 +209,7 @@ describe("SettingsView library rescan", () => {
       "choose_library_root",
       new Promise<null>((resolve) => (resolvePicker = resolve)),
     );
-    render(<SettingsView onClose={() => undefined} />);
+    renderSettings();
 
     act(() => fireEvent.click(screen.getByTestId("storage-directory-button")));
     expect(await screen.findByTestId("rescan-library-button")).toBeDisabled();
@@ -209,7 +218,7 @@ describe("SettingsView library rescan", () => {
 
   it("reports a scan failure without claiming that metadata was updated", async () => {
     mocks.setInvoke("start_scan", new Error("scan failed"));
-    render(<SettingsView onClose={() => undefined} />);
+    renderSettings();
 
     const button = await screen.findByTestId("rescan-library-button");
     await waitFor(() => {
@@ -243,7 +252,7 @@ describe("SettingsView panel mounting", () => {
         .slice(previousCalls)
         .filter(([command]) => command === "library_recovery_status").length;
 
-    render(<SettingsView onClose={() => undefined} />);
+    renderSettings();
 
     // 通用 is the initial panel, so it owns the recovery query while active.
     await waitFor(() => expect(recoveryCalls()).toBe(1));
@@ -307,6 +316,7 @@ describe("SettingsView panel mounting", () => {
     const originalListen = listenMock.getMockImplementation()!;
     let activeSubscriptions = 0;
     listenMock.mockImplementation((async (event: string, handler: () => void) => {
+      if (event === APPEARANCE_CHANGED_EVENT) return originalListen(event, handler);
       activeSubscriptions += 1;
       const stop = await originalListen(event, handler);
       return () => {
@@ -316,7 +326,7 @@ describe("SettingsView panel mounting", () => {
     }) as unknown as typeof listen);
 
     try {
-      render(<SettingsView onClose={() => undefined} />);
+      renderSettings();
       const cycles: {
         lan: { intervals: number; subscriptions: number };
         objectStore: { intervals: number; subscriptions: number };
@@ -839,7 +849,7 @@ describe("SettingsView LAN sync preferences", () => {
 });
 
 function renderSyncSettings() {
-  render(<SettingsView onClose={() => undefined} />);
+  renderSettings();
   fireEvent.click(screen.getByRole("tab", { name: "同步" }));
 }
 
@@ -855,7 +865,7 @@ describe("SettingsView notch player", () => {
 
   it("shows an enabled, on-by-default switch when the Mac has a notch", async () => {
     mocks.setInvoke("get_notch_player_state", { available: true, enabled: true });
-    render(<SettingsView onClose={() => undefined} />);
+    renderSettings();
 
     const toggle = await screen.findByRole("switch", { name: "刘海播放器" });
     expect(toggle).toBeEnabled();
@@ -864,7 +874,7 @@ describe("SettingsView notch player", () => {
 
   it("greys the switch out on a Mac without a notch and keeps the stored value", async () => {
     mocks.setInvoke("get_notch_player_state", { available: false, enabled: true });
-    render(<SettingsView onClose={() => undefined} />);
+    renderSettings();
 
     const toggle = await screen.findByRole("switch", { name: "刘海播放器" });
     expect(toggle).toBeDisabled();
@@ -875,7 +885,7 @@ describe("SettingsView notch player", () => {
 
   it("cannot be toggled while unavailable", async () => {
     mocks.setInvoke("get_notch_player_state", { available: false, enabled: false });
-    render(<SettingsView onClose={() => undefined} />);
+    renderSettings();
 
     const toggle = await screen.findByRole("switch", { name: "刘海播放器" });
     fireEvent.click(toggle);
@@ -889,7 +899,7 @@ describe("SettingsView notch player", () => {
   it("persists the preference and adopts the answered state", async () => {
     mocks.setInvoke("get_notch_player_state", { available: true, enabled: true });
     mocks.setInvoke("set_notch_player_enabled", { available: true, enabled: false });
-    render(<SettingsView onClose={() => undefined} />);
+    renderSettings();
 
     const toggle = await screen.findByRole("switch", { name: "刘海播放器" });
     fireEvent.click(toggle);
@@ -907,14 +917,14 @@ describe("SettingsView notch player", () => {
   it("is not rendered outside macOS", () => {
     delete document.documentElement.dataset.platform;
     mocks.setInvoke("get_notch_player_state", { available: true, enabled: true });
-    render(<SettingsView onClose={() => undefined} />);
+    renderSettings();
     expect(screen.queryByRole("switch", { name: "刘海播放器" })).not.toBeInTheDocument();
   });
 });
 
 describe("SettingsView shortcuts", () => {
   function renderShortcuts() {
-    render(<SettingsView onClose={() => undefined} />);
+    renderSettings();
     fireEvent.click(screen.getByRole("tab", { name: "快捷键" }));
   }
 
@@ -948,7 +958,7 @@ describe("SettingsView shortcuts", () => {
 describe("SettingsView prototype shell", () => {
   it("uses the generated modal host and keyboard tabs, with a flat About surface", async () => {
     const onClose = vi.fn();
-    render(<SettingsView onClose={onClose} />);
+    renderSettings(onClose);
 
     expect(screen.getByTestId("settings")).toHaveClass("modal-layer", "settings-layer");
     expect(await screen.findByRole("dialog", { name: "设置" })).toHaveClass(

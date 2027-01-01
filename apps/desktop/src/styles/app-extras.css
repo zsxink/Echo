@@ -71,6 +71,16 @@
 .setting-choice input {
   accent-color: var(--accent);
 }
+.immersive-background-setting {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.immersive-background-choices {
+  max-width: 100%;
+}
+.immersive-background-choices .immersive-style-choice[aria-checked="true"] {
+  color: var(--accent-strong);
+}
 .sync-conflicts {
   display: grid;
   gap: var(--space-3);

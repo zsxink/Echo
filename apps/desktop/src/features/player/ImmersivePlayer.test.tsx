@@ -16,16 +16,21 @@
  */
 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { playerStore, type UiPlayerSnapshot } from "../../player/playerStore";
 import { ImmersivePlayer } from "./ImmersivePlayer";
 import { CollectionNavigationProvider } from "../library";
+import { AppearanceProvider, resolveAppearance, resolveBuiltInTheme } from "../settings";
+import { calculateThemeTokens } from "../../styles/themeTokens";
 
-vi.mock("../../bridge", () => {
+vi.mock("../../bridge", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../bridge")>();
   const call = vi.fn();
   return {
+    ...actual,
     bridge: {
+      ...actual.bridge,
       call,
       // Task 6.1 keeps the fire-and-forget path observable: delegate to the
       // same spy so assertions about "which command was sent" still hold.
@@ -107,6 +112,14 @@ function mockService(
     return undefined;
   }) as never);
 }
+
+afterEach(() => {
+  document.documentElement.removeAttribute("style");
+  delete document.documentElement.dataset.echoTheme;
+  delete document.documentElement.dataset.colorScheme;
+  delete document.documentElement.dataset.artworkKind;
+  delete document.documentElement.dataset.immersiveBackgroundStyle;
+});
 
 describe("ImmersivePlayer (tasks 11.3–11.6)", () => {
   // The player store is a module-level external store shared by every test, so
@@ -929,5 +942,61 @@ describe("ImmersivePlayer transitions (issue #85)", () => {
     // A track change is data only: never a transport command.
     expect(call).not.toHaveBeenCalledWith("player_control", expect.anything());
     expect(call).not.toHaveBeenCalledWith("queue_command", expect.anything());
+  });
+});
+
+describe("ImmersivePlayer appearance host (task 5.3)", () => {
+  beforeEach(() => {
+    playerStore.setImmersiveOpen(false);
+    playerStore.setFocusOpen(false);
+    document.body.classList.remove(
+      "player-mode-open",
+      "lyrics-focus-open",
+      "player-mode-entering",
+      "player-mode-closing",
+    );
+  });
+
+  it.each([
+    ["echo-vinyl", "light"],
+    ["echo-vinyl", "dark"],
+    ["echo-square", "light"],
+    ["echo-square", "dark"],
+  ] as const)("keeps the real Provider document state for %s × %s", async (themeId, style) => {
+    mockService({ hasCover: false });
+    playerStore.setImmersiveOpen(true);
+    playerStore.publish(
+      makeSnapshot({ currentQueueEntryId: "e1", currentSongId: "s1", queueRevision: 0 }),
+    );
+    const theme = resolveBuiltInTheme(themeId);
+    const expected = calculateThemeTokens(theme, style);
+
+    render(
+      <AppearanceProvider
+        initialAppearance={resolveAppearance({
+          selectedThemeId: themeId,
+          immersiveBackgroundStyle: style,
+        })}
+      >
+        <ImmersivePlayer />
+      </AppearanceProvider>,
+    );
+
+    expect(await screen.findByTestId("immersive")).toHaveAttribute("role", "dialog");
+    expect(document.documentElement.dataset.echoTheme).toBe(themeId);
+    expect(document.documentElement.dataset.artworkKind).toBe(theme.immersive.artwork.kind);
+    expect(document.documentElement.dataset.immersiveBackgroundStyle).toBe(style);
+    expect(document.documentElement.style.getPropertyValue("--workspace-background")).toBe(
+      expected["--workspace-background"],
+    );
+    expect(document.documentElement.style.getPropertyValue("--player-background")).toBe(
+      expected["--player-background"],
+    );
+    expect(document.documentElement.style.getPropertyValue("--player-on")).toBe(
+      expected["--player-on"],
+    );
+    expect(document.documentElement.style.getPropertyValue("--lyric-alpha-1")).toBe(
+      expected["--lyric-alpha-1"],
+    );
   });
 });
