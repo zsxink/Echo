@@ -1,3 +1,4 @@
+import type { LyricFillMode } from "../settings";
 import { LyricsColumn } from "./LyricsColumn";
 import { useCurrentLyricLine } from "./useCurrentLyricLine";
 
@@ -16,6 +17,8 @@ export function SyncedLyricsColumn(props: {
   readonly autoScroll: boolean;
   readonly geometrySettled: boolean;
   readonly geometrySignature: string;
+  readonly duration: number;
+  readonly fillMode: LyricFillMode;
   readonly onResume: () => void;
   readonly onToggleFocus: () => void;
 }) {

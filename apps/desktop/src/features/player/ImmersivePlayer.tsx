@@ -186,6 +186,7 @@ function ImmersiveBody(props: {
     focusLayout,
   } = props;
   const ui = usePlayerUi();
+  const { theme } = useAppearance();
   const hasCurrent = snapshot.currentQueueEntryId !== null;
 
   // 收起按钮的 portal 槽。沉浸表面（.now-playing-popover）是 z-index: 8 的
@@ -370,6 +371,8 @@ function ImmersiveBody(props: {
             autoScroll={autoScroll}
             geometrySettled={geometrySettled}
             geometrySignature={geometrySignature}
+            duration={duration}
+            fillMode={theme.lyrics.fill}
             onResume={resumeFollow}
             onToggleFocus={() => playerStore.setFocusOpen(!ui.focusOpen)}
           />

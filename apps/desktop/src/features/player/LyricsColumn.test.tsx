@@ -119,6 +119,8 @@ function column(props: ColumnProps, geometrySettled: boolean) {
         currentLineIdx={props.currentLineIdx}
         geometrySettled={geometrySettled}
         geometrySignature={props.geometrySignature ?? "test-geometry"}
+        duration={240}
+        fillMode="none"
         onResume={() => {}}
         onToggleFocus={props.onToggleFocus ?? (() => {})}
       />
@@ -517,7 +519,8 @@ describe("LyricsColumn — visual row contract", () => {
     expect(row).toHaveTextContent(text);
     expect(row?.textContent).toBe(text);
     expect(row).toHaveAttribute("data-lyric-distance", "0");
-    expect(row?.querySelector(".lyric-text, .lyric-char")).not.toBeInTheDocument();
+    expect(row?.querySelector(".lyric-char")).not.toBeInTheDocument();
+    expect(row?.querySelector(".lyric-text")).toHaveAttribute("aria-hidden", "true");
   });
 
   it("publishes real symmetric distance attributes and only seeks when a row is clicked", () => {

@@ -81,6 +81,15 @@ const lyricLine = read("apps/desktop/src/features/player/LyricLine.tsx");
 const lyricLineProps = read(
   "apps/desktop/src/features/player/lyricLineProps.ts",
 );
+const lyricFillController = read(
+  "apps/desktop/src/features/player/LyricFillController.ts",
+);
+const lyricGraphemes = read(
+  "apps/desktop/src/features/player/lyricGraphemes.ts",
+);
+const syncedLyricsColumn = read(
+  "apps/desktop/src/features/player/SyncedLyricsColumn.tsx",
+);
 const lyricsColumn = read("apps/desktop/src/features/player/LyricsColumn.tsx");
 const immersiveArtwork = read(
   "apps/desktop/src/features/player/ImmersiveArtwork.tsx",
@@ -410,6 +419,7 @@ if (vinyl && square) {
   includes(document, "`estimatedCharacters`", "estimated character fill mode");
   includes(document, "不是真实逐字/逐词时间戳", "estimated fill limitation");
   includes(document, "7.1 已交付", "delivered lyric visual status");
+  includes(document, "7.2 已交付", "delivered lyric fill controller status");
   includes(
     appearance,
     "root.dataset.lyricCurrentStyle = theme.lyrics.currentStyle",
@@ -440,10 +450,63 @@ if (vinyl && square) {
     "Math.min(Math.abs(idx - currentLineIdx), 4)",
     "symmetric clamped distance mapping",
   );
-  check(
-    !`${lyricLine}\n${lyricsColumn}`.includes("LyricFillController") &&
-      !lyricLine.includes("lyric-char"),
-    "7.1 prematurely implements the 7.2 character controller or DOM",
+  includes(lyricLine, "aria-label={line.text}", "whole-row accessible name");
+  includes(
+    lyricLine,
+    'className="lyric-text" aria-hidden="true"',
+    "hidden visual lyric text",
+  );
+  includes(
+    lyricsColumn,
+    "new LyricFillController",
+    "production lyric fill controller construction",
+  );
+  includes(
+    lyricsColumn,
+    'fillMode === "none"',
+    "none mode bypasses controller construction",
+  );
+  includes(
+    lyricsColumn,
+    "fillControllerRef.current?.refresh(currentLineIdx)",
+    "post-commit current-row refresh",
+  );
+  includes(
+    lyricFillController,
+    "this.ticker.subscribePosition(this.onPosition)",
+    "shared position subscription",
+  );
+  includes(
+    lyricFillController,
+    "this.ticker.position()",
+    "authoritative position refresh",
+  );
+  includes(
+    lyricFillController,
+    "segmentGraphemes(line.text)",
+    "current-row grapheme expansion",
+  );
+  includes(
+    lyricGraphemes,
+    'new Intl.Segmenter(undefined, { granularity: "grapheme" })',
+    "preferred grapheme segmenter",
+  );
+  includes(lyricGraphemes, "Array.from(text)", "code-point fallback");
+  includes(immersivePlayer, "duration={duration}", "track duration forwarding");
+  includes(
+    immersivePlayer,
+    "fillMode={theme.lyrics.fill}",
+    "declared fill-mode forwarding",
+  );
+  includes(
+    syncedLyricsColumn,
+    "readonly duration: number",
+    "low-frequency duration synchronization prop",
+  );
+  includes(
+    playerCss,
+    'html[data-lyric-fill="line"] .lyric-line.is-current',
+    "whole-line fill visual CSS",
   );
   for (const distance of [1, 2, 3, 4]) {
     includes(
@@ -645,7 +708,7 @@ for (const required of [
   "6.x",
   "7.x",
   "7.1 已交付",
-  "7.2 的 `LyricFillController`",
+  "7.2 已交付 `LyricFillController`",
   "7.3 的专用专注按钮",
   "7.4 的长歌词/高频位置流性能验收",
   "默认 `light`",
@@ -659,7 +722,7 @@ for (const required of [
   "4.5:1",
   "3:1",
   'aria-hidden="true"',
-  "整行 `aria-label`",
+  "整行 `aria-label={line.text}`",
   "Intl.Segmenter",
   "Array.from",
   "prefers-reduced-motion",
@@ -691,6 +754,13 @@ includes(
 check(
   !document.includes("6.4 的形态感知几何重测，以及 7.x"),
   "appearance-aware geometry remains listed as future work",
+);
+check(
+  !document.includes("当前生产尚无此控制器") &&
+    !document.includes("7.2 的目标实现") &&
+    !document.includes("7.1 不启动填色") &&
+    !document.includes("7.2 控制器才"),
+  "theme guide still describes the lyric fill controller as future work",
 );
 includes(
   document,
@@ -814,6 +884,20 @@ function validateCommand(command) {
   }
   if (command.startsWith("pnpm --dir apps/desktop ")) {
     const rest = command.slice("pnpm --dir apps/desktop ".length);
+    if (rest.startsWith("exec vitest run ")) {
+      const paths = rest.slice("exec vitest run ".length).trim().split(/\s+/);
+      check(
+        paths.length > 0 && paths[0],
+        "focused Vitest command has no paths",
+      );
+      for (const path of paths) {
+        check(
+          existsSync(join(ROOT, "apps", "desktop", path)),
+          `focused Vitest path does not exist: ${path}`,
+        );
+      }
+      return;
+    }
     const script = rest.split(/\s+/)[0];
     check(
       Boolean(desktopPackage.scripts?.[script]),

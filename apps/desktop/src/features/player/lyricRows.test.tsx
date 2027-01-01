@@ -4,9 +4,11 @@
  * and a line move reaches only rows whose membership or distance bucket changed.
  */
 
-import { render } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { positionTicker, type PositionListener } from "../../player/positionTicker";
+import type { LyricFillMode } from "../settings";
 import { areLyricLinePropsEqual, type LyricLineProps } from "./lyricLineProps";
 import { LyricsColumn } from "./LyricsColumn";
 import type { SongLyrics } from "./useLyrics";
@@ -27,9 +29,12 @@ vi.mock("./LyricLine", async () => {
           className={props.current ? "lyric-line is-current" : "lyric-line"}
           data-line-idx={props.index}
           data-lyric-distance={props.distance}
+          aria-label={props.line.text}
           aria-current={props.current ? "true" : undefined}
         >
-          {props.line.text}
+          <span className="lyric-text" aria-hidden="true">
+            {props.line.text}
+          </span>
         </button>
       );
     }, comparator),
@@ -50,7 +55,7 @@ function makeLyrics(): SongLyrics {
 
 const lyrics = makeLyrics();
 
-function column(currentLineIdx: number) {
+function column(currentLineIdx: number, fillMode: LyricFillMode = "none") {
   return (
     <LyricsColumn
       lyrics={lyrics}
@@ -59,6 +64,8 @@ function column(currentLineIdx: number) {
       currentLineIdx={currentLineIdx}
       geometrySettled={true}
       geometrySignature="test-geometry"
+      duration={240}
+      fillMode={fillMode}
       onResume={() => {}}
       onToggleFocus={() => {}}
     />
@@ -70,6 +77,10 @@ beforeEach(() => {
   renderedRows = [];
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe("the lyric rows", () => {
   it("re-renders no row while the current line stays the same", () => {
     const { rerender } = render(column(6));
@@ -79,6 +90,31 @@ describe("the lyric rows", () => {
     rerender(column(6));
     expect(rowRenders).toBe(afterMount);
     expect(renderedRows).toHaveLength(afterMount);
+  });
+
+  it("does not render any row for frame-rate fill updates", () => {
+    let position = 65;
+    const listeners = new Set<PositionListener>();
+    vi.spyOn(positionTicker, "position").mockImplementation(() => position);
+    vi.spyOn(positionTicker, "subscribePosition").mockImplementation((listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    });
+    const { container } = render(column(6, "estimatedCharacters"));
+    const afterMount = rowRenders;
+    expect(container.querySelectorAll(".lyric-char").length).toBeGreaterThan(0);
+
+    act(() => {
+      for (const next of [66, 67, 68, 69]) {
+        position = next;
+        for (const listener of listeners) listener(next);
+      }
+    });
+
+    expect(rowRenders).toBe(afterMount);
+    expect(renderedRows).toHaveLength(afterMount);
+    expect(container.querySelectorAll('[data-line-idx="5"] .lyric-char')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-line-idx="7"] .lyric-char')).toHaveLength(0);
   });
 
   it("re-renders only rows whose membership or bounded distance changed", () => {

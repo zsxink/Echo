@@ -1,10 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 
+import type { LyricFillMode } from "../settings";
+import { LyricFillController } from "./LyricFillController";
+import { LyricLine } from "./LyricLine";
 import type { SongLyrics } from "./useLyrics";
 import { isWideLayout } from "./useLyricsStartOffset";
 import { IMMERSIVE_OPEN_MS, prefersReducedMotion } from "./useImmersiveTransition";
-import { LyricLine } from "./LyricLine";
 
 /**
  * The lyrics area of the immersive surface — the prototype's `.lyrics` block:
@@ -52,6 +54,9 @@ export function LyricsColumn(props: {
    */
   geometrySettled: boolean;
   geometrySignature: string;
+  /** Low-frequency track metadata used only to bound the final lyric line. */
+  duration: number;
+  fillMode: LyricFillMode;
   onResume: () => void;
   onToggleFocus: () => void;
 }) {
@@ -62,10 +67,35 @@ export function LyricsColumn(props: {
     currentLineIdx,
     geometrySettled,
     geometrySignature,
+    duration,
+    fillMode,
     onResume,
     onToggleFocus,
   } = props;
   const trackRef = useRef<HTMLDivElement>(null);
+  const fillControllerRef = useRef<LyricFillController | null>(null);
+
+  useLayoutEffect(() => {
+    const track = trackRef.current;
+    if (!track || !lyrics?.timed || lyrics.lines.length === 0 || fillMode === "none") return;
+    const controller = new LyricFillController({
+      track,
+      lines: lyrics.lines,
+      duration,
+      mode: fillMode,
+    });
+    fillControllerRef.current = controller;
+    return () => {
+      controller.dispose();
+      if (fillControllerRef.current === controller) fillControllerRef.current = null;
+    };
+  }, [duration, fillMode, lyrics]);
+
+  // A position publish may precede this commit. Refresh separately from the
+  // subscription lifecycle so only the committed row is expanded or filled.
+  useLayoutEffect(() => {
+    fillControllerRef.current?.refresh(currentLineIdx);
+  }, [currentLineIdx, duration, fillMode, lyrics]);
 
   // 歌词专注切换 is a reflow of the same grid; the one-shot settle hides that
   // single-frame change behind a short opacity/4px move. It is added a frame

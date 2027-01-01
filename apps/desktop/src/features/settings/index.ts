@@ -8,4 +8,5 @@ export type {
   ArtworkSize,
   BuiltInThemeDefinition,
   ImmersiveArtworkDefinition,
+  LyricFillMode,
 } from "./themes";

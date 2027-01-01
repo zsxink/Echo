@@ -67,6 +67,8 @@ function renderColumn() {
       autoScroll={false}
       geometrySettled={true}
       geometrySignature="test-geometry"
+      duration={240}
+      fillMode="estimatedCharacters"
       onResume={() => {}}
       onToggleFocus={() => {}}
     />,

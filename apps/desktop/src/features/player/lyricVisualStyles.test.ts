@@ -67,6 +67,15 @@ describe("lyric visual CSS contracts", () => {
     expect(player).toContain(
       'html[data-lyric-fill="estimatedCharacters"] .lyric-line.is-current .lyric-char',
     );
+    const lineFill = player.match(
+      /html\[data-lyric-fill="line"\] \.lyric-line\.is-current\s*\{([^}]+)\}/,
+    )?.[1];
+    expect(lineFill).toContain("background-image: linear-gradient");
+    expect(lineFill).toContain("--lyric-fill var(--lyric-fill-transition)");
+    expect(lineFill).toContain("font-size var(--lyric-style-transition)");
+    expect(player).toContain(
+      '.lyric-line.is-current .lyric-char, html[data-lyric-fill="line"] .lyric-line.is-current { background-image: none; color: CanvasText; -webkit-text-fill-color: CanvasText; }',
+    );
     expect(responsive).toContain("transition-duration: var(--lyric-reduced-motion) !important;");
     expect(liveHost).toContain("transition-duration: var(--lyric-reduced-motion) !important;");
     expect(liveHost).not.toMatch(

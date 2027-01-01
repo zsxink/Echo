@@ -6,8 +6,8 @@
 
 本文使用两个明确状态，阅读字段表时不能混用：
 
-- **当前实现**：5.x 已交付完整内置定义、稳定 ID 注册表、共享 `calculateThemeTokens`、HCT→RGB→WCAG 复核、两张选择卡、键盘选中、即时预览、失败回滚、首屏恢复、独立背景偏好、typed IPC、本机 v1 原始槽，以及跨主题状态色、焦点和减少动画规则。6.1 已交付同一封面的确定性 `light/dark` 双调色板，每套包含 `background/glow/glow2/tint/on` 和完整 accent 层级。6.2 已交付单一 `ImmersiveArtwork`：按 `kind` 消费声明，黑胶使用 56%/`inset: 22%` 中央封面、完整盘面细节与 `top: -21%` 金属唱臂；方形使用 24px 圆角、三档尺寸和四播放状态的 82%/100% `transform` 律动，并共享失败占位与交叉淡化。6.3 已交付唯一 Provider 到 `body` 的 player token 发布，沉浸表面、常驻播放栏和队列共享明暗类、双光晕、前景、状态与 accent/焦点配对；fixed solid 跳过封面像素读取，无封面/失败使用当前主题和背景偏好的安全回退，关闭退场后才清理 body 派生值。7.1 已交付歌词字号、行高、对齐、三种当前行策略、有限距离档、边缘渐隐、悬停/焦点恢复和声明式运动 token，真实生产宿主不再用固定排版覆盖声明。
-- **后续接入**：7.2 的 `LyricFillController` 与 grapheme 分段、7.3 的专用专注按钮和新滚动状态机、7.4 的长歌词/高频位置流性能验收仍属对应待办任务。7.1 只发布 fill 模式及运动声明，没有启动逐帧订阅或拆逐字 DOM；原型和 `definitions.ts` 中的后续目标不代表这些生产能力已经交付。
+- **当前实现**：5.x 已交付完整内置定义、稳定 ID 注册表、共享 `calculateThemeTokens`、HCT→RGB→WCAG 复核、两张选择卡、键盘选中、即时预览、失败回滚、首屏恢复、独立背景偏好、typed IPC、本机 v1 原始槽，以及跨主题状态色、焦点和减少动画规则。6.1 已交付同一封面的确定性 `light/dark` 双调色板，每套包含 `background/glow/glow2/tint/on` 和完整 accent 层级。6.2 已交付单一 `ImmersiveArtwork`：按 `kind` 消费声明，黑胶使用 56%/`inset: 22%` 中央封面、完整盘面细节与 `top: -21%` 金属唱臂；方形使用 24px 圆角、三档尺寸和四播放状态的 82%/100% `transform` 律动，并共享失败占位与交叉淡化。6.3 已交付唯一 Provider 到 `body` 的 player token 发布，沉浸表面、常驻播放栏和队列共享明暗类、双光晕、前景、状态与 accent/焦点配对；fixed solid 跳过封面像素读取，无封面/失败使用当前主题和背景偏好的安全回退，关闭退场后才清理 body 派生值。7.1 已交付歌词字号、行高、对齐、三种当前行策略、有限距离档、边缘渐隐、悬停/焦点恢复和声明式运动 token，真实生产宿主不再用固定排版覆盖声明。7.2 已交付 `LyricFillController`、grapheme 分段、三种 fill 模式、末行 duration、位置校正与生命周期清理，以及整行 ARIA 和视觉容器隐藏；逐帧位置仍不进入 React state/context/props。
+- **后续接入**：7.3 的专用专注按钮和新滚动状态机、7.4 的长歌词/高频位置流性能验收仍属对应待办任务。当前区域点击专注、5 秒恢复跟随与“回到当前行”保持旧行为；7.2 的单元/组件测试不代替 7.4 浏览器性能证据，原型和后续目标也不能提前宣称这些任务已经交付。
 
 当前生产 `ImmersivePlayer` 通过 `ImmersiveArtwork` 消费 `useAppearance().theme.immersive.artwork`，组件只按判别字段 `kind` 选择黑胶或方形 DOM，不读取主题 ID/名称分支。封面 key 解析、metadata 到达前的等待、`onError` 失败占位、`previousArtwork` 交叉淡化与 `lastArtworkRef` 均由该组件统一拥有；切歌、播放暂停和形态切换不重建沉浸表面或播放队列。黑胶只旋转 `.vinyl-ring`，12 秒一圈且减少动画保留例外；方形不渲染唱臂、黑胶环或 spin animation，内层封面 220ms 缩放时外层 `.artwork-stage` 布局盒与中心点固定，减少动画立即到位。
 
@@ -64,7 +64,7 @@ AppearanceProvider（唯一选择状态）
 - `data-artwork-kind`：`vinyl` 或 `square`，供形态消费。
 - `data-immersive-background-style`：独立的 `light` 或 `dark` 偏好。
 - `data-lyric-current-style`：`bold`、`boldLarger` 或 `accent`，供当前行颜色策略消费。
-- `data-lyric-fill`：`none`、`line` 或 `estimatedCharacters`；7.1 只发布语义，7.2 控制器才消费进度。
+- `data-lyric-fill`：`none`、`line` 或 `estimatedCharacters`；Provider 发布语义，`LyricFillController` 消费同一低频模式，真实 CSS 分别选择无扫色、整行渐变或当前行 grapheme 渐变。
 - 根节点 inline 语义 token：由共享计算器生成，预览卡也调用同一计算器。
 
 ### 2.2 选择到本机原始槽
@@ -228,12 +228,12 @@ fixed solid 把声明色送入共享 WCAG 计算并发布完整安全 player tok
 | `lyrics.edgeFade`                                          | boolean                               | true 输出渐变 `--lyric-edge-mask`，false 输出 `none`                                                                                                                                            |
 | `lyrics.edgeMaskStopsPercent.light`                        | 四元 number 数组                      | 素白边缘 mask 的透明/实体/实体/透明四个位置                                                                                                                                                     |
 | `lyrics.edgeMaskStopsPercent.dark`                         | 四元 number 数组                      | 深邃边缘 mask 四个位置                                                                                                                                                                          |
-| `lyrics.fill`                                              | `none \| line \| estimatedCharacters` | token `--lyric-fill-mode` 与 `data-lyric-fill` 已发布；7.2 `LyricFillController` 才启动对应进度写入                                                                                             |
+| `lyrics.fill`                                              | `none \| line \| estimatedCharacters` | token `--lyric-fill-mode` 与 `data-lyric-fill` 已发布并由真实组件消费；`none` 不构造控制器，`line` 只写当前行，估算模式只展开当前行 graphemes                                                   |
 | `lyrics.motion.styleTransitionMs`                          | number，ms                            | token `--lyric-style-transition`，字号、字重和颜色行级过渡，当前 240ms                                                                                                                          |
 | `lyrics.motion.fillTransitionMs`                           | number，ms                            | token `--lyric-fill-transition`，`--lyric-fill` 过渡，当前 240ms                                                                                                                                |
 | `lyrics.motion.fillEasing`                                 | 仅 `linear`                           | token `--lyric-fill-easing`，扫色线性衔接                                                                                                                                                       |
 | `lyrics.motion.reducedMotion.transitionMs`                 | number，ms                            | token `--lyric-reduced-motion`，减少动画下行级过渡时长，当前 0ms                                                                                                                                |
-| `lyrics.motion.reducedMotion.preserveFillProgress`         | boolean                               | 7.2 控制器须保留权威进度对应的即时填色；7.1 不启动填色                                                                                                                                          |
+| `lyrics.motion.reducedMotion.preserveFillProgress`         | boolean                               | 已交付：减少动画只把行/字符 transition 降为 0ms，控制器仍按权威位置即时写入填色进度                                                                                                             |
 | `lyrics.motion.reducedMotion.preserveCurrentLineAlignment` | boolean                               | 减少动画仍保留当前行定位，现有几何路径继续消费                                                                                                                                                  |
 | `lyrics.motion.reducedMotion.smoothScroll`                 | boolean                               | token `--lyric-scroll-behavior`；当前 false 映射 `auto`，系统减少动画仍强制 `auto`                                                                                                              |
 
@@ -352,9 +352,9 @@ fixed solid 把声明色送入共享 WCAG 计算并发布完整安全 player tok
 | `line`                | 只更新当前整行的 CSS 百分比，不拆逐字容器                             |
 | `estimatedCharacters` | 当前行按 grapheme 分段，逐段写 `--lyric-fill`，按整行可用时长均分估算 |
 
-`estimatedCharacters` 的进度为 `(position - line.start) / (nextLine.start - line.start)`，末行以歌曲时长为结束。它使用**逐行时间戳做行内估算**，不是真实逐字/逐词时间戳，不改变歌词解析、不生成新时间轴。长句折成多个视觉行时仍按整句 grapheme 顺序连续扫色。纯文本和无歌词不启动控制器；暂停、seek、切歌和歌词迟到以权威播放位置校正。
+`estimatedCharacters` 的进度为 `(position - line.start) / (nextLine.start - line.start)`，末行以歌曲时长为结束；每个 grapheme 的填充按 `clamp(progress × count - index, 0, 1)` 从整句起点连续分配。它使用**逐行时间戳做行内估算**，不是真实逐字/逐词时间戳，不改变歌词解析、不生成新时间轴。长句折成多个视觉行时仍按整句 grapheme 顺序连续扫色。position/end 非有限数、行区间为零或负数、末行 duration 未知或非法时保持 `0.00%`，不会写入 NaN/Infinity。纯文本和无歌词不启动控制器；暂停、seek（含 paused）、切歌和歌词迟到以权威播放位置校正。
 
-7.2 的目标实现是独立 `LyricFillController` 直接订阅 `positionTicker`，优先 `Intl.Segmenter`，不可用时回退 `Array.from`。当前生产尚无此控制器，不得把原型逐字扫色称为已交付。
+7.2 已交付独立 `LyricFillController`，直接订阅共享 `positionTicker`，优先 `Intl.Segmenter`，不可用、构造或分段失败时回退 `Array.from`。`none` 在 React 层不构造控制器，`line` 不创建字符 spans，`estimatedCharacters` 只展开当前已提交行。位置先到而新行尚未提交时先清旧填色；React layout effect 随后调用 `refresh(currentLineIdx)`，立即读取 `positionTicker.position()` 校正。切行清旧行并初始化新行；卸载、模式、歌词或 duration 变化完整取消旧订阅、恢复普通文本并移除旧 CSS。逐帧写入只修改当前行 `--lyric-fill`，不触达普通 memo 行的 React render。
 
 ### 7.2 字号、距离与焦点
 
@@ -366,11 +366,11 @@ fixed solid 把声明色送入共享 WCAG 计算并发布完整安全 player tok
 
 非当前行按与当前行的对称距离淡化：深邃 1/2/3/4+ 行为 58%/46%/36%/28%，素白为 68%/56%/46%/38%。7.1 的真实按钮发布 `data-lyric-distance="0"`（当前行）或 `1/2/3/4`，4 同时表示全部 4+ 行，因此 CSS 永远只有四个非当前距离选择器。换行只重渲当前成员关系或距离档变化的行；远处保持 4 档的行不会因距离数值继续增加而重渲。悬停或 `:focus-visible` 通过 `--lyric-hover-alpha: 100%` 恢复 100% 前景。边缘 mask 素白为 `[0,16,82,100]%`，深邃为 `[0,14,84,100]%`；系统强制颜色模式应移除 mask 和文字背景裁剪，恢复系统文字颜色。
 
-`lyrics.alignment` 已控制 `text-align: var(--lyric-align)`，长行使用 `white-space: normal`、`overflow-wrap: anywhere`、`min-width: 0` 和 `max-width: 100%`，容器隐藏横向溢出而保留纵向滚动。字号、字重、颜色及扫色过渡分别消费 `--lyric-style-transition` 和 `--lyric-fill-transition`，默认均为 240ms；几何测量须等样式稳定。减少动画用 `--lyric-reduced-motion: 0ms` 取消行级过渡并禁止平滑滚动，但保留当前行定位；即时填色进度由 7.2 保留。7.1 的长行仍是完整按钮文本，没有逐字容器。
+`lyrics.alignment` 已控制 `text-align: var(--lyric-align)`，长行使用 `white-space: normal`、`overflow-wrap: anywhere`、`min-width: 0` 和 `max-width: 100%`，容器隐藏横向溢出而保留纵向滚动。字号、字重、颜色及扫色过渡分别消费 `--lyric-style-transition` 和 `--lyric-fill-transition`，默认均为 240ms；整行模式同时保留这些行级过渡，几何测量须等样式稳定。减少动画用 `--lyric-reduced-motion: 0ms` 取消行级与字符过渡并禁止平滑滚动，但保留当前行定位和即时填色进度。非当前行只有隐藏的完整 `.lyric-text` 视觉文本；当前估算行的字符按整句顺序排列，长句折行不会重置序列。
 
 ### 7.3 ARIA 与后续专注/滚动
 
-目标 ARIA 结构是每个定时歌词按钮保留**整行 `aria-label`**，视觉逐字容器和逐字 spans 均 `aria-hidden="true"`，避免屏幕阅读器逐字朗读；歌词区域名称只描述“歌词；点击歌词行可定位播放”。当前生产 `LyricLine` 已有整行文本按钮和 `aria-current`，但尚无逐字容器。
+当前 ARIA 结构是每个定时歌词按钮保留**整行 `aria-label={line.text}`**与既有 `aria-current`，视觉 `.lyric-text` 和逐字 `.lyric-char` spans 均 `aria-hidden="true"`，避免屏幕阅读器逐字朗读；`none` 与 `line` 也保留相同整行名称。歌词区域的后续目标名称只描述“歌词；点击歌词行可定位播放”，区域专注名称的调整属于 7.3。
 
 7.3 后续接入后，专注只能由右上角专用按钮进入/退出；专注状态 Escape 不退出专注也不收起播放器。手动滚动保持到下一当前行，同一行不重复滚动，不提供 5 秒恢复或“回到当前行”。这些目标不能用于描述当前生产行为，当前差异见第 1 节。
 
@@ -443,7 +443,7 @@ node scripts/verify/checks/prototype-css-drift.mjs
 ### 10.2 性能
 
 - 保留 `SyncedLyricsColumn` 只在当前行索引变化时触发 React 更新和普通行 memo；逐帧位置不能进入 React state。
-- 后续逐字扫色只展开当前行 graphemes，直接写 `--lyric-fill`；换行清旧行，避免整棵歌词树逐帧重渲。
+- 7.2 逐字扫色只展开当前行 graphemes，直接写 `--lyric-fill`；换行清旧行，组件测试已证明普通 memo 行不随位置帧重渲，7.4 仍需浏览器长歌词/高频流性能证据。
 - 方形律动只用 `transform`，不得逐帧改尺寸、歌词容器高度、布局间距或 `blur`；240ms 行级样式变化后等待稳定再测量。
 - 封面像素读取复用确定性的 Wu 量化、缓存和 key 防迟到结果；固定模式不得读取像素。切歌不能重建播放会话或让旧封面结果覆盖新封面。
 - 长歌词沿用既有列表策略，不因主题功能引入新的虚拟化语义；用浏览器性能任务验证长歌词和高频位置流。
@@ -494,6 +494,7 @@ pnpm --dir apps/desktop format:check
 
 ```sh
 pnpm --dir apps/desktop test -- src/features/player/LyricsColumn.test.tsx src/features/player/lyricRows.test.tsx
+pnpm --dir apps/desktop exec vitest run src/features/player/lyricGraphemes.test.ts src/features/player/LyricFillController.test.ts src/features/player/lyricFillIntegration.test.tsx
 pnpm --dir apps/desktop test -- src/styles/themeTokens.test.ts src/features/settings/appearance/appearance.test.ts src/features/player/lyricVisualStyles.test.ts
 pnpm --dir apps/desktop test -- src/features/player/
 pnpm --dir apps/desktop test -- src/features/player/ImmersivePlayer.test.tsx src/features/player/LyricsColumn.test.tsx src/features/player/lyricRows.test.tsx src/features/player/syncedLyricsColumn.test.tsx src/features/player/useLyricsStartOffset.test.tsx src/features/player/useImmersiveCoverFlip.test.tsx src/app/accessibility.test.tsx src/features/player/PlayerBar.test.tsx
@@ -502,7 +503,7 @@ pnpm verify:perf
 pnpm exec openspec validate modernize-desktop-ui-and-themes --strict
 ```
 
-7.1 的前两条命令覆盖当前行上下对称距离与 4+ 合并、真实 memo comparator 的相关行重渲、长行完整文本与换行 CSS 契约、hover/focus-visible 100% 恢复、点击行只发送 `bridge.fireAndForget("seek", { position: line.seconds })`、三种 currentStyle 映射、light/dark 四档、compact/focus/mobile token、渐隐 false 分支以及 240ms/减少动画 0ms。`lyricVisualStyles.test.ts` 只读取生成样式和生产宿主的 CSS 契约；它不宣称 7.2 控制器、7.3 新交互或 7.4 浏览器性能已经完成。
+7.1 的命令覆盖当前行上下对称距离与 4+ 合并、真实 memo comparator 的相关行重渲、长行完整文本与换行 CSS 契约、hover/focus-visible 100% 恢复、点击行只发送 `bridge.fireAndForget("seek", { position: line.seconds })`、三种 currentStyle 映射、light/dark 四档、compact/focus/mobile token、渐隐 false 分支以及 240ms/减少动画 0ms。7.2 的聚焦 Vitest 与 player 全套另覆盖复杂 Unicode/回退、三种模式与切换、只展开当前行、逐帧普通行零 render、行首/中段/行尾、连续长句、末行/非法 duration、暂停、paused seek、切歌、歌词迟到、卸载和 ARIA；`lyricVisualStyles.test.ts` 继续检查生成样式和生产宿主的真实 line/estimatedCharacters/强制颜色契约。这些测试不宣称 7.3 新交互或 7.4 浏览器性能已经完成。
 
 - [ ] 两主题 × 两背景 × 普通/专注 × 宽屏/≤1100px/≤760px/480px 均完成生产验收。
 - [ ] 播放/暂停/停止/未播放尺度、无唱臂/旋转、无封面、切歌、seek、纯文本和无歌词正确。

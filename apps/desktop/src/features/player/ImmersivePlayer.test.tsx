@@ -476,7 +476,7 @@ describe("ImmersivePlayer (tasks 11.3–11.6)", () => {
     expect(block).toHaveClass("is-focus");
     // The lyrics still render (so focus is never a blank screen), and the block
     // now announces the way back out.
-    expect(await screen.findByText("Focus line")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Focus line" })).toBeInTheDocument();
     expect(block).toHaveAccessibleName("退出歌词专注阅读");
   });
 
@@ -604,7 +604,7 @@ describe("ImmersivePlayer (tasks 11.3–11.6)", () => {
 
     // A lyric line is a seek target, not a toggle: clicking it must not flip
     // the reading state as a side effect.
-    fireEvent.click(screen.getByText("Line A"));
+    fireEvent.click(screen.getByRole("button", { name: "Line A" }));
     expect(call).toHaveBeenCalledWith("seek", { position: 0 });
     expect(document.body.classList.contains("lyrics-focus-open")).toBe(false);
   });
