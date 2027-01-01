@@ -4,8 +4,9 @@
  *
  * Acceptance (desktop-app-shell spec §键盘焦点与 Escape 行为必须可访问):
  *  - Escape closes exactly one (the topmost-priority) open layer at a time —
- *    never several — in the order: 阻断确认 → 选择器 → 菜单/队列 → 歌词专注 →
- *    沉浸 → 窄屏侧边栏.
+ *    never several — in the order: 阻断确认 → 选择器 → 菜单/队列 → 沉浸 →
+ *    窄屏侧边栏. Lyrics focus disables Escape on the immersive registration
+ *    without becoming a tier or allowing a lower layer to close.
  *  - Opening an overlay moves focus into its content; closing restores focus to
  *    the element that opened it.
  *  - Tab is confined to the overlay while it is open (focus trap).
@@ -24,13 +25,15 @@ function FakeOverlay({
   tier,
   label,
   onClose,
+  escapeEnabled = true,
 }: {
   tier: OverlayTier;
   label: string;
   onClose: () => void;
+  escapeEnabled?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useOverlay({ tier, onClose, containerRef: ref });
+  useOverlay({ tier, onClose, containerRef: ref, escapeEnabled });
   useFocusTrap(ref);
   return (
     <div ref={ref} data-testid={`overlay-${label}`} role="dialog" aria-label={label}>
@@ -77,6 +80,41 @@ function StackHost() {
   );
 }
 
+function EscapeGateHost() {
+  const [focusOpen, setFocusOpen] = useState(true);
+  const [immersiveOpen, setImmersiveOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [menuOpen, setMenuOpen] = useState(false);
+  return (
+    <>
+      <button type="button" data-testid="toggle-focus" onClick={() => setFocusOpen(false)}>
+        退出专注
+      </button>
+      <button type="button" data-testid="show-menu" onClick={() => setMenuOpen(true)}>
+        打开更高层
+      </button>
+      {immersiveOpen ? (
+        <FakeOverlay
+          tier={OverlayTier.Immersive}
+          label="immersive"
+          escapeEnabled={!focusOpen}
+          onClose={() => setImmersiveOpen(false)}
+        />
+      ) : null}
+      {sidebarOpen ? (
+        <FakeOverlay
+          tier={OverlayTier.Sidebar}
+          label="sidebar"
+          onClose={() => setSidebarOpen(false)}
+        />
+      ) : null}
+      {menuOpen ? (
+        <FakeOverlay tier={OverlayTier.Menu} label="higher" onClose={() => setMenuOpen(false)} />
+      ) : null}
+    </>
+  );
+}
+
 describe("Overlay manager (task 12.1)", () => {
   it("Escape closes exactly the topmost-priority layer, one at a time", () => {
     render(<StackHost />);
@@ -95,6 +133,30 @@ describe("Overlay manager (task 12.1)", () => {
     // A second Escape closes the menu.
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByTestId("overlay-menu")).not.toBeInTheDocument();
+  });
+
+  it("keeps a disabled Escape registration and lower layers intact, then reads its latest state", () => {
+    render(<EscapeGateHost />);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByTestId("overlay-immersive")).toBeInTheDocument();
+    expect(screen.getByTestId("overlay-sidebar")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("show-menu"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("overlay-higher")).not.toBeInTheDocument();
+    expect(screen.getByTestId("overlay-immersive")).toBeInTheDocument();
+    expect(screen.getByTestId("overlay-sidebar")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByTestId("overlay-immersive")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("toggle-focus"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("overlay-immersive")).not.toBeInTheDocument();
+    expect(screen.getByTestId("overlay-sidebar")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("overlay-sidebar")).not.toBeInTheDocument();
   });
 
   it("opening an overlay moves focus into it and closing restores focus to the trigger", async () => {

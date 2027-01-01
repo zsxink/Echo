@@ -66,8 +66,6 @@ function column(currentLineIdx: number, fillMode: LyricFillMode = "none") {
       geometrySignature="test-geometry"
       duration={240}
       fillMode={fillMode}
-      onResume={() => {}}
-      onToggleFocus={() => {}}
     />
   );
 }

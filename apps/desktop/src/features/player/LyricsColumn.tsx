@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 
 import type { LyricFillMode } from "../settings";
 import { LyricFillController } from "./LyricFillController";
@@ -8,29 +7,26 @@ import type { SongLyrics } from "./useLyrics";
 import { isWideLayout } from "./useLyricsStartOffset";
 import { IMMERSIVE_OPEN_MS, prefersReducedMotion } from "./useImmersiveTransition";
 
+function cssTimeMs(value: string | undefined): number {
+  return (value ?? "").split(",").reduce((latest, part) => {
+    const trimmed = part.trim();
+    const numeric = Number.parseFloat(trimmed);
+    if (!Number.isFinite(numeric)) return latest;
+    return Math.max(latest, trimmed.endsWith("ms") ? numeric : numeric * 1000);
+  }, 0);
+}
+
 /**
  * The lyrics area of the immersive surface — the prototype's `.lyrics` block:
  * a scrolling lyrics column, nothing above it.
  *
- * There is deliberately **no** header row. The prototype ships a `.lyrics-label`
- * rule but never renders the element, and the product drops the source label
- * outright: the lyrics own the whole block. 回到当前行 is the one exception —
- * it only exists while auto-follow is paused, so it floats *over* the column
- * (absolutely positioned against the surface, hence immune to the column's own
- * scrolling) instead of pushing the lyrics down a line for the 99% of the time
- * it is not needed.
+ * There is deliberately no header row or resume action. Synced rows highlight
+ * the authoritative current line and seek when activated. Following resumes at
+ * a current-line, lyrics or track boundary after a reader hold; identical-line
+ * renders do not scroll. Plain text is static and no lyrics has an empty state.
  *
- * **Synced** (`timed: true`): the current line is highlighted from the
- * authoritative position and clicks seek to that line. Auto-follow pauses on
- * manual scroll and resumes 5 seconds later (or immediately via 回到当前行).
- * **Plain text**: a static list, no current line, no seek.
- * **No lyrics**: an explicit `.lyrics-empty` state, never an empty box.
- *
- * 歌词专注阅读 (`focusOpen`) is a state of this same block, not a second
- * surface and not a button: the prototype makes the whole lyrics card the
- * toggle (`lyricsCard` → `setLyricsFocus` in the prototype),
- * so activating the lyrics area — pointer or keyboard — flips it, and the 收起
- * entry in the immersive surface leaves it again.
+ * Focus changes only rearrange this block. The region remains keyboard
+ * scrollable, but blank clicks and Enter/Space have no focus-mode behavior.
  */
 export function LyricsColumn(props: {
   lyrics: SongLyrics | null;
@@ -57,8 +53,6 @@ export function LyricsColumn(props: {
   /** Low-frequency track metadata used only to bound the final lyric line. */
   duration: number;
   fillMode: LyricFillMode;
-  onResume: () => void;
-  onToggleFocus: () => void;
 }) {
   const {
     lyrics,
@@ -69,8 +63,6 @@ export function LyricsColumn(props: {
     geometrySignature,
     duration,
     fillMode,
-    onResume,
-    onToggleFocus,
   } = props;
   const trackRef = useRef<HTMLDivElement>(null);
   const fillControllerRef = useRef<LyricFillController | null>(null);
@@ -137,14 +129,42 @@ export function LyricsColumn(props: {
     if (!geometrySettled || !track || !viewport || !shell || !autoScroll || currentLineIdx < 0)
       return;
 
+    let frame = 0;
+    let settleTimer = 0;
+    let pendingKey = "";
+    let lastAlignedKey = "";
+    const coverElement = () =>
+      shell.querySelector<HTMLElement>(".artwork-stage") ??
+      shell.querySelector<HTMLElement>(".playing-cover");
+    const geometryKey = () => {
+      const current = track.querySelector<HTMLElement>(`[data-line-idx="${currentLineIdx}"]`);
+      const cover = coverElement()?.getBoundingClientRect();
+      const shellBounds = shell.getBoundingClientRect();
+      const edgeTop = Number.parseFloat(track.style.getPropertyValue("--lyrics-edge-top")) || 0;
+      const edgeBottom =
+        Number.parseFloat(track.style.getPropertyValue("--lyrics-edge-bottom")) || 0;
+      const contentHeight =
+        track.scrollHeight > 0 ? track.scrollHeight - edgeTop - edgeBottom : track.scrollHeight;
+      return [
+        viewport.clientWidth,
+        viewport.clientHeight,
+        viewport.style.marginTop,
+        shellBounds.width,
+        shellBounds.height,
+        cover?.top ?? "",
+        cover?.height ?? "",
+        current?.getBoundingClientRect().height ?? "",
+        track.firstElementChild?.getBoundingClientRect().height ?? "",
+        track.lastElementChild?.getBoundingClientRect().height ?? "",
+        contentHeight,
+      ].join("|");
+    };
     const align = () => {
+      pendingKey = "";
       const current = track.querySelector<HTMLElement>(`[data-line-idx="${currentLineIdx}"]`);
       if (!current || !viewport.clientHeight) return;
       const bounds = viewport.getBoundingClientRect();
-      const cover = (
-        shell.querySelector<HTMLElement>(".artwork-stage") ??
-        shell.querySelector<HTMLElement>(".playing-cover")
-      )?.getBoundingClientRect();
+      const cover = coverElement()?.getBoundingClientRect();
       const targetY =
         !focusOpen && isWideLayout() && cover?.height
           ? cover.top + cover.height / 2
@@ -169,13 +189,29 @@ export function LyricsColumn(props: {
       );
       const line = current.getBoundingClientRect();
       viewport.scrollTop += line.top + line.height / 2 - targetY;
+      lastAlignedKey = geometryKey();
     };
-    // Run after the parent's metadata offset has been applied.
-    let frame = requestAnimationFrame(align);
     const schedule = () => {
+      const key = geometryKey();
+      if (key === pendingKey || key === lastAlignedKey) return;
+      pendingKey = key;
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(align);
+      window.clearTimeout(settleTimer);
+      const line = track.querySelector<HTMLElement>(".lyric-line");
+      const lineStyle = line ? getComputedStyle(line) : null;
+      const settleMs = prefersReducedMotion()
+        ? 0
+        : cssTimeMs(lineStyle?.transitionDuration) + cssTimeMs(lineStyle?.transitionDelay);
+      if (settleMs > 0) {
+        settleTimer = window.setTimeout(() => {
+          frame = requestAnimationFrame(align);
+        }, settleMs);
+      } else {
+        frame = requestAnimationFrame(align);
+      }
     };
+    // Run after the parent's metadata offset and current-row typography settle.
+    schedule();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
     observer?.observe(viewport);
     observer?.observe(track);
@@ -206,6 +242,7 @@ export function LyricsColumn(props: {
     window.addEventListener("resize", schedule);
     return () => {
       cancelAnimationFrame(frame);
+      window.clearTimeout(settleTimer);
       observer?.disconnect();
       styleObserver?.disconnect();
       shell.removeEventListener("transitionend", onTransitionEnd);
@@ -215,54 +252,24 @@ export function LyricsColumn(props: {
 
   if (!lyrics || (!lyrics.timed && !lyrics.plainText)) {
     return (
-      <div className="lyrics lyrics-empty" data-testid="lyrics-empty">
+      <div
+        className="lyrics lyrics-empty"
+        data-testid="lyrics-empty"
+        tabIndex={0}
+        aria-label="歌词；点击歌词行可定位播放"
+      >
         <p>暂无歌词</p>
       </div>
     );
   }
 
-  // The prototype's `lyricsCard` is a <button>, so the whole card toggles. Echo
-  // cannot copy that: the lyric lines are buttons themselves (they seek), and a
-  // button inside a button is invalid. The block therefore toggles on every
-  // activation that misses an interactive child, and stays reachable itself.
-  const onBlockClick = (event: ReactMouseEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement;
-    // `.lyric-line` seeks; 回到当前行 is a separate affordance and must not
-    // double as the reading toggle either.
-    if (target.closest(".lyric-line, button, a, input, select, textarea")) return;
-    onToggleFocus();
-  };
-
-  // Keyboard entry (prototype 1793 handles Enter/Space on the same card).
-  // Lyric-line buttons own Enter/Space themselves, so only the block's own
-  // focus counts.
-  const onBlockKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget) return;
-    if (event.key !== "Enter" && event.key !== " ") return;
-    event.preventDefault();
-    onToggleFocus();
-  };
-
   return (
     <div
       className={`lyrics${focusOpen ? " is-focus" : ""}${refocusing ? " is-refocusing" : ""}`}
       data-testid="lyrics"
-      // Named like the prototype's card so the reading toggle is announced
-      // without ever being labelled a button it is not.
-      aria-label={focusOpen ? "退出歌词专注阅读" : "展开歌词专注阅读"}
+      aria-label="歌词；点击歌词行可定位播放"
       tabIndex={0}
-      onClick={onBlockClick}
-      onKeyDown={onBlockKeyDown}
     >
-      {/* Only while auto-follow is paused (spec: 显示可操作的"回到当前行"入口).
-          It floats over the column rather than claiming a row, so the lyrics
-          get the whole block back the moment the reader is in sync again. */}
-      {!autoScroll ? (
-        <button type="button" className="lyrics-resume" onClick={onResume}>
-          回到当前行
-        </button>
-      ) : null}
-
       {lyrics.timed ? (
         <div
           className="lyrics-track"

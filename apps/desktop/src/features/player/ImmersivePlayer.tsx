@@ -1,40 +1,26 @@
 /**
- * 沉浸式播放器 (tasks 11.3–11.6) — the prototype's `.now-playing-popover`.
+ * The prototype's immersive surface: theme artwork, song metadata and lyrics
+ * over the still-live 常驻播放栏. Playback comes from the authoritative snapshot;
+ * opening, closing and lyrics focus never issue a transport command.
  *
- * The one decisive visual act of the product (brand §7): the theme's large
- * vinyl or square artwork, the current song's metadata, and the lyrics column —
- * all on the cover-derived immersion surface, with the 常驻播放栏 turning to
- * glass beneath it (`body.player-mode-open`).
+ * Lyrics focus is a layout of this surface, toggled only by the dedicated
+ * titlebar button. It is not an overlay tier: while focused, the immersive
+ * registration stays on the stack but declines Escape, leaving higher layers
+ * unaffected. The collapse button always closes the whole player.
  *
- * Behaviour is unchanged from the light-weight first implementation:
- *  - reads the authoritative `PlayerSnapshot` for playback state, `song_detail`
- *    for title/artist/album/cover and `get_lyrics` for the effective lyrics;
- *  - synced lyrics highlight the current line from the snapshot position,
- *    clicking a line seeks to its timestamp, and manual scrolling pauses
- *    auto-follow for 5 seconds (回到当前行 restores it);
- *  - plain-text lyrics are a static list; no lyrics is an explicit empty state
- *    and a track change clears the previous song's lyrics (component remount);
- *  - 歌词专注阅读 is a *state of this same surface*, exactly as the prototype
- *    does it (`body.lyrics-focus-open`): the lyrics take the whole surface and
- *    the cover/meta hide, while the 常驻播放栏 below keeps playback reachable.
- *    Escape unwinds it first, without closing the immersive player. The entry
- *    is the lyrics area itself (`lyricsCard` in the prototype) — there is no
- *    separate button;
- *  - the surface carries **no** transport controls of its own: the 常驻播放栏
- *    stays live and glass-coloured beneath it (`body.player-mode-open`), which
- *    is where the prototype puts every playback control.
- *
- * State is UI-transient (`playerStore.setImmersiveOpen` / `setFocusOpen`) —
- * opening or closing either never stops, resets or starts playback.
- *
- * Decomposition (task 6.6): the lyric data fetch (`useLyrics`), the auto-follow
- * timer (`useLyricsFollow`), the layout measurement (`useLyricsStartOffset`) and
- * the lyrics column (`LyricsColumn`) each live in their own module so this file
- * keeps only the overlay/body-effect orchestration and the surface layout
- * (CODE_STANDARDS §6).
+ * Manual reader input holds lyric following until a current-line or track
+ * boundary. Data fetching, following, stable-geometry measurement, transitions
+ * and artwork each live in their own module (CODE_STANDARDS §6).
  */
 
-import { useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MutableRefObject,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 
 import { OverlayTier, useFocusTrap, useOverlay } from "../../app/overlays";
@@ -115,11 +101,8 @@ export function ImmersivePlayer() {
   }, [phase]);
   useLayoutEffect(() => () => clearArtworkTint(), []);
 
-  // The immersive player is the `Immersive`-tier layer. 歌词专注阅读 is *not* a
-  // separate layer — it is a state of this same surface (see below) — but it
-  // still unwinds first on Escape, so it registers at its own tier
-  // (`… → 菜单/队列 → 歌词专注 → 沉浸式播放器 → 窄屏侧边栏`).
-  // Hooks are hoisted and no-op while the player is closed (Rules of Hooks).
+  // Lyrics focus remains inside this one registration. Escape is ignored while
+  // focused, without deleting the registration or reaching a lower layer.
   const shellRef = useRef<HTMLDivElement>(null);
   useImmersiveCoverFlip(shellRef, phase, geometrySignature);
   useOverlay({
@@ -127,20 +110,10 @@ export function ImmersivePlayer() {
     onClose: () => playerStore.setImmersiveOpen(false),
     containerRef: shellRef,
     enabled: ui.immersiveOpen,
+    escapeEnabled: !ui.focusOpen,
   });
-  useOverlay({
-    tier: OverlayTier.LyricsFocus,
-    onClose: () => playerStore.setFocusOpen(false),
-    containerRef: shellRef,
-    // 歌词专注阅读 is a *state* of the immersive surface, so it only counts as a
-    // higher Escape layer while it is actually active. Registering it for the
-    // whole lifetime of the surface made Escape in the ordinary layout close a
-    // no-op focus layer first instead of the player.
-    enabled: ui.immersiveOpen && ui.focusOpen,
-  });
-  // 收起按钮 portal 到 body（桌面平台要与窗口控件同排，必须跳出沉浸层的
-  // stacking context，见 ImmersiveBody 内注释）——陷阱把这一额外区域一并圈住，
-  // Tab 仍能到达它。
+  // Both titlebar actions portal to body so they can sit above the drag strip;
+  // the trap treats their shared slot as part of this same overlay.
   const dismissSlotRef = useRef<HTMLDivElement | null>(null);
   useFocusTrap(shellRef, ui.immersiveOpen, dismissSlotRef);
 
@@ -163,6 +136,16 @@ export function ImmersivePlayer() {
 }
 
 // Body
+
+const READER_SCROLL_KEYS = new Set([
+  "ArrowDown",
+  "ArrowUp",
+  "PageDown",
+  "PageUp",
+  "Home",
+  "End",
+  " ",
+]);
 
 function ImmersiveBody(props: {
   snapshot: ReturnType<typeof usePlayerSnapshot>;
@@ -189,11 +172,9 @@ function ImmersiveBody(props: {
   const { theme } = useAppearance();
   const hasCurrent = snapshot.currentQueueEntryId !== null;
 
-  // 收起按钮的 portal 槽。沉浸表面（.now-playing-popover）是 z-index: 8 的
-  // 独立 stacking context，而窗口拖拽条（.titlebar-drag，z-index 40）和窗口
-  // 控件（45）都在它之上——桌面平台上收起按钮要落进那条 28px 标题栏带、与
-  // 窗口控件同排，留在表面内部就永远压不过拖拽条。portal 到 body 后它成为
-  // 顶层 chrome（45），同时把槽交给焦点陷阱，Tab 仍能到达。
+  // The surface is a z-index: 8 stacking context below the titlebar drag strip
+  // (40) and window controls (45). Portaling the actions keeps both reachable
+  // in the titlebar chrome while their slot remains in the surface focus trap.
   const [dismissSlot] = useState(() => document.createElement("div"));
   useLayoutEffect(() => {
     document.body.appendChild(dismissSlot);
@@ -210,16 +191,17 @@ function ImmersiveBody(props: {
   // written as an attribute (React 18 does not type it); `aria-hidden` and the
   // stylesheet's `pointer-events: none` are the cross-WebView fallbacks.
   useLayoutEffect(() => {
-    const surface = shellRef.current;
-    if (!surface) return;
-    if (phase === "closing") {
-      surface.setAttribute("aria-hidden", "true");
-      surface.setAttribute("inert", "");
-    } else {
-      surface.removeAttribute("aria-hidden");
-      surface.removeAttribute("inert");
+    for (const region of [shellRef.current, dismissSlotRef.current]) {
+      if (!region) continue;
+      if (phase === "closing") {
+        region.setAttribute("aria-hidden", "true");
+        region.setAttribute("inert", "");
+      } else {
+        region.removeAttribute("aria-hidden");
+        region.removeAttribute("inert");
+      }
     }
-  }, [phase, shellRef]);
+  }, [phase, shellRef, dismissSlotRef]);
 
   // Metadata for the current library song. The body no longer remounts per
   // queue entry (issue #85): `useSongDetail` / `useLyrics` reset on `songId`, so
@@ -232,20 +214,17 @@ function ImmersiveBody(props: {
   const libraryLyrics = useLyrics(snapshot.currentSongId);
   const lyrics = snapshot.currentSongId ? libraryLyrics : (snapshot.currentLyrics ?? null);
 
-  // Lyrics follow state is lifted here so 回到当前行 floats over the lyrics (it
-  // is the only affordance that has to outlive the scroll position) and the
-  // focus surface can restore the same flag.
-  const { autoScroll, pauseFollow, resumeFollow } = useLyricsFollow();
+  const { autoScroll, holdReaderPosition, resumeAtBoundary } = useLyricsFollow();
 
-  // "The reader scrolled" is read from the *input*, never from the scroll
-  // event, because auto-follow scrolls the column itself (`scrollIntoView`) and
-  // the two are indistinguishable downstream. Listening on the scroll event
-  // meant 回到当前行 re-armed the instant it worked: clicking it resumed the
-  // follow, the follow scrolled to the current line, that scroll paused the
-  // follow again — the entry never left the screen (the browser probe caught
-  // it). Wheel and touch-move only ever come from a person, and the column
-  // hides its scrollbar, so there is no third way to scroll it.
-  const onReaderScroll = () => pauseFollow();
+  // Capture input on the surface because wide layouts scroll `.lyrics`, while
+  // the 761–980px layout can also scroll the surface itself. Programmatic
+  // alignment emits only scroll events, so it cannot hold the reader's position.
+  const onReaderKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (event.key === " " && target.closest('button, a, [role="button"]')) return;
+    if (READER_SCROLL_KEYS.has(event.key)) holdReaderPosition();
+  };
 
   const title =
     detail?.title ?? snapshot.currentTitle ?? (snapshot.currentSongId ? "当前歌曲" : "未命名");
@@ -261,12 +240,10 @@ function ImmersiveBody(props: {
   const infoSignature = `${title}|${artist ?? ""}|${album ?? ""}|${duration}`;
   useLyricsStartOffset(shellRef, infoSignature, focusLayout, geometrySignature);
 
-  // Leaving 歌词专注阅读 through 收起 returns focus to the lyrics area — the
-  // prototype does the same (`lyricsCard.focus()`), and the lyrics area is now
-  // the entry the user came back from.
-  const exitFocus = () => {
-    playerStore.setFocusOpen(false);
-    shellRef.current?.querySelector<HTMLElement>(".lyrics")?.focus();
+  const toggleFocus = () => {
+    const entering = !ui.focusOpen;
+    playerStore.setFocusOpen(entering);
+    if (entering) shellRef.current?.querySelector<HTMLElement>(".lyrics")?.focus();
   };
 
   return (
@@ -279,26 +256,33 @@ function ImmersiveBody(props: {
       role="dialog"
       aria-labelledby="now-title"
       ref={shellRef}
-      /* The scroller is not the same element in every layout — ≥981px scrolls
-         `.lyrics`, 761–980px scrolls this surface itself — so the reader's
-         input is caught here in the capture phase, where both are in scope.
-         See `onReaderScroll` for why it is not the scroll event. */
-      onWheelCapture={onReaderScroll}
-      onTouchMoveCapture={onReaderScroll}
+      onWheelCapture={holdReaderPosition}
+      onTouchMoveCapture={holdReaderPosition}
+      onKeyDownCapture={onReaderKeyDown}
     >
       {createPortal(
-        <button
-          type="button"
-          className="mode-dismiss"
-          // The prototype's 收起 button doubles as the way out of 歌词专注阅读
-          // (`setLyricsFocus` rewrites its label, `modeDismiss` closes the
-          // focus state first).
-          aria-label={ui.focusOpen ? "退出歌词专注阅读" : "收起播放器"}
-          onClick={ui.focusOpen ? exitFocus : onClose}
-          data-testid="close-player-mode"
-        >
-          <Icon name="chevronDown" />
-        </button>,
+        <div className="immersive-top-actions">
+          <button
+            type="button"
+            id="btn-toggle-lyrics-focus"
+            className="imm-top-btn"
+            aria-label={ui.focusOpen ? "退出歌词专注模式" : "进入歌词专注模式"}
+            aria-pressed={ui.focusOpen}
+            onClick={toggleFocus}
+          >
+            <Icon name="textLines" />
+          </button>
+          <button
+            type="button"
+            id="btn-collapse-immersive"
+            className="imm-top-btn mode-dismiss"
+            aria-label="收起播放器"
+            onClick={onClose}
+            data-testid="close-player-mode"
+          >
+            <Icon name="chevronDown" />
+          </button>
+        </div>,
         dismissSlot,
       )}
 
@@ -373,8 +357,8 @@ function ImmersiveBody(props: {
             geometrySignature={geometrySignature}
             duration={duration}
             fillMode={theme.lyrics.fill}
-            onResume={resumeFollow}
-            onToggleFocus={() => playerStore.setFocusOpen(!ui.focusOpen)}
+            lyricsIdentity={`${snapshot.currentQueueEntryId ?? ""}:${snapshot.currentSongId ?? ""}`}
+            onCurrentLineBoundary={resumeAtBoundary}
           />
         </>
       )}

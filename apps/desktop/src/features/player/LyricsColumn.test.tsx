@@ -38,6 +38,7 @@ let nextFrame: number;
 let wide: boolean;
 let reduced: boolean;
 let coverTop: number;
+let lineTransitionDuration: string;
 
 class StubObserver {
   readonly observe = vi.fn();
@@ -106,7 +107,6 @@ interface ColumnProps {
   readonly focusOpen?: boolean;
   readonly autoScroll?: boolean;
   readonly geometrySignature?: string;
-  readonly onToggleFocus?: () => void;
 }
 
 function column(props: ColumnProps, geometrySettled: boolean) {
@@ -121,8 +121,6 @@ function column(props: ColumnProps, geometrySettled: boolean) {
         geometrySignature={props.geometrySignature ?? "test-geometry"}
         duration={240}
         fillMode="none"
-        onResume={() => {}}
-        onToggleFocus={props.onToggleFocus ?? (() => {})}
       />
     </Surface>
   );
@@ -151,6 +149,7 @@ beforeEach(() => {
   wide = true;
   reduced = false;
   coverTop = 150;
+  lineTransitionDuration = "";
   vi.useFakeTimers();
 
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
@@ -176,11 +175,16 @@ beforeEach(() => {
     removeListener: () => {},
     dispatchEvent: () => false,
   }));
-  vi.stubGlobal("getComputedStyle", (element: Element) =>
-    element.classList.contains("lyrics")
-      ? ({ paddingTop: "0px", paddingBottom: "0px" } as CSSStyleDeclaration)
-      : originalGetComputedStyle.call(window, element),
-  );
+  vi.stubGlobal("getComputedStyle", (element: Element) => {
+    if (element.classList.contains("lyrics"))
+      return { paddingTop: "0px", paddingBottom: "0px" } as CSSStyleDeclaration;
+    if (element.classList.contains("lyric-line") && lineTransitionDuration)
+      return {
+        transitionDuration: lineTransitionDuration,
+        transitionDelay: "0s",
+      } as CSSStyleDeclaration;
+    return originalGetComputedStyle.call(window, element);
+  });
 
   // The surface is a 1200×800 popover at the origin, the record centre is 250,
   // and the lyrics viewport starts at 100 with a 500px height. Each line is
@@ -258,6 +262,29 @@ describe("LyricsColumn — settled geometry (issue #168)", () => {
     act(() => vi.advanceTimersByTime(5_000));
     expect(frames.size).toBe(0);
     expect(viewport.scrollTop).toBe(462);
+  });
+
+  it("debounces changing line typography to one write and still remeasures external geometry", () => {
+    lineTransitionDuration = "0.24s";
+    render(column({ lyrics: makeLyrics(), currentLineIdx: 6 }, true));
+    const viewport = mountViewport();
+    expect(frames.size).toBe(0);
+
+    act(() => vi.advanceTimersByTime(239));
+    expect(frames.size).toBe(0);
+    act(() => vi.advanceTimersByTime(1));
+    flushFrame();
+    expect(viewport.scrollTop).toBe(462);
+
+    act(() => observers[0].callback([], {} as ResizeObserver));
+    expect(frames.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+
+    coverTop = 350;
+    act(() => observers[0].callback([], {} as ResizeObserver));
+    act(() => vi.advanceTimersByTime(240));
+    flushFrame();
+    expect(viewport.scrollTop).toBe(262);
   });
 
   it("realigns when the start-offset margin lands after the entry settles", async () => {
@@ -460,6 +487,26 @@ describe("LyricsColumn — settled geometry (issue #168)", () => {
     expect(edge("--lyrics-edge-top")).toBe("138px");
   });
 
+  it("keeps a reader hold beyond five seconds and aligns once when a boundary resumes following", () => {
+    const lyrics = makeLyrics();
+    const { rerender } = render(column({ lyrics, currentLineIdx: 6, autoScroll: false }, true));
+    const viewport = mountViewport();
+    viewport.scrollTop = 900;
+
+    act(() => vi.advanceTimersByTime(6_000));
+    rerender(column({ lyrics, currentLineIdx: 6, autoScroll: false }, true));
+    expect(frames.size).toBe(0);
+    expect(viewport.scrollTop).toBe(900);
+    expect(document.querySelector(".lyrics-resume")).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("回到当前行");
+
+    rerender(column({ lyrics, currentLineIdx: 6, autoScroll: true }, true));
+    expect(frames.size).toBe(1);
+    flushFrame();
+    expect(viewport.scrollTop).toBe(462);
+    expect(frames.size).toBe(0);
+  });
+
   it("writes nothing while closing and realigns after an interrupted exit settles", () => {
     const { rerender } = render(
       <TransitionedColumn open lyrics={makeLyrics()} currentLineIdx={6} />,
@@ -525,10 +572,7 @@ describe("LyricsColumn — visual row contract", () => {
 
   it("publishes real symmetric distance attributes and only seeks when a row is clicked", () => {
     const seek = vi.spyOn(bridge, "fireAndForget").mockImplementation(() => {});
-    const onToggleFocus = vi.fn();
-    render(
-      column({ lyrics: makeLyrics(), currentLineIdx: 6, autoScroll: false, onToggleFocus }, false),
-    );
+    render(column({ lyrics: makeLyrics(), currentLineIdx: 6, autoScroll: false }, false));
 
     for (const index of [5, 7]) {
       expect(document.querySelector(`[data-line-idx="${index}"]`)).toHaveAttribute(
@@ -543,9 +587,15 @@ describe("LyricsColumn — visual row contract", () => {
       );
     }
 
+    const block = document.querySelector<HTMLElement>(".lyrics")!;
+    expect(block).toHaveAttribute("aria-label", "歌词；点击歌词行可定位播放");
+    fireEvent.click(block);
+    fireEvent.keyDown(block, { key: "Enter" });
+    fireEvent.keyDown(block, { key: " " });
+    expect(seek).not.toHaveBeenCalled();
+
     fireEvent.click(document.querySelector('[data-line-idx="7"]')!);
     expect(seek).toHaveBeenCalledTimes(1);
     expect(seek).toHaveBeenCalledWith("seek", { position: 70 });
-    expect(onToggleFocus).not.toHaveBeenCalled();
   });
 });

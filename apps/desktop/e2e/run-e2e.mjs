@@ -21,6 +21,7 @@ import { createServer } from "node:http";
 import { assertCoverPreviewScenarios } from "./a133-cover-preview.mjs";
 import { assertImmersiveTransitionScenarios } from "./a85-immersive-transition.mjs";
 import { assertLyricsFocusRoundTrip } from "./a9-lyrics-focus.mjs";
+import { assertLyricsFollowScenarios } from "./a9-lyrics-follow.mjs";
 import { assertLyricsGapSettles, assertLyricsOffsetAfterTrackChange } from "./a9-lyrics-offset.mjs";
 import { assertWindowControlsScenarios } from "./a76-window-controls.mjs";
 import { assertLibraryWindowing } from "./a106-library-windowing.mjs";
@@ -541,11 +542,9 @@ async function main() {
       "A9: the immersive player did not open",
     );
 
-    // The lyrics area is not merely present, it is the reading entry itself —
-    // and the surface must not repeat the player bar's transport, nor let the
-    // faded lyric lines paint underneath the song title (the wide layout puts
-    // the metadata and the lyrics in one grid area, and only the runtime
-    // measurement of the lyrics' inline margin keeps them apart).
+    // The surface must not repeat the player bar's transport or paint faded
+    // lyric lines beneath the song title. Focus lives only in the titlebar;
+    // runtime measurement keeps the two wide-layout grid occupants apart.
     const geometry = await evalJs(`(() => {
       const lyrics = document.querySelector('[data-testid="immersive"] .lyrics');
       if (!lyrics) return null;
@@ -559,90 +558,14 @@ async function main() {
     })()`);
     if (!geometry) fail("A9: the immersive surface renders no lyrics column");
     if (geometry.controls) fail("A9: the surface paints its own transport strip");
-    // The lyrics own the whole block: no source label, no button row. The old
-    // check only looked for the 歌词专注阅读 button inside `.lyrics-actions`,
-    // which silently passed once the whole row was removed — it now asserts the
-    // row itself is gone.
     if (geometry.headerRow) fail("A9: a header row still sits above the lyrics");
-    // 回到当前行 belongs to the paused-follow state only; a freshly opened
-    // surface that shows it means a row is being reserved for it again.
-    if (geometry.resumeEntry) fail("A9: 回到当前行 is painted before auto-follow was ever paused");
+    if (geometry.resumeEntry) fail("A9: the removed 回到当前行 action is still painted");
     // The gap, not merely "no overlap": a margin that ate the gap is a collapsed
     // measurement even when the title stays legible (issue #90).
     await assertLyricsGapSettles("opening the surface", { evalJs, waitFor, sleep, fail });
 
-    // 手动滚动暂停跟随 → 回到当前行. The mock now ships enough lines to overflow
-    // the column, which is the only way this path is reachable at all: with the
-    // three lines it used to return, nothing ever scrolled, and the handler
-    // that was supposed to notice sat on `.lyrics-track` (which never scrolls),
-    // so this is the first browser proof the interaction works.
-    const resume = await evalJs(`(async () => {
-      const lyr = document.querySelector('[data-testid="immersive"] .lyrics');
-      // A real wheel first, then the scroll it causes: the app watches the
-      // reader's input, because a scroll event cannot be told apart from the
-      // auto-follow's own.
-      lyr.dispatchEvent(new WheelEvent('wheel', { deltaY: 140, bubbles: true }));
-      lyr.scrollTop = 140;
-      await new Promise((r) => setTimeout(r, 250));
-      const el = document.querySelector('[data-testid="immersive"] .lyrics-resume');
-      const overflows = lyr.scrollHeight > lyr.clientHeight;
-      if (!el) return { shown: false, overflows };
-      const rc = el.getBoundingClientRect();
-      const pc = document.querySelector('[data-testid="immersive"]').getBoundingClientRect();
-      const hit = document.elementFromPoint(
-        Math.round(rc.left + rc.width / 2),
-        Math.round(rc.top + rc.height / 2),
-      );
-      return {
-        shown: true,
-        overflows,
-        top: Math.round(rc.top),
-        insidePanel: rc.top >= pc.top - 1 && rc.bottom <= pc.bottom + 1,
-        hitIsSelf: !!hit && (hit === el || el.contains(hit)),
-        hit: hit?.outerHTML ?? null,
-        rect: [rc.left, rc.top, rc.right, rc.bottom],
-      };
-    })()`);
-    if (!resume.overflows)
-      fail("A9: the lyrics column does not overflow, so 手动滚动 is not reachable at all");
-    if (!resume.shown) fail("A9: 手动滚动 did not reveal the 回到当前行 entry");
-    if (!resume.insidePanel)
-      fail("A9: 回到当前行 paints outside the immersive surface (clipped by the scroller?)");
-    if (!resume.hitIsSelf)
-      fail(`A9: 回到当前行 is covered by another element (${JSON.stringify(resume)})`);
-    // It floats over the column: scrolling further must not carry it away.
-    const resumeTopAfter = await evalJs(`(async () => {
-      const lyr = document.querySelector('[data-testid="immersive"] .lyrics');
-      lyr.dispatchEvent(new WheelEvent('wheel', { deltaY: 160, bubbles: true }));
-      lyr.scrollTop = 300;
-      await new Promise((r) => setTimeout(r, 200));
-      const el = document.querySelector('[data-testid="immersive"] .lyrics-resume');
-      return el ? Math.round(el.getBoundingClientRect().top) : null;
-    })()`);
-    if (resumeTopAfter === null || Math.abs(resumeTopAfter - resume.top) > 1)
-      fail(
-        `A9: 回到当前行 travelled with the lyrics (${resume.top}px -> ${resumeTopAfter}px); it must float`,
-      );
-    // Activating it restores the follow — and must not double as the reading
-    // toggle that the lyrics block itself is.
-    await evalJs(`document.querySelector('[data-testid="immersive"] .lyrics-resume').click()`);
-    // Wait out the programmatic-scroll window: resuming the follow scrolls the
-    // column back to the current line, and that scroll fires the same event the
-    // reader's does. Asserting immediately passed on timing luck alone.
-    await sleep(400);
-    await assert(
-      `!document.querySelector('[data-testid="immersive"] .lyrics-resume')`,
-      "A9: 回到当前行 stayed on screen after the follow resumed (its own scroll re-armed it)",
-    );
-    await assert(
-      `!document.body.classList.contains('lyrics-focus-open')`,
-      "A9: activating 回到当前行 flipped the reading mode",
-    );
-
-    // 歌词专注阅读 round trip, including the post-exit geometry re-check that
-    // issue #90 needs (the metadata block loses its box entirely in focus
-    // mode). Lives in its own module to keep this harness under the scale gate.
-    await assertLyricsFocusRoundTrip({ evalJs, waitFor, assert, sleep, fail, playing });
+    await assertLyricsFocusRoundTrip({ cdp, evalJs, waitFor, assert, sleep, fail, playing });
+    await assertLyricsFollowScenarios({ cdp, evalJs, waitFor, sleep, fail, playing });
 
     // Track change + late height change (issue #75): the offset must survive
     // the remount a queue entry forces and re-derive from the info block's
@@ -656,7 +579,7 @@ async function main() {
       firstSongTitle: playing,
     });
     pass(
-      "A9: 歌词专注阅读 rearranges the immersive surface; lyrics keep the gap over the song title before and after it; Escape unwinds it first",
+      "A9: dedicated focus/Escape layering, 44px actions, stable geometry and timerless line/track-boundary following hold in Chromium",
     );
   } catch (e) {
     abort("A9", e);

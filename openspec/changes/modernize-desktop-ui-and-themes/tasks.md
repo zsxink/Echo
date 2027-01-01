@@ -49,7 +49,7 @@
 
 - [x] 7.1 实现歌词字号、行高、对齐、当前行样式、距离/边缘渐隐及声明式映射，固定深邃 58/46/36/28%、素白 68/56/46/38% 和三种布局字号/字重；运行 `pnpm --dir apps/desktop test -- src/features/player/LyricsColumn.test.tsx src/features/player/lyricRows.test.tsx`，覆盖长行换行、悬停恢复和点击 seek。
 - [x] 7.2 实现 `LyricFillController` 与 grapheme 分段，支持关闭、整行和按行时长估算逐字填色；运行 `pnpm --dir apps/desktop test -- src/features/player/`，验证末行时长、暂停、seek、切歌、歌词迟到及 `Intl.Segmenter` 回退，界面与文档不宣称真实逐字时间戳。
-- [ ] 7.3 将歌词专注改为仅右上角专用按钮切换，专注 Escape 不退出也不收起播放器；手动滚动保持至下一当前行，同一行不重复滚动，删除 5 秒暂停和“回到当前行”按钮；验证纯文本/无歌词不启动填色、整行 ARIA 与逐字容器隐藏，运行 `pnpm --dir apps/desktop test -- src/features/player/LyricsColumn.test.tsx src/features/player/syncedLyricsColumn.test.tsx src/features/player/ImmersivePlayer.test.tsx src/app/accessibility.test.tsx`。
+- [x] 7.3 将歌词专注改为仅右上角专用按钮切换，专注 Escape 不退出也不收起播放器；手动滚动保持至下一当前行，同一行不重复滚动，删除 5 秒暂停和“回到当前行”按钮；验证纯文本/无歌词不启动填色、整行 ARIA 与逐字容器隐藏，运行 `pnpm --dir apps/desktop test -- src/features/player/LyricsColumn.test.tsx src/features/player/syncedLyricsColumn.test.tsx src/features/player/ImmersivePlayer.test.tsx src/app/accessibility.test.tsx`。
 - [ ] 7.4 对长歌词和高频位置流进行浏览器性能检查，断言只展开当前行字符、普通 memo 行不逐帧 React 重渲、无逐帧字号/高度/blur 动画；运行相关 e2e 与 `pnpm verify:perf`，记录结果并与迁移前基线比较。
 
 ## 8. 同步、归一化与替代实现清理

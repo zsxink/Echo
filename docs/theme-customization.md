@@ -6,12 +6,12 @@
 
 本文使用两个明确状态，阅读字段表时不能混用：
 
-- **当前实现**：5.x 已交付完整内置定义、稳定 ID 注册表、共享 `calculateThemeTokens`、HCT→RGB→WCAG 复核、两张选择卡、键盘选中、即时预览、失败回滚、首屏恢复、独立背景偏好、typed IPC、本机 v1 原始槽，以及跨主题状态色、焦点和减少动画规则。6.1 已交付同一封面的确定性 `light/dark` 双调色板，每套包含 `background/glow/glow2/tint/on` 和完整 accent 层级。6.2 已交付单一 `ImmersiveArtwork`：按 `kind` 消费声明，黑胶使用 56%/`inset: 22%` 中央封面、完整盘面细节与 `top: -21%` 金属唱臂；方形使用 24px 圆角、三档尺寸和四播放状态的 82%/100% `transform` 律动，并共享失败占位与交叉淡化。6.3 已交付唯一 Provider 到 `body` 的 player token 发布，沉浸表面、常驻播放栏和队列共享明暗类、双光晕、前景、状态与 accent/焦点配对；fixed solid 跳过封面像素读取，无封面/失败使用当前主题和背景偏好的安全回退，关闭退场后才清理 body 派生值。7.1 已交付歌词字号、行高、对齐、三种当前行策略、有限距离档、边缘渐隐、悬停/焦点恢复和声明式运动 token，真实生产宿主不再用固定排版覆盖声明。7.2 已交付 `LyricFillController`、grapheme 分段、三种 fill 模式、末行 duration、位置校正与生命周期清理，以及整行 ARIA 和视觉容器隐藏；逐帧位置仍不进入 React state/context/props。
-- **后续接入**：7.3 的专用专注按钮和新滚动状态机、7.4 的长歌词/高频位置流性能验收仍属对应待办任务。当前区域点击专注、5 秒恢复跟随与“回到当前行”保持旧行为；7.2 的单元/组件测试不代替 7.4 浏览器性能证据，原型和后续目标也不能提前宣称这些任务已经交付。
+- **当前实现**：5.x 已交付完整内置定义、稳定 ID 注册表、共享 `calculateThemeTokens`、HCT→RGB→WCAG 复核、两张选择卡、键盘选中、即时预览、失败回滚、首屏恢复、独立背景偏好、typed IPC、本机 v1 原始槽，以及跨主题状态色、焦点和减少动画规则。6.1 已交付同一封面的确定性 `light/dark` 双调色板，每套包含 `background/glow/glow2/tint/on` 和完整 accent 层级。6.2 已交付单一 `ImmersiveArtwork`：按 `kind` 消费声明，黑胶使用 56%/`inset: 22%` 中央封面、完整盘面细节与 `top: -21%` 金属唱臂；方形使用 24px 圆角、三档尺寸和四播放状态的 82%/100% `transform` 律动，并共享失败占位与交叉淡化。6.3 已交付唯一 Provider 到 `body` 的 player token 发布，沉浸表面、常驻播放栏和队列共享明暗类、双光晕、前景、状态与 accent/焦点配对；fixed solid 跳过封面像素读取，无封面/失败使用当前主题和背景偏好的安全回退，关闭退场后才清理 body 派生值。7.1 已交付歌词字号、行高、对齐、三种当前行策略、有限距离档、边缘渐隐、悬停/焦点恢复和声明式运动 token，真实生产宿主不再用固定排版覆盖声明。7.2 已交付 `LyricFillController`、grapheme 分段、三种 fill 模式、末行 duration、位置校正与生命周期清理，以及整行 ARIA 和视觉容器隐藏；逐帧位置仍不进入 React state/context/props。7.3 已交付右上角 44×44px 专用专注/收起双按钮、20px 图标与 2px 间距，专注只由“进入/退出歌词专注模式”按钮切换；沉浸 registration 在专注时动态拒绝 Escape 且保持栈内，更高层仍优先。手动 wheel/touch/滚动键保持阅读位置到下一当前行或歌曲边界，同一行不重复定位，已删除 5 秒计时器和“回到当前行”。
+- **后续接入**：仅 7.4 的长歌词/高频位置流性能验收仍属待办任务。7.3 已交付专用专注按钮、动态 Escape 语义和无计时器滚动状态机；7.2/7.3 的单元、组件与交互浏览器测试不代替 7.4 性能证据，也不能提前宣称三平台最终验收已经完成。
 
 当前生产 `ImmersivePlayer` 通过 `ImmersiveArtwork` 消费 `useAppearance().theme.immersive.artwork`，组件只按判别字段 `kind` 选择黑胶或方形 DOM，不读取主题 ID/名称分支。封面 key 解析、metadata 到达前的等待、`onError` 失败占位、`previousArtwork` 交叉淡化与 `lastArtworkRef` 均由该组件统一拥有；切歌、播放暂停和形态切换不重建沉浸表面或播放队列。黑胶只旋转 `.vinyl-ring`，12 秒一圈且减少动画保留例外；方形不渲染唱臂、黑胶环或 spin animation，内层封面 220ms 缩放时外层 `.artwork-stage` 布局盒与中心点固定，减少动画立即到位。
 
-`artworkPalette.ts` 对同一组像素只做一次 Wu 量化与主/次色选择，再生成两套安全结果。`useArtworkTint` 直接消费 Provider 的 `immersiveBackgroundStyle` 与 `theme.immersive.background`，返回完整双调色板并发布当前偏好变体；偏好切换不重新请求或解码封面，fixed 不进入像素读取。6.4 已交付 `immersiveGeometrySignature`，把封面 kind/size 和完整歌词排版白名单同时接入偏移测量、当前行定位与 FLIP；形态变化会重建测量通道并清除旧 FLIP，播放态 scale、播放状态和纯颜色变化不触发重测。7.1 的歌词行以当前行 0、上下相邻行 1/2/3、其余行 4 发布 `data-lyric-distance`，memo comparator 同时比较当前成员关系与有限距离档；同一当前行内渲染不触达行组件，换行时已经处于 4+ 档的不相关行继续跳过渲染。稳定几何定位和点击 seek 保持不变，当前仍采用歌词区域切换专注、5 秒恢复跟随与“回到当前行”，这些行为由 7.3 后续调整。新增主题时不得用原型截图或声明对象代替生产验收，也不得提前宣称后续 7.x 已完成。
+`artworkPalette.ts` 对同一组像素只做一次 Wu 量化与主/次色选择，再生成两套安全结果。`useArtworkTint` 直接消费 Provider 的 `immersiveBackgroundStyle` 与 `theme.immersive.background`，返回完整双调色板并发布当前偏好变体；偏好切换不重新请求或解码封面，fixed 不进入像素读取。6.4 已交付 `immersiveGeometrySignature`，把封面 kind/size 和完整歌词排版白名单同时接入偏移测量、当前行定位与 FLIP；形态变化会重建测量通道并清除旧 FLIP，播放态 scale、播放状态和纯颜色变化不触发重测。7.1 的歌词行以当前行 0、上下相邻行 1/2/3、其余行 4 发布 `data-lyric-distance`，memo comparator 同时比较当前成员关系与有限距离档；同一当前行内渲染不触达行组件，换行时已经处于 4+ 档的不相关行继续跳过渲染。稳定几何定位和点击 seek 保持不变；7.3 的跟随恢复只由当前行、歌词对象或歌曲身份边界触发，几何/字体/窗口/排版变化仍按稳定几何重测。新增主题时不得用原型截图或声明对象代替生产验收，也不得提前宣称 7.4 或后续验收已完成。
 
 主要事实来源：
 
@@ -368,11 +368,15 @@ fixed solid 把声明色送入共享 WCAG 计算并发布完整安全 player tok
 
 `lyrics.alignment` 已控制 `text-align: var(--lyric-align)`，长行使用 `white-space: normal`、`overflow-wrap: anywhere`、`min-width: 0` 和 `max-width: 100%`，容器隐藏横向溢出而保留纵向滚动。字号、字重、颜色及扫色过渡分别消费 `--lyric-style-transition` 和 `--lyric-fill-transition`，默认均为 240ms；整行模式同时保留这些行级过渡，几何测量须等样式稳定。减少动画用 `--lyric-reduced-motion: 0ms` 取消行级与字符过渡并禁止平滑滚动，但保留当前行定位和即时填色进度。非当前行只有隐藏的完整 `.lyric-text` 视觉文本；当前估算行的字符按整句顺序排列，长句折行不会重置序列。
 
-### 7.3 ARIA 与后续专注/滚动
+### 7.3 ARIA、专用专注按钮与滚动状态机
 
-当前 ARIA 结构是每个定时歌词按钮保留**整行 `aria-label={line.text}`**与既有 `aria-current`，视觉 `.lyric-text` 和逐字 `.lyric-char` spans 均 `aria-hidden="true"`，避免屏幕阅读器逐字朗读；`none` 与 `line` 也保留相同整行名称。歌词区域的后续目标名称只描述“歌词；点击歌词行可定位播放”，区域专注名称的调整属于 7.3。
+当前 ARIA 结构是每个定时歌词按钮保留**整行 `aria-label={line.text}`**与既有 `aria-current`，视觉 `.lyric-text` 和逐字 `.lyric-char` spans 均 `aria-hidden="true"`，避免屏幕阅读器逐字朗读；`none` 与 `line` 也保留相同整行名称。纯文本、空歌词和无歌词不构造或订阅 `LyricFillController`。歌词区域保留 `tabIndex=0`，名称固定为“歌词；点击歌词行可定位播放”，空白 click、Enter/Space 均不切换专注，歌词行按钮只 seek。
 
-7.3 后续接入后，专注只能由右上角专用按钮进入/退出；专注状态 Escape 不退出专注也不收起播放器。手动滚动保持到下一当前行，同一行不重复滚动，不提供 5 秒恢复或“回到当前行”。这些目标不能用于描述当前生产行为，当前差异见第 1 节。
+专注只能由收起按钮左侧的专用纯图标按钮进入/退出，两个按钮均为 44×44px、图标 20px、间距 2px，portal 后仍属于同一 focus trap extra region。专注按钮使用精确名称“进入歌词专注模式”/“退出歌词专注模式”及对应 `aria-pressed`；收起按钮始终名为“收起播放器”并直接关闭整个沉浸表面。进入时焦点移到歌词区域，退出后按稳定几何重新对齐；关闭退场期间继续保持专注布局。
+
+专注不是 Escape 层级。`useOverlay` 的 `escapeEnabled` 通过 ref 读取最新值，专注时全局 handler 不删除沉浸 registration，也不关闭更低层；queue/menu/dialog 等更高层仍先消费 Escape。专用按钮退出专注后，普通布局 Escape 正常收起播放器。
+
+`useLyricsFollow` 是无计时器的 reader-held 布尔状态。wheel、touch 和支持滚动的键操作挂起自动跟随，程序 `scroll` 事件不反向修改状态；输入控件以及歌词按钮的 Enter/Space 不被当作阅读滚动。`SyncedLyricsColumn` 只在当前行、歌词对象或歌曲身份边界通知恢复，因此同一行位置推进、paused seek 和普通 rerender 均不定位，下一行或切歌各自动定位一次。几何、字体、窗口和排版变化的必要重测继续保留。
 
 ## 8. 派生 token、状态与焦点来源
 
@@ -495,6 +499,7 @@ pnpm --dir apps/desktop format:check
 ```sh
 pnpm --dir apps/desktop test -- src/features/player/LyricsColumn.test.tsx src/features/player/lyricRows.test.tsx
 pnpm --dir apps/desktop exec vitest run src/features/player/lyricGraphemes.test.ts src/features/player/LyricFillController.test.ts src/features/player/lyricFillIntegration.test.tsx
+pnpm --dir apps/desktop exec vitest run src/app/overlays.test.tsx src/features/player/useLyricsFollow.test.ts src/features/player/lyricFillIntegration.test.tsx
 pnpm --dir apps/desktop test -- src/styles/themeTokens.test.ts src/features/settings/appearance/appearance.test.ts src/features/player/lyricVisualStyles.test.ts
 pnpm --dir apps/desktop test -- src/features/player/
 pnpm --dir apps/desktop test -- src/features/player/ImmersivePlayer.test.tsx src/features/player/LyricsColumn.test.tsx src/features/player/lyricRows.test.tsx src/features/player/syncedLyricsColumn.test.tsx src/features/player/useLyricsStartOffset.test.tsx src/features/player/useImmersiveCoverFlip.test.tsx src/app/accessibility.test.tsx src/features/player/PlayerBar.test.tsx
@@ -503,7 +508,7 @@ pnpm verify:perf
 pnpm exec openspec validate modernize-desktop-ui-and-themes --strict
 ```
 
-7.1 的命令覆盖当前行上下对称距离与 4+ 合并、真实 memo comparator 的相关行重渲、长行完整文本与换行 CSS 契约、hover/focus-visible 100% 恢复、点击行只发送 `bridge.fireAndForget("seek", { position: line.seconds })`、三种 currentStyle 映射、light/dark 四档、compact/focus/mobile token、渐隐 false 分支以及 240ms/减少动画 0ms。7.2 的聚焦 Vitest 与 player 全套另覆盖复杂 Unicode/回退、三种模式与切换、只展开当前行、逐帧普通行零 render、行首/中段/行尾、连续长句、末行/非法 duration、暂停、paused seek、切歌、歌词迟到、卸载和 ARIA；`lyricVisualStyles.test.ts` 继续检查生成样式和生产宿主的真实 line/estimatedCharacters/强制颜色契约。这些测试不宣称 7.3 新交互或 7.4 浏览器性能已经完成。
+7.1 的命令覆盖当前行上下对称距离与 4+ 合并、真实 memo comparator 的相关行重渲、长行完整文本与换行 CSS 契约、hover/focus-visible 100% 恢复、点击行只发送 `bridge.fireAndForget("seek", { position: line.seconds })`、三种 currentStyle 映射、light/dark 四档、compact/focus/mobile token、渐隐 false 分支以及 240ms/减少动画 0ms。7.2 的聚焦 Vitest 与 player 全套另覆盖复杂 Unicode/回退、三种模式与切换、只展开当前行、逐帧普通行零 render、行首/中段/行尾、连续长句、末行/非法 duration、暂停、paused seek、切歌、歌词迟到、卸载和 ARIA；`lyricVisualStyles.test.ts` 继续检查生成样式和生产宿主的真实 line/estimatedCharacters/强制颜色契约。7.3 另覆盖双按钮两种状态与键盘陷阱、空白/Enter/Space 不切专注、专注 Escape 保留 registration、更高层优先、退出后普通 Escape 收起、超过 5 秒仍保持、同一行零定位、下一行/同索引切歌恢复、纯文本/空歌词无订阅及整行 ARIA；A9/A85 在真实 Chromium 中验证按钮几何、队列优先、跟随写入次数、FLIP、减少动画和三宽度。上述测试仍不宣称 7.4 浏览器性能或最终三平台验收已经完成。
 
 - [ ] 两主题 × 两背景 × 普通/专注 × 宽屏/≤1100px/≤760px/480px 均完成生产验收。
 - [ ] 播放/暂停/停止/未播放尺度、无唱臂/旋转、无封面、切歌、seek、纯文本和无歌词正确。

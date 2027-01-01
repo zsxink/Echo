@@ -91,6 +91,10 @@ const syncedLyricsColumn = read(
   "apps/desktop/src/features/player/SyncedLyricsColumn.tsx",
 );
 const lyricsColumn = read("apps/desktop/src/features/player/LyricsColumn.tsx");
+const lyricsFollow = read(
+  "apps/desktop/src/features/player/useLyricsFollow.ts",
+);
+const overlays = read("apps/desktop/src/app/overlays.ts");
 const immersiveArtwork = read(
   "apps/desktop/src/features/player/ImmersiveArtwork.tsx",
 );
@@ -421,6 +425,11 @@ if (vinyl && square) {
   includes(document, "7.1 已交付", "delivered lyric visual status");
   includes(document, "7.2 已交付", "delivered lyric fill controller status");
   includes(
+    document,
+    "7.3 已交付",
+    "delivered focus/follow state machine status",
+  );
+  includes(
     appearance,
     "root.dataset.lyricCurrentStyle = theme.lyrics.currentStyle",
     "semantic current-style publication",
@@ -502,6 +511,87 @@ if (vinyl && square) {
     syncedLyricsColumn,
     "readonly duration: number",
     "low-frequency duration synchronization prop",
+  );
+  includes(
+    syncedLyricsColumn,
+    "readonly lyricsIdentity: string",
+    "track identity boundary",
+  );
+  includes(
+    syncedLyricsColumn,
+    "onCurrentLineBoundary()",
+    "line/lyrics/track boundary notification",
+  );
+  includes(
+    immersivePlayer,
+    'id="btn-toggle-lyrics-focus"',
+    "dedicated focus button",
+  );
+  includes(
+    immersivePlayer,
+    'aria-label={ui.focusOpen ? "退出歌词专注模式" : "进入歌词专注模式"}',
+    "exact focus button names",
+  );
+  includes(
+    immersivePlayer,
+    "aria-pressed={ui.focusOpen}",
+    "focus pressed state",
+  );
+  includes(
+    immersivePlayer,
+    'aria-label="收起播放器"',
+    "stable collapse button name",
+  );
+  includes(
+    immersivePlayer,
+    "escapeEnabled: !ui.focusOpen",
+    "dynamic immersive Escape gate",
+  );
+  includes(
+    lyricsColumn,
+    'aria-label="歌词；点击歌词行可定位播放"',
+    "reading-only region name",
+  );
+  includes(
+    lyricsFollow,
+    "readonly holdReaderPosition",
+    "timerless reader hold API",
+  );
+  includes(
+    lyricsFollow,
+    "readonly resumeAtBoundary",
+    "boundary-only follow resume API",
+  );
+  check(
+    !overlays.includes("LyricsFocus"),
+    "lyrics focus remains a separate overlay tier",
+  );
+  for (const legacy of [
+    "setTimeout",
+    "5000",
+    "5_000",
+    "pauseFollow",
+    "resumeFollow",
+  ]) {
+    check(
+      !lyricsFollow.includes(legacy),
+      `timer-based lyric follow remains: ${legacy}`,
+    );
+  }
+  for (const legacy of [
+    "lyrics-resume",
+    "onToggleFocus",
+    "onResume",
+    "展开歌词专注阅读",
+  ]) {
+    check(
+      !lyricsColumn.includes(legacy),
+      `legacy lyrics-column interaction remains: ${legacy}`,
+    );
+  }
+  check(
+    !liveHostCss.includes(".lyrics-resume"),
+    "legacy resume-action CSS remains",
   );
   includes(
     playerCss,
@@ -709,7 +799,7 @@ for (const required of [
   "7.x",
   "7.1 已交付",
   "7.2 已交付 `LyricFillController`",
-  "7.3 的专用专注按钮",
+  "7.3 已交付",
   "7.4 的长歌词/高频位置流性能验收",
   "默认 `light`",
   "不属于主题编辑",
@@ -767,6 +857,18 @@ includes(
   "fixed gradient 当前**不消费也不发布 `fixed.css`**",
   "fixed gradient safe fallback boundary",
 );
+for (const legacy of [
+  "当前区域点击专注",
+  "当前仍采用歌词区域切换专注",
+  "7.3 后续接入",
+  "这些目标不能用于描述当前生产行为",
+  "区域专注名称的调整属于 7.3",
+]) {
+  check(
+    !document.includes(legacy),
+    `theme guide keeps pre-7.3 interaction status: ${legacy}`,
+  );
+}
 check(
   !document.includes("生产 hook 仍固定发布浅色") &&
     !document.includes("背景风格选择和 `fixed` 跳过像素读取由 6.3 完成") &&

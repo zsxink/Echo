@@ -9,10 +9,9 @@
  *        disappear on track change (component remount).
  * 11.5: plain text lyrics render as a static list; "暂无歌词" for no lyrics;
  *        and no source label — the lyrics own the whole block.
- * 11.6: lyrics focus mode is the prototype's `body.lyrics-focus-open` — the
- *        same surface rearranged (cover/meta hidden, lyrics take the whole
- *        area) with the 常驻播放栏 carrying the minimal controls; Escape and
- *        the 收起 button exit focus without closing the player.
+ * 11.6/7.3: the dedicated titlebar button rearranges the same surface for
+ *        lyrics focus. Escape is inert while focused, collapse always closes,
+ *        and manual reading holds until the next current-line/track boundary.
  */
 
 import {
@@ -385,10 +384,8 @@ describe("ImmersivePlayer (tasks 11.3–11.6)", () => {
     render(<ImmersivePlayer />);
     await screen.findByTestId("lyrics-list");
 
-    // The lyrics own the whole block. No source label (the product dropped it),
-    // no reading-toggle button either — the entry is the lyrics area itself —
-    // and 回到当前行 exists only while auto-follow is paused, so a freshly
-    // opened surface shows no row above the column at all.
+    // The lyrics own the whole block: no source label, local focus toggle,
+    // countdown or resume row. The only focus toggle lives in the titlebar.
     expect(document.querySelector(".lyrics-label")).toBeNull();
     expect(document.querySelector(".lyrics-actions")).toBeNull();
     expect(screen.queryByText(/歌词来源/)).toBeNull();
@@ -449,61 +446,93 @@ describe("ImmersivePlayer (tasks 11.3–11.6)", () => {
 
   // ---- 11.6: lyrics focus mode ----
 
-  it("enters focus by rearranging the same surface, not by stacking a second one", async () => {
+  it("enters focus only from the dedicated button and preserves playback and context", async () => {
     mockService(
       {},
       { source: "embedded", timed: true, lines: [{ seconds: 0, text: "Focus line" }] },
     );
     playerStore.setImmersiveOpen(true);
     playerStore.publish(
-      makeSnapshot({
-        currentQueueEntryId: "e1",
-        currentSongId: "s1",
-        queueRevision: 0,
-      }),
+      makeSnapshot({ currentQueueEntryId: "e1", currentSongId: "s1", queueRevision: 0 }),
     );
     render(<ImmersivePlayer />);
-    // The entry is the lyrics area itself (the prototype's `lyricsCard`): the
-    // 歌词专注阅读 button is gone, activating the block is the whole gesture.
     const block = await screen.findByTestId("lyrics");
-    expect(screen.queryByText("歌词专注阅读")).toBeNull();
-    fireEvent.click(block);
+    const toggle = screen.getByRole("button", { name: "进入歌词专注模式" });
+    const collapse = screen.getByTestId("close-player-mode");
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(collapse).toHaveAccessibleName("收起播放器");
+    expect(block).toHaveAccessibleName("歌词；点击歌词行可定位播放");
 
-    // 歌词专注阅读 is the prototype's `body.lyrics-focus-open`: the immersive
-    // surface rearranged in place. There is no second surface to find — the
-    // body switch and the lyrics block's state carry it.
+    fireEvent.click(toggle);
     expect(document.body.classList.contains("lyrics-focus-open")).toBe(true);
     expect(block).toHaveClass("is-focus");
-    // The lyrics still render (so focus is never a blank screen), and the block
-    // now announces the way back out.
-    expect(await screen.findByRole("button", { name: "Focus line" })).toBeInTheDocument();
-    expect(block).toHaveAccessibleName("退出歌词专注阅读");
+    expect(block).toHaveFocus();
+    expect(screen.getByRole("button", { name: "退出歌词专注模式" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(collapse).toHaveAccessibleName("收起播放器");
+    expect(await screen.findByRole("button", { name: "Focus line" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    expect(playerStore.getSnapshot().state).toBe("playing");
+    expect(call).not.toHaveBeenCalledWith("player_control", expect.anything());
+    expect(call).not.toHaveBeenCalledWith("queue_command", expect.anything());
   });
 
-  it("enters focus from the keyboard too, without a button of its own", async () => {
+  it("keeps blank clicks and Enter/Space inert while leaving lyric lines as seek controls", async () => {
     mockService({}, { source: "embedded", timed: true, lines: [{ seconds: 0, text: "K" }] });
     playerStore.setImmersiveOpen(true);
     playerStore.publish(
-      makeSnapshot({
-        currentQueueEntryId: "e1",
-        currentSongId: "s1",
-        queueRevision: 0,
-      }),
+      makeSnapshot({ currentQueueEntryId: "e1", currentSongId: "s1", queueRevision: 0 }),
     );
     render(<ImmersivePlayer />);
     const block = await screen.findByTestId("lyrics");
     expect(block).toHaveAttribute("tabindex", "0");
-    expect(block).toHaveAccessibleName("展开歌词专注阅读");
 
-    // Enter and Space are the prototype's own activation keys (1793).
+    fireEvent.click(block);
     fireEvent.keyDown(block, { key: "Enter" });
-    expect(document.body.classList.contains("lyrics-focus-open")).toBe(true);
     fireEvent.keyDown(block, { key: " " });
-    expect(document.body.classList.contains("lyrics-focus-open")).toBe(false);
+    expect(playerStore.getUi().focusOpen).toBe(false);
 
-    // A lyric line keeps its own Enter (seek), it must not also flip reading.
-    fireEvent.keyDown(screen.getByText("K"), { key: "Enter" });
-    expect(document.body.classList.contains("lyrics-focus-open")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "进入歌词专注模式" }));
+    fireEvent.click(block);
+    fireEvent.keyDown(block, { key: "Enter" });
+    fireEvent.keyDown(block, { key: " " });
+    expect(playerStore.getUi().focusOpen).toBe(true);
+
+    const line = screen.getByRole("button", { name: "K" });
+    fireEvent.keyDown(line, { key: "Enter" });
+    fireEvent.keyDown(line, { key: " " });
+    expect(playerStore.getUi().focusOpen).toBe(true);
+    fireEvent.click(line);
+    expect(call).toHaveBeenCalledWith("seek", { position: 0 });
+    expect(playerStore.getUi().focusOpen).toBe(true);
+  });
+
+  it("keeps both portaled actions keyboard reachable inside the immersive focus trap", async () => {
+    mockService({}, { source: "embedded", timed: true, lines: [{ seconds: 0, text: "K" }] });
+    playerStore.setImmersiveOpen(true);
+    playerStore.publish(
+      makeSnapshot({ currentQueueEntryId: "e1", currentSongId: "s1", queueRevision: 0 }),
+    );
+    render(<ImmersivePlayer />);
+    const block = await screen.findByTestId("lyrics");
+    await waitFor(() =>
+      expect(screen.getByTestId("immersive")).toHaveAttribute("data-phase", "open"),
+    );
+    const toggle = screen.getByRole("button", { name: "进入歌词专注模式" });
+    const collapse = screen.getByTestId("close-player-mode");
+
+    toggle.focus();
+    expect(toggle).toHaveFocus();
+    collapse.focus();
+    expect(collapse).toHaveFocus();
+    fireEvent.keyDown(collapse, { key: "Tab" });
+    expect(block).toHaveFocus();
+    fireEvent.keyDown(block, { key: "Tab", shiftKey: true });
+    expect(collapse).toHaveFocus();
   });
 
   it("does not repeat the player bar's transport inside the surface", async () => {
@@ -533,33 +562,36 @@ describe("ImmersivePlayer (tasks 11.3–11.6)", () => {
     expect(document.querySelector(".lyrics-focus-controls")).toBeNull();
   });
 
-  it("Escape exits focus without closing the immersive player", async () => {
+  it("keeps focus and the player open on Escape, then closes normally after the dedicated exit", async () => {
     mockService({}, { source: "embedded", timed: true, lines: [{ seconds: 0, text: "X" }] });
     playerStore.setImmersiveOpen(true);
-    playerStore.setFocusOpen(true);
     playerStore.publish(
-      makeSnapshot({
-        currentQueueEntryId: "e1",
-        currentSongId: "s1",
-        queueRevision: 0,
-      }),
+      makeSnapshot({ currentQueueEntryId: "e1", currentSongId: "s1", queueRevision: 0 }),
     );
     render(<ImmersivePlayer />);
     await screen.findByTestId("lyrics");
-    expect(document.body.classList.contains("lyrics-focus-open")).toBe(true);
+    await waitFor(() =>
+      expect(screen.getByTestId("immersive")).toHaveAttribute("data-phase", "open"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "进入歌词专注模式" }));
 
     fireEvent.keyDown(window, { key: "Escape" });
-    // Focus unwinds first (the spec's Escape order) and the immersive surface
-    // itself stays open behind it.
-    await waitFor(() => expect(document.body.classList.contains("lyrics-focus-open")).toBe(false));
+    expect(playerStore.getUi().focusOpen).toBe(true);
+    expect(playerStore.getUi().immersiveOpen).toBe(true);
+    expect(screen.getByTestId("immersive")).toHaveAttribute("data-phase", "open");
+    expect(document.body.classList.contains("lyrics-focus-open")).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "退出歌词专注模式" }));
     expect(playerStore.getUi().focusOpen).toBe(false);
-    expect(screen.getByTestId("immersive")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(playerStore.getUi().immersiveOpen).toBe(false);
+    expect(screen.getByTestId("immersive")).toHaveAttribute("data-phase", "closing");
+    await waitFor(() => expect(screen.queryByTestId("immersive")).not.toBeInTheDocument());
   });
 
-  it("leaves focus via the 收起 button without closing the immersive player", async () => {
+  it("always collapses the whole player from focus via the unchanged collapse button", async () => {
     mockService({}, { source: "embedded", timed: true, lines: [{ seconds: 0, text: "X" }] });
     playerStore.setImmersiveOpen(true);
-    playerStore.setFocusOpen(true);
     playerStore.publish(
       makeSnapshot({
         state: "paused",
@@ -570,43 +602,39 @@ describe("ImmersivePlayer (tasks 11.3–11.6)", () => {
     );
     render(<ImmersivePlayer />);
     await screen.findAllByText("X");
+    fireEvent.click(screen.getByRole("button", { name: "进入歌词专注模式" }));
 
-    // The prototype's `setLyricsFocus`/`modeDismiss` pair rewrites this
-    // button's label and makes it the way out of 歌词专注阅读.
-    const exit = screen.getByTestId("close-player-mode");
-    expect(exit).toHaveAccessibleName("退出歌词专注阅读");
-
-    fireEvent.click(exit);
-    await waitFor(() => expect(document.body.classList.contains("lyrics-focus-open")).toBe(false));
-    expect(screen.getByTestId("immersive")).toBeInTheDocument();
-    // …and it reverts to closing the player rather than the focus state.
-    expect(screen.getByTestId("close-player-mode")).toHaveAccessibleName("收起播放器");
+    const collapse = screen.getByTestId("close-player-mode");
+    expect(collapse).toHaveAccessibleName("收起播放器");
+    fireEvent.click(collapse);
+    expect(playerStore.getUi().immersiveOpen).toBe(false);
+    expect(playerStore.getUi().focusOpen).toBe(false);
+    expect(screen.getByTestId("immersive")).toHaveAttribute("data-phase", "closing");
+    await waitFor(() => expect(screen.queryByTestId("immersive")).not.toBeInTheDocument());
   });
 
-  it("toggles focus by clicking the lyrics block, and leaves lyric lines to seek", async () => {
+  it("restores the ordinary layout through the same button without remounting the surface", async () => {
     mockService({}, { source: "embedded", timed: true, lines: [{ seconds: 0, text: "Line A" }] });
     playerStore.setImmersiveOpen(true);
     playerStore.publish(
-      makeSnapshot({
-        currentQueueEntryId: "e1",
-        currentSongId: "s1",
-        queueRevision: 0,
-      }),
+      makeSnapshot({ currentQueueEntryId: "e1", currentSongId: "s1", queueRevision: 0 }),
     );
     render(<ImmersivePlayer />);
     const block = await screen.findByTestId("lyrics");
+    const surface = screen.getByTestId("immersive");
+    await waitFor(() => expect(surface).toHaveAttribute("data-phase", "open"));
 
-    // The prototype makes the whole lyrics block the toggle (`lyricsCard`).
-    fireEvent.click(block);
-    expect(document.body.classList.contains("lyrics-focus-open")).toBe(true);
-    fireEvent.click(block);
+    fireEvent.click(screen.getByRole("button", { name: "进入歌词专注模式" }));
+    fireEvent.click(screen.getByRole("button", { name: "退出歌词专注模式" }));
     expect(document.body.classList.contains("lyrics-focus-open")).toBe(false);
-
-    // A lyric line is a seek target, not a toggle: clicking it must not flip
-    // the reading state as a side effect.
-    fireEvent.click(screen.getByRole("button", { name: "Line A" }));
-    expect(call).toHaveBeenCalledWith("seek", { position: 0 });
-    expect(document.body.classList.contains("lyrics-focus-open")).toBe(false);
+    expect(block).not.toHaveClass("is-focus");
+    expect(screen.getByTestId("immersive")).toBe(surface);
+    expect(surface).toHaveAttribute("data-phase", "open");
+    expect(screen.getByRole("button", { name: "进入歌词专注模式" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(screen.getByTestId("close-player-mode")).toHaveAccessibleName("收起播放器");
   });
 
   it("offers focus for plain-text lyrics too, not only synced ones", async () => {
@@ -621,39 +649,31 @@ describe("ImmersivePlayer (tasks 11.3–11.6)", () => {
     );
     render(<ImmersivePlayer />);
 
-    // The entry is not gated on `timed` any more: spec only requires entering
-    // from the lyrics area, and the whole 歌词专注阅读 button is gone.
-    const block = await screen.findByTestId("lyrics");
-    fireEvent.click(block);
+    await screen.findByTestId("lyrics");
+    fireEvent.click(screen.getByRole("button", { name: "进入歌词专注模式" }));
     expect(document.body.classList.contains("lyrics-focus-open")).toBe(true);
     expect(screen.getByText("plain line")).toBeInTheDocument();
   });
 
-  it("restores auto-scroll via 回到当前行 after manual scroll pauses it", async () => {
+  it("accepts wheel, touch and scrolling keys without legacy controls or focus toggles", async () => {
     mockService({}, { source: "embedded", timed: true, lines: [{ seconds: 0, text: "A" }] });
     playerStore.setImmersiveOpen(true);
     playerStore.publish(
-      makeSnapshot({
-        currentQueueEntryId: "e1",
-        currentSongId: "s1",
-        queueRevision: 0,
-      }),
+      makeSnapshot({ currentQueueEntryId: "e1", currentSongId: "s1", queueRevision: 0 }),
     );
     render(<ImmersivePlayer />);
-    await screen.findByTestId("lyrics-list");
-    // Manual scroll pauses auto-scroll and reveals the "回到当前行" action. The
-    // listener sits on the immersive surface (capture phase) because which
-    // element scrolls depends on the layout — and it listens to the *input*
-    // (wheel), not to the scroll event, because auto-follow scrolls the column
-    // itself and the two cannot be told apart downstream.
-    fireEvent.wheel(screen.getByTestId("lyrics"));
-    const back = await screen.findByText("回到当前行");
-    fireEvent.click(back);
-    // After clicking back, the action is no longer offered (auto-scroll resumed).
+    const block = await screen.findByTestId("lyrics");
+
+    fireEvent.wheel(block, { deltaY: 120 });
+    fireEvent.touchMove(block);
+    fireEvent.keyDown(block, { key: "PageDown" });
+    fireEvent.scroll(block);
     expect(screen.queryByText("回到当前行")).not.toBeInTheDocument();
-    // …and the floating action must not double as the block's reading toggle:
-    // the block toggles on activation, so the click has to stop at the button.
-    expect(document.body.classList.contains("lyrics-focus-open")).toBe(false);
+    expect(document.querySelector(".lyrics-resume")).not.toBeInTheDocument();
+    expect(playerStore.getUi().focusOpen).toBe(false);
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "A" }), { key: " " });
+    expect(playerStore.getUi().focusOpen).toBe(false);
   });
 });
 

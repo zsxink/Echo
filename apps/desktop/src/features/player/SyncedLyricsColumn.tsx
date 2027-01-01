@@ -1,15 +1,13 @@
+import { useLayoutEffect } from "react";
+
 import type { LyricFillMode } from "../settings";
 import { LyricsColumn } from "./LyricsColumn";
 import { useCurrentLyricLine } from "./useCurrentLyricLine";
 
 /**
- * The lyrics column, synchronized with the playback position.
- *
- * This is the layer between the frame-rate ticker and the column: it holds
- * the *index* of the current line, and the index only changes when the line
- * changes. The column therefore never receives a position, and advancing the
- * position inside the same line re-renders neither the surface nor the lyric
- * rows (design §2.2).
+ * Converts the frame-rate ticker into low-frequency current-line renders. It
+ * also notifies the follow state at line, lyrics and track boundaries; position
+ * advances inside one line never reach the column or resume a held reader.
  */
 export function SyncedLyricsColumn(props: {
   readonly lyrics: Parameters<typeof LyricsColumn>[0]["lyrics"];
@@ -19,9 +17,13 @@ export function SyncedLyricsColumn(props: {
   readonly geometrySignature: string;
   readonly duration: number;
   readonly fillMode: LyricFillMode;
-  readonly onResume: () => void;
-  readonly onToggleFocus: () => void;
+  readonly lyricsIdentity: string;
+  readonly onCurrentLineBoundary: () => void;
 }) {
+  const { lyricsIdentity, onCurrentLineBoundary, ...columnProps } = props;
   const currentLineIdx = useCurrentLyricLine(props.lyrics);
-  return <LyricsColumn {...props} currentLineIdx={currentLineIdx} />;
+  useLayoutEffect(() => {
+    onCurrentLineBoundary();
+  }, [currentLineIdx, props.lyrics, lyricsIdentity, onCurrentLineBoundary]);
+  return <LyricsColumn {...columnProps} currentLineIdx={currentLineIdx} />;
 }

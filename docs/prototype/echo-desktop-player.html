@@ -5210,7 +5210,7 @@ function openImmersive({ fromUser = true, immediate = false, focusTarget = null 
     <div class="now-playing-info" id="now-playing-info"></div>
     <div class="stage-wrap" id="immersive-stage-wrap"></div>
     <div class="lyrics-wrap" id="lyrics-wrap">
-      <div class="lyrics" id="lyrics-box" tabindex="0" aria-label="歌词"></div>
+      <div class="lyrics" id="lyrics-box" tabindex="0" aria-label="歌词；点击歌词行可定位播放"></div>
     </div>`;
 
   $("#btn-toggle-lyrics-focus").addEventListener("click", () => toggleLyricsFocus());
@@ -5224,14 +5224,6 @@ function openImmersive({ fromUser = true, immediate = false, focusTarget = null 
     const line = currentLyricLines[idx];
     if (line) seekToPosition(line.t);
   });
-  // Enter/Space on the lyrics container itself never toggles focus; Space on a lyric button seeks natively
-  lyricsBox.addEventListener("keydown", (e) => {
-    if ((e.key === "Enter" || e.key === " ") && e.target === lyricsBox) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-  });
-
   renderImmersiveStageAndInfo();
   lastLyricSongKey = "";
   lastFollowKey = "";
@@ -5484,19 +5476,19 @@ function rebuildLyricsDom(force = false) {
   box.classList.remove("lyrics-empty");
   if (!song || state.lyricsStatus === "none" || state.lyricsStatus === "error") {
     box.classList.add("lyrics-empty");
-    box.setAttribute("aria-label", "歌词");
+    box.setAttribute("aria-label", "歌词；点击歌词行可定位播放");
     box.innerHTML = `<div class="lyrics-status" role="status">暂无歌词</div>`;
     renderImmersiveStageAndInfo();
     return;
   }
   if (state.lyricsStatus === "loading") {
-    box.setAttribute("aria-label", "歌词");
+    box.setAttribute("aria-label", "歌词；点击歌词行可定位播放");
     box.innerHTML = `<div class="lyrics-status" role="status" aria-busy="true">正在读取歌词…</div>`;
     renderImmersiveStageAndInfo();
     return;
   }
   if (state.lyricsStatus === "plain") {
-    box.setAttribute("aria-label", "歌词");
+    box.setAttribute("aria-label", "歌词；点击歌词行可定位播放");
     box.innerHTML = `<div class="lyrics-track">${PLAIN_LYRIC_TEXT.map((t) => `<span class="lyric-line lyrics-line-plain">${escHtml(t)}</span>`).join("")}</div>`;
     renderImmersiveStageAndInfo();
     return;

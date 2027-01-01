@@ -153,9 +153,8 @@ interface PlayerUiState {
   /** The immersive player is expanded or not (task 11.3, kept here so the
    *  overlay stack and the player bar share the same flag). */
   immersiveOpen: boolean;
-  /** The lyrics focus mode is on (task 11.6): hides non-essential cover/meta,
-   *  leaves the lyrics as the primary reading area. Kept in the overlay stack
-   *  so Escape closes the topmost surface only. */
+  /** Lyrics focus hides cover/metadata within the immersive surface. It is not
+   *  an overlay tier; the immersive registration declines Escape while set. */
   focusOpen: boolean;
 }
 

@@ -430,6 +430,48 @@ export async function assertImmersiveTransitionScenarios({
   if (!(await waitFor(`!!document.querySelector('[data-testid="playerbar"] [aria-label="暂停"]')`)))
     fail("A85: the square player did not resume");
 
+  // ---- dedicated focus round trip: no entry replay or transport change ----
+  const beforeFocus = await evalJs(`window.__echoPhaseLog.filter((p) => p === 'opening').length`);
+  await evalJs(`document.querySelector('#btn-toggle-lyrics-focus').click()`);
+  await waitFor(
+    `document.body.classList.contains('lyrics-focus-open') && document.querySelector('[data-testid="immersive"]')?.getAttribute('data-focus') === 'true'`,
+  );
+  await sleep(OPEN_MS + 100);
+  const focused = await evalJs(`(() => {
+    const surface = document.querySelector('[data-testid="immersive"]');
+    return {
+      phase: surface.getAttribute('data-phase'),
+      openings: window.__echoPhaseLog.filter((p) => p === 'opening').length,
+      active: document.activeElement?.getAttribute('data-testid'),
+      pressed: document.querySelector('#btn-toggle-lyrics-focus').getAttribute('aria-pressed'),
+      playing: document.querySelector('[data-testid="playerbar"]').dataset.playing,
+    };
+  })()`);
+  if (
+    focused.phase !== "open" ||
+    focused.openings !== beforeFocus ||
+    focused.active !== "lyrics" ||
+    focused.pressed !== "true" ||
+    focused.playing !== "true"
+  )
+    fail(
+      `A85: the dedicated focus entry replayed transition or playback state (${JSON.stringify(focused)})`,
+    );
+  await evalJs(
+    `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
+  );
+  await assert(
+    `document.body.classList.contains('lyrics-focus-open') && document.querySelector('[data-testid="immersive"]')?.getAttribute('data-phase') === 'open'`,
+    "A85: Escape changed focused layout or started player exit",
+  );
+  await evalJs(`document.querySelector('#btn-toggle-lyrics-focus').click()`);
+  await waitFor(`!document.body.classList.contains('lyrics-focus-open')`);
+  await sleep(OPEN_MS + 100);
+  if (!(await waitForAlignedLyrics(evalJs, waitFor)))
+    fail("A85: the current line did not realign after the dedicated focus exit");
+  if ((await evalJs(`window.__echoPhaseLog.filter((p) => p === 'opening').length`)) !== beforeFocus)
+    fail("A85: leaving lyrics focus replayed the immersive entry");
+
   // ---- exit: delayed unmount, inert surface, restored focus ----------------
   await evalJs(`document.querySelector('[data-testid="close-player-mode"]').click()`);
   await sleep(30);

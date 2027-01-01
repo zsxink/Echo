@@ -3,8 +3,8 @@
  *
  * Echo renders several kinds of floating layers: blocking confirm dialogs,
  * pickers (add-to-playlist, settings), menus (sort, song actions), the queue
- * panel, the lyrics-focus surface, the immersive player, and the narrow-screen
- * sidebar. Before this module each layer owned its own Escape handler and no
+ * panel, the immersive player, and the narrow-screen sidebar. Before this
+ * module each layer owned its own Escape handler and no
  * layer managed focus, so Escape could close several layers at once and Tab
  * could escape a dialog into the page behind it.
  *
@@ -24,7 +24,8 @@
  *
  * The tier order is the authoritative spec list (highest priority first):
  * blocking confirm / named dialogs → settings / playlist pickers → menus /
- * sort / queue → lyrics focus → immersive player → narrow sidebar.
+ * sort / queue → immersive player → narrow sidebar. Lyrics focus is visual
+ * state within the immersive player, not an overlay tier.
  */
 
 import {
@@ -43,17 +44,16 @@ export enum OverlayTier {
   Picker = 20,
   /** 菜单/排序/播放队列：song action menu, queue panel (same tier). */
   Menu = 30,
-  /** 歌词专注 surface. */
-  LyricsFocus = 40,
   /** 沉浸式播放器. */
-  Immersive = 50,
+  Immersive = 40,
   /** 窄屏侧边栏. */
-  Sidebar = 60,
+  Sidebar = 50,
 }
 
 interface Registration {
   readonly tier: OverlayTier;
   readonly closer: () => void;
+  readonly escapeEnabled: () => boolean;
   readonly containerRef: RefObject<HTMLElement | null>;
   /** The control that opened this layer, when it sits outside the container. */
   readonly triggerRef?: RefObject<HTMLElement | null>;
@@ -185,12 +185,13 @@ function installEscapeHandler(): void {
   window.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
     const id = topId();
-    if (id !== null) {
-      event.stopPropagation();
-      const closer = open.get(id)?.closer;
-      open.delete(id);
-      closer?.();
-    }
+    if (id === null) return;
+    const registration = open.get(id);
+    if (!registration) return;
+    event.stopPropagation();
+    if (!registration.escapeEnabled()) return;
+    open.delete(id);
+    registration.closer();
   });
 }
 
@@ -233,6 +234,9 @@ export interface OverlayOptions {
   readonly triggerRef?: RefObject<HTMLElement | null>;
   /** When false the overlay is not registered on the stack (default true). */
   readonly enabled?: boolean;
+  /** Whether Escape may close this layer. The latest value is read per keypress;
+   * a false value leaves both this registration and every lower layer intact. */
+  readonly escapeEnabled?: boolean;
   /** Close when the user begins an interaction outside this layer. Menus do so
    * by default; dialogs and full-screen surfaces require an explicit choice. */
   readonly dismissOnInteractOutside?: boolean;
@@ -251,12 +255,15 @@ export function useOverlay({
   containerRef,
   triggerRef,
   enabled = true,
+  escapeEnabled = true,
   dismissOnInteractOutside = tier === OverlayTier.Menu,
   nonModal = false,
 }: OverlayOptions): void {
   const id = useRef(`o-${nextId++}`).current;
   const onCloseRef = useRef(onClose);
+  const escapeEnabledRef = useRef(escapeEnabled);
   onCloseRef.current = onClose;
+  escapeEnabledRef.current = escapeEnabled;
   // Remember the document.activeElement at open to restore it on close.
   const restoreFocus = useRef<HTMLElement | null>(null);
 
@@ -268,6 +275,7 @@ export function useOverlay({
     const registration: Registration = {
       tier,
       closer: () => onCloseRef.current(),
+      escapeEnabled: () => escapeEnabledRef.current,
       containerRef,
       triggerRef,
       dismissOnInteractOutside,

@@ -3,6 +3,14 @@
  * this layer only owns the live grid, focus, responsive and FLIP integration.
  */
 
+.immersive-top-actions {
+  position: fixed;
+  z-index: 45;
+}
+body.player-mode-closing .immersive-top-actions {
+  pointer-events: none;
+}
+
 .now-playing-popover {
   position: fixed;
   z-index: 8;
@@ -174,26 +182,6 @@ body.player-mode-open .now-playing-popover .lyrics {
   }
 }
 
-/* The current production follow-paused action; its removal belongs to task 7.3. */
-.lyrics-resume {
-  position: absolute;
-  z-index: 3;
-  right: clamp(28px, 5vw, 152px);
-  bottom: var(--space-5);
-  min-height: 32px;
-  padding: 0 var(--space-4);
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--accent-strong);
-  box-shadow: none;
-  color: var(--accent-on);
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-.lyrics-resume:hover {
-  background: var(--accent-strong-hover);
-}
-
 /* React's data-phase state machine consumes the measured FLIP variables. */
 .now-playing-popover[data-phase="opening"] {
   opacity: 0;
@@ -265,7 +253,6 @@ body.player-mode-open.lyrics-focus-open .now-playing-popover .lyrics {
   margin: 0 auto;
   padding: clamp(72px, 16vh, 160px) 0 var(--space-8);
   align-self: stretch;
-  cursor: pointer;
 }
 @media (min-width: 981px) and (max-width: 1100px) {
   .now-playing-popover {
@@ -375,7 +362,6 @@ body.player-mode-open.lyrics-focus-open .now-playing-popover .lyrics {
     flex: none;
     align-self: stretch;
     padding: 0 6px;
-    cursor: pointer;
     touch-action: pan-y;
   }
   body.player-mode-open .now-playing-popover .lyric-line {

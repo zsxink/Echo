@@ -20,6 +20,7 @@ import type { SongLyrics } from "./useLyrics";
 
 /** The props the column was rendered with. */
 let columnProps: Record<string, unknown> | null = null;
+const onCurrentLineBoundary = vi.fn();
 
 vi.mock("./LyricsColumn", () => ({
   LyricsColumn: (props: Record<string, unknown>) => {
@@ -59,24 +60,29 @@ function snapshot(position: number): UiPlayerSnapshot {
 
 const lyrics = makeLyrics();
 
-function renderColumn() {
-  return render(
+function column(lyricsIdentity = "e1:s1", lyricsValue = lyrics) {
+  return (
     <SyncedLyricsColumn
-      lyrics={lyrics}
+      lyrics={lyricsValue}
       focusOpen={false}
       autoScroll={false}
       geometrySettled={true}
       geometrySignature="test-geometry"
       duration={240}
       fillMode="estimatedCharacters"
-      onResume={() => {}}
-      onToggleFocus={() => {}}
-    />,
+      lyricsIdentity={lyricsIdentity}
+      onCurrentLineBoundary={onCurrentLineBoundary}
+    />
   );
+}
+
+function renderColumn() {
+  return render(column());
 }
 
 beforeEach(() => {
   columnProps = null;
+  onCurrentLineBoundary.mockClear();
 });
 
 describe("the lyrics synchronization layer", () => {
@@ -98,11 +104,13 @@ describe("the lyrics synchronization layer", () => {
     });
     const first = columnProps?.currentLineIdx;
 
+    onCurrentLineBoundary.mockClear();
     act(() => {
       playerStore.publish(snapshot(68));
     });
     expect(columnProps?.currentLineIdx).toBe(first);
     expect(first).toBe(6);
+    expect(onCurrentLineBoundary).not.toHaveBeenCalled();
   });
 
   it("follows the position into the next line", () => {
@@ -111,10 +119,29 @@ describe("the lyrics synchronization layer", () => {
       playerStore.publish(snapshot(65));
     });
     expect(columnProps?.currentLineIdx).toBe(6);
+    onCurrentLineBoundary.mockClear();
 
     act(() => {
       playerStore.publish(snapshot(72));
     });
     expect(columnProps?.currentLineIdx).toBe(7);
+    expect(onCurrentLineBoundary).toHaveBeenCalledTimes(1);
+  });
+
+  it("notifies once for a track or lyrics identity boundary even at the same line index", () => {
+    const view = renderColumn();
+    act(() => {
+      playerStore.publish(snapshot(65));
+    });
+    expect(columnProps?.currentLineIdx).toBe(6);
+    onCurrentLineBoundary.mockClear();
+
+    view.rerender(column());
+    expect(onCurrentLineBoundary).not.toHaveBeenCalled();
+    view.rerender(column("e2:s2"));
+    expect(onCurrentLineBoundary).toHaveBeenCalledTimes(1);
+    view.rerender(column("e2:s2", makeLyrics()));
+    expect(onCurrentLineBoundary).toHaveBeenCalledTimes(2);
+    expect(columnProps?.currentLineIdx).toBe(6);
   });
 });

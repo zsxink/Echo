@@ -48,8 +48,6 @@ function column(
       geometrySignature="fill-test"
       duration={duration}
       fillMode={fillMode}
-      onResume={() => {}}
-      onToggleFocus={() => {}}
     />
   );
 }
@@ -72,6 +70,7 @@ describe("LyricsColumn fill integration", () => {
     expect(source.subscribePosition).not.toHaveBeenCalled();
     expect(container.querySelector(".lyric-char")).toBeNull();
     expect(container.querySelector(".lyric-text")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.getByRole("button", { name: "ABCD" })).toHaveAttribute("aria-current", "true");
     expect(container.querySelector(".lyric-line")).not.toHaveAttribute("style");
   });
 
@@ -79,6 +78,8 @@ describe("LyricsColumn fill integration", () => {
     const { container } = render(column(timedLyrics(), "line"));
     expect(source.subscribePosition).toHaveBeenCalledTimes(1);
     expect(container.querySelector(".lyric-char")).toBeNull();
+    expect(screen.getByRole("button", { name: "ABCD" })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("button", { name: "ABCD" })).toHaveAttribute("aria-label", "ABCD");
     expect(container.querySelector('[data-line-idx="0"]')).toHaveStyle({
       "--lyric-fill": "50.00%",
     });
@@ -148,10 +149,14 @@ describe("LyricsColumn fill integration", () => {
   it.each([
     ["plain text", { source: "embedded", timed: false, plainText: "One\nTwo", lines: [] }],
     ["no lyrics", null],
+    ["empty lyrics", { source: null, timed: false, plainText: "", lines: [] }],
   ] as const)("does not subscribe for %s", (_label, lyrics) => {
     render(column(lyrics, "estimatedCharacters", -1));
     expect(source.subscribePosition).not.toHaveBeenCalled();
+    expect(source.position).not.toHaveBeenCalled();
     expect(document.querySelector(".lyric-char")).toBeNull();
+    expect(document.querySelector(".lyrics")).toHaveAttribute("tabindex", "0");
+    expect(document.querySelector(".lyrics")).toHaveAccessibleName("歌词；点击歌词行可定位播放");
   });
 
   it("unsubscribes and removes old fill on unmount", () => {

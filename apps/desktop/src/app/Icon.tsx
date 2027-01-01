@@ -213,6 +213,7 @@ const GLYPHS: Record<string, Glyph> = {
   chevronDown: { strokeWidth: 2, nodes: <path d="m6 9 6 6 6-6" /> },
   chevronLeft: { strokeWidth: 2, nodes: <path d="m14 6-6 6 6 6" /> },
   chevronRight: { strokeWidth: 2, nodes: <path d="m10 6 6 6-6 6" /> },
+  textLines: { nodes: <path d="M4 6h16M4 11h16M4 16h10" /> },
   drag: { nodes: <path d="M4 9h16M4 15h16" /> },
   // 定位当前播放歌曲：一个靶心十字，结合"当前位置/回到此处"的语义（playlist-
   // search-locate-import 4.1）。原型没有此字形，故按既有 1.8px 线型规范绘制。

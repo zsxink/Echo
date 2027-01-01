@@ -100,15 +100,10 @@ export function buildPlaybackHandlers(state: E2EState): Partial<Record<Command, 
     get_lyrics: ({ songId }) => {
       const s = state.songs.find((x) => x.id === songId);
       if (!s) return emptyError("not_found", "songNotFound", false);
-      // Timed lyrics, deliberately: 歌词专注阅读 is only reachable from the
-      // lyrics area, and an always-untimed (or always-empty) mock made that
-      // whole path unreachable in the browser — which is how it shipped
-      // unverified. The lines carry the song title so a scenario can assert
-      // that focus shows *this* song's lyrics.
-      //
-      // Long enough to overflow the surface on purpose. Three lines fit any
-      // panel, so `手动滚动暂停 5 秒` / `回到当前行` had no reachable trigger in
-      // the browser at all — the same trap as above, one layer down.
+      // Timed, song-specific lines let the browser verify current-line context
+      // in focus mode. Twenty-four lines overflow every viewport so wheel,
+      // keyboard and stacked-surface reader holds are genuinely reachable;
+      // deterministic seek commands drive same-line and line/track boundaries.
       const lines = Array.from({ length: 24 }, (_, i) => ({
         seconds: i * 10,
         text: `${s.title} 歌词第${i + 1}行`,
