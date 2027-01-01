@@ -40,7 +40,7 @@
 
 ## 6. 沉浸背景与封面形态
 
-- [ ] 6.1 扩展 `artworkPalette` 为确定性的 light/dark 双调色板及第二光晕色，保留缓存与 origin-clean 读取；运行 `pnpm --dir apps/desktop test -- src/features/player/`，验证相同像素结果稳定、前景对比达标和旧封面迟到结果不覆盖新封面。
+- [x] 6.1 扩展 `artworkPalette` 为确定性的 light/dark 双调色板及第二光晕色，保留缓存与 origin-clean 读取；运行 `pnpm --dir apps/desktop test -- src/features/player/`，验证相同像素结果稳定、前景对比达标和旧封面迟到结果不覆盖新封面。
 - [ ] 6.2 抽取 `ImmersiveArtwork`，实现黑胶中央封面 56%/`inset:22%`、细密沟槽、分轨环、盘缘、扇形反光与 `top:-21%` 金属唱臂，以及方形尺寸档位、24px 圆角和失败占位；为方形实现未播放 82% ↔ 播放 100% 的 220ms `transform` 律动，减少动画即时到位；运行 `pnpm --dir apps/desktop test -- src/features/player/ImmersivePlayer.test.tsx`，确认无唱臂/旋转、缩放不引发布局重排且歌曲身份不重置。
 - [ ] 6.3 将素白/深邃背景偏好及声明式固定背景接入沉浸表面、常驻播放栏与队列，固定模式跳过像素读取；运行播放器组件与样式测试，确认默认素白、深邃即时切换、切歌时三个表面同步且主工作区背景不被连带修改。
 - [ ] 6.4 把封面形态、尺寸和排版签名接入 `useLyricsStartOffset`、`useImmersiveCoverFlip` 与当前行定位，播放态 scale 不触发歌词重测；运行 `pnpm --dir apps/desktop test -- src/features/player/useLyricsStartOffset.test.tsx src/features/player/useImmersiveCoverFlip.test.tsx src/features/player/LyricsColumn.test.tsx`，验证形态切换后重测且不复用旧 FLIP 值。

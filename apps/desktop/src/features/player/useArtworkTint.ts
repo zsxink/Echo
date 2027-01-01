@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { loadArtworkPalette, type ArtworkPalette } from "./artworkPalette";
 
@@ -6,7 +6,13 @@ const properties = [
   "--player-tint",
   "--player-background",
   "--player-glow",
+  "--player-glow-2",
   "--player-on",
+  "--player-accent",
+  "--player-accent-hover",
+  "--player-accent-strong",
+  "--player-accent-strong-hover",
+  "--player-on-accent",
 ] as const;
 
 /**
@@ -48,15 +54,24 @@ function fallBackToTheme(outcome: Exclude<ArtworkTintOutcome, "cover">): void {
 }
 
 function applyPalette(
-  palette: ArtworkPalette | null,
+  palettes: ArtworkPalette | null,
   outcome: Exclude<ArtworkTintOutcome, "cover">,
 ): void {
-  if (!palette) return fallBackToTheme(outcome);
+  if (!palettes) return fallBackToTheme(outcome);
+  // The production host still publishes light tokens. Returning both variants
+  // keeps background selection and the other surfaces available to task 6.3.
+  const palette = palettes.light;
   for (const [index, color] of [
     palette.tint,
     palette.background,
     palette.glow,
+    palette.glow2,
     palette.on,
+    palette.accents.accent,
+    palette.accents.accentHover,
+    palette.accents.accentStrong,
+    palette.accents.accentStrongHover,
+    palette.accents.onAccent,
   ].entries()) {
     document.body.style.setProperty(properties[index], color);
   }
@@ -72,28 +87,40 @@ function applyPalette(
  * that window (the previous track's tint would flash back to the theme on
  * every song change), so a cover that never resolves is reported as
  * `"fallback"` by the timeout rather than as `"none"`. */
-export function useArtworkTint(key: string | null, url: string | null, pending: boolean): void {
+export function useArtworkTint(
+  key: string | null,
+  url: string | null,
+  pending: boolean,
+): ArtworkPalette | null {
+  const [palettes, setPalettes] = useState<ArtworkPalette | null>(null);
   useEffect(() => {
     let cancelled = false;
-    const timeout = window.setTimeout(() => {
-      if (!cancelled) applyPalette(null, "fallback");
-    }, 3000);
+    const publish = (
+      next: ArtworkPalette | null,
+      outcome: Exclude<ArtworkTintOutcome, "cover">,
+    ) => {
+      if (cancelled) return;
+      setPalettes(next);
+      applyPalette(next, outcome);
+    };
+    const timeout = window.setTimeout(() => publish(null, "fallback"), 3000);
     if (key && url) {
-      void loadArtworkPalette(key, url).then((palette) => {
+      void loadArtworkPalette(key, url).then((next) => {
         if (cancelled) return;
         window.clearTimeout(timeout);
         // A `null` palette here is artwork that *could not be read* (decode
         // error, tainted canvas, refused origin, timeout), never a song
         // without artwork — that case does not reach this branch.
-        applyPalette(palette, "fallback");
+        publish(next, "fallback");
       });
     } else if (!pending) {
       window.clearTimeout(timeout);
-      applyPalette(null, "none");
+      publish(null, "none");
     }
     return () => {
       cancelled = true;
       window.clearTimeout(timeout);
     };
   }, [key, url, pending]);
+  return palettes;
 }

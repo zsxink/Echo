@@ -197,8 +197,8 @@ describe("ImmersivePlayer (tasks 11.3–11.6)", () => {
       return found;
     });
     expect(img.getAttribute("src")).toBe("cover://cv1-abc?s=detail");
-    // The palette probe consumes the same URL the <img> renders — the
-    // origin-clean pixel read must stay on the original, never a thumbnail.
+    // The palette probe consumes the same URL the <img> renders so the
+    // origin-clean pixel read and the visible cover cannot diverge.
     expect(vi.mocked(useArtworkTint)).toHaveBeenCalledWith(
       "cv1-abc",
       "cover://cv1-abc?s=detail",

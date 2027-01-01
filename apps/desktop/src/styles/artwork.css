@@ -1,10 +1,10 @@
 /* Cover-derived color ownership for the live immersive player.
  *
  * Generated prototype CSS owns every painted surface. This layer only supplies
- * the light fallback variables and their enter/exit timing while useArtworkTint
- * publishes the current cover palette inline. Dark-mode fallbacks come from the
- * generated semantic token layer. No component, lyric, player-bar or tonearm
- * declarations belong here.
+ * fallback variables and their enter/exit timing while useArtworkTint publishes
+ * the current cover palette inline. The current host selects the light variant;
+ * both light and dark fallbacks come from the generated semantic token layer.
+ * No component, lyric, player-bar or tonearm declarations belong here.
  */
 body.player-mode-open:not(.player-mode-dark) {
   --player-tint: var(--accent);

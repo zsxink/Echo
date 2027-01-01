@@ -6,10 +6,10 @@
 
 本文使用两个明确状态，阅读字段表时不能混用：
 
-- **当前实现**：5.x 已交付完整内置定义、稳定 ID 注册表、共享 `calculateThemeTokens`、HCT→RGB→WCAG 复核、两张选择卡、键盘选中、即时预览、失败回滚、首屏恢复、独立背景偏好、typed IPC、本机 v1 原始槽，以及跨主题状态色、焦点和减少动画规则。
-- **后续接入**：6.x 的双调色板生产接入、`ImmersiveArtwork`、固定背景与沉浸/播放栏/队列表面接线，6.4 的形态感知几何重测，以及 7.x 的声明式歌词视觉、`LyricFillController`、专用专注按钮和新滚动状态机仍属对应任务。原型和 `definitions.ts` 已声明目标结构，不代表这些生产能力已经交付。
+- **当前实现**：5.x 已交付完整内置定义、稳定 ID 注册表、共享 `calculateThemeTokens`、HCT→RGB→WCAG 复核、两张选择卡、键盘选中、即时预览、失败回滚、首屏恢复、独立背景偏好、typed IPC、本机 v1 原始槽，以及跨主题状态色、焦点和减少动画规则。6.1 已交付同一封面的确定性 `light/dark` 双调色板，每套包含 `background/glow/glow2/tint/on` 和完整 accent 层级。
+- **后续接入**：6.2 的 `ImmersiveArtwork`，6.3 的背景风格选择、固定背景跳过像素读取与沉浸/播放栏/队列表面接线，6.4 的形态感知几何重测，以及 7.x 的声明式歌词视觉、`LyricFillController`、专用专注按钮和新滚动状态机仍属对应任务。原型和 `definitions.ts` 已声明目标结构，不代表这些生产能力已经交付。
 
-当前生产 `ImmersivePlayer` 仍渲染既有黑胶宿主；`artworkPalette.ts` 仍只生产一套浅色 `background/glow/tint/on`。当前歌词行保留 memo 和稳定几何定位，但仍采用歌词区域切换专注、5 秒恢复跟随与“回到当前行”。新增主题时不得用原型截图或声明对象代替生产验收，也不得提前宣称 6.x/7.x 已完成。
+当前生产 `ImmersivePlayer` 仍渲染既有黑胶宿主；`artworkPalette.ts` 对同一组像素只做一次 Wu 量化与主/次色选择，再生成两套安全结果，`useArtworkTint` 返回完整双调色板并暂时选择 `light` 发布现有 token。背景风格选择和 `fixed` 跳过像素读取由 6.3 完成。当前歌词行保留 memo 和稳定几何定位，但仍采用歌词区域切换专注、5 秒恢复跟随与“回到当前行”。新增主题时不得用原型截图或声明对象代替生产验收，也不得提前宣称后续 6.x/7.x 已完成。
 
 主要事实来源：
 
@@ -114,11 +114,11 @@ Rust 命令边界只接受注册过的主题 ID 和 `light | dark`。非法 v1 �
 
 ### 3.2 沉浸背景
 
-`ImmersiveBackgroundMode = artworkLight | artworkDark | fixed`。`artworkLight` 请求封面浅色调色板，`artworkDark` 请求深色调色板，`fixed` 使用固定背景。两套内置主题当前都只启用 `artworkLight`；选择“深邃”偏好并不等于把主题声明改成 `artworkDark`。
+`ImmersiveBackgroundMode = artworkLight | artworkDark | fixed`。6.1 已能从同一封面取得浅色与深色调色板，但生产 hook 仍固定发布浅色；`artworkLight` / `artworkDark` 的模式分流、`fixed` 使用固定背景并跳过像素读取属于 6.3。两套内置主题当前都只启用 `artworkLight`；选择“深邃”偏好并不等于把主题声明改成 `artworkDark`。
 
 | 字段                                                     | 类型 / 允许值                                              | token 或消费组件                                                                                                           |
 | -------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `immersive.background.mode`                              | `artworkLight \| artworkDark \| fixed`                     | 计算器与后续 `useArtworkTint` 模式分流；`artworkDark` 当前只有声明能力和测试                                               |
+| `immersive.background.mode`                              | `artworkLight \| artworkDark \| fixed`                     | 双调色板已由 6.1 生产；`useArtworkTint` 模式分流和 fixed 跳过读取由 6.3 接入                                               |
 | `immersive.background.fixed`                             | `ThemeBackground`                                          | 固定背景声明；当前计算器仅在 `mode = fixed` 且为 solid 时替换 `--player-background`，gradient 接入前不得作为已支持生产能力 |
 | `immersive.background.fixed.kind`                        | `solid \| gradient`                                        | 固定背景判别字段                                                                                                           |
 | `immersive.background.fixed.color`                       | solid CSS 颜色                                             | 固定模式下的安全 palette 输入，仍执行前景与强调色复核                                                                      |
@@ -294,7 +294,7 @@ Rust 命令边界只接受注册过的主题 ID 和 `light | dark`。非法 v1 �
 
 1. **用户背景偏好**：当前已交付的 `light | dark` 本机选择，即时计算 token 并持久化。
 2. **主题背景模式**：开发者声明的 `artworkLight | artworkDark | fixed`，属于完整内置定义。
-3. **`artworkDark` 声明能力**：5.1 已有计算器测试，但两套内置主题均未启用；选择“深邃”不等于启用此字段，6.x 仍需完成双调色板和真实表面接入。
+3. **`artworkDark` 声明能力**：5.1 已有计算器测试，6.1 已生产深色调色板，但两套内置主题均未启用；选择“深邃”不等于启用此字段，6.3 仍需完成模式选择与真实表面接入。
 
 当前没有背景图片选择、图片导入、图片持久化或主题资产协议。固定背景 gradient 也不能被描述成当前可用的用户功能。
 
@@ -365,7 +365,13 @@ Rust 命令边界只接受注册过的主题 ID 和 `light | dark`。非法 v1 �
 
 `--surface-warm`、次级表面和若干静态产品 token 来自产品化原型的 `tokens.css`，不是从 `workspace.colors.accent` 动态派生。修改这些静态值必须走原型生成链。
 
-### 8.2 状态、焦点与兼容 token
+### 8.2 封面双调色板与当前发布边界
+
+`paletteFromPixels` 对同一份 RGBA 像素只执行一次确定性 Wu 量化、面积权重恢复和主/次色选择；随后以相同 `primary/secondary/neutral` 分别调用共享 `calculateArtworkPalette` 生成 `light` 与 `dark`。两种结果的 `on` 对 `background/glow/glow2` 全部至少 4.5:1，四级 accent 对三个表面至少 3:1、对 `onAccent` 至少 4.5:1。`glow2` 来自已选主色，另一光晕来自次色选择，不是占位常量。
+
+`loadArtworkPalette` 的缓存键仍只有封面 key。同一 key 的 in-flight Promise 返回完整双调色板，成功后按原 key 进入 LRU，失败不缓存；3 秒超时释放 in-flight，图片继续使用 `crossOrigin="anonymous"` 和 canvas 像素读取，解码失败或 tainted canvas 回退为 `null`。`useArtworkTint` 返回 `ArtworkPalette | null`，完整保留两套结果及 accents，当前生产仅把 `light` 发布到 `--player-*`。pending 期间保留旧色，旧封面的迟到 Promise 不得改写新封面的任一变体或 token；无封面、失败与关闭仍清理派生值。背景选择、三表面同步和 fixed 不读取像素均由 6.3 消费这份完整结果。
+
+### 8.3 状态、焦点与兼容 token
 
 危险、成功、警告、收藏、SQ/HQ 等状态由 `tokens.css` 的产品语义统一拥有，包括 `--danger*`、`--success*`、`--warn*`、`--favorite-fg`、`--quality-*`；深邃沉浸有对应前景覆盖。主题不得把随机播放绘成强调启用态，也不得用主题 accent 替换收藏/危险语义。
 
@@ -380,7 +386,7 @@ Rust 命令边界只接受注册过的主题 ID 和 `light | dark`。非法 v1 �
 5. **更新卡片和预览**：`AppearanceSettings` 从 `BUILT_IN_THEME_LIST` 生成卡片；检查预览能表达新形态、播放状态和背景。新形态需要新的语义预览组件，不能按新主题名称写 CSS 分支。
 6. **同步 Rust 合法值**：更新 `AppearanceThemeId`、命令 `parse_theme`、DTO 的 TypeScript 投影及 Rust 测试，再运行 `pnpm --dir apps/desktop generate:ipc`。**当前前端类型/定义/registry 与 Rust 边界都需要合法 ID，不能只改一个数组**；否则前端可能能预览但保存被 Rust 拒绝，或生成类型与命令不一致。
 7. **接通真实消费者**：字段若只存在于定义或原型，须完成对应 6.x/7.x 式生产接线再宣称交付。固定背景应跳过像素读取；封面形态/尺寸/排版变化要触发稳定几何重测，播放态 scale 不得触发布局重测。
-8. **执行对比度与极端封面测试**：覆盖高亮、纯黑、纯白、低饱和、高饱和、透明、无封面、解码失败和 origin-clean 读取失败，验证实际 RGB 对比度和安全回退。
+8. **执行对比度与极端封面测试**：覆盖高亮、深色、纯黑、纯白、低饱和、高饱和、灰度、透明、半透明、无封面、解码失败和 origin-clean 读取失败，验证双调色板的确定性、实际 RGB 对比度和安全回退。
 9. **执行交互与持久化测试**：首屏恢复、重启、非法值、未来版本保护、保存失败、连续切换、键盘、ARIA、减少动画、窄屏、无歌词/纯文本、seek、切歌和后台事件。
 10. **执行三平台验收**：分别在 macOS、Windows、Linux 的真实桌面构建验证首帧、窗口安全区、封面、歌词和设置。未实际运行的平台保持待验证，不能继承另一平台结论。
 11. **同步原型与文档**：先改现代/产品化原型并运行生成链，再更新本文字段、默认值和检查脚本。不得手改生成的 `apps/desktop/src/styles/{tokens,shell,library,player,responsive,notch}.css`。
@@ -462,6 +468,7 @@ pnpm --dir apps/desktop format:check
 ### 11.3 接入沉浸封面或歌词后
 
 ```sh
+pnpm --dir apps/desktop test -- src/features/player/
 pnpm --dir apps/desktop test -- src/features/player/ImmersivePlayer.test.tsx src/features/player/LyricsColumn.test.tsx src/features/player/lyricRows.test.tsx src/features/player/syncedLyricsColumn.test.tsx src/features/player/useLyricsStartOffset.test.tsx src/features/player/useImmersiveCoverFlip.test.tsx src/app/accessibility.test.tsx src/features/player/PlayerBar.test.tsx
 pnpm --dir apps/desktop test:e2e
 pnpm verify:perf

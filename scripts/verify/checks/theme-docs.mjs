@@ -70,6 +70,10 @@ const appearance = read(
 );
 const startDesktopApp = read("apps/desktop/src/app/startDesktopApp.tsx");
 const tokenCalculator = read("apps/desktop/src/styles/themeTokens.ts");
+const artworkPalette = read(
+  "apps/desktop/src/features/player/artworkPalette.ts",
+);
+const artworkTint = read("apps/desktop/src/features/player/useArtworkTint.ts");
 const tokensCss = read("apps/desktop/src/styles/tokens.css");
 const playerCss = read("apps/desktop/src/styles/player.css");
 const prototype = read("docs/prototype/echo-desktop-player.html");
@@ -413,6 +417,42 @@ notes.push(`${requiredPaths.length + vinylPaths.length} definition paths`);
 for (const match of tokenCalculator.matchAll(/"(--[a-z0-9-]+)"\s*:/g)) {
   includes(document, `\`${match[1]}\``, "calculated token documentation");
 }
+for (const variant of ["light", "dark"]) {
+  includes(
+    artworkPalette,
+    `readonly ${variant}: CalculatedImmersivePalette;`,
+    `${variant} artwork palette type`,
+  );
+  matches(
+    artworkPalette,
+    new RegExp(
+      `${variant}:\\s*calculateArtworkPalette\\(\\s*primary,\\s*secondary,\\s*"${variant}",\\s*neutral,?\\s*\\)`,
+    ),
+    `${variant} shared artwork calculation`,
+  );
+}
+includes(
+  artworkPalette,
+  "const cache = new Map<string, ArtworkPalette>();",
+  "cover-key cache stores both variants",
+);
+includes(
+  artworkPalette,
+  'image.crossOrigin = "anonymous";',
+  "origin-clean artwork request",
+);
+includes(
+  artworkTint,
+  "const palette = palettes.light;",
+  "current light token publication",
+);
+includes(artworkTint, "return palettes;", "complete hook palette return value");
+includes(
+  document,
+  "同一组像素只做一次 Wu 量化",
+  "documented single quantization",
+);
+includes(document, "失败不缓存", "documented successful-only cache");
 for (const token of [
   "--danger",
   "--success",

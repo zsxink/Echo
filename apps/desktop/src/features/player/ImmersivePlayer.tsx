@@ -3,7 +3,7 @@
  *
  * The one decisive visual act of the product (brand §7): a large spinning vinyl
  * record with a tonearm that drops while playing, the current song's metadata,
- * and the lyrics column — all on the theme-tinted dark immersion surface, with
+ * and the lyrics column — all on the cover-derived immersion surface, with
  * the 常驻播放栏 turning to glass beneath it (`body.player-mode-open`).
  *
  * Behaviour is unchanged from the light-weight first implementation:

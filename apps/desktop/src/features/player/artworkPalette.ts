@@ -1,6 +1,9 @@
 import { Hct, QuantizerWu, argbFromRgb } from "@material/material-color-utilities";
 
-import { calculateArtworkPalette } from "../../styles/themeTokens.ts";
+import {
+  calculateArtworkPalette,
+  type CalculatedImmersivePalette,
+} from "../../styles/themeTokens.ts";
 
 // The `.ts` extension is explicit on purpose: this module is also loaded
 // directly by `scripts/diagnostics/artwork-palette-report.mjs` through Node's
@@ -9,17 +12,8 @@ import { calculateArtworkPalette } from "../../styles/themeTokens.ts";
 import { warn } from "../../logging/log.ts";
 
 export interface ArtworkPalette {
-  /** The record label's ink — the cover colour, kept saturated enough to read
-   * against the black vinyl it sits on. */
-  readonly tint: string;
-  /** The immersion surface itself: a near-white paper carrying the cover's hue. */
-  readonly background: string;
-  /** A deeper wash of the secondary hue, for the surface's corner gradient. */
-  readonly glow: string;
-  /** Content colour for the immersion surface — title, meta, lyrics. The
-   * surface is *light*, so this is a dark tone of the cover's own hue; the
-   * theme's `--accent-on` (white) would be invisible on it. */
-  readonly on: string;
+  readonly light: CalculatedImmersivePalette;
+  readonly dark: CalculatedImmersivePalette;
 }
 
 /**
@@ -97,14 +91,11 @@ export function paletteFromPixels(bytes: Uint8ClampedArray): ArtworkPalette | nu
         Math.min(Math.abs(c.color.hue - primary.hue), 360 - Math.abs(c.color.hue - primary.hue)) >
           25,
     )?.color ?? primary;
-  // The shared calculator adjusts HCT candidates, converts them to concrete
-  // sRGB, and checks the resulting foreground and accent pairs with WCAG.
-  const palette = calculateArtworkPalette(primary, secondary, "light", neutral);
+  // One quantization feeds both variants through the shared HCT → RGB → WCAG
+  // calculator, including the second glow and the complete accent hierarchy.
   return {
-    tint: palette.tint,
-    background: palette.background,
-    glow: palette.glow,
-    on: palette.on,
+    light: calculateArtworkPalette(primary, secondary, "light", neutral),
+    dark: calculateArtworkPalette(primary, secondary, "dark", neutral),
   };
 }
 
