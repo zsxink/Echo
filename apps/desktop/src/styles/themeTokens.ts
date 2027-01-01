@@ -79,28 +79,31 @@ function adjustedHctColor(
   return null;
 }
 
-function bestNeutralForeground(backgrounds: readonly string[]): string {
-  return ["#000000", "#ffffff"].sort(
-    (first, second) => minimumContrast(second, backgrounds) - minimumContrast(first, backgrounds),
-  )[0];
-}
-
-export function derivePairedForeground(
+function findPairedForeground(
   backgrounds: readonly string[],
   source: HctColorSource,
   variant: ThemePaletteVariant,
-): string {
+): string | null {
   const target = variant === "light" ? 22 : 92;
-  const adjusted = adjustedHctColor(source, target, 12, backgrounds, WCAG_TEXT_CONTRAST);
-  if (adjusted) return adjusted;
-  const neutral = adjustedHctColor(
-    { hue: source.hue, chroma: 0 },
-    target,
-    0,
-    backgrounds,
-    WCAG_TEXT_CONTRAST,
+  return (
+    adjustedHctColor(source, target, 12, backgrounds, WCAG_TEXT_CONTRAST) ??
+    adjustedHctColor({ hue: source.hue, chroma: 0 }, target, 0, backgrounds, WCAG_TEXT_CONTRAST)
   );
-  return neutral ?? bestNeutralForeground(backgrounds);
+}
+
+function neutralForeground(background: string, variant: ThemePaletteVariant): string {
+  const preferred = variant === "light" ? "#000000" : "#ffffff";
+  const alternate = preferred === "#000000" ? "#ffffff" : "#000000";
+  return contrastRatio(preferred, background) >= WCAG_TEXT_CONTRAST ? preferred : alternate;
+}
+
+function surfaceVariant(background: string, requested: ThemePaletteVariant): ThemePaletteVariant {
+  const preferred = requested === "light" ? "#000000" : "#ffffff";
+  return contrastRatio(preferred, background) >= WCAG_TEXT_CONTRAST
+    ? requested
+    : requested === "light"
+      ? "dark"
+      : "light";
 }
 
 function accentSource(source: string | HctColorSource, targetTone: number): HctColorSource {
@@ -109,25 +112,11 @@ function accentSource(source: string | HctColorSource, targetTone: number): HctC
   return rgb ? hctFromRgb(rgb) : { hue: 20, chroma: 40, tone: targetTone };
 }
 
-function safeAccentFallback(
-  backgrounds: readonly string[],
-  variant: ThemePaletteVariant,
-): AccentHierarchy {
-  const fallback = SAFE_ACCENT_HIERARCHIES[variant];
-  const colors = Object.values(fallback);
-  const preferred = variant === "light" ? "#ffffff" : "#000000";
-  const onAccent =
-    minimumContrast(preferred, colors) >= WCAG_TEXT_CONTRAST
-      ? preferred
-      : bestNeutralForeground([...colors, ...backgrounds]);
-  return { ...fallback, onAccent };
-}
-
-export function deriveAccentHierarchy(
+function findAccentHierarchy(
   source: string | HctColorSource,
   backgrounds: readonly string[],
   variant: ThemePaletteVariant,
-): AccentHierarchy {
+): AccentHierarchy | null {
   const targetTones = variant === "light" ? [45, 40, 35, 30] : [70, 75, 80, 85];
   const hct = accentSource(source, targetTones[0]);
   const sourceRgb = typeof source === "string" ? rgbFromCssColor(source) : null;
@@ -171,7 +160,25 @@ export function deriveAccentHierarchy(
       };
     }
   }
-  return safeAccentFallback(backgrounds, variant);
+  return null;
+}
+
+function neutralAccentHierarchy(background: string): AccentHierarchy {
+  for (let channel = 0; channel <= 255; channel += 1) {
+    const accent = hexFromRgb([channel, channel, channel]);
+    if (contrastRatio(accent, background) < WCAG_LARGE_TEXT_CONTRAST) continue;
+    for (const onAccent of ["#000000", "#ffffff"]) {
+      if (contrastRatio(accent, onAccent) < WCAG_TEXT_CONTRAST) continue;
+      return {
+        accent,
+        accentHover: accent,
+        accentStrong: accent,
+        accentStrongHover: accent,
+        onAccent,
+      };
+    }
+  }
+  throw new Error("A neutral accent and foreground pair must exist for a concrete surface");
 }
 
 export function calculateArtworkPalette(
@@ -188,58 +195,108 @@ export function calculateArtworkPalette(
     hexFromRgb(
       hctToRgb({ hue: source.hue, chroma: neutral ? 0 : Math.min(source.chroma, chromaCap) }, tone),
     );
-  const background = surface(primary, tones.background, 16);
-  const glow = surface(secondary, tones.glow, 24);
-  const glow2 = surface(primary, tones.glow2, 20);
-  const surfaces = [background, glow, glow2];
-  const accents = deriveAccentHierarchy(
-    { hue: primary.hue, chroma: neutral ? 0 : Math.min(primary.chroma, 40), tone: primary.tone },
-    surfaces,
+  return resolveSafePalette(
+    {
+      background: surface(primary, tones.background, 16),
+      glow: surface(secondary, tones.glow, 24),
+      glow2: surface(primary, tones.glow2, 20),
+      tint: surface(primary, primary.tone ?? tones.background, 40),
+      on: "",
+    },
     variant,
+    primary,
   );
-  return {
-    background,
-    glow,
-    glow2,
-    tint: accents.accent,
-    on: derivePairedForeground(surfaces, primary, variant),
-    accents,
-  };
 }
 
 function safeSurface(color: string, fallback: string): string {
   return rgbFromCssColor(color) ? color : fallback;
 }
 
+function resolveSafePalette(
+  palette: ImmersivePalette,
+  requestedVariant: ThemePaletteVariant,
+  colorSource: string | HctColorSource = palette.tint,
+): CalculatedImmersivePalette {
+  const fallback = SAFE_SURFACES[requestedVariant];
+  const background = safeSurface(palette.background, fallback.background);
+  const glow = safeSurface(palette.glow, fallback.glow);
+  const glow2 = safeSurface(palette.glow2, fallback.glow2);
+  const variant = surfaceVariant(background, requestedVariant);
+  const source = rgbFromCssColor(palette.tint)
+    ? colorSource
+    : SAFE_ACCENT_HIERARCHIES[requestedVariant].accent;
+  const hct = accentSource(source, variant === "light" ? 45 : 70);
+  const declaredSurfaces = [background, glow, glow2];
+  const declaredOn =
+    rgbFromCssColor(palette.on) &&
+    minimumContrast(palette.on, declaredSurfaces) >= WCAG_TEXT_CONTRAST
+      ? palette.on
+      : findPairedForeground(declaredSurfaces, hct, variant);
+  const declaredAccents = declaredOn
+    ? findAccentHierarchy(source, declaredSurfaces, variant)
+    : null;
+  if (declaredOn && declaredAccents) {
+    return {
+      background,
+      glow,
+      glow2,
+      tint: declaredAccents.accent,
+      on: declaredOn,
+      accents: declaredAccents,
+    };
+  }
+
+  const compatibleOn = declaredOn ?? neutralForeground(background, variant);
+  const repairSurface = (candidate: string, targetTone: number): string => {
+    if (contrastRatio(compatibleOn, candidate) >= WCAG_TEXT_CONTRAST) return candidate;
+    return (
+      adjustedHctColor(
+        accentSource(candidate, targetTone),
+        targetTone,
+        24,
+        [compatibleOn],
+        WCAG_TEXT_CONTRAST,
+      ) ?? background
+    );
+  };
+  const repairedGlow = repairSurface(glow, variant === "light" ? 84 : 32);
+  const repairedGlow2 = repairSurface(glow2, variant === "light" ? 88 : 28);
+  const repairedSurfaces = [background, repairedGlow, repairedGlow2];
+  const repairedOn =
+    declaredOn ?? findPairedForeground(repairedSurfaces, hct, variant) ?? compatibleOn;
+  const repairedAccents = findAccentHierarchy(source, repairedSurfaces, variant);
+  if (repairedAccents) {
+    return {
+      background,
+      glow: repairedGlow,
+      glow2: repairedGlow2,
+      tint: repairedAccents.accent,
+      on: repairedOn,
+      accents: repairedAccents,
+    };
+  }
+
+  const uniformSurfaces = [background, background, background];
+  const uniformOn = neutralForeground(background, variant);
+  const uniformAccents =
+    findAccentHierarchy(source, uniformSurfaces, variant) ??
+    findAccentHierarchy({ hue: 0, chroma: 0 }, uniformSurfaces, variant) ??
+    neutralAccentHierarchy(background);
+  return {
+    background,
+    glow: background,
+    glow2: background,
+    tint: uniformAccents.accent,
+    on: uniformOn,
+    accents: uniformAccents,
+  };
+}
+
 export function ensureSafeImmersivePalette(
   palette: ImmersivePalette,
   variant: ThemePaletteVariant,
 ): CalculatedImmersivePalette {
-  const fallback = SAFE_SURFACES[variant];
-  const background = safeSurface(palette.background, fallback.background);
-  const glow = safeSurface(palette.glow, fallback.glow);
-  const glow2 = safeSurface(palette.glow2, fallback.glow2);
-  const surfaces = [background, glow, glow2];
-  const source = rgbFromCssColor(palette.tint)
-    ? palette.tint
-    : SAFE_ACCENT_HIERARCHIES[variant].accent;
-  const accents = deriveAccentHierarchy(source, surfaces, variant);
-  const declaredOnIsSafe =
-    rgbFromCssColor(palette.on) && minimumContrast(palette.on, surfaces) >= WCAG_TEXT_CONTRAST;
-  return {
-    background,
-    glow,
-    glow2,
-    tint: accents.accent,
-    on: declaredOnIsSafe
-      ? palette.on
-      : derivePairedForeground(
-          surfaces,
-          accentSource(accents.accent, variant === "light" ? 22 : 92),
-          variant,
-        ),
-    accents,
-  };
+  return resolveSafePalette(palette, variant);
 }
 
 function backgroundCss(background: ThemeBackground): string {
@@ -259,11 +316,15 @@ export function calculateThemeTokens(
       : declaredPalette,
     backgroundStyle,
   );
-  const workspaceAccents = deriveAccentHierarchy(
-    workspace.colors.accent,
-    [workspace.colors.background, workspace.colors.surface, workspace.colors.sidebar],
-    workspace.scheme,
-  );
+  const workspaceSurfaces = [
+    workspace.colors.background,
+    workspace.colors.surface,
+    workspace.colors.sidebar,
+  ];
+  const workspaceAccents =
+    findAccentHierarchy(workspace.colors.accent, workspaceSurfaces, workspace.scheme) ??
+    findAccentHierarchy({ hue: 0, chroma: 0 }, workspaceSurfaces, workspace.scheme);
+  if (!workspaceAccents) throw new Error("Workspace surfaces have no WCAG-safe accent hierarchy");
   const distanceOpacity = lyrics.distanceFade
     ? lyrics.distanceOpacityPercent[backgroundStyle]
     : ([100, 100, 100, 100] as const);

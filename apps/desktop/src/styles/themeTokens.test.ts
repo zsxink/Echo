@@ -43,6 +43,23 @@ function expectSafePalette(palette: CalculatedImmersivePalette): void {
   }
 }
 
+function paletteFromTokens(tokens: Readonly<Record<string, string>>): CalculatedImmersivePalette {
+  return {
+    background: tokens["--player-background"],
+    glow: tokens["--player-glow"],
+    glow2: tokens["--player-glow-2"],
+    tint: tokens["--player-tint"],
+    on: tokens["--player-on"],
+    accents: {
+      accent: tokens["--player-accent"],
+      accentHover: tokens["--player-accent-hover"],
+      accentStrong: tokens["--player-accent-strong"],
+      accentStrongHover: tokens["--player-accent-strong-hover"],
+      onAccent: tokens["--player-on-accent"],
+    },
+  };
+}
+
 function source(rgb: readonly [number, number, number]): Hct {
   return Hct.fromInt(argbFromRgb(...rgb));
 }
@@ -134,6 +151,22 @@ describe("artwork token calculation", () => {
     expect(palette.background).toBe("#f7f4f2");
     expectSafePalette(palette);
   });
+
+  it.each([
+    ["#000000", "#ffffff", "#f7f4f2", "light"],
+    ["#ffffff", "#1b171b", "#2d252d", "dark"],
+    ["not-a-color", "#000000", "#ffffff", "light"],
+  ] as const)(
+    "repairs every incompatible surface while preserving a valid main background %s",
+    (background, glow, glow2, variant) => {
+      const palette = ensureSafeImmersivePalette(
+        { background, glow, glow2, tint: glow, on: glow2 },
+        variant,
+      );
+      if (background !== "not-a-color") expect(palette.background).toBe(background);
+      expectSafePalette(palette);
+    },
+  );
 });
 
 describe("shared preview and applied theme tokens", () => {
@@ -203,6 +236,6 @@ describe("shared preview and applied theme tokens", () => {
     });
     const tokens = calculateThemeTokens(fixed, style as ThemePaletteVariant);
     expect(tokens["--player-background"]).toBe(color);
-    expect(contrastRatio(tokens["--player-on"], color)).toBeGreaterThanOrEqual(WCAG_TEXT_CONTRAST);
+    expectSafePalette(paletteFromTokens(tokens));
   });
 });
