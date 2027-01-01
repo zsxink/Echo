@@ -26,6 +26,7 @@ import { assertWindowControlsScenarios } from "./a76-window-controls.mjs";
 import { assertLibraryWindowing } from "./a106-library-windowing.mjs";
 import { assertOverlaysResponsive } from "./a34-overlays-responsive.mjs";
 import { assertDefaultUiVisualBaseline } from "./default-ui-visual-baseline.mjs";
+import { assertImmersiveBackgroundScenarios } from "./a15-immersive-background.mjs";
 
 // This file lives at `apps/desktop/e2e/run-e2e.mjs`, so the app root is the
 // e2e directory's parent — one level up, not two. `vite.config.ts` builds to
@@ -188,7 +189,7 @@ async function main() {
     });
     if (exceptionDetails)
       throw new Error(
-        `page eval threw: ${exceptionDetails.exception?.description ?? result?.description ?? "?"}`,
+        `page eval threw: ${exceptionDetails.exception?.description ?? result?.description ?? "?"}\nExpression: ${expr}`,
       );
     return result?.value;
   };
@@ -598,6 +599,8 @@ async function main() {
         top: Math.round(rc.top),
         insidePanel: rc.top >= pc.top - 1 && rc.bottom <= pc.bottom + 1,
         hitIsSelf: !!hit && (hit === el || el.contains(hit)),
+        hit: hit?.outerHTML ?? null,
+        rect: [rc.left, rc.top, rc.right, rc.bottom],
       };
     })()`);
     if (!resume.overflows)
@@ -605,7 +608,8 @@ async function main() {
     if (!resume.shown) fail("A9: 手动滚动 did not reveal the 回到当前行 entry");
     if (!resume.insidePanel)
       fail("A9: 回到当前行 paints outside the immersive surface (clipped by the scroller?)");
-    if (!resume.hitIsSelf) fail("A9: 回到当前行 is covered by another element");
+    if (!resume.hitIsSelf)
+      fail(`A9: 回到当前行 is covered by another element (${JSON.stringify(resume)})`);
     // It floats over the column: scrolling further must not carry it away.
     const resumeTopAfter = await evalJs(`(async () => {
       const lyr = document.querySelector('[data-testid="immersive"] .lyrics');
@@ -818,181 +822,12 @@ async function main() {
     abort("audio effects UI", e);
   }
 
-  // ---------- A15: 沉浸式背景取自当前封面 ----------
-  //
-  // 封面取色 (`--player-tint` / `--player-background` / `--player-glow`) has no
-  // requirement of its own in `openspec/specs/immersive-lyrics`, so nothing else
-  // guards it — and every way it can break renders *identically to correct
-  // behaviour for a song with no artwork*, because `artwork.css` falls back to
-  // `var(--accent)`. A missing extraction, a canvas tainted by a refused
-  // cross-origin grant on the `cover://` protocol, a palette computed but never
-  // consumed by a rule: each one paints "the background still follows the
-  // theme". Asserting "a style property is set" would not see any of them, so
-  // every check below reads the surface's *painted* colour and compares it.
-  await goto("medium");
+  // ---------- A15: shared light/dark artwork backgrounds ----------
   try {
-    await cdp.call("Emulation.setDeviceMetricsOverride", {
-      width: 1280,
-      height: 800,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    await sleep(200);
-
-    // The tint is a body-level fact; the surface must be open for it to exist.
-    await evalJs(`(() => {
-      const rows = [...document.querySelectorAll('[data-testid^="song-row-"]')];
-      const row = rows[4]; // song-4: the mock covers every song where i % 3 !== 0.
-      if (!row) throw new Error('no library row at index 4');
-      row.click();
-    })()`);
-    await waitFor(
-      `document.querySelector('[data-testid="playerbar"]')?.getAttribute('data-empty') === null`,
-    );
-    await evalJs(`document.querySelector('[data-testid="now-playing-trigger"]').click()`);
-    await assert(
-      `!!document.querySelector('[data-testid="immersive"]')`,
-      "A15: the immersive surface did not open",
-    );
-
-    /** Read the body's tint state and what the surface actually paints. */
-    const readTint = () =>
-      evalJs(`(() => {
-        const body = document.body;
-        const pop = document.querySelector('[data-testid="immersive"]');
-        if (!pop) return null;
-        const resolved = getComputedStyle(body).getPropertyValue('--player-background').trim();
-        return {
-          outcome: body.getAttribute('data-artwork-tint'),
-          inline: body.style.getPropertyValue('--player-background'),
-          ink: body.style.getPropertyValue('--player-on'),
-          resolved,
-          painted: getComputedStyle(pop).backgroundColor,
-        };
-      })()`);
-
-    // Let the 800ms `--player-background` transition finish before reading the
-    // painted colour: mid-flight the two are equal anyway, but a comparison
-    // that only ever runs while both are animating proves less than it looks.
-    const settle = async (readyExpr) => {
-      const ok = await waitFor(readyExpr);
-      if (!ok) fail(`A15: the immersive tint never settled (${readyExpr})`);
-      await sleep(900);
-      const tint = await readTint();
-      if (!tint) fail("A15: the immersive surface closed while reading its tint");
-      return tint;
-    };
-
-    const covered = await settle(`document.body.getAttribute('data-artwork-tint') === 'cover'`);
-    if (!covered.inline)
-      fail(
-        "A15: a cover-bearing song produced no artwork palette (data-artwork-tint=cover but no colour)",
-      );
-    // The rule that paints the surface must actually consume the derived colour;
-    // a palette nobody reads is the "passes unit tests, invisible in the browser"
-    // failure this project has shipped before.
-    if (covered.painted !== covered.resolved)
-      fail(
-        `A15: the surface paints ${covered.painted} but --player-background resolves to ${covered.resolved} — no rule consumes the extracted colour`,
-      );
-    // Relative luminance, read through the browser's own colour engine (a 1x1
-    // canvas) instead of a hand-rolled parser. A registered `<color>` custom
-    // property serialises a `color-mix()` as `oklab(…)`, which no hex reader
-    // understands, and the composited pixel is the honest thing to measure
-    // anyway. Black is painted first on purpose: a value the browser rejected
-    // would then measure as black and fail the "must be light" check loudly,
-    // rather than passing it.
-    const luminanceOf = (cssColor) =>
-      evalJs(`(() => {
-        const canvas = document.createElement('canvas');
-        canvas.width = 1;
-        canvas.height = 1;
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = 'rgb(0 0 0)';
-        ctx.fillStyle = ${JSON.stringify(cssColor)};
-        ctx.fillRect(0, 0, 1, 1);
-        const [red, green, blue] = ctx.getImageData(0, 0, 1, 1).data;
-        const channel = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-        return 0.2126 * channel(red / 255) + 0.7152 * channel(green / 255) + 0.0722 * channel(blue / 255);
-      })()`);
-    const ratio = (first, second) => {
-      const [hi, lo] = [first, second].sort((a, b) => b - a);
-      return (hi + 0.05) / (lo + 0.05);
-    };
-    const coveredPaper = await luminanceOf(covered.inline);
-    // 素白: the cover's hue is kept but its lightness is *raised* into a paper.
-    // The failure this guards is the old scheme's, where a dark surface derived
-    // from a dark-ish cover landed on near-black for most artwork and the whole
-    // immersion surface read as 黑灰.
-    if (coveredPaper === null || coveredPaper < 0.6)
-      fail(
-        `A15: the cover-derived background ${covered.inline} is not light enough (relative luminance ${coveredPaper}); 沉浸模式 leans 素白`,
-      );
-    // Lightness alone is not readability: assert the pair the surface paints.
-    // The ink is part of the cover-derived palette, so a hue that happens to be
-    // pale cannot quietly take the lyrics' contrast away.
-    if (!covered.ink)
-      fail("A15: a cover-bearing song published no ink (--player-on) for the light surface");
-    const coveredInk = await luminanceOf(covered.ink);
-    const coveredContrast = coveredInk === null ? 0 : ratio(coveredPaper, coveredInk);
-    if (coveredContrast < 7)
-      fail(
-        `A15: ink ${covered.ink} on paper ${covered.inline} is only ${coveredContrast.toFixed(1)}:1 (needs AAA 7:1)`,
-      );
-
-    // A *different* cover must produce a *different* background — otherwise a
-    // constant that happens to look like a cover colour would pass everything
-    // above. The mock spreads its cover hues around the wheel for this.
-    await evalJs(`(() => {
-      const rows = [...document.querySelectorAll('[data-testid^="song-row-"]')];
-      const row = rows[7]; // song-7: a second covered song.
-      if (!row) throw new Error('no library row at index 7');
-      row.click();
-    })()`);
-    const second = await settle(
-      `(() => {
-        const v = getComputedStyle(document.body).getPropertyValue('--player-background').trim();
-        return v !== '' && v !== ${JSON.stringify(covered.resolved)};
-      })()`,
-    );
-    if (second.painted !== second.resolved)
-      fail("A15: the second cover's colour is not the one the surface paints");
-    if (second.inline === covered.inline)
-      fail("A15: two different covers produced the same background — the tint is not cover-driven");
-
-    // 没有封面才是默认的: back to the theme, with the outcome recorded as
-    // "none" (this song has no artwork) rather than "fallback" (artwork that
-    // could not be read).
-    await evalJs(`(() => {
-      const rows = [...document.querySelectorAll('[data-testid^="song-row-"]')];
-      const row = rows[0]; // song-0: every third song has no embedded cover.
-      if (!row) throw new Error('no library row at index 0');
-      row.click();
-    })()`);
-    const bare = await settle(`document.body.getAttribute('data-artwork-tint') === 'none'`);
-    if (bare.inline)
-      fail(`A15: a song with no artwork still carries an inline cover colour (${bare.inline})`);
-    if (bare.painted !== bare.resolved)
-      fail("A15: the theme fallback is not what the surface paints");
-    if (bare.resolved === covered.resolved)
-      fail(
-        "A15: the fallback background equals the cover-derived one — the cover colour is not being applied at all",
-      );
-    // The designed default is a paper too: a song without artwork must not drop
-    // the surface back to a dark panel while the rest of the mode is 素白.
-    const barePaper = await luminanceOf(bare.painted);
-    if (barePaper === null || barePaper < 0.6)
-      fail(
-        `A15: the theme fallback ${bare.painted} is not light enough (relative luminance ${barePaper})`,
-      );
-
-    pass(
-      "A15: 沉浸式背景取自封面并素白化，浅色底 + 深色墨对比 ≥ 7:1，两首不同封面得到不同背景，无封面回退主题纸色",
-    );
+    await assertImmersiveBackgroundScenarios({ goto, cdp, evalJs, waitFor, sleep, fail, pass });
   } catch (e) {
     abort("A15", e);
   }
-  await cdp.call("Emulation.clearDeviceMetricsOverride");
 
   // ---------- Issue #76: Windows caption buttons ----------
   // Both branches of the platform gate, forced via `?platform=` (the

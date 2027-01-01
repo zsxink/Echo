@@ -31,7 +31,14 @@
   position: absolute;
   z-index: -1;
   inset: 0;
-  background: radial-gradient(ellipse at 18% 38%, var(--player-glow), transparent 72%);
+  background:
+    radial-gradient(62% 68% at 19% 44%, var(--player-glow) 0%, transparent 72%),
+    radial-gradient(52% 55% at 88% 10%, var(--player-glow-2) 0%, transparent 74%),
+    radial-gradient(
+      44% 46% at 84% 94%,
+      color-mix(in oklab, var(--player-tint) 13%, transparent) 0%,
+      transparent 72%
+    );
   pointer-events: none;
 }
 .now-playing-popover[hidden] {
@@ -118,6 +125,10 @@
   color: inherit;
   text-align: left;
   scrollbar-width: none;
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+body.player-mode-open .now-playing-popover .lyrics {
   mask-image: none;
   -webkit-mask-image: none;
 }

@@ -51,12 +51,14 @@ import { SyncedLyricsColumn } from "./SyncedLyricsColumn";
 import { useImmersiveTransition, type ImmersivePhase } from "./useImmersiveTransition";
 import { useImmersiveCoverFlip } from "./useImmersiveCoverFlip";
 import { ImmersiveArtwork } from "./ImmersiveArtwork";
+import { useAppearance } from "../settings";
 
 // Component
 
 export function ImmersivePlayer() {
   const snapshot = usePlayerSnapshot();
   const ui = usePlayerUi();
+  const { immersiveBackgroundStyle } = useAppearance();
 
   // Issue #85: the surface outlives `ui.immersiveOpen` by one short exit so the
   // close is continuous. `phase` is the only mount authority; the overlay stack
@@ -83,15 +85,25 @@ export function ImmersivePlayer() {
     body.classList.toggle("player-mode-entering", phase === "opening");
     body.classList.toggle("player-mode-closing", phase === "closing");
     body.classList.toggle("lyrics-focus-open", focusLayout);
+    body.classList.toggle(
+      "player-mode-light",
+      phase !== "closed" && immersiveBackgroundStyle === "light",
+    );
+    body.classList.toggle(
+      "player-mode-dark",
+      phase !== "closed" && immersiveBackgroundStyle === "dark",
+    );
     return () => {
       body.classList.remove(
         "player-mode-open",
         "player-mode-entering",
         "player-mode-closing",
+        "player-mode-light",
+        "player-mode-dark",
         "lyrics-focus-open",
       );
     };
-  }, [phase, focusLayout]);
+  }, [phase, focusLayout, immersiveBackgroundStyle]);
 
   // Keep the cover's colour through the exit: clearing it at close time would
   // snap the surface and the 常驻播放栏 back to the theme on the first frame of

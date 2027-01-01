@@ -17,6 +17,11 @@
 @property --player-glow-2 { syntax: "<color>"; inherits: true; initial-value: #ead7e3; }
 @property --player-tint { syntax: "<color>"; inherits: true; initial-value: #c85a43; }
 @property --player-on { syntax: "<color>"; inherits: true; initial-value: #3d2228; }
+@property --player-accent { syntax: "<color>"; inherits: true; initial-value: #b8483a; }
+@property --player-accent-hover { syntax: "<color>"; inherits: true; initial-value: #a53e33; }
+@property --player-accent-strong { syntax: "<color>"; inherits: true; initial-value: #92362d; }
+@property --player-accent-strong-hover { syntax: "<color>"; inherits: true; initial-value: #833028; }
+@property --player-on-accent { syntax: "<color>"; inherits: true; initial-value: #ffffff; }
 @property --lyric-fill { syntax: "<percentage>"; inherits: false; initial-value: 0%; }
 
 :root {
@@ -150,6 +155,11 @@
   --player-glow-2: #ead7e3;
   --player-tint: #c85a43;
   --player-on: #3d2228;
+  --player-accent: #b8483a;
+  --player-accent-hover: #a53e33;
+  --player-accent-strong: #92362d;
+  --player-accent-strong-hover: #833028;
+  --player-on-accent: #ffffff;
   --player-preview-on: #5c3b34;
   --preview-art-start: #f3d4c3;
   --preview-art-mid: #e58b6b;
@@ -184,8 +194,11 @@ body.player-mode-dark {
   --player-glow-2: #3d1e2b;
   --player-tint: #e06a4c;
   --player-on: #fbf3ef;
-  --accent-strong: var(--player-tint);
-  --playback-mode-fg: var(--player-on);
+  --player-accent: #d97762;
+  --player-accent-hover: #e48974;
+  --player-accent-strong: #eb9a86;
+  --player-accent-strong-hover: #f2ab99;
+  --player-on-accent: #000000;
   --danger-fg: #ff8a80;
   --danger-soft: #4a2429;
   --success-fg: #7ee2ae;
@@ -206,7 +219,6 @@ body.player-mode-dark {
 }
 
 body.player-mode-light {
-  --playback-mode-fg: var(--player-on);
   --lyric-edge-mask: linear-gradient(to bottom, transparent 0%, var(--lyric-mask-ink) 16%, var(--lyric-mask-ink) 82%, transparent 100%);
   --lyric-alpha-1: 68%;
   --lyric-alpha-2: 56%;
@@ -216,6 +228,18 @@ body.player-mode-light {
   --lyric-alpha-mid: var(--lyric-alpha-2);
   --lyric-alpha-far: var(--lyric-alpha-3);
   --lyric-alpha-farthest: var(--lyric-alpha-4);
+}
+
+body.player-mode-open {
+  --accent: var(--player-accent);
+  --accent-hover: var(--player-accent-hover);
+  --accent-strong: var(--player-accent-strong);
+  --accent-strong-hover: var(--player-accent-strong-hover);
+  --on-accent: var(--player-on-accent);
+  --accent-on: var(--player-on-accent);
+  --surface-warm: color-mix(in oklab, var(--player-accent) 18%, var(--player-background));
+  --focus-ring: 0 0 0 3.5px var(--player-accent-strong);
+  --playback-mode-fg: var(--player-on);
 }
 
 * { box-sizing: border-box; }

@@ -80,6 +80,9 @@ const liveHostCss = read("apps/desktop/src/styles/live-host.css");
 const immersiveArtwork = read(
   "apps/desktop/src/features/player/ImmersiveArtwork.tsx",
 );
+const immersivePlayer = read(
+  "apps/desktop/src/features/player/ImmersivePlayer.tsx",
+);
 const prototype = read("docs/prototype/echo-desktop-player.html");
 const rustAppearance = read(
   "crates/echo-desktop/src/platform/local_state/appearance.rs",
@@ -498,10 +501,37 @@ includes(
 );
 includes(
   artworkTint,
-  "const palette = palettes.light;",
-  "current light token publication",
+  "const { theme, immersiveBackgroundStyle } = useAppearance();",
+  "single Provider background declaration and preference consumer",
 );
-includes(artworkTint, "return palettes;", "complete hook palette return value");
+includes(
+  artworkTint,
+  'if (mode === "fixed")',
+  "fixed mode bypasses artwork requests",
+);
+includes(
+  artworkTint,
+  "artworkPalettes?.[immersiveBackgroundStyle]",
+  "independent preference selects the loaded variant",
+);
+includes(
+  artworkTint,
+  "[key, url, pending, mode]",
+  "preference changes do not reload artwork",
+);
+includes(
+  artworkTint,
+  'return mode === "fixed" ? null : resolution.palettes;',
+  "complete artwork hook palette return value",
+);
+for (const className of ["player-mode-light", "player-mode-dark"]) {
+  includes(immersivePlayer, className, `immersive body class ${className}`);
+}
+includes(
+  liveHostCss,
+  "var(--player-glow-2)",
+  "production immersive second glow",
+);
 includes(
   document,
   "同一组像素只做一次 Wu 量化",
@@ -580,6 +610,22 @@ includes(
   document,
   "6.2 已交付",
   "current ImmersiveArtwork implementation status",
+);
+includes(
+  document,
+  "6.3 已交付",
+  "current shared player background implementation status",
+);
+includes(
+  document,
+  "fixed gradient 当前**不消费也不发布 `fixed.css`**",
+  "fixed gradient safe fallback boundary",
+);
+check(
+  !document.includes("生产 hook 仍固定发布浅色") &&
+    !document.includes("背景风格选择和 `fixed` 跳过像素读取由 6.3 完成") &&
+    !document.includes("当前生产仅把 `light` 发布到"),
+  "theme guide still describes shared player backgrounds as future work",
 );
 check(
   !document.includes("6.2 的 `ImmersiveArtwork`，") &&

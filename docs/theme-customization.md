@@ -6,12 +6,12 @@
 
 本文使用两个明确状态，阅读字段表时不能混用：
 
-- **当前实现**：5.x 已交付完整内置定义、稳定 ID 注册表、共享 `calculateThemeTokens`、HCT→RGB→WCAG 复核、两张选择卡、键盘选中、即时预览、失败回滚、首屏恢复、独立背景偏好、typed IPC、本机 v1 原始槽，以及跨主题状态色、焦点和减少动画规则。6.1 已交付同一封面的确定性 `light/dark` 双调色板，每套包含 `background/glow/glow2/tint/on` 和完整 accent 层级。6.2 已交付单一 `ImmersiveArtwork`：按 `kind` 消费声明，黑胶使用 56%/`inset: 22%` 中央封面、完整盘面细节与 `top: -21%` 金属唱臂；方形使用 24px 圆角、三档尺寸和四播放状态的 82%/100% `transform` 律动，并共享失败占位与交叉淡化。
-- **后续接入**：6.3 的背景风格选择、固定背景跳过像素读取与沉浸/播放栏/队列表面接线，6.4 的形态感知几何重测，以及 7.x 的声明式歌词视觉、`LyricFillController`、专用专注按钮和新滚动状态机仍属对应待办任务。原型和 `definitions.ts` 已声明目标结构，不代表这些生产能力已经交付。
+- **当前实现**：5.x 已交付完整内置定义、稳定 ID 注册表、共享 `calculateThemeTokens`、HCT→RGB→WCAG 复核、两张选择卡、键盘选中、即时预览、失败回滚、首屏恢复、独立背景偏好、typed IPC、本机 v1 原始槽，以及跨主题状态色、焦点和减少动画规则。6.1 已交付同一封面的确定性 `light/dark` 双调色板，每套包含 `background/glow/glow2/tint/on` 和完整 accent 层级。6.2 已交付单一 `ImmersiveArtwork`：按 `kind` 消费声明，黑胶使用 56%/`inset: 22%` 中央封面、完整盘面细节与 `top: -21%` 金属唱臂；方形使用 24px 圆角、三档尺寸和四播放状态的 82%/100% `transform` 律动，并共享失败占位与交叉淡化。6.3 已交付唯一 Provider 到 `body` 的 player token 发布，沉浸表面、常驻播放栏和队列共享明暗类、双光晕、前景、状态与 accent/焦点配对；fixed solid 跳过封面像素读取，无封面/失败使用当前主题和背景偏好的安全回退，关闭退场后才清理 body 派生值。
+- **后续接入**：6.4 的形态感知几何重测，以及 7.x 的声明式歌词视觉、`LyricFillController`、专用专注按钮和新滚动状态机仍属对应待办任务。原型和 `definitions.ts` 已声明目标结构，不代表这些生产能力已经交付。
 
 当前生产 `ImmersivePlayer` 通过 `ImmersiveArtwork` 消费 `useAppearance().theme.immersive.artwork`，组件只按判别字段 `kind` 选择黑胶或方形 DOM，不读取主题 ID/名称分支。封面 key 解析、metadata 到达前的等待、`onError` 失败占位、`previousArtwork` 交叉淡化与 `lastArtworkRef` 均由该组件统一拥有；切歌、播放暂停和形态切换不重建沉浸表面或播放队列。黑胶只旋转 `.vinyl-ring`，12 秒一圈且减少动画保留例外；方形不渲染唱臂、黑胶环或 spin animation，内层封面 220ms 缩放时外层 `.artwork-stage` 布局盒与中心点固定，减少动画立即到位。
 
-`artworkPalette.ts` 对同一组像素只做一次 Wu 量化与主/次色选择，再生成两套安全结果，`useArtworkTint` 返回完整双调色板并暂时选择 `light` 发布现有 token。背景风格选择和 `fixed` 跳过像素读取由 6.3 完成；形态/尺寸/排版签名接入几何 Hook 由 6.4 完成。当前歌词行保留 memo 和稳定几何定位，但仍采用歌词区域切换专注、5 秒恢复跟随与“回到当前行”。新增主题时不得用原型截图或声明对象代替生产验收，也不得提前宣称后续 6.x/7.x 已完成。
+`artworkPalette.ts` 对同一组像素只做一次 Wu 量化与主/次色选择，再生成两套安全结果。`useArtworkTint` 直接消费 Provider 的 `immersiveBackgroundStyle` 与 `theme.immersive.background`，返回完整双调色板并发布当前偏好变体；偏好切换不重新请求或解码封面，fixed 不进入像素读取。形态/尺寸/排版签名接入几何 Hook 由 6.4 完成。当前歌词行保留 memo 和稳定几何定位，但仍采用歌词区域切换专注、5 秒恢复跟随与“回到当前行”。新增主题时不得用原型截图或声明对象代替生产验收，也不得提前宣称后续 6.x/7.x 已完成。
 
 主要事实来源：
 
@@ -41,6 +41,21 @@ BuiltInThemeDefinition（definitions.ts，深冻结完整值对象）
 ```
 
 启动时，`startDesktopApp` 并行启动播放恢复和 `restoreAppearance()`，等待外观读取后先从 registry 解析完整定义，再调用 `applyAppearanceToDocument`，最后挂载包含 `AppearanceProvider` 的 React 应用。读取失败回退 `echo-vinyl` 与 `light`，给出非阻塞提示，不阻塞资料库。运行时选择卡先即时预览，再保存；保存失败恢复最后确认值，连续操作只接受最新请求。
+
+播放器运行时在根主题 token 之上增加独立的 body 作用域：
+
+```text
+AppearanceProvider（唯一选择状态）
+  → ImmersivePlayer：player-mode-light / player-mode-dark
+  → ImmersiveArtwork → useArtworkTint
+     artworkLight/artworkDark：同一封面的双调色板按独立偏好选 light/dark
+     fixed：calculateThemeTokens 的固定纯色安全结果，跳过像素读取
+     无封面/失败：calculateThemeTokens 的当前主题 + 偏好安全结果
+  → body inline --player-background/glow/glow-2/tint/on 与完整 player accents
+  → .now-playing-popover + .playerbar + #queue-panel.dock-panel
+```
+
+三个表面只继承 body token 和明暗类，不各自保存颜色或发送外观 IPC。`body.player-mode-open` 将进度、音量、焦点和选中表面需要的普通 accent 映射到安全 player accent；生产沉浸宿主的双光晕与队列 dock 都使用同一组值。body 作用域不写 `--workspace-background` 或 `--bg`，它们始终由根节点主题定义拥有。关闭时先保留颜色完成退场，再移除 body token、outcome 和全部 player mode 类。
 
 `applyAppearanceToDocument` 写入：
 
@@ -116,15 +131,17 @@ Rust 命令边界只接受注册过的主题 ID 和 `light | dark`。非法 v1 �
 
 ### 3.2 沉浸背景
 
-`ImmersiveBackgroundMode = artworkLight | artworkDark | fixed`。6.1 已能从同一封面取得浅色与深色调色板，但生产 hook 仍固定发布浅色；`artworkLight` / `artworkDark` 的模式分流、`fixed` 使用固定背景并跳过像素读取属于 6.3。两套内置主题当前都只启用 `artworkLight`；选择“深邃”偏好并不等于把主题声明改成 `artworkDark`。
+`ImmersiveBackgroundMode = artworkLight | artworkDark | fixed`。6.3 已接通三种模式：`artworkLight` 与 `artworkDark` 都复用同一次封面加载得到的双调色板，运行时由独立背景偏好选择 light/dark 变体；`fixed` 不调用 `loadArtworkPalette`，也不创建像素读取用 `Image` 或 canvas。两套内置主题当前都只声明 `artworkLight`；`artworkDark` 是可声明、可消费的取色模式，不是用户主题编辑入口，选择“深邃”也不会把主题声明改写成 `artworkDark`。
+
+fixed solid 把声明色送入共享 WCAG 计算并发布完整安全 player token，因此固定纯色是真实可用的内置声明能力。fixed gradient 当前**不消费也不发布 `fixed.css`**，而是使用当前主题与背景偏好的安全 fallback palette；在能解析每个实际色标并复核所有绘制表面之前，不得宣称支持任意渐变，也不能把未经复核的渐变颜色静默写进 player token。
 
 | 字段                                                     | 类型 / 允许值                                              | token 或消费组件                                                                                                           |
 | -------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `immersive.background.mode`                              | `artworkLight \| artworkDark \| fixed`                     | 双调色板已由 6.1 生产；`useArtworkTint` 模式分流和 fixed 跳过读取由 6.3 接入                                               |
-| `immersive.background.fixed`                             | `ThemeBackground`                                          | 固定背景声明；当前计算器仅在 `mode = fixed` 且为 solid 时替换 `--player-background`，gradient 接入前不得作为已支持生产能力 |
+| `immersive.background.mode`                              | `artworkLight \| artworkDark \| fixed`                     | `useArtworkTint` 已消费；取色模式按独立偏好选择双调色板，fixed 跳过像素读取                                                |
+| `immersive.background.fixed`                             | `ThemeBackground`                                          | fixed solid 经共享计算器发布安全 player token；gradient 当前安全回退，不消费声明 CSS                                      |
 | `immersive.background.fixed.kind`                        | `solid \| gradient`                                        | 固定背景判别字段                                                                                                           |
 | `immersive.background.fixed.color`                       | solid CSS 颜色                                             | 固定模式下的安全 palette 输入，仍执行前景与强调色复核                                                                      |
-| `immersive.background.fixed.css`                         | gradient CSS 背景值                                        | 声明/后续固定渐变表面；需先完成消费接线和对比度策略                                                                        |
+| `immersive.background.fixed.css`                         | gradient CSS 背景值                                        | 声明保留；当前不进入生产绘制，fixed gradient 使用安全 fallback，需先完成色标解析和对比度策略                              |
 | `immersive.background.fallbackPalettes.light.background` | CSS 颜色                                                   | 浅色安全 palette，输出 `--player-background`                                                                               |
 | `immersive.background.fallbackPalettes.light.glow`       | CSS 颜色                                                   | 输出 `--player-glow`                                                                                                       |
 | `immersive.background.fallbackPalettes.light.glow2`      | CSS 颜色                                                   | 输出 `--player-glow-2`                                                                                                     |
@@ -296,9 +313,9 @@ Rust 命令边界只接受注册过的主题 ID 和 `light | dark`。非法 v1 �
 
 1. **用户背景偏好**：当前已交付的 `light | dark` 本机选择，即时计算 token 并持久化。
 2. **主题背景模式**：开发者声明的 `artworkLight | artworkDark | fixed`，属于完整内置定义。
-3. **`artworkDark` 声明能力**：5.1 已有计算器测试，6.1 已生产深色调色板，但两套内置主题均未启用；选择“深邃”不等于启用此字段，6.3 仍需完成模式选择与真实表面接入。
+3. **`artworkDark` 声明能力**：6.1 已生产深色调色板，6.3 已在真实 Hook 消费该模式；两套内置主题仍未启用它。它决定主题使用封面取色路径，运行时明暗仍由独立偏好选择；选择“深邃”不等于启用此字段，也不改写声明。
 
-当前没有背景图片选择、图片导入、图片持久化或主题资产协议。固定背景 gradient 也不能被描述成当前可用的用户功能。
+当前没有背景图片选择、图片导入、图片持久化或主题资产协议。fixed solid 是内置主题声明能力，fixed gradient 当前仅安全回退；两者都不是用户背景编辑器或任意渐变功能。
 
 ## 6. 封面形态与黑胶结构
 
@@ -373,7 +390,7 @@ Rust 命令边界只接受注册过的主题 ID 和 `light | dark`。非法 v1 �
 
 `paletteFromPixels` 对同一份 RGBA 像素只执行一次确定性 Wu 量化、面积权重恢复和主/次色选择；随后以相同 `primary/secondary/neutral` 分别调用共享 `calculateArtworkPalette` 生成 `light` 与 `dark`。两种结果的 `on` 对 `background/glow/glow2` 全部至少 4.5:1，四级 accent 对三个表面至少 3:1、对 `onAccent` 至少 4.5:1。`glow2` 来自已选主色，另一光晕来自次色选择，不是占位常量。
 
-`loadArtworkPalette` 的缓存键仍只有封面 key。同一 key 的 in-flight Promise 返回完整双调色板，成功后按原 key 进入 LRU，失败不缓存；3 秒超时释放 in-flight，图片继续使用 `crossOrigin="anonymous"` 和 canvas 像素读取，解码失败或 tainted canvas 回退为 `null`。`useArtworkTint` 返回 `ArtworkPalette | null`，完整保留两套结果及 accents，当前生产仅把 `light` 发布到 `--player-*`。pending 期间保留旧色，旧封面的迟到 Promise 不得改写新封面的任一变体或 token；无封面、失败与关闭仍清理派生值。背景选择、三表面同步和 fixed 不读取像素均由 6.3 消费这份完整结果。
+`loadArtworkPalette` 的缓存键仍只有封面 key。同一 key 的 in-flight Promise 返回完整双调色板，成功后按原 key 进入 LRU，失败不缓存；3 秒超时释放 in-flight，图片继续使用 `crossOrigin="anonymous"` 和 canvas 像素读取，解码失败或 tainted canvas 回退为 `null`。`useArtworkTint` 返回 `ArtworkPalette | null`，完整保留两套结果及 accents，并把当前偏好变体的一次性完整结果发布到 body 的 `--player-*`。pending 期间保留旧色，背景偏好切换只选择已加载变体，不重新解码或请求封面；旧封面的迟到 Promise 不得改写新封面的任一变体或 token。无封面与失败会发布 `calculateThemeTokens` 的当前主题 + 偏好安全 player token，而不是退回固定浅色或旧封面；关闭最后清理 body 派生值。fixed solid 直接发布声明色的安全计算结果，fixed gradient 使用同一安全回退路径，两者均不读取封面像素。
 
 ### 8.3 状态、焦点与兼容 token
 

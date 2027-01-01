@@ -379,6 +379,7 @@ export async function assertImmersiveTransitionScenarios({
       inert: el.hasAttribute('inert'),
       body: document.body.className,
       focused: document.activeElement?.getAttribute('data-testid') ?? '',
+      tinted: !!document.body.style.getPropertyValue('--player-background'),
     };
   })()`);
   if (!during) fail("A85: the surface was gone 30ms into a 180ms exit");
@@ -389,6 +390,8 @@ export async function assertImmersiveTransitionScenarios({
     fail(`A85: body classes during the exit are "${during.body}"`);
   if (during.body.includes("player-mode-entering"))
     fail("A85: player-mode-entering survived into the exit");
+  if (!during.body.includes("player-mode-light") || !during.tinted)
+    fail("A85: the exit cleared the light class or player palette before the surface left");
   if (during.focused !== "now-playing-trigger")
     fail(
       `A85: focus was not restored to the opening control during the exit (active: ${during.focused || "none"})`,
@@ -403,16 +406,26 @@ export async function assertImmersiveTransitionScenarios({
     surface: !!document.querySelector('[data-testid="immersive"]'),
     body: document.body.className,
     phases: window.__echoPhaseLog,
+    artworkTint: document.body.getAttribute('data-artwork-tint'),
+    playerTokens: [
+      '--player-background', '--player-glow', '--player-glow-2', '--player-tint',
+      '--player-on', '--player-accent', '--player-accent-hover',
+      '--player-accent-strong', '--player-accent-strong-hover', '--player-on-accent',
+    ].map((property) => document.body.style.getPropertyValue(property)),
   }))()`);
   if (after.surface) fail("A85: the surface never unmounted after the exit");
   for (const cls of [
     "player-mode-open",
     "player-mode-entering",
     "player-mode-closing",
+    "player-mode-light",
+    "player-mode-dark",
     "lyrics-focus-open",
   ]) {
     if (after.body.includes(cls)) fail(`A85: "${cls}" survived the exit ("${after.body}")`);
   }
+  if (after.artworkTint !== null || after.playerTokens.some(Boolean))
+    fail("A85: body-derived artwork outcome or player tokens survived the exit");
   // The closed phase unmounts the surface, so its `data-phase` is not
   // observable; the log ending at `closing` plus a gone surface and clean body
   // is the convergence check.

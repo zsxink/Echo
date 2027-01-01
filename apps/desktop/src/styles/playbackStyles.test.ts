@@ -80,6 +80,64 @@ describe("playback compositor styles", () => {
     expect(read("responsive.css")).toContain("transition-duration: 1ms !important");
   });
 
+  it("shares one safe player scope across immersion, the bar and queue", () => {
+    const tokens = read("tokens.css");
+    const scope = tokens.match(/^body\.player-mode-open \{[\s\S]*?^\}/m)?.[0] ?? "";
+    for (const declaration of [
+      "--accent: var(--player-accent)",
+      "--accent-hover: var(--player-accent-hover)",
+      "--accent-strong: var(--player-accent-strong)",
+      "--accent-strong-hover: var(--player-accent-strong-hover)",
+      "--on-accent: var(--player-on-accent)",
+      "--accent-on: var(--player-on-accent)",
+      "--focus-ring: 0 0 0 3.5px var(--player-accent-strong)",
+      "--playback-mode-fg: var(--player-on)",
+    ]) {
+      expect(scope).toContain(declaration);
+    }
+    expect(scope).not.toContain("--workspace-background:");
+    expect(scope).not.toContain("--bg:");
+
+    const live = read("live-host.css");
+    const surface = live.match(/^\.now-playing-popover::before \{[\s\S]*?^\}/m)?.[0] ?? "";
+    expect(surface).toContain("var(--player-glow)");
+    expect(surface).toContain("var(--player-glow-2)");
+    expect(surface).toContain("var(--player-tint)");
+    expect(live).toContain("background: var(--player-background)");
+    expect(live).toContain("color: var(--player-on)");
+    const currentLyrics = live.match(
+      /^body\.player-mode-open \.now-playing-popover \.lyrics \{[\s\S]*?^\}/m,
+    )?.[0];
+    expect(currentLyrics).toContain("mask-image: none");
+    expect(currentLyrics).toContain("-webkit-mask-image: none");
+
+    const player = read("player.css");
+    expect(player).toContain("body.player-mode-open .playerbar");
+    expect(player).toContain("body.player-mode-open .dock-panel");
+    expect(player).toContain("body.player-mode-open .playerbar .progress-fill");
+    expect(player).toContain("body.player-mode-open .playerbar .volume-fill");
+    expect(player).toContain("background: var(--accent-strong)");
+    expect(player).toContain("background: var(--accent)");
+
+    const artwork = read("artwork.css");
+    for (const property of [
+      "--player-background",
+      "--player-glow",
+      "--player-glow-2",
+      "--player-tint",
+      "--player-on",
+      "--player-accent",
+      "--player-accent-hover",
+      "--player-accent-strong",
+      "--player-accent-strong-hover",
+      "--player-on-accent",
+    ]) {
+      expect(artwork).toContain(property);
+    }
+    expect(artwork).not.toContain("--workspace-background:");
+    expect(artwork).not.toContain("--bg:");
+  });
+
   it("keeps the playing bars free of filters and blends", () => {
     for (const file of ["library.css", "notch.css"]) {
       const css = read(file);

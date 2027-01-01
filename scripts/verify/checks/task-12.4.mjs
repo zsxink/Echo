@@ -82,6 +82,9 @@ function tokenValues(block) {
 }
 
 const base = tokenValues(parseBlock(tokensCss, ":root {"));
+const playerScope = tokenValues(
+  parseBlock(tokensCss, "body.player-mode-open {"),
+);
 const immersiveStyles = {
   light: tokenValues(parseBlock(tokensCss, "body.player-mode-light {")),
   dark: tokenValues(parseBlock(tokensCss, "body.player-mode-dark {")),
@@ -89,12 +92,17 @@ const immersiveStyles = {
 
 function token(name, style) {
   const overrides = style ? immersiveStyles[style] : null;
-  let value = overrides?.[name] || base[name];
+  let value =
+    overrides?.[name] || (style ? playerScope[name] : null) || base[name];
   let guard = 0;
   while (value?.startsWith("var(") && guard < 12) {
     const inner = /^var\(--([a-z0-9-]+)(?:\s*,[^)]+)?\)$/.exec(value);
     if (!inner) break;
-    value = overrides?.[inner[1]] || base[inner[1]] || value;
+    value =
+      overrides?.[inner[1]] ||
+      (style ? playerScope[inner[1]] : null) ||
+      base[inner[1]] ||
+      value;
     guard += 1;
   }
   return value;

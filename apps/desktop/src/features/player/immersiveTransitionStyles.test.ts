@@ -87,15 +87,17 @@ describe("immersive transition styles", () => {
     expect(reduce).toContain("body.player-mode-open.player-mode-closing");
   });
 
-  it("hands the 常驻播放栏 back to the theme over the exit", () => {
+  it("keeps the current player palette through the exit without an early theme reset", () => {
     const artwork = read("artwork.css");
-    const rule =
-      artwork.match(
-        /body\.player-mode-open\.player-mode-closing:not\(\.player-mode-dark\) \{([\s\S]*?)\}/,
-      )?.[1] ?? "";
-    expect(rule).toContain("--player-tint: var(--accent)");
-    expect(rule).toContain("--player-background:");
-    expect(rule).toContain("--player-on: var(--fg)");
+    const closing =
+      artwork.match(/body\.player-mode-open\.player-mode-closing \{([\s\S]*?)\}/)?.[1] ?? "";
+    expect(closing).toContain("--player-background var(--motion-exit)");
+    expect(closing).toContain("--player-glow-2 var(--motion-exit)");
+    expect(closing).toContain("--player-on var(--motion-exit)");
+    expect(closing).toContain("--player-accent var(--motion-exit)");
+    expect(artwork).not.toContain("player-mode-closing:not(.player-mode-dark)");
+    expect(artwork).not.toContain("--player-tint: var(--accent)");
+    expect(artwork).not.toContain("--player-on: var(--fg)");
     expect(artwork).not.toContain(".playerbar");
   });
 

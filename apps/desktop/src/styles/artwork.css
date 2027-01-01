@@ -1,21 +1,22 @@
-/* Cover-derived color ownership for the live immersive player.
+/* Cover-derived color timing for the live immersive player.
  *
- * Generated prototype CSS owns every painted surface. This layer only supplies
- * fallback variables and their enter/exit timing while useArtworkTint publishes
- * the current cover palette inline. The current host selects the light variant;
- * both light and dark fallbacks come from the generated semantic token layer.
- * No component, lyric, player-bar or tonearm declarations belong here.
+ * Generated prototype CSS owns every painted surface. AppearanceProvider owns
+ * root theme tokens; useArtworkTint publishes only the current safe player
+ * palette on body. No workspace, component, lyric or tonearm declarations
+ * belong here.
  */
-body.player-mode-open:not(.player-mode-dark) {
-  --player-tint: var(--accent);
-  --player-background: color-mix(in oklab, var(--accent), var(--bg) 88%);
-  --player-glow: color-mix(in oklab, var(--accent), var(--bg) 78%);
-  --player-on: var(--fg);
+body.player-mode-open {
   transition:
     --player-tint 800ms ease-out,
     --player-background 800ms ease-out,
     --player-glow 800ms ease-out,
-    --player-on 800ms ease-out;
+    --player-glow-2 800ms ease-out,
+    --player-on 800ms ease-out,
+    --player-accent 800ms ease-out,
+    --player-accent-hover 800ms ease-out,
+    --player-accent-strong 800ms ease-out,
+    --player-accent-strong-hover 800ms ease-out,
+    --player-on-accent 800ms ease-out;
 }
 
 body.player-mode-open.player-mode-entering {
@@ -23,7 +24,13 @@ body.player-mode-open.player-mode-entering {
     --player-tint var(--motion-base) var(--ease-standard),
     --player-background var(--motion-base) var(--ease-standard),
     --player-glow var(--motion-base) var(--ease-standard),
-    --player-on var(--motion-base) var(--ease-standard);
+    --player-glow-2 var(--motion-base) var(--ease-standard),
+    --player-on var(--motion-base) var(--ease-standard),
+    --player-accent var(--motion-base) var(--ease-standard),
+    --player-accent-hover var(--motion-base) var(--ease-standard),
+    --player-accent-strong var(--motion-base) var(--ease-standard),
+    --player-accent-strong-hover var(--motion-base) var(--ease-standard),
+    --player-on-accent var(--motion-base) var(--ease-standard);
 }
 
 body.player-mode-open.player-mode-closing {
@@ -31,14 +38,13 @@ body.player-mode-open.player-mode-closing {
     --player-tint var(--motion-exit) var(--ease-standard),
     --player-background var(--motion-exit) var(--ease-standard),
     --player-glow var(--motion-exit) var(--ease-standard),
-    --player-on var(--motion-exit) var(--ease-standard);
-}
-
-body.player-mode-open.player-mode-closing:not(.player-mode-dark) {
-  --player-tint: var(--accent);
-  --player-background: color-mix(in oklab, var(--accent), var(--bg) 88%);
-  --player-glow: color-mix(in oklab, var(--accent), var(--bg) 78%);
-  --player-on: var(--fg);
+    --player-glow-2 var(--motion-exit) var(--ease-standard),
+    --player-on var(--motion-exit) var(--ease-standard),
+    --player-accent var(--motion-exit) var(--ease-standard),
+    --player-accent-hover var(--motion-exit) var(--ease-standard),
+    --player-accent-strong var(--motion-exit) var(--ease-standard),
+    --player-accent-strong-hover var(--motion-exit) var(--ease-standard),
+    --player-on-accent var(--motion-exit) var(--ease-standard);
 }
 
 @media (prefers-reduced-motion: reduce) {
