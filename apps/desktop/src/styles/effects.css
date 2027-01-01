@@ -151,7 +151,7 @@
   line-height: 1.6;
 }
 
-/* Independent loudness-normalization region; its relocation belongs to task 8.2. */
+/* Legacy floating normalization editor; unused-style cleanup belongs to task 8.3. */
 .normalization-controls {
   border-top: 1px solid var(--border-soft);
   padding: var(--space-3) var(--space-4) var(--space-4);

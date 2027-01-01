@@ -163,7 +163,7 @@ describe("ImmersiveBackgroundSettings", () => {
     );
     expect(invoke).toHaveBeenCalledWith("set_immersive_background_style", { style: "dark" });
     expect(invoke).not.toHaveBeenCalledWith("set_appearance_theme", expect.anything());
-    expect(await screen.findByRole("status")).toHaveTextContent("沉浸背景已切换为深邃");
+    expect(await screen.findByText("沉浸背景已切换为深邃")).toBeInTheDocument();
   });
 
   it("restores the confirmed background and document tokens when the latest save fails", async () => {
@@ -201,7 +201,7 @@ describe("ImmersiveBackgroundSettings", () => {
       second.resolve(selection("echo-vinyl", "light"));
       await second.promise;
     });
-    expect(await screen.findByRole("status")).toHaveTextContent("沉浸背景已切换为素白");
+    expect(await screen.findByText("沉浸背景已切换为素白")).toBeInTheDocument();
 
     await act(async () => {
       first.reject(new Error("obsolete save failed"));
@@ -213,7 +213,7 @@ describe("ImmersiveBackgroundSettings", () => {
     expect(document.documentElement.dataset.echoTheme).toBe("echo-vinyl");
     expect(document.documentElement.dataset.immersiveBackgroundStyle).toBe("light");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("沉浸背景已切换为素白");
+    expect(screen.getByText("沉浸背景已切换为素白")).toBeInTheDocument();
   });
 
   it("restores square and dark through the same first-screen restore and Provider path", async () => {

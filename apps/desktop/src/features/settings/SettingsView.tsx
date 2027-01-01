@@ -28,6 +28,7 @@ import { ImmersiveBackgroundSettings } from "./appearance/ImmersiveBackgroundSet
 import { OverlayTier, useFocusTrap, useOverlay } from "../../app/overlays";
 import type { CloseBehavior } from "../../ipc/ipc-types.generated";
 import { invalidateLibrary, ScanReportDialog } from "../library";
+import { NormalizationControls } from "../player";
 import { useLibraryStatus } from "../workspace";
 import { SyncOverview } from "../sync/SyncOverview";
 import type { ScanIssueDto } from "../../ipc/ipc-types.generated";
@@ -307,7 +308,7 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
                 >
                   <header className="settings-module-head">
                     <h2>通用</h2>
-                    <p>管理本地音乐库、沉浸播放偏好和应用行为。</p>
+                    <p>管理本地音乐库、音量归一化、沉浸播放偏好和应用行为。</p>
                   </header>
                   <section className="group-card" aria-labelledby="local-storage-title">
                     <header className="group-card-title">
@@ -367,6 +368,7 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
                       scanning={status.scanning || rescanning}
                     />
                   </section>
+                  <NormalizationControls />
                   <ImmersiveBackgroundSettings />
                   <section className="group-card" aria-labelledby="app-behavior-title">
                     <header className="group-card-title">

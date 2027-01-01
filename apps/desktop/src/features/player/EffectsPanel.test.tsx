@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EffectsSnapshotDto, NormalizationSnapshotDto } from "../../ipc/ipc-types.generated";
 import { bridge } from "../../bridge";
@@ -6,6 +6,8 @@ import { EMPTY_SNAPSHOT, playerStore } from "../../player/playerStore";
 import { EffectsPanel } from "./EffectsPanel";
 import { EffectsTrigger } from "./EffectsTrigger";
 import { EffectsDialog } from "./EffectsDialog";
+import { NormalizationControls } from "./NormalizationControls";
+import { normalizationStore } from "./normalizationStore";
 
 vi.mock("../../bridge", () => ({ bridge: { call: vi.fn() } }));
 const call = vi.mocked(bridge.call);
@@ -53,17 +55,20 @@ function snapshot(): EffectsSnapshotDto {
     safePreampDb: -2,
   };
 }
-function normalizationSnapshot(): NormalizationSnapshotDto {
+function normalizationSnapshot(enabled = false): NormalizationSnapshotDto {
   return {
-    preference: { schemaVersion: 1, enabled: false, mode: "track", preampDb: 0 },
-    runtime: { gainDb: 0, status: "disabled", reason: null },
+    preference: { schemaVersion: 1, enabled, mode: "track", preampDb: 0 },
+    runtime: { gainDb: 0, status: enabled ? "noTags" : "disabled", reason: null },
   };
 }
-function openPanel(effects: EffectsSnapshotDto) {
+function openPanel(
+  effects: EffectsSnapshotDto,
+  normalization: NormalizationSnapshotDto = normalizationSnapshot(),
+) {
   playerStore.publishEffects(effects);
   call.mockImplementation(((command: string) => {
     if (command === "get_loudness_normalization" || command === "set_loudness_normalization") {
-      return Promise.resolve(normalizationSnapshot());
+      return Promise.resolve(normalization);
     }
     return Promise.resolve(effects);
   }) as typeof call);
@@ -79,6 +84,7 @@ function openPanel(effects: EffectsSnapshotDto) {
 
 beforeEach(() => {
   call.mockReset();
+  normalizationStore.reset();
   playerStore.setEffectsOpen(false);
   playerStore.setQueueOpen(false);
   playerStore.setImmersiveOpen(false);
@@ -122,6 +128,91 @@ describe("audio effects shared player state", () => {
     expect(playerStore.getUi().effectsOpen).toBe(false);
     expect(playerStore.getEffects()?.document.draft).toEqual(effects.document.draft);
   });
+  it("shows only the shared enabled hint and retains the EQ preamp responsibility", async () => {
+    openPanel(snapshot(), normalizationSnapshot(true));
+
+    const hint = await screen.findByText("音量归一化已开启");
+    expect(hint).toHaveClass("fx-norm-status");
+    expect(hint).toHaveAttribute("role", "status");
+    const panel = screen.getByTestId("effects-panel");
+    expect(panel.querySelectorAll(".fx-norm-status")).toHaveLength(1);
+    expect(panel.querySelector('[data-testid="normalization-controls"]')).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("switch", { name: "启用音量归一化" })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("combobox", { name: "归一化依据" })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("slider", { name: "归一化前置增益" })).not.toBeInTheDocument();
+    expect(panel).not.toHaveTextContent("ReplayGain");
+    expect(panel).not.toHaveTextContent("R128");
+
+    fireEvent.click(screen.getByRole("tab", { name: "均衡器" }));
+    expect(within(panel).getByRole("slider", { name: "前置增益" })).toBeInTheDocument();
+    expect(within(panel).getAllByRole("slider")).toHaveLength(11);
+  });
+
+  it("does not invent an enabled hint for disabled, loading, or failed reads", async () => {
+    const effects = snapshot();
+    openPanel(effects);
+    await waitFor(() => expect(normalizationStore.getSnapshot().readStatus).toBe("ready"));
+    expect(screen.queryByText("音量归一化已开启")).not.toBeInTheDocument();
+
+    act(() => playerStore.setEffectsOpen(false));
+    let rejectRead!: (cause: unknown) => void;
+    call.mockImplementation(((command: string) => {
+      if (command === "get_loudness_normalization") {
+        return new Promise((_resolve, reject) => {
+          rejectRead = reject;
+        });
+      }
+      return Promise.resolve(effects);
+    }) as typeof call);
+    fireEvent.click(screen.getByRole("button", { name: /^显示音效/ }));
+    await waitFor(() => expect(normalizationStore.getSnapshot().readStatus).toBe("loading"));
+    expect(screen.queryByText("音量归一化已开启")).not.toBeInTheDocument();
+
+    act(() => rejectRead(new Error("offline")));
+    await waitFor(() => expect(normalizationStore.getSnapshot().readStatus).toBe("error"));
+    expect(screen.queryByText("音量归一化已开启")).not.toBeInTheDocument();
+  });
+
+  it("synchronizes a settings save immediately and rereads native state on reopening", async () => {
+    const effects = snapshot();
+    let nativeNormalization = normalizationSnapshot();
+    playerStore.publishEffects(effects);
+    call.mockImplementation(((command: string) => {
+      if (command === "get_loudness_normalization") {
+        return Promise.resolve(nativeNormalization);
+      }
+      if (command === "set_loudness_normalization") {
+        nativeNormalization = normalizationSnapshot(true);
+        return Promise.resolve(nativeNormalization);
+      }
+      return Promise.resolve(effects);
+    }) as typeof call);
+    render(
+      <>
+        <NormalizationControls />
+        <EffectsTrigger />
+        <EffectsPanel />
+      </>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^显示音效/ }));
+    const settingsSwitch = screen.getByRole("switch", { name: "启用音量归一化" });
+    await waitFor(() => expect(settingsSwitch).toBeEnabled());
+    expect(screen.queryByText("音量归一化已开启")).not.toBeInTheDocument();
+
+    fireEvent.click(settingsSwitch);
+    await waitFor(() => expect(screen.getByText("音量归一化已开启")).toBeInTheDocument());
+    expect(settingsSwitch).toHaveAttribute("aria-checked", "true");
+    expect(call).toHaveBeenCalledWith("set_loudness_normalization", {
+      preference: { schemaVersion: 1, enabled: true, mode: "track", preampDb: 0 },
+    });
+
+    act(() => playerStore.setEffectsOpen(false));
+    nativeNormalization = normalizationSnapshot();
+    fireEvent.click(screen.getByRole("button", { name: /^显示音效/ }));
+    await waitFor(() => expect(screen.queryByText("音量归一化已开启")).not.toBeInTheDocument());
+    await waitFor(() => expect(settingsSwitch).toHaveAttribute("aria-checked", "false"));
+  });
+
   it("shows the enabled selection while pending and marks it applied after confirmation", async () => {
     const effects = snapshot();
     openPanel(effects);

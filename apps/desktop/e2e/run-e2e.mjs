@@ -714,13 +714,12 @@ async function main() {
         bandsClientWidth: bands?.clientWidth, bandsScrollWidth: bands?.scrollWidth,
         bandCount: bandControls.length,
         equalizerRanges: panel?.querySelectorAll('.fx-body input[type="range"]').length,
-        normalizationRanges: panel?.querySelectorAll('.normalization-controls input[type="range"]').length,
-        normalizationBox: panel?.querySelector('[data-testid="normalization-controls"]')?.getBoundingClientRect(),
+        normalizationEditors: panel?.querySelectorAll('[data-testid="normalization-controls"], [aria-label="启用音量归一化"], [aria-label="归一化依据"], [aria-label="归一化前置增益"]').length,
         narrowMedia: matchMedia('(max-width: 760px)').matches,
         controlsFit: Boolean(box) && bandControls.every((control) => { const r = control.getBoundingClientRect(); return r.left >= box.left && r.right <= box.right; }) };
     })()`);
     await assert(
-      `(() => { const p = document.querySelector('[data-testid="effects-panel"]')?.getBoundingClientRect(); const s = document.querySelector('.fx-body'); const b = document.querySelector('.fx-bands'); const controls = [...(b?.querySelectorAll('input[type="range"]') ?? [])]; const norm = document.querySelector('[data-testid="normalization-controls"]'); const nb = norm?.getBoundingClientRect(); return innerWidth === 390 && p && p.left >= 0 && p.right <= innerWidth && p.top >= 0 && p.bottom <= innerHeight && s?.scrollHeight >= s?.clientHeight && b?.scrollWidth <= b?.clientWidth && controls.length === 10 && controls.every((node) => { const r = node.getBoundingClientRect(); return r.left >= p.left && r.right <= p.right; }) && document.querySelectorAll('.fx-body input[type="range"]').length === 11 && Boolean(norm) && Boolean(nb) && nb.left >= p.left && nb.right <= p.right && document.querySelectorAll('.normalization-controls input[type="range"]').length === 1; })()`,
+      `(() => { const panel = document.querySelector('[data-testid="effects-panel"]'); const p = panel?.getBoundingClientRect(); const s = document.querySelector('.fx-body'); const b = document.querySelector('.fx-bands'); const controls = [...(b?.querySelectorAll('input[type="range"]') ?? [])]; const normalizationEditors = panel?.querySelectorAll('[data-testid="normalization-controls"], [aria-label="启用音量归一化"], [aria-label="归一化依据"], [aria-label="归一化前置增益"]'); return innerWidth === 390 && p && p.left >= 0 && p.right <= innerWidth && p.top >= 0 && p.bottom <= innerHeight && s?.scrollHeight >= s?.clientHeight && b?.scrollWidth <= b?.clientWidth && controls.length === 10 && controls.every((node) => { const r = node.getBoundingClientRect(); return r.left >= p.left && r.right <= p.right; }) && document.querySelectorAll('.fx-body input[type="range"]').length === 11 && normalizationEditors?.length === 0; })()`,
       `effects: panel overflows the narrow viewport or clips editor controls (${JSON.stringify(narrowLayout)})`,
     );
     const narrowShot = await cdp.call("Page.captureScreenshot", {
@@ -739,8 +738,38 @@ async function main() {
       `!document.querySelector('[data-testid="effects-panel"]')`,
       "effects: Escape did not close only the effects panel",
     );
+
+    await evalJs(`document.querySelector('[data-testid="topbar-settings"]')?.click()`);
+    await assert(
+      `(() => { const settings = document.querySelector('[data-testid="settings"]'); const controls = settings?.querySelector('[data-testid="normalization-controls"]'); const toggle = controls?.querySelector('[aria-label="启用音量归一化"]'); return Boolean(settings && controls?.classList.contains('group-card') && toggle && !toggle.disabled && controls.querySelectorAll('input[type="range"]').length === 1 && document.querySelectorAll('[data-testid="normalization-controls"]').length === 1); })()`,
+      "normalization: general settings did not mount the sole complete editor",
+    );
+    await evalJs(
+      `document.querySelector('[data-testid="normalization-controls"] [aria-label="启用音量归一化"]')?.click()`,
+    );
+    await assert(
+      `window.__echoE2E__.calls.includes('set_loudness_normalization') && document.querySelector('[data-testid="normalization-controls"] [aria-label="启用音量归一化"]')?.getAttribute('aria-checked') === 'true'`,
+      "normalization: enabling from settings did not persist and publish the enabled snapshot",
+    );
+    await evalJs(`document.querySelector('.settings-close')?.click()`);
+    await assert(
+      `!document.querySelector('[data-testid="settings"]') && !document.querySelector('[data-testid="normalization-controls"]')`,
+      "normalization: closing settings left the full editor mounted",
+    );
+    await evalJs(`document.querySelector('.effect-trigger')?.click()`);
+    await assert(
+      `(() => { const panel = document.querySelector('[data-testid="effects-panel"]'); const hints = panel?.querySelectorAll('.fx-norm-status'); const editors = panel?.querySelectorAll('[data-testid="normalization-controls"], [aria-label="启用音量归一化"], [aria-label="归一化依据"], [aria-label="归一化前置增益"], .normalization-controls'); return Boolean(panel && hints?.length === 1 && hints[0].textContent.trim() === '音量归一化已开启' && editors?.length === 0 && !panel.textContent.includes('ReplayGain') && !panel.textContent.includes('R128')); })()`,
+      "normalization: effects did not show exactly one read-only enabled hint after settings closed",
+    );
+    await evalJs(
+      `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
+    );
+    await assert(
+      `!document.querySelector('[data-testid="effects-panel"]')`,
+      "normalization: final Escape did not close the effects panel",
+    );
     pass(
-      "audio effects: player-bar entry, preset selection, enable, keyboard EQ editing, narrow viewport and Escape dismissal",
+      "audio effects: preset/EQ keyboard path, 11 narrow EQ ranges, no normalization editor, settings-to-hint synchronization and Escape dismissal",
     );
   } catch (e) {
     abort("audio effects UI", e);

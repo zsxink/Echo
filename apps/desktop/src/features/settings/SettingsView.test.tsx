@@ -31,6 +31,10 @@ function renderSettings(onClose: () => void = () => undefined) {
 
 beforeEach(() => {
   localStorage.clear();
+  mocks.setInvoke("get_loudness_normalization", {
+    preference: { schemaVersion: 1, enabled: false, mode: "track", preampDb: 0 },
+    runtime: { gainDb: 0, status: "disabled", reason: null },
+  });
   mocks.setInvoke("get_close_behavior", "exit");
   mocks.setInvoke("library_status", {
     configured: true,
@@ -113,6 +117,45 @@ beforeEach(() => {
   });
 });
 
+describe("SettingsView normalization", () => {
+  it("owns the only full editor on the general panel and rereads it after remounting", async () => {
+    const enabled = {
+      preference: { schemaVersion: 1, enabled: true, mode: "track", preampDb: 0 },
+      runtime: { gainDb: 0, status: "noTags", reason: null },
+    };
+    mocks.setInvoke("set_loudness_normalization", enabled);
+    const invocationSpy = vi.mocked(invoke);
+    const previousReads = invocationSpy.mock.calls.filter(
+      ([command]) => command === "get_loudness_normalization",
+    ).length;
+    renderSettings();
+
+    const group = screen.getByTestId("normalization-controls");
+    expect(group).toHaveClass("group-card", "normalization-settings");
+    expect(group.closest('[role="tabpanel"]')).toHaveAttribute("id", "settings-panel-general");
+    expect(document.querySelectorAll('[data-testid="normalization-controls"]')).toHaveLength(1);
+    const toggle = screen.getByRole("switch", { name: "启用音量归一化" });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+    expect(invoke).toHaveBeenCalledWith("set_loudness_normalization", {
+      preference: { schemaVersion: 1, enabled: true, mode: "track", preampDb: 0 },
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "外观" }));
+    expect(screen.queryByTestId("normalization-controls")).not.toBeInTheDocument();
+    mocks.setInvoke("get_loudness_normalization", enabled);
+    fireEvent.click(screen.getByRole("tab", { name: "通用" }));
+    const remounted = screen.getByRole("switch", { name: "启用音量归一化" });
+    await waitFor(() => expect(remounted).toHaveAttribute("aria-checked", "true"));
+    expect(document.querySelectorAll('[data-testid="normalization-controls"]')).toHaveLength(1);
+    expect(
+      invocationSpy.mock.calls.filter(([command]) => command === "get_loudness_normalization")
+        .length - previousReads,
+    ).toBe(2);
+  });
+});
+
 describe("SettingsView close behavior", () => {
   it("shows the persisted exit preference instead of the background default", async () => {
     renderSettings();
@@ -144,8 +187,8 @@ describe("SettingsView library rescan", () => {
       ([command]) => command === "start_scan",
     );
     expect(scanCall).toEqual(["start_scan", { root: "root-1" }]);
-    expect(screen.getByRole("status")).toHaveTextContent("音乐库已重新扫描");
-    expect(screen.getByRole("status")).toHaveClass("settings-note", "is-success");
+    const completion = screen.getByText("音乐库已重新扫描，封面和歌词信息已读取");
+    expect(completion).toHaveClass("settings-note", "is-success");
   });
 
   it("shows individual scan diagnostics from settings", async () => {

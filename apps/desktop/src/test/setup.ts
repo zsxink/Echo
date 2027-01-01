@@ -35,10 +35,16 @@ const tauriCore = {
       if (typeof value === "function") return (value as () => unknown)();
       return value;
     }
-    // Default: `library_status` reports unconfigured (shows the choose-root
-    // view); other commands reject so tests must opt into a value.
+    // Stable shell reads have explicit defaults; other commands reject so tests
+    // must opt into a value.
     if (command === "library_status") {
       return { configured: false, readOnly: false, unavailable: false, scanning: false };
+    }
+    if (command === "get_loudness_normalization") {
+      return {
+        preference: { schemaVersion: 1, enabled: false, mode: "track", preampDb: 0 },
+        runtime: { gainDb: 0, status: "disabled", reason: null },
+      };
     }
     // The frontend-ready signal fires on every App mount from the same effect
     // that registers the file-open listener (deliver-file-opens-after-
@@ -107,4 +113,6 @@ afterEach(async () => {
   // one renders.
   const { resetLibraryState } = await import("../features/library");
   resetLibraryState();
+  const { normalizationStore } = await import("../features/player/normalizationStore");
+  normalizationStore.reset();
 });

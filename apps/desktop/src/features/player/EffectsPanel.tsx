@@ -12,7 +12,7 @@ import { Icon } from "../../app/Icon";
 import { playerStore, useAudioEffects, usePlayerUi } from "../../player/playerStore";
 import type { EffectsSnapshotDto, EqCurve } from "../../ipc/ipc-types.generated";
 import { EffectsDialog, type EffectsDialogAction } from "./EffectsDialog";
-import { NormalizationControls } from "./NormalizationControls";
+import { normalizationStore, useNormalization } from "./normalizationStore";
 import { EffectsPresets } from "./EffectsPresets";
 import { EqualizerEditor } from "./EqualizerEditor";
 import { NEUTRAL_CURVE } from "./eqCurve";
@@ -39,6 +39,7 @@ function effectsStatus(effects: EffectsSnapshotDto): string {
 export function EffectsPanel() {
   const ui = usePlayerUi();
   const effects = useAudioEffects();
+  const normalization = useNormalization();
   const container = useRef<HTMLElement>(null);
   const [dialog, setDialog] = useState<EffectsDialogAction | null>(null);
   const [error, setError] = useState<{
@@ -56,6 +57,10 @@ export function EffectsPanel() {
     onClose: () => playerStore.setEffectsOpen(false),
     nonModal: true,
   });
+
+  useEffect(() => {
+    if (ui.effectsOpen) void normalizationStore.refresh();
+  }, [ui.effectsOpen]);
 
   useEffect(() => {
     if (!ui.effectsOpen) return;
@@ -315,7 +320,11 @@ export function EffectsPanel() {
             </div>
           )}
         </div>
-        <NormalizationControls />
+        {normalization.readStatus === "ready" && normalization.snapshot?.preference.enabled ? (
+          <p className="fx-norm-status" role="status">
+            音量归一化已开启
+          </p>
+        ) : null}
         <span className="sr-only" aria-live="polite">
           {announcement}
         </span>
