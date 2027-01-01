@@ -23,6 +23,7 @@ import { detectPlatform } from "../../app/platform";
 import { invalidateCovers } from "../../app/coverArt";
 import { Icon } from "../../app/Icon";
 import { LibraryRecoveryStatus } from "./LibraryRecoveryStatus";
+import { AppearanceSettings } from "./appearance/AppearanceSettings";
 import { OverlayTier, useFocusTrap, useOverlay } from "../../app/overlays";
 import type { CloseBehavior } from "../../ipc/ipc-types.generated";
 import { invalidateLibrary, ScanReportDialog } from "../library";
@@ -33,6 +34,7 @@ import type { ScanIssueDto } from "../../ipc/ipc-types.generated";
 
 const SETTINGS_MODULES = [
   { id: "general", label: "通用", icon: "sliders" },
+  { id: "appearance", label: "外观", icon: "note" },
   { id: "sync", label: "同步", icon: "sync" },
   { id: "shortcuts", label: "快捷键", icon: "keyboard" },
   { id: "about", label: "关于", icon: "info" },
@@ -449,6 +451,17 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
                       </div>
                     ) : null}
                   </section>
+                </section>
+              ) : null}
+              {activeModule === "appearance" ? (
+                <section
+                  className="settings-module"
+                  id="settings-panel-appearance"
+                  role="tabpanel"
+                  aria-labelledby="settings-tab-appearance"
+                  tabIndex={0}
+                >
+                  <AppearanceSettings />
                 </section>
               ) : null}
               {activeModule === "shortcuts" ? (

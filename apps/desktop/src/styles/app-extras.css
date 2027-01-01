@@ -490,6 +490,26 @@ body.player-mode-open .dock-panel {
   user-select: text;
 }
 
+/* React radio semantics reuse the prototype's aria-pressed theme-card treatment. */
+.theme-choice {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.theme-choice .theme-card {
+  width: 100%;
+}
+.theme-card[aria-checked="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 12%, transparent);
+}
+.theme-card:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+.theme-preview-toggle {
+  align-self: flex-end;
+}
+
 /* Current settings and dialog state that the new prototype does not own yet. */
 .settings-section {
   min-width: 0;
