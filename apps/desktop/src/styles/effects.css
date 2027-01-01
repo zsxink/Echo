@@ -1,6 +1,5 @@
 /* Live audio-effects state that the generated prototype declarations do not own. */
-#effects-panel .fx-head,
-#effects-panel .normalization-controls {
+#effects-panel .fx-head {
   flex: none;
 }
 #effects-panel .fx-body {
@@ -120,7 +119,7 @@
   flex: none;
 }
 
-/* The existing immersive trigger is migrated with its host in a later task. */
+/* Immersive effects trigger beside the focus and collapse controls. */
 .effects-trigger-immersive {
   position: absolute;
   top: var(--space-6);
@@ -151,101 +150,6 @@
   line-height: 1.6;
 }
 
-/* Legacy floating normalization editor; unused-style cleanup belongs to task 8.3. */
-.normalization-controls {
-  border-top: 1px solid var(--border-soft);
-  padding: var(--space-3) var(--space-4) var(--space-4);
-  display: grid;
-  gap: var(--space-2);
-}
-.normalization-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-.normalization-head h3 {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-.normalization-note,
-.normalization-status {
-  margin: 0;
-  font-size: var(--text-xs);
-  line-height: 1.5;
-  color: var(--muted);
-}
-.normalization-row {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-  font-size: var(--text-xs);
-}
-.normalization-row select,
-.normalization-row input[type="range"] {
-  width: 100%;
-  min-width: 0;
-}
-.normalization-error {
-  margin: 0;
-  color: var(--danger-fg);
-  font-size: var(--text-xs);
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.normalization-controls .effect-toggle {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  color: var(--fg-2);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.normalization-controls .effect-toggle input {
-  position: relative;
-  width: 34px;
-  height: 18px;
-  margin: 0;
-  appearance: none;
-  border: 1px solid var(--border);
-  border-radius: 99px;
-  background: var(--surface);
-  cursor: pointer;
-  transition:
-    background var(--motion-fast) var(--ease-standard),
-    border-color var(--motion-fast) var(--ease-standard);
-}
-.normalization-controls .effect-toggle input::before {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--muted);
-  content: "";
-  transition:
-    transform var(--motion-fast) var(--ease-standard),
-    background var(--motion-fast) var(--ease-standard);
-}
-.normalization-controls .effect-toggle input:checked {
-  border-color: var(--accent-strong);
-  background: var(--accent-strong);
-}
-.normalization-controls .effect-toggle input:checked::before {
-  transform: translateX(16px);
-  background: var(--accent-on);
-}
-.normalization-controls .effect-toggle input:disabled {
-  cursor: not-allowed;
-  opacity: 0.48;
-}
-
 @media (max-width: 760px) {
   .effects-trigger-immersive {
     top: var(--space-4);
@@ -255,8 +159,7 @@
 @media (prefers-reduced-motion: reduce) {
   #effects-panel,
   #effects-panel *,
-  .effects-trigger-immersive,
-  .normalization-controls * {
+  .effects-trigger-immersive {
     animation: none !important;
     transition: none !important;
   }

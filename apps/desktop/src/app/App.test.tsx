@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FILE_OPEN_REQUEST } from "../ipc/ipc-types.generated";
 import { App } from "./App";
 
-// SHELL-IMP 用例预设 platform=windows 让标题栏条渲染，WindowControls 会随之
+// SHELL-IMP 用例预设 platform=windows 覆盖自绘窗口控件，WindowControls 会
 // 挂载并经 bridge 查询窗口最大化状态；jsdom 没有 Tauri 内部对象，与
 // WindowControls.test.tsx 同法在模块边界 mock 掉 window API。
 vi.mock("@tauri-apps/api/window", () => ({
@@ -636,20 +636,20 @@ describe("共享资料库工具区导入与顶栏设置入口 (SHELL-IMP)", () =
     const workspace = screen.getByTestId("workspace");
     const topbar = screen.getByTestId("workspace-topbar");
     expect(workspace.firstElementChild).toBe(topbar);
-    expect(topbar.querySelectorAll('[data-testid="search-input"]')).toHaveLength(1);
+    const searchInput = screen.getByTestId("search-input");
+    const settingsButton = screen.getByTestId("topbar-settings");
+    expect(topbar).toContainElement(searchInput);
+    expect(topbar).toContainElement(settingsButton);
+    expect(settingsButton).toHaveAccessibleName("设置");
     expect(topbar.querySelectorAll("kbd")).toHaveLength(0);
     expect(topbar.querySelector('[data-testid="import-button"]')).toBeNull();
-    expect(topbar.querySelector(".titlebar-actions")).toBeNull();
     expect(
       Array.from(topbar.querySelectorAll("button")).map((button) =>
         button.getAttribute("data-testid"),
       ),
     ).toEqual(["sidebar-toggle", "topbar-settings"]);
     expect(
-      screen
-        .getByTestId("search-input")
-        .compareDocumentPosition(screen.getByTestId("topbar-settings")) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
+      searchInput.compareDocumentPosition(settingsButton) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 

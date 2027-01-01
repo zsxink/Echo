@@ -5,7 +5,7 @@
  * element for element:
  *
  *   div.app
- *     aside.sidebar  品牌区 / 音乐库导航 / 歌单导航 / 应用工具区
+ *     aside.sidebar  品牌区 / 音乐库导航 / 歌单导航
  *     button.sidebar-scrim
  *     section.workspace        ← shared `header.topbar` + routed
  *                                `main.content` in this column

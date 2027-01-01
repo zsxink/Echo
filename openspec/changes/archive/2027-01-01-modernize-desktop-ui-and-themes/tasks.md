@@ -56,13 +56,13 @@
 
 - [x] 8.1 将同步首页改为 LAN/ObjectStore 概览卡和单实例详情弹窗，保留原状态投影与全部操作；运行 `pnpm --dir apps/desktop test -- src/features/sync/ src/features/settings/SettingsView.test.tsx`，验证一次只挂载一个详情、订阅释放、危险确认和 Escape 后焦点回卡。
 - [x] 8.2 将完整 `NormalizationControls` 迁入设置通用页并从 `EffectsPanel` 删除归一化说明和编辑控件，保留 preamp、当前曲目状态、错误和重试；开启时音效浮层仅显示“音量归一化已开启”；运行 `pnpm --dir apps/desktop test -- src/features/player/NormalizationControls.test.tsx src/features/player/EffectsPanel.test.tsx src/features/settings/SettingsView.test.tsx` 与既有归一化 Rust 测试。
-- [ ] 8.3 删除 `TitlebarActions`、旧同步页签、旧主题/样式、无消费者导出和失效测试替身，更新组件注释中的旧品牌区、三主题、深色单一沉浸描述；运行引用搜索、`pnpm --dir apps/desktop lint` 和 `pnpm --dir apps/desktop typecheck`，确认无旧路径或编辑功能残留。
-- [ ] 8.4 对设置及嵌套弹窗执行完整键盘/辅助技术回归，覆盖主题保存失败、同步详情、归一化失败、窄屏和系统减少动画；运行 `pnpm --dir apps/desktop test -- src/app/overlays.test.tsx src/app/accessibility.test.tsx src/features/settings/ src/features/sync/`。
+- [x] 8.3 删除 `TitlebarActions`、旧同步页签、旧主题/样式、无消费者导出和失效测试替身，更新组件注释中的旧品牌区、三主题、深色单一沉浸描述；运行引用搜索、`pnpm --dir apps/desktop lint` 和 `pnpm --dir apps/desktop typecheck`，确认无旧路径或编辑功能残留。
+- [x] 8.4 对设置及嵌套弹窗执行完整键盘/辅助技术回归，覆盖主题保存失败、同步详情、归一化失败、窄屏和系统减少动画；运行 `pnpm --dir apps/desktop test -- src/app/overlays.test.tsx src/app/accessibility.test.tsx src/features/settings/ src/features/sync/`。
 
 ## 9. 文档、场景登记与完整验收
 
-- [ ] 9.1 更新 `docs/PRODUCT.md`、`docs/DESIGN.md`、`docs/ROADMAP.md`、`docs/interface-terminology.md` 和相关验收文档，将视觉事实来源、双内置主题、工作区顶栏、同步概览、归一化入口和本机选择边界改为新行为，并链接 `docs/theme-customization.md`；运行旧术语引用检查并核对文档命令。
-- [ ] 9.2 通过 OpenSpec 同步流程把五个 delta 合入主规格，运行 `pnpm exec openspec validate modernize-desktop-ui-and-themes --strict` 与 `pnpm exec openspec validate --archived`，确认原 change 的沉浸 delta 未重复合入且新 `appearance-themes` Purpose 完整。
+- [x] 9.1 更新 `docs/PRODUCT.md`、`docs/DESIGN.md`、`docs/ROADMAP.md`、`docs/interface-terminology.md` 和相关验收文档，将视觉事实来源、双内置主题、工作区顶栏、同步概览、归一化入口和本机选择边界改为新行为，并链接 `docs/theme-customization.md`；运行旧术语引用检查并核对文档命令。
+- [x] 9.2 通过 OpenSpec 同步流程把五个 delta 合入主规格，运行 `pnpm exec openspec validate modernize-desktop-ui-and-themes --strict` 与 `pnpm exec openspec validate --archived`，确认原 change 的沉浸 delta 未重复合入且新 `appearance-themes` Purpose 完整。
 - [ ] 9.3 为新增/修改场景更新 `scripts/verify/scenario-commands.mjs`，运行 `node scripts/verify/gen-scenario-manifests.mjs --write` 生成 manifest/YAML 并同步 `docs/traceability.md`；随后运行 `node scripts/verify/reconcile-scenarios.mjs`、`node scripts/verify/validate-scenario-commands.mjs`、`node scripts/verify/check-scenario-churn.mjs`，确认三方一致且命令有效。
 - [ ] 9.4 执行前端完整门禁：`pnpm --dir apps/desktop format:check`、`pnpm --dir apps/desktop lint`、`pnpm --dir apps/desktop typecheck`、`pnpm --dir apps/desktop test`、`pnpm --dir apps/desktop build`、`pnpm --dir apps/desktop test:e2e`，全部通过后检查生成物无意外漂移。
 - [ ] 9.5 执行 Rust 与生成链门禁：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-targets`、`node scripts/verify/checks/prototype-css-drift.mjs`、`node scripts/verify/checks/theme-docs.mjs`、`pnpm verify:frontend-fresh`，确认 IPC、原型和文档示例一致。

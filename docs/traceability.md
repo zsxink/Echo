@@ -5,7 +5,35 @@
 - 本表逐项覆盖 specs 中的全部 Scenario；稳定 ID 不得复用，标题调整时保留原 ID。
 - 场景 ID 由 spec 标题派生；每行必须给出可执行验收命令，且该场景在 `scripts/verify/scenario-commands.mjs` 的 `SCENARIOS` 中声明非空 `evidence`（命令可执行 + 证据可观测）。人工举证由 `docs/native-attestation-playbook.md` 与 `artifacts/native-attestations/<ID>.log` 承担，字段与判定见 `check-native-attestation.mjs`。
 - 每行给出实际验收命令。`pnpm verify:scenario -- --all` 必须比较 specs、此表与场景清单的 ID 集合完全相等，并逐项执行；命令按域聚合后逐条断言 evidence 目标在输出中被观测到，缺失、重复、无命令、无证据、证据未观测或失败均返回非零。
-- 当前基线：170 个 Requirement，718 个 Scenario（#222 自动维护索引损坏修复新增 6 个 Requirement / 38 个 Scenario（LD-R19–LD-R22、PLL-R08–PLL-R09）；#168 沉浸式播放器展开后歌词定位新增 1 个 Requirement / 5 个 Scenario；#85 沉浸式播放器显隐与歌词专注过渡新增 1 个 Requirement / 5 个 Scenario；#162 Rust 全量复核新增 9 个 Scenario（LL-R01-S06、LL-R02-S08、LL-R03-S06/S07、LL-R05-S03、LL-R07-S05、LL-R08-S04、LD-R06-S03、DP-R01-S04）；#118 歌曲行歌手/专辑链接新增 1 个 Requirement / 6 个 Scenario，壳层导航目标新增 1 个 Requirement / 4 个 Scenario，播放栏与沉浸式播放器各新增 1 个 Scenario；#152 收藏同步投影新增 1 个 Requirement / 6 个 Scenario；#117 窗口文件投放新增 3 个 Requirement / 23 个 Scenario；0.1.0 归档后含 sync-foundation 6、原生对话框 5、导航计数 8、歌单搜索/定位/导入入口 24、三平台许可证齐全 1、平台播放后端缺失 1、歌单新建焦点 2、macOS 原生应用菜单 9、封面缩略图档位与首访非阻塞 2、播放快照分层下发 16、封面载荷受控与预览回收 9、内嵌封面解码与 MIME 约束 5、封面原件内容真实性校验 8、封面选图预览受控缩略图 5；#192 局域网同步非阻塞化在 `library-durability` 新增 1 个 Requirement / 9 个 Scenario；make-lan-sync-non-blocking 归档补充「退出等待有上限」、LD-14、LD-15 共 3 个 Requirement / 10 个 Scenario；compact-operation-receipts 新增 1 个 Requirement / 4 个 Scenario；#213 持久状态的常驻形态改为原始字节新增 1 个 Requirement / 7 个 Scenario）。`lan-library-sync` 尚未登记 area 前缀，其场景不计入本基线，也不参与 `reconcile-scenarios.mjs` 的三方对账；`object-store-library-sync` 已同步到正式规格 `openspec/specs/object-store-library-sync/spec.md`（10 Requirement / 70 Scenario），尚未登记 area 前缀，其场景不计入本基线，也不参与 `reconcile-scenarios.mjs` 的三方对账，按该 change 的任务 OS-01–OS-10 与 6.1–6.6 验证。见[对象存储同步场景追溯](../openspec/changes/archive/2026-12-26-design-object-store-library-sync/notes/object-store-scenario-traceability.md)。Requirement 计数只用于审计，不再用整行继承代替场景映射。
+- 当前基线：183 个 Requirement，759 个 Scenario（modernize-desktop-ui-and-themes 新增 13 个 Requirement / 41 个 Scenario（AT-R01–AT-R07、DAS-R31、IL-R13–IL-R17）；#222 自动维护索引损坏修复新增 6 个 Requirement / 38 个 Scenario（LD-R19–LD-R22、PLL-R08–PLL-R09）；#168 沉浸式播放器展开后歌词定位新增 1 个 Requirement / 5 个 Scenario；#85 沉浸式播放器显隐与歌词专注过渡新增 1 个 Requirement / 5 个 Scenario；#162 Rust 全量复核新增 9 个 Scenario（LL-R01-S06、LL-R02-S08、LL-R03-S06/S07、LL-R05-S03、LL-R07-S05、LL-R08-S04、LD-R06-S03、DP-R01-S04）；#118 歌曲行歌手/专辑链接新增 1 个 Requirement / 6 个 Scenario，壳层导航目标新增 1 个 Requirement / 4 个 Scenario，播放栏与沉浸式播放器各新增 1 个 Scenario；#152 收藏同步投影新增 1 个 Requirement / 6 个 Scenario；#117 窗口文件投放新增 3 个 Requirement / 23 个 Scenario；0.1.0 归档后含 sync-foundation 6、原生对话框 5、导航计数 8、歌单搜索/定位/导入入口 24、三平台许可证齐全 1、平台播放后端缺失 1、歌单新建焦点 2、macOS 原生应用菜单 9、封面缩略图档位与首访非阻塞 2、播放快照分层下发 16、封面载荷受控与预览回收 9、内嵌封面解码与 MIME 约束 5、封面原件内容真实性校验 8、封面选图预览受控缩略图 5；#192 局域网同步非阻塞化在 `library-durability` 新增 1 个 Requirement / 9 个 Scenario；make-lan-sync-non-blocking 归档补充「退出等待有上限」、LD-14、LD-15 共 3 个 Requirement / 10 个 Scenario；compact-operation-receipts 新增 1 个 Requirement / 4 个 Scenario；#213 持久状态的常驻形态改为原始字节新增 1 个 Requirement / 7 个 Scenario）。`lan-library-sync` 尚未登记 area 前缀，其场景不计入本基线，也不参与 `reconcile-scenarios.mjs` 的三方对账；`object-store-library-sync` 已同步到正式规格 `openspec/specs/object-store-library-sync/spec.md`（10 Requirement / 70 Scenario），尚未登记 area 前缀，其场景不计入本基线，也不参与 `reconcile-scenarios.mjs` 的三方对账，按该 change 的任务 OS-01–OS-10 与 6.1–6.6 验证。见[对象存储同步场景追溯](../openspec/changes/archive/2026-12-26-design-object-store-library-sync/notes/object-store-scenario-traceability.md)。Requirement 计数只用于审计，不再用整行继承代替场景映射。
+
+## appearance-themes
+
+| Scenario ID | Requirement | Scenario | 任务 | 测试层 | 实际验收命令 |
+|---|---|---|---|---|---|
+| AT-R01-S01 | 内置双主题与旧主题升级 | 首次启动使用默认主题 | 9.1–9.8 | React | `pnpm verify:scenario -- AT-R01-S01` |
+| AT-R01-S02 | 内置双主题与旧主题升级 | 选择方寸律动 | 9.1–9.8 | React | `pnpm verify:scenario -- AT-R01-S02` |
+| AT-R01-S03 | 内置双主题与旧主题升级 | 旧主题值升级 | 9.1–9.8 | React | `pnpm verify:scenario -- AT-R01-S03` |
+| AT-R01-S04 | 内置双主题与旧主题升级 | 内置主题不可被覆盖 | 9.1–9.8 | React | `pnpm verify:scenario -- AT-R01-S04` |
+| AT-R02-S01 | 声明式主题定义必须驱动全部视觉表面 | 切换主题立即生效 | 9.1–9.8 | React | `pnpm verify:scenario -- AT-R02-S01` |
+| AT-R02-S02 | 声明式主题定义必须驱动全部视觉表面 | 组件共享语义定义 | 9.1–9.8 | React | `pnpm verify:scenario -- AT-R02-S02` |
+| AT-R02-S03 | 声明式主题定义必须驱动全部视觉表面 | 封面取色失败 | 9.1–9.8 | React | `pnpm verify:scenario -- AT-R02-S03` |
+| AT-R03-S01 | 沉浸背景风格必须作为独立本机偏好 | 默认背景风格 | 9.1–9.8 | React | `pnpm verify:scenario -- AT-R03-S01` |
+| AT-R03-S02 | 沉浸背景风格必须作为独立本机偏好 | 切换深邃背景 | 9.1–9.8 | React | `pnpm verify:scenario -- AT-R03-S02` |
+| AT-R03-S03 | 沉浸背景风格必须作为独立本机偏好 | 重启恢复背景风格 | 9.1–9.8 | React | `pnpm verify:scenario -- AT-R03-S03` |
+| AT-R04-S01 | 主题选择必须在本机持久化并安全恢复 | 重启恢复方寸律动 | 9.1–9.8 | React | `pnpm verify:scenario -- AT-R04-S01` |
+| AT-R04-S02 | 主题选择必须在本机持久化并安全恢复 | 未知主题 ID | 9.1–9.8 | React | `pnpm verify:scenario -- AT-R04-S02` |
+| AT-R04-S03 | 主题选择必须在本机持久化并安全恢复 | 未来版本外观偏好 | 9.1–9.8 | React | `pnpm verify:scenario -- AT-R04-S03` |
+| AT-R04-S04 | 主题选择必须在本机持久化并安全恢复 | 音乐库与同步隔离 | 9.1–9.8 | React | `pnpm verify:scenario -- AT-R04-S04` |
+| AT-R05-S01 | 主题可读性与产品语义必须受保护 | 不同封面下的文字可读性 | 9.1–9.8 | Gate | `pnpm verify:scenario -- AT-R05-S01` |
+| AT-R05-S02 | 主题可读性与产品语义必须受保护 | 语义状态跨主题 | 9.1–9.8 | Gate | `pnpm verify:scenario -- AT-R05-S02` |
+| AT-R05-S03 | 主题可读性与产品语义必须受保护 | 系统减少动画 | 9.1–9.8 | Gate | `pnpm verify:scenario -- AT-R05-S03` |
+| AT-R06-S01 | 主题定制说明必须支持后续声明式扩展 | 查阅主题结构 | 9.1–9.8 | Gate | `pnpm verify:scenario -- AT-R06-S01` |
+| AT-R06-S02 | 主题定制说明必须支持后续声明式扩展 | 按文档验证新主题 | 9.1–9.8 | Gate | `pnpm verify:scenario -- AT-R06-S02` |
+| AT-R06-S03 | 主题定制说明必须支持后续声明式扩展 | 文档与实现同步 | 9.1–9.8 | Gate | `pnpm verify:scenario -- AT-R06-S03` |
+| AT-R07-S01 | 本期主题操作仅限内置选择 | 查看外观设置 | 9.1–9.8 | React | `pnpm verify:scenario -- AT-R07-S01` |
+| AT-R07-S02 | 本期主题操作仅限内置选择 | 检查主题相关系统权限 | 9.1–9.8 | Gate | `pnpm verify:scenario -- AT-R07-S02` |
+| AT-R07-S03 | 本期主题操作仅限内置选择 | 后续编辑能力入口 | 9.1–9.8 | Gate | `pnpm verify:scenario -- AT-R07-S03` |
 
 ## ci-release-pipeline
 

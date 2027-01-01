@@ -1,6 +1,6 @@
 // Scenario → executable-command + evidence map for the 0.1.0 gate (task 13.9).
 //
-// 621 scenarios (spec-derived id set). A scenario's command is aggregated by
+// 759 scenarios (spec-derived id set). A scenario's command is aggregated by
 // domain; `evidence` names the tests/files the scenario actually depends on,
 // and run-scenario.mjs asserts each target was observed in the command output.
 // `manifest.json.scenarios[]` is generated from this table
@@ -24,6 +24,30 @@ const node = (target) => ({ kind: "node", target });
 const attest = (target) => ({ kind: "attestation", target });
 
 export const SCENARIOS = {
+  // appearance-themes
+"AT-R01-S01": { command: VITEST_ALL, evidence: [vitest("src/features/settings/appearance/AppearanceProvider.test.tsx"), vitest("src/features/settings/themes/registry.test.ts")], },
+"AT-R01-S02": { command: VITEST_ALL, evidence: [vitest("src/features/settings/appearance/AppearanceSettings.test.tsx")], },
+"AT-R01-S03": { command: VITEST_ALL, evidence: [vitest("src/features/settings/appearance/appearance.test.ts"), vitest("src/features/settings/appearance/AppearanceProvider.test.tsx")], },
+"AT-R01-S04": { command: VITEST_ALL, evidence: [vitest("src/features/settings/appearance/AppearanceSettings.test.tsx")], },
+"AT-R02-S01": { command: VITEST_ALL, evidence: [vitest("src/features/settings/appearance/AppearanceSettings.test.tsx"), vitest("src/features/settings/appearance/AppearanceProvider.test.tsx")], },
+"AT-R02-S02": { command: VITEST_ALL, evidence: [vitest("src/features/settings/themes/registry.test.ts")], },
+"AT-R02-S03": { command: VITEST_ALL, evidence: [vitest("src/features/player/useArtworkTint.test.tsx"), vitest("src/features/player/PlayerBackground.test.tsx")], },
+"AT-R03-S01": { command: VITEST_ALL, evidence: [vitest("src/features/settings/appearance/ImmersiveBackgroundSettings.test.tsx"), vitest("src/features/player/PlayerBackground.test.tsx")], },
+"AT-R03-S02": { command: VITEST_ALL, evidence: [vitest("src/features/settings/appearance/ImmersiveBackgroundSettings.test.tsx"), vitest("src/features/player/PlayerBackground.test.tsx")], },
+"AT-R03-S03": { command: VITEST_ALL, evidence: [vitest("src/features/settings/appearance/AppearanceProvider.test.tsx")], },
+"AT-R04-S01": { command: VITEST_ALL, evidence: [vitest("src/features/settings/appearance/AppearanceProvider.test.tsx")], },
+"AT-R04-S02": { command: VITEST_ALL, evidence: [vitest("src/features/settings/appearance/AppearanceProvider.test.tsx"), vitest("src/features/settings/appearance/appearance.test.ts")], },
+"AT-R04-S03": { command: VITEST_ALL, evidence: [vitest("src/features/settings/appearance/appearance.test.ts")], },
+"AT-R04-S04": { command: VITEST_ALL, evidence: [vitest("src/features/settings/appearance/appearance.test.ts")], },
+"AT-R05-S01": { command: "node scripts/verify/checks/task-12.4.mjs --static-only", evidence: [node("scripts/verify/checks/task-12.4.mjs")], },
+"AT-R05-S02": { command: "node scripts/verify/checks/task-12.4.mjs --static-only", evidence: [node("scripts/verify/checks/task-12.4.mjs")], },
+"AT-R05-S03": { command: "node scripts/verify/checks/task-12.4.mjs --static-only", evidence: [node("scripts/verify/checks/task-12.4.mjs")], },
+"AT-R06-S01": { command: "node scripts/verify/checks/theme-docs.mjs", evidence: [node("scripts/verify/checks/theme-docs.mjs")], },
+"AT-R06-S02": { command: "node scripts/verify/checks/theme-docs.mjs", evidence: [node("scripts/verify/checks/theme-docs.mjs")], },
+"AT-R06-S03": { command: "node scripts/verify/checks/theme-docs.mjs", evidence: [node("scripts/verify/checks/theme-docs.mjs")], },
+"AT-R07-S01": { command: VITEST_ALL, evidence: [vitest("src/features/settings/appearance/AppearanceSettings.test.tsx")], },
+"AT-R07-S02": { command: "node scripts/verify/checks/file-drop-config.mjs && node scripts/verify/checks/theme-docs.mjs", evidence: [node("scripts/verify/checks/file-drop-config.mjs"), node("scripts/verify/checks/theme-docs.mjs")], },
+"AT-R07-S03": { command: "node scripts/verify/checks/theme-docs.mjs", evidence: [node("scripts/verify/checks/theme-docs.mjs")], },
   // library-durability
 "LD-R01-S01": { command: CORE_ALL, evidence: [rust("library_durability_refused_commit_leaves_every_wired_entrypoint_untouched")], },
 "LD-R01-S02": { command: CORE_ALL, evidence: [rust("library_durability_retry_projection_failure_keeps_original_identity")], },
@@ -433,6 +457,22 @@ export const SCENARIOS = {
 "IL-R12-S03": { command: VITEST_ALL, evidence: [vitest("src/features/player/LyricsColumn.test.tsx", "ignores lyrics that arrive during the entry and aligns them once geometry settles")], },
 "IL-R12-S04": { command: VITEST_ALL, evidence: [vitest("src/features/player/LyricsColumn.test.tsx", "realigns after a track change without keeping the old scroll"), vitest("src/features/player/LyricsColumn.test.tsx", "realigns when returning from 歌词专注阅读"), vitest("src/features/player/LyricsColumn.test.tsx", "writes nothing while closing and realigns after an interrupted exit settles")], },
 "IL-R12-S05": { command: VITEST_ALL, evidence: [vitest("src/features/player/LyricsColumn.test.tsx", "aligns on the first frame under prefers-reduced-motion"), vitest("src/features/player/useImmersiveTransition.test.tsx", "settles immediately under prefers-reduced-motion")], },
+"IL-R13-S01": { command: VITEST_ALL, evidence: [vitest("src/features/player/ImmersivePlayer.test.tsx"), vitest("src/features/player/useLyricsStartOffset.test.tsx")], },
+"IL-R13-S02": { command: VITEST_ALL, evidence: [vitest("src/features/player/ImmersivePlayer.test.tsx"), vitest("src/features/player/PlayerBackground.test.tsx")], },
+"IL-R13-S03": { command: VITEST_ALL, evidence: [vitest("src/features/player/lyricVisualStyles.test.ts"), vitest("src/features/player/useLyricsStartOffset.test.tsx")], },
+"IL-R13-S04": { command: VITEST_ALL, evidence: [vitest("src/features/player/useImmersiveCoverFlip.test.tsx")], },
+"IL-R14-S01": { command: VITEST_ALL, evidence: [vitest("src/features/player/ImmersivePlayer.test.tsx")], },
+"IL-R14-S02": { command: VITEST_ALL, evidence: [vitest("src/features/player/ImmersivePlayer.test.tsx")], },
+"IL-R14-S03": { command: VITEST_ALL, evidence: [vitest("src/features/player/ImmersivePlayer.test.tsx")], },
+"IL-R14-S04": { command: VITEST_ALL, evidence: [vitest("src/features/player/ImmersivePlayer.test.tsx")], },
+"IL-R15-S01": { command: VITEST_ALL, evidence: [vitest("src/features/player/syncedLyricsColumn.test.tsx"), vitest("src/features/player/LyricFillController.test.ts")], },
+"IL-R15-S02": { command: VITEST_ALL, evidence: [vitest("src/features/player/LyricsColumn.test.tsx"), vitest("src/features/player/syncedLyricsColumn.test.tsx")], },
+"IL-R15-S03": { command: VITEST_ALL, evidence: [vitest("src/features/player/lyricVisualStyles.test.ts")], },
+"IL-R15-S04": { command: VITEST_ALL, evidence: [vitest("src/features/player/lyricVisualStyles.test.ts"), vitest("src/features/player/LyricsColumn.test.tsx")], },
+"IL-R16-S01": { command: VITEST_ALL, evidence: [vitest("src/features/player/PlayerBar.test.tsx")], },
+"IL-R16-S02": { command: VITEST_ALL, evidence: [vitest("src/features/player/PlayerBar.test.tsx")], },
+"IL-R17-S01": { command: VITEST_ALL, evidence: [vitest("src/features/player/ImmersivePlayer.test.tsx")], },
+"IL-R17-S02": { command: VITEST_ALL, evidence: [vitest("src/features/player/ImmersivePlayer.test.tsx")], },
   // library-experience
 "LE-R01-S01": { command: CORE_ALL, evidence: [rust("infrastructure::sqlite::tests::catalog_all_songs_view")], },
 "LE-R01-S02": { command: CORE_ALL, evidence: [rust("infrastructure::sqlite::tests::catalog_search_no_results")], },
@@ -815,6 +855,8 @@ export const SCENARIOS = {
 "DAS-R29-S03": { command: VITEST_ALL, evidence: [vitest("src/app/useAppShell.test.tsx", "entering a directory directly produces no source record")], },
 "DAS-R29-S04": { command: VITEST_ALL, evidence: [vitest("src/app/useAppShell.test.tsx", "returnToSource restores the recorded view and playlist")], },
 "DAS-R30-S01": { command: VITEST_ALL, evidence: [vitest("src/styles/selection.test.ts", "loads the same selection policy in both desktop windows"), vitest("src/styles/selection.test.ts", "blocks ordinary UI selection but opts editors and copyable text back in")], },
+"DAS-R31-S01": { command: "node scripts/verify/checks/prototype-css-drift.mjs", evidence: [node("scripts/verify/checks/prototype-css-drift.mjs")], },
+"DAS-R31-S02": { command: "node scripts/verify/checks/prototype-css-drift.mjs", evidence: [node("scripts/verify/checks/prototype-css-drift.mjs")], },
 "DP-R07-S05": { command: DESK_ALL, evidence: [rust("player::coordinator::tests_opened_files::opened_batch_creates_one_entry_per_path_in_order")], },
 "DP-R07-S06": { command: DESK_ALL, evidence: [rust("player::coordinator::tests_opened_files::opened_batch_mixes_library_and_temporary_in_input_order")], },
 "DP-R07-S07": { command: DESK_ALL, evidence: [rust("player::coordinator::tests_opened_files::opened_batch_replaces_the_current_queue_and_priority_lane")], },

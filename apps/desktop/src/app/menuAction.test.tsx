@@ -3,7 +3,7 @@
  *
  * 壳层把菜单里的导航/导入/搜索/设置动作以 `menu://action` 事件发给前端；
  * 播放类命令留在 Rust 侧的播放权威通道，不经这里。这些用例固定「事件 →
- * 既有前端入口」的接线：视图切换走 `selectView`、导入走品牌区同一条
+ * 既有前端入口」的接线：视图切换走 `selectView`、导入走共享资料库工具区同一条
  * `choose_and_import_files`、设置打开设置浮层、搜索聚焦当前视图的搜索框、
  * 目录切换/重扫描复用设置页的命令序列。未知动作必须是无操作。
  */
@@ -119,7 +119,7 @@ describe("menu://action dispatch", () => {
     expect(reportedViews()).not.toContain("bogus");
   });
 
-  it("runs the same import flow as the brand-area button", async () => {
+  it("runs the same import flow as the shared library toolbar button", async () => {
     await activateLibrary();
     await screen.findByText("已有歌曲");
 

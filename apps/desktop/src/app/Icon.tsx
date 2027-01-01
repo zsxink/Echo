@@ -125,7 +125,7 @@ const GLYPHS: Record<string, Glyph> = {
     ),
   },
   upload: { nodes: <path d="M12 15V3m-4 4 4-4 4 4M4 15v5h16v-5" /> },
-  // 标题栏导入入口：箭头穿入右侧门形（参考图样式），与 1.8px 线型规范一致。
+  // 共享资料库工具区导入入口：箭头穿入右侧门形，与 1.8px 线型规范一致。
   import: {
     nodes: (
       <>
@@ -135,7 +135,7 @@ const GLYPHS: Record<string, Glyph> = {
       </>
     ),
   },
-  // 标题栏设置入口：螺母形六角 + 中心圆（参考图样式）；侧边栏仍用齿轮 settings。
+  // 工作区顶栏设置入口：螺母形六角 + 中心圆；其他设置入口仍用齿轮 settings。
   settingsNut: {
     nodes: (
       <>

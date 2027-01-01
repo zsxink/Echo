@@ -163,6 +163,23 @@ function semanticTokenProblems() {
 const out = mkdtempSync(join(tmpdir(), "echo-prototype-css-"));
 let failed = false;
 try {
+  const modernPrototype = "docs/prototype/echo-modern-ui.html";
+  const tracked = spawnSync(
+    "git",
+    ["ls-files", "--error-unmatch", modernPrototype],
+    { cwd: ROOT, encoding: "utf8" },
+  );
+  if (tracked.status !== 0) {
+    failed = true;
+    process.stderr.write(
+      `FAIL prototype source: ${modernPrototype} is not tracked by Git\n${tracked.stderr}`,
+    );
+  } else {
+    process.stdout.write(
+      `ok prototype source: ${modernPrototype} is tracked by Git\n`,
+    );
+  }
+
   const run = spawnSync(
     "node",
     ["scripts/extract-prototype-css.mjs", `--out=${out}`],

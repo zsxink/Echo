@@ -32,8 +32,9 @@
 - 为一期后的歌曲编辑固化数据规则：仅保存到 Echo 使用覆盖层；写回歌曲文件会更新内嵌元数据并清除对应覆盖层。
 - 曲库浏览、搜索、排序、收藏、播放列表与歌单 CRUD。
 - 稳定的播放队列、播放控制、进度、音量和快捷键。
-- 沉浸式黑胶播放器、歌词显示与无歌词状态。
-- 主题、窗口布局和本机偏好设置。
+- 沉浸式播放器、歌词显示与无歌词状态；封面形态与排版由“黑胶沉浸”和“方寸律动”两套内置主题定义。
+- 工作区顶栏仅保留面包屑、搜索和设置，导入位于共享资料库工具区；主题、独立素白／深邃背景偏好、窗口布局和其他本机选择保存在本机，不同步到其他设备。
+- 外观不提供自定义主题编辑或导入导出；架构与后续扩展约束见 `docs/theme-customization.md`。
 - macOS 刘海播放器：带刘海屏的机型在屏幕顶边提供收缩/展开两态的迷你播放入口，与常驻播放栏共享同一播放会话；无刘海机型不创建该窗口，设置项置灰不可切换。
 
 ### 一期初始范围不包含
@@ -155,6 +156,8 @@ iOS 用户可连接同一局域网主机或远端汇聚点，完成稳定的同�
 
 - 产品范围与用户体验：[PRODUCT.md](PRODUCT.md)
 - 架构、数据模型与同步细节：[DESIGN.md](DESIGN.md)
+- 界面区域与操作术语：[interface-terminology.md](interface-terminology.md)
+- 双内置主题、背景偏好与扩展约束：[theme-customization.md](theme-customization.md)
 
 ## 0.2.0 音效与均衡器
 
@@ -162,4 +165,4 @@ P0 功能已在当前实现中交付，包括九个内置 EQ 预设与空间效�
 
 三平台实际安装包的响应、峰值、可听更新延迟、连续播放、CPU 和匹配响度 A/B 仍是发布门槛。工具、单元测试或授权不替代原生音频证据。
 
-P1（混响、导入导出含 AutoEq 适配、设备绑定）仍按独立 change 排期，不阻塞 P0 交付。响度归一化已由 `introduce-loudness-normalization` 独立 change 交付：读取内嵌标签、独立开关与偏好、复用既有前置增益节点、切歌平滑过渡，规格见 `openspec/specs/loudness-normalization/spec.md`。macOS 实际分发运行库上的持续 PCM 捕获（增益前后输出、最小链结构、压力峰值）已完成并经独立复核；Windows / Linux 真机验证延后，仍是该能力的发布门槛，证据状态见 `openspec/changes/archive/2026-11-11-introduce-loudness-normalization/native-gate.md` 与同目录 `evidence/`；工具、单元测试或 UI 回执不替代原生音频证据，也不从 macOS 继承结论。P0 详细验收见 introduce-audio-effects-equalizer。
+P1（混响、导入导出含 AutoEq 适配、设备绑定）仍按独立 change 排期，不阻塞 P0 交付。响度归一化已由 `introduce-loudness-normalization` 独立 change 交付：读取内嵌标签、独立开关与偏好、复用既有前置增益节点、切歌平滑过渡；完整编辑器位于设置通用页，音效浮层仅显示开启状态。规格见 `openspec/specs/loudness-normalization/spec.md`。macOS 实际分发运行库上的持续 PCM 捕获（增益前后输出、最小链结构、压力峰值）已完成并经独立复核；Windows / Linux 真机验证延后，仍是该能力的发布门槛，证据状态见 `openspec/changes/archive/2026-11-11-introduce-loudness-normalization/native-gate.md` 与同目录 `evidence/`；工具、单元测试或 UI 回执不替代原生音频证据，也不从 macOS 继承结论。P0 详细验收见 introduce-audio-effects-equalizer。
