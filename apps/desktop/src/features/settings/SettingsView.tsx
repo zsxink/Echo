@@ -29,8 +29,7 @@ import { OverlayTier, useFocusTrap, useOverlay } from "../../app/overlays";
 import type { CloseBehavior } from "../../ipc/ipc-types.generated";
 import { invalidateLibrary, ScanReportDialog } from "../library";
 import { useLibraryStatus } from "../workspace";
-import { LanSyncSettings } from "../sync/LanSyncSettings";
-import { ObjectStoreSyncSettings } from "../sync/ObjectStoreSyncSettings";
+import { SyncOverview } from "../sync/SyncOverview";
 import type { ScanIssueDto } from "../../ipc/ipc-types.generated";
 
 const SETTINGS_MODULES = [
@@ -40,16 +39,6 @@ const SETTINGS_MODULES = [
   { id: "shortcuts", label: "快捷键", icon: "keyboard" },
   { id: "about", label: "关于", icon: "info" },
 ] as const;
-
-/**
- * 同步模块内两种同步方式各自占一个页签：一次只挂载当前页签的设置，
- * 避免未显示的页签继续轮询或订阅状态。
- */
-const SYNC_TABS = [
-  { id: "lan", label: "局域网同步" },
-  { id: "object-store", label: "对象存储同步" },
-] as const;
-type SyncTab = (typeof SYNC_TABS)[number]["id"];
 
 const SHORTCUTS = [
   { action: "播放 / 暂停", keys: ["Space"] },
@@ -77,7 +66,7 @@ const MENU_ACCELERATORS = [
   { action: "退出 Echo", keys: ["⌘", "Q"] },
 ] as const;
 
-/** Roving tab-index keys shared by the settings module nav and sync tabs. */
+/** Roving tab-index keys for the settings module navigation. */
 function nextTabIndex(
   event: KeyboardEvent<HTMLElement>,
   currentIndex: number,
@@ -112,9 +101,6 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
   const [scanIssues, setScanIssues] = useState<readonly ScanIssueDto[]>([]);
   const [activeModule, setActiveModule] =
     useState<(typeof SETTINGS_MODULES)[number]["id"]>("general");
-  // Kept alongside `activeModule` so switching to another settings module and
-  // back retains the sync tab the user was last viewing.
-  const [activeSyncTab, setActiveSyncTab] = useState<SyncTab>("lan");
   const panelRef = useRef<HTMLElement>(null);
   const navigationRef = useRef<HTMLDivElement>(null);
   // A `Picker`-tier layer: Escape closes it before the menus beneath it, focus is
@@ -237,16 +223,6 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
     const next = SETTINGS_MODULES[nextIndex];
     setActiveModule(next.id);
     document.getElementById(`settings-tab-${next.id}`)?.focus();
-  }
-
-  function handleSyncTabKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const currentIndex = SYNC_TABS.findIndex((tab) => tab.id === activeSyncTab);
-    const nextIndex = nextTabIndex(event, currentIndex, SYNC_TABS.length);
-    if (nextIndex === null) return;
-    event.preventDefault();
-    const next = SYNC_TABS[nextIndex];
-    setActiveSyncTab(next.id);
-    document.getElementById(`sync-tab-${next.id}`)?.focus();
   }
 
   return (
@@ -531,56 +507,10 @@ export function SettingsView({ onClose }: { readonly onClose: () => void }) {
                   aria-labelledby="settings-tab-sync"
                   tabIndex={0}
                 >
-                  <header className="settings-module-head">
-                    <h2>同步</h2>
-                    <p>选择局域网同步或对象存储同步，管理配置、同步状态和冲突处理。</p>
-                  </header>
-                  <div
-                    className="sync-tabs"
-                    role="tablist"
-                    aria-label="同步方式"
-                    onKeyDown={handleSyncTabKeyDown}
-                  >
-                    {SYNC_TABS.map((tab) => (
-                      <button
-                        key={tab.id}
-                        id={`sync-tab-${tab.id}`}
-                        type="button"
-                        role="tab"
-                        className="sync-tab"
-                        aria-selected={activeSyncTab === tab.id}
-                        aria-controls={`sync-panel-${tab.id}`}
-                        tabIndex={activeSyncTab === tab.id ? 0 : -1}
-                        onClick={() => setActiveSyncTab(tab.id)}
-                      >
-                        {tab.label}
-                      </button>
-                    ))}
-                  </div>
-                  {activeSyncTab === "lan" ? (
-                    <div
-                      className="sync-tab-panel"
-                      id="sync-panel-lan"
-                      role="tabpanel"
-                      aria-labelledby="sync-tab-lan"
-                      tabIndex={0}
-                    >
-                      <LanSyncSettings
-                        libraryRoot={status.activeRoot}
-                        libraryRootPath={status.activeRootPath}
-                      />
-                    </div>
-                  ) : (
-                    <div
-                      className="sync-tab-panel"
-                      id="sync-panel-object-store"
-                      role="tabpanel"
-                      aria-labelledby="sync-tab-object-store"
-                      tabIndex={0}
-                    >
-                      <ObjectStoreSyncSettings libraryRoot={status.activeRoot} />
-                    </div>
-                  )}
+                  <SyncOverview
+                    libraryRoot={status.activeRoot}
+                    libraryRootPath={status.activeRootPath}
+                  />
                 </section>
               ) : null}
               {activeModule === "about" ? (

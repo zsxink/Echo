@@ -1,4 +1,8 @@
-import { APPEARANCE_CHANGED_EVENT, SYNC_STATUS_EVENT } from "../../ipc/ipc-types.generated";
+import {
+  APPEARANCE_CHANGED_EVENT,
+  OBJECT_STORE_SYNC_STATUS_EVENT,
+  SYNC_STATUS_EVENT,
+} from "../../ipc/ipc-types.generated";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -6,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SettingsView } from "./SettingsView";
 import { AppearanceProvider } from "./appearance";
+import { makeStatus } from "../sync/objectStoreSyncTestFixtures";
 
 const mocks = (
   globalThis as unknown as {
@@ -272,7 +277,7 @@ describe("SettingsView panel mounting", () => {
     expect(recoveryCalls()).toBe(1);
   });
 
-  it("does not accumulate sync polling timers or status subscriptions across tabs", async () => {
+  it("releases overview subscriptions and detail timers across repeated openings", async () => {
     mocks.setInvoke("sync_status", {
       ...syncStatus(),
       enabled: true,
@@ -291,19 +296,17 @@ describe("SettingsView panel mounting", () => {
       expiresAtUnixMs: Date.now() + 60_000,
     });
 
-    // Each sync tab owns a status subscription and the LAN tab also polls the
-    // authorized peers every 5 s. Both must be released when the tab or the
-    // sync module unmounts, so switching repeatedly may not leave a copy behind.
-    // jsdom runs on Node's timers here, so an interval handle is an object,
-    // not a number: track it as `unknown` and match by identity.
     const originalSetInterval = window.setInterval.bind(window);
     const originalClearInterval = window.clearInterval.bind(window);
+    const originalSetTimeout = window.setTimeout.bind(window);
+    const originalClearTimeout = window.clearTimeout.bind(window);
     const liveIntervals = new Set<unknown>();
+    const liveTimeouts = new Set<unknown>();
     const setIntervalSpy = vi.spyOn(window, "setInterval").mockImplementation(((
       ...args: Parameters<typeof originalSetInterval>
     ) => {
       const id = originalSetInterval(...args);
-      liveIntervals.add(id);
+      if (args[1] === 5_000) liveIntervals.add(id);
       return id;
     }) as unknown as typeof window.setInterval);
     const clearIntervalSpy = vi.spyOn(window, "clearInterval").mockImplementation(((
@@ -312,6 +315,19 @@ describe("SettingsView panel mounting", () => {
       liveIntervals.delete(id);
       originalClearInterval(id);
     }) as unknown as typeof window.clearInterval);
+    const setTimeoutSpy = vi.spyOn(window, "setTimeout").mockImplementation(((
+      ...args: Parameters<typeof originalSetTimeout>
+    ) => {
+      const id = originalSetTimeout(...args);
+      if ((args[1] ?? 0) >= 10_000) liveTimeouts.add(id);
+      return id;
+    }) as unknown as typeof window.setTimeout);
+    const clearTimeoutSpy = vi.spyOn(window, "clearTimeout").mockImplementation(((
+      id?: Parameters<typeof originalClearTimeout>[0],
+    ) => {
+      liveTimeouts.delete(id);
+      originalClearTimeout(id);
+    }) as unknown as typeof window.clearTimeout);
     const listenMock = vi.mocked(listen);
     const originalListen = listenMock.getMockImplementation()!;
     let activeSubscriptions = 0;
@@ -326,113 +342,295 @@ describe("SettingsView panel mounting", () => {
     }) as unknown as typeof listen);
 
     try {
-      renderSettings();
+      const view = renderSettings();
       const cycles: {
-        lan: { intervals: number; subscriptions: number };
-        objectStore: { intervals: number; subscriptions: number };
+        overview: { intervals: number; timeouts: number; subscriptions: number };
+        lan: { intervals: number; timeouts: number; subscriptions: number };
+        objectStore: { intervals: number; timeouts: number; subscriptions: number };
       }[] = [];
       for (let cycle = 0; cycle < 3; cycle += 1) {
         fireEvent.click(screen.getByRole("tab", { name: "同步" }));
-        // The selected sync tab is retained across module switches, so start
-        // each cycle from the LAN tab explicitly.
-        fireEvent.click(screen.getByRole("tab", { name: "局域网同步" }));
-        await waitFor(() =>
-          expect(screen.getByTestId("lan-sync-state")).toHaveTextContent("正在作为主机运行"),
-        );
-        const lan = { intervals: liveIntervals.size, subscriptions: activeSubscriptions };
+        await waitFor(() => expect(activeSubscriptions).toBe(2));
+        const overview = {
+          intervals: liveIntervals.size,
+          timeouts: liveTimeouts.size,
+          subscriptions: activeSubscriptions,
+        };
 
-        fireEvent.click(screen.getByRole("tab", { name: "对象存储同步" }));
+        fireEvent.click(screen.getByTestId("sync-card-lan"));
+        await screen.findByTestId("lan-sync-state");
+        await waitFor(() => {
+          expect(activeSubscriptions).toBe(3);
+          expect(liveIntervals.size).toBe(1);
+          expect(liveTimeouts.size).toBe(1);
+        });
+        const lan = {
+          intervals: liveIntervals.size,
+          timeouts: liveTimeouts.size,
+          subscriptions: activeSubscriptions,
+        };
+        fireEvent.click(screen.getByTestId("sync-card-lan"));
+        expect(screen.getAllByTestId("sync-detail-layer")).toHaveLength(1);
+
+        fireEvent.click(screen.getByRole("button", { name: "关闭局域网同步详情" }));
+        await waitFor(() => expect(activeSubscriptions).toBe(2));
+        expect(liveIntervals.size).toBe(0);
+        expect(liveTimeouts.size).toBe(0);
+
+        fireEvent.click(screen.getByTestId("sync-card-object-store"));
         await screen.findByTestId("object-store-buckets");
-        const objectStore = { intervals: liveIntervals.size, subscriptions: activeSubscriptions };
+        await waitFor(() => expect(activeSubscriptions).toBe(3));
+        const objectStore = {
+          intervals: liveIntervals.size,
+          timeouts: liveTimeouts.size,
+          subscriptions: activeSubscriptions,
+        };
 
         fireEvent.click(screen.getByRole("tab", { name: "通用" }));
         expect(screen.queryByRole("tabpanel", { name: "同步" })).not.toBeInTheDocument();
+        expect(screen.queryByTestId("sync-detail-layer")).not.toBeInTheDocument();
         await waitFor(() => expect(activeSubscriptions).toBe(0));
         expect(liveIntervals.size).toBe(0);
-        cycles.push({ lan, objectStore });
+        expect(liveTimeouts.size).toBe(0);
+        cycles.push({ overview, lan, objectStore });
       }
 
-      // Only the visible sync tab is mounted: LAN owns one interval and one
-      // status subscription; the object-store tab releases them and keeps only
-      // its own status subscription.
       expect(cycles).toEqual([
         {
-          lan: { intervals: 1, subscriptions: 1 },
-          objectStore: { intervals: 0, subscriptions: 1 },
+          overview: { intervals: 0, timeouts: 0, subscriptions: 2 },
+          lan: { intervals: 1, timeouts: 1, subscriptions: 3 },
+          objectStore: { intervals: 0, timeouts: 0, subscriptions: 3 },
         },
         {
-          lan: { intervals: 1, subscriptions: 1 },
-          objectStore: { intervals: 0, subscriptions: 1 },
+          overview: { intervals: 0, timeouts: 0, subscriptions: 2 },
+          lan: { intervals: 1, timeouts: 1, subscriptions: 3 },
+          objectStore: { intervals: 0, timeouts: 0, subscriptions: 3 },
         },
         {
-          lan: { intervals: 1, subscriptions: 1 },
-          objectStore: { intervals: 0, subscriptions: 1 },
+          overview: { intervals: 0, timeouts: 0, subscriptions: 2 },
+          lan: { intervals: 1, timeouts: 1, subscriptions: 3 },
+          objectStore: { intervals: 0, timeouts: 0, subscriptions: 3 },
         },
       ]);
+
+      fireEvent.click(screen.getByRole("tab", { name: "同步" }));
+      fireEvent.click(screen.getByTestId("sync-card-lan"));
+      await screen.findByTestId("lan-sync-state");
+      view.unmount();
+      await waitFor(() => expect(activeSubscriptions).toBe(0));
+      expect(liveIntervals.size).toBe(0);
+      expect(liveTimeouts.size).toBe(0);
     } finally {
       listenMock.mockImplementation(originalListen);
       setIntervalSpy.mockRestore();
       clearIntervalSpy.mockRestore();
+      setTimeoutSpy.mockRestore();
+      clearTimeoutSpy.mockRestore();
     }
   });
 });
 
-describe("SettingsView sync tabs", () => {
-  it("shows LAN sync and object store sync in separate tabs and mounts only the active one", async () => {
-    renderSyncSettings();
-
-    const lanTab = screen.getByRole("tab", { name: "局域网同步" });
-    const objectStoreTab = screen.getByRole("tab", { name: "对象存储同步" });
-    expect(lanTab).toHaveAttribute("aria-selected", "true");
-    expect(objectStoreTab).toHaveAttribute("aria-selected", "false");
-    expect(await screen.findByTestId("lan-sync-state")).toBeInTheDocument();
-    expect(screen.queryByTestId("object-store-buckets")).not.toBeInTheDocument();
-    expect(screen.getByRole("tabpanel", { name: "局域网同步" })).toBeInTheDocument();
-
-    fireEvent.click(objectStoreTab);
-
-    expect(lanTab).toHaveAttribute("aria-selected", "false");
-    expect(objectStoreTab).toHaveAttribute("aria-selected", "true");
-    expect(await screen.findByTestId("object-store-buckets")).toBeInTheDocument();
-    expect(screen.queryByTestId("lan-sync-state")).not.toBeInTheDocument();
-    expect(screen.getByRole("tabpanel", { name: "对象存储同步" })).toBeInTheDocument();
-    expect(screen.queryByRole("tabpanel", { name: "局域网同步" })).not.toBeInTheDocument();
-  });
-
-  it("switches sync tabs with the arrow, Home and End keys", () => {
-    renderSyncSettings();
-
-    const lanTab = screen.getByRole("tab", { name: "局域网同步" });
-    const objectStoreTab = screen.getByRole("tab", { name: "对象存储同步" });
-    lanTab.focus();
-    fireEvent.keyDown(lanTab, { key: "ArrowRight" });
-    expect(objectStoreTab).toHaveAttribute("aria-selected", "true");
-    expect(objectStoreTab).toHaveFocus();
-
-    fireEvent.keyDown(objectStoreTab, { key: "Home" });
-    expect(lanTab).toHaveAttribute("aria-selected", "true");
-    expect(lanTab).toHaveFocus();
-
-    fireEvent.keyDown(lanTab, { key: "End" });
-    expect(objectStoreTab).toHaveAttribute("aria-selected", "true");
-
-    fireEvent.keyDown(objectStoreTab, { key: "ArrowLeft" });
-    expect(lanTab).toHaveAttribute("aria-selected", "true");
-    expect(lanTab).toHaveFocus();
-  });
-
-  it("keeps the selected sync tab when switching to another settings module and back", async () => {
-    renderSyncSettings();
-
-    fireEvent.click(screen.getByRole("tab", { name: "对象存储同步" }));
-    fireEvent.click(screen.getByRole("tab", { name: "通用" }));
+describe("SettingsView sync overview and details", () => {
+  it("shows two cards and mounts only one corresponding detail", async () => {
+    renderSettings();
     fireEvent.click(screen.getByRole("tab", { name: "同步" }));
 
-    expect(screen.getByRole("tab", { name: "对象存储同步" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    const lanCard = screen.getByTestId("sync-card-lan");
+    const objectStoreCard = screen.getByTestId("sync-card-object-store");
+    expect(lanCard).toHaveAttribute("aria-haspopup", "dialog");
+    expect(objectStoreCard).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.queryByRole("tablist", { name: "同步方式" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("lan-sync-state")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("object-store-buckets")).not.toBeInTheDocument();
+
+    fireEvent.click(lanCard);
+    const lanDialog = await screen.findByRole("dialog", { name: "局域网同步详情" });
+    expect(lanDialog).toHaveClass("submodal-panel", "modal-pop");
+    expect(lanDialog).toHaveAttribute("aria-modal", "true");
+    expect(lanDialog).toHaveAttribute("aria-describedby", "sync-detail-description");
+    expect(lanDialog.parentElement).toHaveClass("modal-layer", "sub-layer");
+    expect(await screen.findByTestId("lan-sync-state")).toBeInTheDocument();
+    expect(screen.queryByTestId("object-store-buckets")).not.toBeInTheDocument();
+
+    fireEvent.click(lanCard);
+    expect(screen.getAllByTestId("sync-detail-layer")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "关闭局域网同步详情" }));
+    await waitFor(() => expect(screen.queryByTestId("sync-detail-layer")).not.toBeInTheDocument());
+
+    fireEvent.click(objectStoreCard);
+    expect(await screen.findByRole("dialog", { name: "对象存储同步详情" })).toBeInTheDocument();
     expect(await screen.findByTestId("object-store-buckets")).toBeInTheDocument();
+    expect(screen.queryByTestId("lan-sync-state")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("sync-detail-layer")).toHaveLength(1);
+  });
+
+  it("unmounts the detail when leaving sync and returns to cards on re-entry", async () => {
+    renderSyncSettings("object-store");
+    expect(await screen.findByTestId("object-store-buckets")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "通用" }));
+    expect(screen.queryByTestId("sync-detail-layer")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("object-store-buckets")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "同步" }));
+    expect(screen.getByTestId("sync-card-lan")).toBeInTheDocument();
+    expect(screen.getByTestId("sync-card-object-store")).toBeInTheDocument();
+    expect(screen.queryByTestId("sync-detail-layer")).not.toBeInTheDocument();
+  });
+
+  it("projects real summaries and native events without enabling sync from cards", async () => {
+    const connected = {
+      ...syncStatus(),
+      enabled: true,
+      role: "host",
+      state: "hosting",
+      sessionId: 1,
+      eventSequence: 1,
+      libraryId: "library-1",
+      localRoot: "root-1",
+      address: "https://192.168.1.5:50826",
+    };
+    mocks.setInvoke("sync_status", connected);
+    mocks.setInvoke("object_store_sync_status", makeStatus());
+    const invocationSpy = invoke as unknown as { mock: { calls: unknown[][] } };
+    const previousCalls = invocationSpy.mock.calls.length;
+
+    renderSettings();
+    fireEvent.click(screen.getByRole("tab", { name: "同步" }));
+    const lanCard = screen.getByTestId("sync-card-lan");
+    const objectStoreCard = screen.getByTestId("sync-card-object-store");
+    await waitFor(() =>
+      expect(screen.getByTestId("sync-card-lan-status")).toHaveTextContent("正在作为主机运行"),
+    );
+    expect(lanCard).toHaveTextContent("主机");
+    expect(lanCard).toHaveTextContent("https://192.168.1.5:50826");
+    expect(screen.getByTestId("sync-card-object-store-status")).toHaveTextContent("已完整同步");
+    expect(objectStoreCard).toHaveTextContent("https://s3.example.com");
+    expect(objectStoreCard).toHaveTextContent("echo/library");
+    expect(objectStoreCard).toHaveTextContent("us-east-1");
+    expect(objectStoreCard).toHaveTextContent("已启用");
+
+    const commands = invocationSpy.mock.calls.slice(previousCalls).map(([command]) => command);
+    for (const command of [
+      "host_start",
+      "request_sync_pairing",
+      "discover_hosts",
+      "local_lan_addresses",
+      "object_store_sync_configure",
+      "object_store_sync_enable",
+    ]) {
+      expect(commands).not.toContain(command);
+    }
+
+    const paused = {
+      ...connected,
+      state: "paused",
+      sessionIntent: "paused",
+      eventSequence: 2,
+    };
+    act(() => mocks.emit(SYNC_STATUS_EVENT, paused));
+    expect(screen.getByTestId("sync-card-lan-status")).toHaveTextContent("已暂停");
+    act(() =>
+      mocks.emit(
+        OBJECT_STORE_SYNC_STATUS_EVENT,
+        makeStatus({ paused: true, phase: "paused", syncState: "paused" }),
+      ),
+    );
+    expect(screen.getByTestId("sync-card-object-store-status")).toHaveTextContent("已暂停");
+
+    mocks.setInvoke("sync_status", paused);
+    fireEvent.click(lanCard);
+    expect(await screen.findByTestId("lan-sync-state")).toHaveTextContent("已暂停");
+    act(() => mocks.emit(OBJECT_STORE_SYNC_STATUS_EVENT, makeStatus()));
+    expect(screen.getByTestId("sync-card-object-store-status")).toHaveTextContent("已完整同步");
+    fireEvent.click(screen.getByRole("button", { name: "关闭局域网同步详情" }));
+    expect(screen.getByTestId("sync-card-object-store-status")).toHaveTextContent("已完整同步");
+  });
+
+  it("shows card loading and classified read failures", async () => {
+    let rejectLan!: (cause: unknown) => void;
+    let rejectObjectStore!: (cause: unknown) => void;
+    mocks.setInvoke(
+      "sync_status",
+      new Promise<never>((_resolve, reject) => {
+        rejectLan = reject;
+      }),
+    );
+    mocks.setInvoke(
+      "object_store_sync_status",
+      new Promise<never>((_resolve, reject) => {
+        rejectObjectStore = reject;
+      }),
+    );
+
+    renderSettings();
+    fireEvent.click(screen.getByRole("tab", { name: "同步" }));
+    const lanCard = screen.getByTestId("sync-card-lan");
+    const objectStoreCard = screen.getByTestId("sync-card-object-store");
+    expect(lanCard).toHaveAttribute("aria-busy", "true");
+    expect(objectStoreCard).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByTestId("sync-card-lan-status")).toHaveTextContent("正在读取");
+    expect(screen.getByTestId("sync-card-object-store-status")).toHaveTextContent("正在读取");
+
+    act(() => {
+      rejectLan(new Error("raw-lan-detail"));
+      rejectObjectStore(
+        Object.assign(new Error("raw-object-store-detail"), {
+          messageKey: "objectStoreSync.offline",
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(lanCard).toHaveAttribute("aria-busy", "false");
+      expect(objectStoreCard).toHaveAttribute("aria-busy", "false");
+    });
+    expect(screen.getByTestId("sync-card-lan-status")).toHaveTextContent("无法读取同步服务状态");
+    expect(screen.getByTestId("sync-card-object-store-status")).toHaveTextContent("状态读取失败");
+    expect(lanCard).toHaveTextContent("无法读取同步服务状态");
+    expect(objectStoreCard).toHaveTextContent("当前离线");
+    expect(document.body.textContent).not.toContain("raw-lan-detail");
+    expect(document.body.textContent).not.toContain("raw-object-store-detail");
+  });
+
+  it("traps Tab, makes settings inert, and restores card focus on Escape and close", async () => {
+    const onClose = vi.fn();
+    renderSettings(onClose);
+    fireEvent.click(screen.getByRole("tab", { name: "同步" }));
+    const lanCard = screen.getByTestId("sync-card-lan");
+    lanCard.focus();
+    fireEvent.click(lanCard);
+
+    const dialog = await screen.findByRole("dialog", { name: "局域网同步详情" });
+    await screen.findByTestId("lan-sync-state");
+    const close = screen.getByRole("button", { name: "关闭局域网同步详情" });
+    await waitFor(() => expect(close).toHaveFocus());
+    expect(screen.getByTestId("settings")).toHaveAttribute("inert", "");
+
+    const focusable = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    const last = focusable.at(-1);
+    if (!last) throw new Error("Expected a focusable sync detail control");
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    expect(last).toHaveFocus();
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(close).toHaveFocus();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("sync-detail-layer")).not.toBeInTheDocument());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(lanCard).toHaveFocus();
+    expect(screen.getByTestId("settings")).not.toHaveAttribute("inert");
+
+    fireEvent.click(lanCard);
+    await screen.findByRole("dialog", { name: "局域网同步详情" });
+    fireEvent.click(screen.getByRole("button", { name: "关闭局域网同步详情" }));
+    await waitFor(() => expect(screen.queryByTestId("sync-detail-layer")).not.toBeInTheDocument());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(lanCard).toHaveFocus();
+    expect(screen.getByTestId("settings")).not.toHaveAttribute("inert");
   });
 });
 
@@ -462,9 +660,9 @@ describe("SettingsView LAN sync preferences", () => {
     // active library root is known, and `library_status` resolves
     // asynchronously. The path line only shows the resolved root, so wait for
     // it before emitting cross-root events. (The general panel that used to
-    // carry the rescan button is not mounted while the sync tab is active.)
+    // carry the rescan button is not mounted while sync details are open.)
     await screen.findByText("/music");
-    await screen.findByText("已连接");
+    await waitFor(() => expect(screen.getByTestId("lan-sync-state")).toHaveTextContent("已连接"));
     act(() =>
       mocks.emit(SYNC_STATUS_EVENT, {
         ...connected,
@@ -713,7 +911,7 @@ describe("SettingsView LAN sync preferences", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "加入" }));
 
-    await screen.findByText("已连接");
+    await waitFor(() => expect(screen.getByTestId("lan-sync-state")).toHaveTextContent("已连接"));
     expect(invoke).toHaveBeenCalledWith("request_sync_pairing", {
       code: "123456",
       hostAddress: "192.168.1.10",
@@ -848,9 +1046,12 @@ describe("SettingsView LAN sync preferences", () => {
   });
 });
 
-function renderSyncSettings() {
+function renderSyncSettings(detail: "lan" | "object-store" = "lan") {
   renderSettings();
   fireEvent.click(screen.getByRole("tab", { name: "同步" }));
+  fireEvent.click(
+    screen.getByTestId(detail === "lan" ? "sync-card-lan" : "sync-card-object-store"),
+  );
 }
 
 describe("SettingsView notch player", () => {

@@ -84,6 +84,20 @@
 .immersive-background-choices .immersive-style-choice:focus-visible {
   box-shadow: var(--focus-ring);
 }
+button.sync-summary-card:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+.sync-card-error {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--danger-fg);
+  font-size: var(--text-xs);
+}
+.sync-detail-close {
+  margin-left: auto;
+}
 .sync-conflicts {
   display: grid;
   gap: var(--space-3);

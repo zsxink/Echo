@@ -95,6 +95,19 @@ const GLYPHS: Record<string, Glyph> = {
       </>
     ),
   },
+  wifi: {
+    nodes: (
+      <>
+        <path d="M2.5 8.8a15 15 0 0 1 19 0M5.5 12.3a10.5 10.5 0 0 1 13 0M8.6 15.8a5.5 5.5 0 0 1 6.8 0" />
+        <circle cx="12" cy="19.3" r="1.1" fill="currentColor" stroke="none" />
+      </>
+    ),
+  },
+  cloud: {
+    nodes: (
+      <path d="M6.5 18.5a4.5 4.5 0 0 1-.7-8.94A5.5 5.5 0 0 1 16.6 8.5a4.8 4.8 0 0 1 .9 10H6.5Z" />
+    ),
+  },
   keyboard: {
     nodes: (
       <>

@@ -54,7 +54,7 @@
 
 ## 8. 同步、归一化与替代实现清理
 
-- [ ] 8.1 将同步首页改为 LAN/ObjectStore 概览卡和单实例详情弹窗，保留原状态投影与全部操作；运行 `pnpm --dir apps/desktop test -- src/features/sync/ src/features/settings/SettingsView.test.tsx`，验证一次只挂载一个详情、订阅释放、危险确认和 Escape 后焦点回卡。
+- [x] 8.1 将同步首页改为 LAN/ObjectStore 概览卡和单实例详情弹窗，保留原状态投影与全部操作；运行 `pnpm --dir apps/desktop test -- src/features/sync/ src/features/settings/SettingsView.test.tsx`，验证一次只挂载一个详情、订阅释放、危险确认和 Escape 后焦点回卡。
 - [ ] 8.2 将完整 `NormalizationControls` 迁入设置通用页并从 `EffectsPanel` 删除归一化说明和编辑控件，保留 preamp、当前曲目状态、错误和重试；开启时音效浮层仅显示“音量归一化已开启”；运行 `pnpm --dir apps/desktop test -- src/features/player/NormalizationControls.test.tsx src/features/player/EffectsPanel.test.tsx src/features/settings/SettingsView.test.tsx` 与既有归一化 Rust 测试。
 - [ ] 8.3 删除 `TitlebarActions`、旧同步页签、旧主题/样式、无消费者导出和失效测试替身，更新组件注释中的旧品牌区、三主题、深色单一沉浸描述；运行引用搜索、`pnpm --dir apps/desktop lint` 和 `pnpm --dir apps/desktop typecheck`，确认无旧路径或编辑功能残留。
 - [ ] 8.4 对设置及嵌套弹窗执行完整键盘/辅助技术回归，覆盖主题保存失败、同步详情、归一化失败、窄屏和系统减少动画；运行 `pnpm --dir apps/desktop test -- src/app/overlays.test.tsx src/app/accessibility.test.tsx src/features/settings/ src/features/sync/`。

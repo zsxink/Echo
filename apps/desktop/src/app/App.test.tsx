@@ -321,10 +321,11 @@ describe("Sync opt-in guard", () => {
 
     expect(screen.queryByTestId("sidebar")).toBeInTheDocument();
 
-    // 同步入口住在 设置 → 同步（应用工具区不再有常驻同步按钮）。未启用时
-    // 它必须是只读状态：状态显示「已关闭」，且没有可用的同步操作。
+    // 同步入口住在 设置 → 同步 → 局域网同步详情。未启用时它必须是只读状态：
+    // 状态显示「已关闭」，且没有可用的同步操作。
     fireEvent.click(screen.getByTestId("topbar-settings"));
     fireEvent.click(await screen.findByRole("tab", { name: "同步" }));
+    fireEvent.click(screen.getByTestId("sync-card-lan"));
     expect(await screen.findByTestId("lan-sync-state")).toHaveTextContent("已关闭");
     expect(screen.queryByTestId("lan-sync-now")).not.toBeInTheDocument();
     expect(
