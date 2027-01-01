@@ -618,6 +618,15 @@ includes(
 );
 includes(
   document,
+  "6.4 已交付 `immersiveGeometrySignature`",
+  "current appearance-aware geometry implementation status",
+);
+check(
+  !document.includes("6.4 的形态感知几何重测，以及 7.x"),
+  "appearance-aware geometry remains listed as future work",
+);
+includes(
+  document,
   "fixed gradient 当前**不消费也不发布 `fixed.css`**",
   "fixed gradient safe fallback boundary",
 );

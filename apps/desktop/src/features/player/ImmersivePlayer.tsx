@@ -51,6 +51,7 @@ import { SyncedLyricsColumn } from "./SyncedLyricsColumn";
 import { useImmersiveTransition, type ImmersivePhase } from "./useImmersiveTransition";
 import { useImmersiveCoverFlip } from "./useImmersiveCoverFlip";
 import { ImmersiveArtwork } from "./ImmersiveArtwork";
+import { immersiveGeometrySignature } from "./immersiveGeometry";
 import { useAppearance } from "../settings";
 
 // Component
@@ -58,7 +59,8 @@ import { useAppearance } from "../settings";
 export function ImmersivePlayer() {
   const snapshot = usePlayerSnapshot();
   const ui = usePlayerUi();
-  const { immersiveBackgroundStyle } = useAppearance();
+  const { immersiveBackgroundStyle, theme } = useAppearance();
+  const geometrySignature = immersiveGeometrySignature(theme);
 
   // Issue #85: the surface outlives `ui.immersiveOpen` by one short exit so the
   // close is continuous. `phase` is the only mount authority; the overlay stack
@@ -119,7 +121,7 @@ export function ImmersivePlayer() {
   // (`… → 菜单/队列 → 歌词专注 → 沉浸式播放器 → 窄屏侧边栏`).
   // Hooks are hoisted and no-op while the player is closed (Rules of Hooks).
   const shellRef = useRef<HTMLDivElement>(null);
-  useImmersiveCoverFlip(shellRef, phase);
+  useImmersiveCoverFlip(shellRef, phase, geometrySignature);
   useOverlay({
     tier: OverlayTier.Immersive,
     onClose: () => playerStore.setImmersiveOpen(false),
@@ -153,6 +155,7 @@ export function ImmersivePlayer() {
       dismissSlotRef={dismissSlotRef}
       phase={phase}
       geometrySettled={settled}
+      geometrySignature={geometrySignature}
       focusLayout={focusLayout}
       onClose={() => playerStore.setImmersiveOpen(false)}
     />
@@ -168,11 +171,20 @@ function ImmersiveBody(props: {
   phase: ImmersivePhase;
   /** True once the entry transform has finished (issue #168). */
   geometrySettled: boolean;
+  geometrySignature: string;
   focusLayout: boolean;
   onClose: () => void;
 }) {
-  const { snapshot, onClose, shellRef, dismissSlotRef, phase, geometrySettled, focusLayout } =
-    props;
+  const {
+    snapshot,
+    onClose,
+    shellRef,
+    dismissSlotRef,
+    phase,
+    geometrySettled,
+    geometrySignature,
+    focusLayout,
+  } = props;
   const ui = usePlayerUi();
   const hasCurrent = snapshot.currentQueueEntryId !== null;
 
@@ -246,7 +258,7 @@ function ImmersiveBody(props: {
   // lyrics the whole surface and owns their margin itself, so the measurement
   // has to be told to stand down and re-run on the way back.
   const infoSignature = `${title}|${artist ?? ""}|${album ?? ""}|${duration}`;
-  useLyricsStartOffset(shellRef, infoSignature, focusLayout);
+  useLyricsStartOffset(shellRef, infoSignature, focusLayout, geometrySignature);
 
   // Leaving 歌词专注阅读 through 收起 returns focus to the lyrics area — the
   // prototype does the same (`lyricsCard.focus()`), and the lyrics area is now
@@ -357,6 +369,7 @@ function ImmersiveBody(props: {
             focusOpen={focusLayout}
             autoScroll={autoScroll}
             geometrySettled={geometrySettled}
+            geometrySignature={geometrySignature}
             onResume={resumeFollow}
             onToggleFocus={() => playerStore.setFocusOpen(!ui.focusOpen)}
           />

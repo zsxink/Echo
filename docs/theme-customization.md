@@ -7,25 +7,25 @@
 本文使用两个明确状态，阅读字段表时不能混用：
 
 - **当前实现**：5.x 已交付完整内置定义、稳定 ID 注册表、共享 `calculateThemeTokens`、HCT→RGB→WCAG 复核、两张选择卡、键盘选中、即时预览、失败回滚、首屏恢复、独立背景偏好、typed IPC、本机 v1 原始槽，以及跨主题状态色、焦点和减少动画规则。6.1 已交付同一封面的确定性 `light/dark` 双调色板，每套包含 `background/glow/glow2/tint/on` 和完整 accent 层级。6.2 已交付单一 `ImmersiveArtwork`：按 `kind` 消费声明，黑胶使用 56%/`inset: 22%` 中央封面、完整盘面细节与 `top: -21%` 金属唱臂；方形使用 24px 圆角、三档尺寸和四播放状态的 82%/100% `transform` 律动，并共享失败占位与交叉淡化。6.3 已交付唯一 Provider 到 `body` 的 player token 发布，沉浸表面、常驻播放栏和队列共享明暗类、双光晕、前景、状态与 accent/焦点配对；fixed solid 跳过封面像素读取，无封面/失败使用当前主题和背景偏好的安全回退，关闭退场后才清理 body 派生值。
-- **后续接入**：6.4 的形态感知几何重测，以及 7.x 的声明式歌词视觉、`LyricFillController`、专用专注按钮和新滚动状态机仍属对应待办任务。原型和 `definitions.ts` 已声明目标结构，不代表这些生产能力已经交付。
+- **后续接入**：7.x 的声明式歌词视觉、`LyricFillController`、专用专注按钮和新滚动状态机仍属对应待办任务。原型和 `definitions.ts` 已声明目标结构，不代表这些生产能力已经交付。
 
 当前生产 `ImmersivePlayer` 通过 `ImmersiveArtwork` 消费 `useAppearance().theme.immersive.artwork`，组件只按判别字段 `kind` 选择黑胶或方形 DOM，不读取主题 ID/名称分支。封面 key 解析、metadata 到达前的等待、`onError` 失败占位、`previousArtwork` 交叉淡化与 `lastArtworkRef` 均由该组件统一拥有；切歌、播放暂停和形态切换不重建沉浸表面或播放队列。黑胶只旋转 `.vinyl-ring`，12 秒一圈且减少动画保留例外；方形不渲染唱臂、黑胶环或 spin animation，内层封面 220ms 缩放时外层 `.artwork-stage` 布局盒与中心点固定，减少动画立即到位。
 
-`artworkPalette.ts` 对同一组像素只做一次 Wu 量化与主/次色选择，再生成两套安全结果。`useArtworkTint` 直接消费 Provider 的 `immersiveBackgroundStyle` 与 `theme.immersive.background`，返回完整双调色板并发布当前偏好变体；偏好切换不重新请求或解码封面，fixed 不进入像素读取。形态/尺寸/排版签名接入几何 Hook 由 6.4 完成。当前歌词行保留 memo 和稳定几何定位，但仍采用歌词区域切换专注、5 秒恢复跟随与“回到当前行”。新增主题时不得用原型截图或声明对象代替生产验收，也不得提前宣称后续 6.x/7.x 已完成。
+`artworkPalette.ts` 对同一组像素只做一次 Wu 量化与主/次色选择，再生成两套安全结果。`useArtworkTint` 直接消费 Provider 的 `immersiveBackgroundStyle` 与 `theme.immersive.background`，返回完整双调色板并发布当前偏好变体；偏好切换不重新请求或解码封面，fixed 不进入像素读取。6.4 已交付 `immersiveGeometrySignature`，把封面 kind/size 和完整歌词排版白名单同时接入偏移测量、当前行定位与 FLIP；形态变化会重建测量通道并清除旧 FLIP，播放态 scale、播放状态和纯颜色变化不触发重测。当前歌词行保留 memo 和稳定几何定位，但仍采用歌词区域切换专注、5 秒恢复跟随与“回到当前行”。新增主题时不得用原型截图或声明对象代替生产验收，也不得提前宣称后续 7.x 已完成。
 
 主要事实来源：
 
-| 内容                            | 路径                                                                                                      |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| 完整类型                        | `apps/desktop/src/features/settings/themes/types.ts`                                                      |
-| 双主题值                        | `apps/desktop/src/features/settings/themes/definitions.ts`                                                |
-| 注册与默认主题                  | `apps/desktop/src/features/settings/themes/registry.ts`                                                   |
-| 首屏、Provider 与 document 写入 | `apps/desktop/src/app/startDesktopApp.tsx`、`apps/desktop/src/features/settings/appearance/`              |
-| token 与颜色安全计算            | `apps/desktop/src/styles/themeTokens.ts`、`apps/desktop/src/styles/colorContrast.ts`                      |
-| 选择卡与背景偏好                | `AppearanceSettings.tsx`、`ImmersiveBackgroundSettings.tsx`                                               |
-| 当前播放器与测试                | `apps/desktop/src/features/player/ImmersivePlayer.tsx`、`LyricsColumn.tsx` 及同目录测试                   |
-| Rust 原始槽与 DTO               | `crates/echo-desktop/src/platform/local_state/appearance.rs`、`crates/echo-desktop/src/ipc/appearance.rs` |
-| Tauri 命令                      | `apps/desktop/src-tauri/src/commands_appearance.rs`                                                       |
+| 内容                            | 路径                                                                                                            |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| 完整类型                        | `apps/desktop/src/features/settings/themes/types.ts`                                                            |
+| 双主题值                        | `apps/desktop/src/features/settings/themes/definitions.ts`                                                      |
+| 注册与默认主题                  | `apps/desktop/src/features/settings/themes/registry.ts`                                                         |
+| 首屏、Provider 与 document 写入 | `apps/desktop/src/app/startDesktopApp.tsx`、`apps/desktop/src/features/settings/appearance/`                    |
+| token 与颜色安全计算            | `apps/desktop/src/styles/themeTokens.ts`、`apps/desktop/src/styles/colorContrast.ts`                            |
+| 选择卡与背景偏好                | `AppearanceSettings.tsx`、`ImmersiveBackgroundSettings.tsx`                                                     |
+| 当前播放器、共享几何签名与测试  | `apps/desktop/src/features/player/ImmersivePlayer.tsx`、`immersiveGeometry.ts`、`LyricsColumn.tsx` 及同目录测试 |
+| Rust 原始槽与 DTO               | `crates/echo-desktop/src/platform/local_state/appearance.rs`、`crates/echo-desktop/src/ipc/appearance.rs`       |
+| Tauri 命令                      | `apps/desktop/src-tauri/src/commands_appearance.rs`                                                             |
 
 ## 2. 架构与数据流
 
@@ -135,24 +135,24 @@ Rust 命令边界只接受注册过的主题 ID 和 `light | dark`。非法 v1 �
 
 fixed solid 把声明色送入共享 WCAG 计算并发布完整安全 player token，因此固定纯色是真实可用的内置声明能力。fixed gradient 当前**不消费也不发布 `fixed.css`**，而是使用当前主题与背景偏好的安全 fallback palette；在能解析每个实际色标并复核所有绘制表面之前，不得宣称支持任意渐变，也不能把未经复核的渐变颜色静默写进 player token。
 
-| 字段                                                     | 类型 / 允许值                                              | token 或消费组件                                                                                                           |
-| -------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `immersive.background.mode`                              | `artworkLight \| artworkDark \| fixed`                     | `useArtworkTint` 已消费；取色模式按独立偏好选择双调色板，fixed 跳过像素读取                                                |
-| `immersive.background.fixed`                             | `ThemeBackground`                                          | fixed solid 经共享计算器发布安全 player token；gradient 当前安全回退，不消费声明 CSS                                      |
-| `immersive.background.fixed.kind`                        | `solid \| gradient`                                        | 固定背景判别字段                                                                                                           |
-| `immersive.background.fixed.color`                       | solid CSS 颜色                                             | 固定模式下的安全 palette 输入，仍执行前景与强调色复核                                                                      |
-| `immersive.background.fixed.css`                         | gradient CSS 背景值                                        | 声明保留；当前不进入生产绘制，fixed gradient 使用安全 fallback，需先完成色标解析和对比度策略                              |
-| `immersive.background.fallbackPalettes.light.background` | CSS 颜色                                                   | 浅色安全 palette，输出 `--player-background`                                                                               |
-| `immersive.background.fallbackPalettes.light.glow`       | CSS 颜色                                                   | 输出 `--player-glow`                                                                                                       |
-| `immersive.background.fallbackPalettes.light.glow2`      | CSS 颜色                                                   | 输出 `--player-glow-2`                                                                                                     |
-| `immersive.background.fallbackPalettes.light.tint`       | CSS 颜色                                                   | 强调色来源，安全结果输出 `--player-tint` 与 player accents                                                                 |
-| `immersive.background.fallbackPalettes.light.on`         | CSS 颜色                                                   | 候选前景，安全结果输出 `--player-on`                                                                                       |
-| `immersive.background.fallbackPalettes.dark.background`  | CSS 颜色                                                   | 深色安全 palette，输出 `--player-background`                                                                               |
-| `immersive.background.fallbackPalettes.dark.glow`        | CSS 颜色                                                   | 输出 `--player-glow`                                                                                                       |
-| `immersive.background.fallbackPalettes.dark.glow2`       | CSS 颜色                                                   | 输出 `--player-glow-2`                                                                                                     |
-| `immersive.background.fallbackPalettes.dark.tint`        | CSS 颜色                                                   | 深色强调色来源                                                                                                             |
-| `immersive.background.fallbackPalettes.dark.on`          | CSS 颜色                                                   | 深色候选前景                                                                                                               |
-| `immersive.background.fallbackPalettes.*`                | `ImmersivePalette = { background, glow, glow2, tint, on }` | 无封面、解码失败、像素不可读或颜色不安全时的回退输入；不是绕过 WCAG 的固定成品                                             |
+| 字段                                                     | 类型 / 允许值                                              | token 或消费组件                                                                             |
+| -------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `immersive.background.mode`                              | `artworkLight \| artworkDark \| fixed`                     | `useArtworkTint` 已消费；取色模式按独立偏好选择双调色板，fixed 跳过像素读取                  |
+| `immersive.background.fixed`                             | `ThemeBackground`                                          | fixed solid 经共享计算器发布安全 player token；gradient 当前安全回退，不消费声明 CSS         |
+| `immersive.background.fixed.kind`                        | `solid \| gradient`                                        | 固定背景判别字段                                                                             |
+| `immersive.background.fixed.color`                       | solid CSS 颜色                                             | 固定模式下的安全 palette 输入，仍执行前景与强调色复核                                        |
+| `immersive.background.fixed.css`                         | gradient CSS 背景值                                        | 声明保留；当前不进入生产绘制，fixed gradient 使用安全 fallback，需先完成色标解析和对比度策略 |
+| `immersive.background.fallbackPalettes.light.background` | CSS 颜色                                                   | 浅色安全 palette，输出 `--player-background`                                                 |
+| `immersive.background.fallbackPalettes.light.glow`       | CSS 颜色                                                   | 输出 `--player-glow`                                                                         |
+| `immersive.background.fallbackPalettes.light.glow2`      | CSS 颜色                                                   | 输出 `--player-glow-2`                                                                       |
+| `immersive.background.fallbackPalettes.light.tint`       | CSS 颜色                                                   | 强调色来源，安全结果输出 `--player-tint` 与 player accents                                   |
+| `immersive.background.fallbackPalettes.light.on`         | CSS 颜色                                                   | 候选前景，安全结果输出 `--player-on`                                                         |
+| `immersive.background.fallbackPalettes.dark.background`  | CSS 颜色                                                   | 深色安全 palette，输出 `--player-background`                                                 |
+| `immersive.background.fallbackPalettes.dark.glow`        | CSS 颜色                                                   | 输出 `--player-glow`                                                                         |
+| `immersive.background.fallbackPalettes.dark.glow2`       | CSS 颜色                                                   | 输出 `--player-glow-2`                                                                       |
+| `immersive.background.fallbackPalettes.dark.tint`        | CSS 颜色                                                   | 深色强调色来源                                                                               |
+| `immersive.background.fallbackPalettes.dark.on`          | CSS 颜色                                                   | 深色候选前景                                                                                 |
+| `immersive.background.fallbackPalettes.*`                | `ImmersivePalette = { background, glow, glow2, tint, on }` | 无封面、解码失败、像素不可读或颜色不安全时的回退输入；不是绕过 WCAG 的固定成品               |
 
 ### 3.3 封面共有字段与方形字段
 
@@ -161,7 +161,7 @@ fixed solid 把声明色送入共享 WCAG 计算并发布完整安全 player tok
 | 字段                                                        | 类型 / 允许值                          | token 或消费组件                                                                                    |
 | ----------------------------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `immersive.artwork.kind`                                    | `vinyl \| square`                      | `ImmersiveArtwork` 按判别字段渲染真实形态；`data-artwork-kind`、token `--artwork-kind` 与选择卡预览 |
-| `immersive.artwork.size`                                    | `small \| medium \| large`             | `ImmersiveArtwork` 的 `--artwork-stage-size` 与生成 CSS 三档尺寸；6.4 几何重测仍待接入              |
+| `immersive.artwork.size`                                    | `small \| medium \| large`             | `ImmersiveArtwork` 的 `--artwork-stage-size` 与生成 CSS 三档尺寸；共享几何签名触发重测              |
 | `immersive.artwork.cornerRadiusPx`                          | number，px                             | token `--artwork-corner-radius`；选择卡与生产方形直接读取                                           |
 | `immersive.artwork.playbackScale`                           | `Record<ArtworkPlaybackState, number>` | `ImmersiveArtwork` 按实际播放状态查表；选择卡读取 playing/paused                                    |
 | `immersive.artwork.playbackScale.playing`                   | number，1 表示 100%                    | 实际播放尺度                                                                                        |

@@ -59,6 +59,7 @@ function column(currentLineIdx: number) {
       autoScroll={false}
       currentLineIdx={currentLineIdx}
       geometrySettled={true}
+      geometrySignature="test-geometry"
       onResume={() => {}}
       onToggleFocus={() => {}}
     />

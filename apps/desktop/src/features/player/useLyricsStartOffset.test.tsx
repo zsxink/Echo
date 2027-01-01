@@ -21,7 +21,9 @@ import { fireEvent, render } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { immersiveGeometrySignature } from "./immersiveGeometry";
 import { useLyricsStartOffset } from "./useLyricsStartOffset";
+import { resolveBuiltInTheme, type BuiltInThemeDefinition } from "../settings";
 
 /** Captured before the beforeEach patch replaces it, restored per test. */
 const originalGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
@@ -90,14 +92,16 @@ function Host({
   focus,
   info,
   lyrics,
+  geometrySignature = "test-geometry",
 }: {
   signature: string;
   focus: boolean;
   info: Geometry;
   lyrics: Geometry;
+  geometrySignature?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useLyricsStartOffset(ref, signature, focus);
+  useLyricsStartOffset(ref, signature, focus, geometrySignature);
   return (
     <div ref={ref}>
       <div
@@ -231,6 +235,44 @@ describe("useLyricsStartOffset — 持续对齐 (issue #75)", () => {
     expect(observers).toHaveLength(2);
     expect(observers[0].disconnect).toHaveBeenCalled();
   });
+
+  it.each(["kind", "size", "typography"] as const)(
+    "re-measures and re-observes when artwork/typography %s changes",
+    (field) => {
+      const base = resolveBuiltInTheme("echo-vinyl");
+      let changed: BuiltInThemeDefinition;
+      if (field === "kind") {
+        changed = resolveBuiltInTheme("echo-square");
+      } else if (field === "size") {
+        changed = {
+          ...base,
+          immersive: {
+            ...base.immersive,
+            artwork: { ...base.immersive.artwork, size: "large" },
+          },
+        };
+      } else {
+        changed = {
+          ...base,
+          lyrics: { ...base.lyrics, currentFontSizePx: base.lyrics.currentFontSizePx + 2 },
+        };
+      }
+      const { container, rerender } = render(
+        <Host {...wide(200)} geometrySignature={immersiveGeometrySignature(base)} />,
+      );
+      expect(offsetOf(container)).toBe("120px");
+
+      rerender(<Host {...wide(260)} geometrySignature={immersiveGeometrySignature(changed)} />);
+
+      expect(observers).toHaveLength(2);
+      expect(observers[0].disconnect).toHaveBeenCalledTimes(1);
+      expect(observers[1].observe).toHaveBeenCalledWith(
+        container.querySelector(".now-playing-info"),
+        { box: "border-box" },
+      );
+      expect(offsetOf(container)).toBe("180px");
+    },
+  );
 
   it("does not write an offset below the wide breakpoint", () => {
     vi.stubGlobal(

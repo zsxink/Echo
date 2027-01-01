@@ -51,6 +51,7 @@ export function LyricsColumn(props: {
    * to correct later.
    */
   geometrySettled: boolean;
+  geometrySignature: string;
   onResume: () => void;
   onToggleFocus: () => void;
 }) {
@@ -60,6 +61,7 @@ export function LyricsColumn(props: {
     autoScroll,
     currentLineIdx,
     geometrySettled,
+    geometrySignature,
     onResume,
     onToggleFocus,
   } = props;
@@ -179,7 +181,7 @@ export function LyricsColumn(props: {
       shell.removeEventListener("transitionend", onTransitionEnd);
       window.removeEventListener("resize", schedule);
     };
-  }, [currentLineIdx, autoScroll, focusOpen, lyrics, geometrySettled]);
+  }, [currentLineIdx, autoScroll, focusOpen, lyrics, geometrySettled, geometrySignature]);
 
   if (!lyrics || (!lyrics.timed && !lyrics.plainText)) {
     return (

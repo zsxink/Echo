@@ -21,7 +21,7 @@ const MAX_REDRIVE_PASSES = 3;
  * cannot live in the stylesheet: it depends on the rendered height of the
  * metadata — title wrapping, artist/album line, 临时 import row.
  *
- * The offset is **observed, not triggered**: a signature of
+ * The offset is **observed, not inferred from signatures**: a signature of
  * title/artist/album/duration misses every height change that does not alter
  * those four strings — `song_detail` landing after the remount a track change
  * causes, CJK fallback-font metrics swapping in once webfonts load, a meta
@@ -64,6 +64,7 @@ export function useLyricsStartOffset(
   shellRef: RefObject<HTMLDivElement | null>,
   infoSignature: string,
   focusOpen: boolean,
+  geometrySignature: string,
 ) {
   useLayoutEffect(() => {
     const shell = shellRef.current;
@@ -190,7 +191,7 @@ export function useLyricsStartOffset(
       window.removeEventListener("resize", apply);
       wideQuery?.removeEventListener("change", apply);
     };
-  }, [shellRef, infoSignature, focusOpen]);
+  }, [shellRef, infoSignature, focusOpen, geometrySignature]);
 }
 
 /**

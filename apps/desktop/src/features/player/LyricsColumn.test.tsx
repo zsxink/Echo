@@ -22,8 +22,10 @@ import { act, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { immersiveGeometrySignature } from "./immersiveGeometry";
 import { LyricsColumn } from "./LyricsColumn";
 import type { SongLyrics } from "./useLyrics";
+import { resolveBuiltInTheme } from "../settings";
 import { IMMERSIVE_OPEN_MS, useImmersiveTransition } from "./useImmersiveTransition";
 
 const originalGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
@@ -85,6 +87,7 @@ function Surface({ children }: { children: ReactNode }) {
   return (
     <div className="now-playing-popover" data-phase="open">
       <div className="playing-cover" />
+      <div className="square-cover" />
       {children}
     </div>
   );
@@ -101,6 +104,7 @@ interface ColumnProps {
   readonly currentLineIdx: number;
   readonly focusOpen?: boolean;
   readonly autoScroll?: boolean;
+  readonly geometrySignature?: string;
 }
 
 function column(props: ColumnProps, geometrySettled: boolean) {
@@ -112,6 +116,7 @@ function column(props: ColumnProps, geometrySettled: boolean) {
         autoScroll={props.autoScroll ?? true}
         currentLineIdx={props.currentLineIdx}
         geometrySettled={geometrySettled}
+        geometrySignature={props.geometrySignature ?? "test-geometry"}
         onResume={() => {}}
         onToggleFocus={() => {}}
       />
@@ -373,6 +378,81 @@ describe("LyricsColumn — settled geometry (issue #168)", () => {
     expect(viewport.scrollTop).toBe(462);
     expect(edge("--lyrics-edge-top")).toBe("138px");
     expect(edge("--lyrics-edge-bottom")).toBe("338px");
+  });
+
+  it.each(["kind", "size", "typography"] as const)(
+    "realigns the same current line and rewrites edge padding after %s changes",
+    (field) => {
+      const base = resolveBuiltInTheme("echo-vinyl");
+      const changed =
+        field === "kind"
+          ? resolveBuiltInTheme("echo-square")
+          : field === "size"
+            ? {
+                ...base,
+                immersive: {
+                  ...base.immersive,
+                  artwork: { ...base.immersive.artwork, size: "large" as const },
+                },
+              }
+            : {
+                ...base,
+                lyrics: { ...base.lyrics, lineHeight: base.lyrics.lineHeight + 0.1 },
+              };
+      const { rerender } = render(
+        column(
+          {
+            lyrics: makeLyrics(),
+            currentLineIdx: 6,
+            geometrySignature: immersiveGeometrySignature(base),
+          },
+          true,
+        ),
+      );
+      const viewport = mountViewport();
+      flushFrame();
+      expect(viewport.scrollTop).toBe(462);
+      expect(edge("--lyrics-edge-top")).toBe("138px");
+
+      coverTop = 250;
+      rerender(
+        column(
+          {
+            lyrics: makeLyrics(),
+            currentLineIdx: 6,
+            geometrySignature: immersiveGeometrySignature(changed),
+          },
+          true,
+        ),
+      );
+      flushFrame();
+
+      expect(viewport.scrollTop).toBe(362);
+      expect(edge("--lyrics-edge-top")).toBe("238px");
+      expect(edge("--lyrics-edge-bottom")).toBe("238px");
+      expect(observers).toHaveLength(2);
+      expect(observers[0].disconnect).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("does not realign for a same-line render or square inner scale transition", () => {
+    const lyrics = makeLyrics();
+    const { rerender } = render(column({ lyrics, currentLineIdx: 6 }, true));
+    const viewport = mountViewport();
+    flushFrame();
+    expect(viewport.scrollTop).toBe(462);
+
+    rerender(column({ lyrics, currentLineIdx: 6 }, true));
+    coverTop = 350;
+    act(() => {
+      document
+        .querySelector<HTMLElement>(".square-cover")!
+        .dispatchEvent(new Event("transitionend", { bubbles: true }));
+    });
+
+    expect(frames.size).toBe(0);
+    expect(viewport.scrollTop).toBe(462);
+    expect(edge("--lyrics-edge-top")).toBe("138px");
   });
 
   it("writes nothing while closing and realigns after an interrupted exit settles", () => {

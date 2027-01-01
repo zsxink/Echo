@@ -26,6 +26,22 @@ export type CoverFlip = {
 /** The prototype clamps the growth so a tiny or huge source cannot explode it. */
 const MIN_SCALE = 0.2;
 const MAX_SCALE = 1.6;
+const FLIP_PROPERTIES = [
+  "--flip-x",
+  "--flip-y",
+  "--flip-scale",
+  "--flip-exit-x",
+  "--flip-exit-y",
+  "--flip-exit-scale",
+  "--transition-origin-x",
+  "--transition-origin-y",
+] as const;
+
+function clearPublishedFlip(shell: HTMLElement): void {
+  for (const property of FLIP_PROPERTIES) shell.style.removeProperty(property);
+  delete shell.dataset.flipSource;
+  delete shell.dataset.flipTarget;
+}
 
 function measurable(rect: FlipRect | null | undefined): rect is FlipRect {
   return !!rect && rect.width > 0 && rect.height > 0;
@@ -63,7 +79,9 @@ export function computeCoverFlip(
 }
 
 /**
- * Measure the two covers once per transition and publish the FLIP variables.
+ * Measure the two covers for each transition and whenever the shared geometry
+ * signature changes mid-transition, then publish the FLIP variables. A new pass
+ * removes both variable families and the previous source/target diagnostics.
  *
  * Runs in a layout effect, so no intermediate state is painted: the surface
  * mounts with `data-phase="opening"` (entry transform applied), the hook reads
@@ -79,16 +97,33 @@ export function computeCoverFlip(
 export function useImmersiveCoverFlip(
   shellRef: RefObject<HTMLDivElement | null>,
   phase: ImmersivePhase,
+  geometrySignature: string,
 ): { applied: "cover" | "none" | null } {
   const appliedRef = useRef<"cover" | "none" | null>(null);
+  const measuredSignatureRef = useRef<string | null>(null);
 
   useLayoutEffect(() => {
-    if (phase !== "opening" && phase !== "closing") return;
     const shell = shellRef.current;
+    if (phase !== "opening" && phase !== "closing") {
+      if (
+        shell &&
+        measuredSignatureRef.current !== null &&
+        measuredSignatureRef.current !== geometrySignature
+      ) {
+        clearPublishedFlip(shell);
+        delete shell.dataset.flip;
+        measuredSignatureRef.current = null;
+      }
+      appliedRef.current = null;
+      return;
+    }
     if (!shell) return;
+
+    clearPublishedFlip(shell);
 
     const reset = (marker: "cover" | "none") => {
       appliedRef.current = marker;
+      measuredSignatureRef.current = geometrySignature;
       shell.dataset.flip = marker;
     };
 
@@ -139,7 +174,7 @@ export function useImmersiveCoverFlip(
     shell.style.setProperty("--transition-origin-x", `${flip.originX}px`);
     shell.style.setProperty("--transition-origin-y", `${flip.originY}px`);
     reset("cover");
-  }, [phase, shellRef]);
+  }, [phase, shellRef, geometrySignature]);
 
   return { applied: appliedRef.current };
 }

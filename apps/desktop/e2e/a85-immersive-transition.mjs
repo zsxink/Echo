@@ -23,7 +23,7 @@ async function readLyricAlignment(evalJs) {
     const surface = document.querySelector('[data-testid="immersive"]');
     const viewport = surface?.querySelector('.lyrics');
     const current = surface?.querySelector('.lyric-line.is-current');
-    const cover = surface?.querySelector('.playing-cover');
+    const cover = surface?.querySelector('.artwork-stage');
     if (!surface || !viewport || !current || !cover) return null;
     const v = viewport.getBoundingClientRect();
     const l = current.getBoundingClientRect();
@@ -74,7 +74,7 @@ function waitForAlignedLyrics(evalJs, waitFor, timeout = 2000) {
       const surface = document.querySelector('[data-testid="immersive"]');
       const viewport = surface?.querySelector('.lyrics');
       const current = surface?.querySelector('.lyric-line.is-current');
-      const cover = surface?.querySelector('.playing-cover');
+      const cover = surface?.querySelector('.artwork-stage');
       if (!surface || !viewport || !current || !cover) return null;
       const v = viewport.getBoundingClientRect();
       const l = current.getBoundingClientRect();
@@ -186,7 +186,7 @@ export async function assertImmersiveTransitionScenarios({
     const sample = () => {
       if (window.__echoFirstFlip) return;
       const surface = document.querySelector('[data-testid="immersive"]');
-      const cover = surface?.querySelector('.playing-cover');
+      const cover = surface?.querySelector('.artwork-stage');
       if (surface?.getAttribute('data-phase') === 'opening' && cover) {
         const r = cover.getBoundingClientRect();
         window.__echoFirstFlip = {
@@ -248,7 +248,7 @@ export async function assertImmersiveTransitionScenarios({
   const flip = await evalJs(`(() => {
     const surface = document.querySelector('[data-testid="immersive"]');
     const source = document.querySelector('[data-testid="playerbar"] .mini-cover');
-    const cover = surface?.querySelector('.playing-cover');
+    const cover = surface?.querySelector('.artwork-stage');
     if (!surface || !source || !cover) return null;
     const s = source.getBoundingClientRect();
     return {
@@ -351,7 +351,7 @@ export async function assertImmersiveTransitionScenarios({
       y: Number.parseFloat(surface?.style.getPropertyValue('--flip-y') ?? 'NaN'),
       scale: Number.parseFloat(surface?.style.getPropertyValue('--flip-scale') ?? 'NaN'),
       openings: window.__echoPhaseLog.filter((p) => p === 'opening').length,
-      coverTransform: getComputedStyle(surface.querySelector('.playing-cover')).transform,
+      coverTransform: getComputedStyle(surface.querySelector('.artwork-stage')).transform,
     };
   })()`);
   if (afterSwitch.phase !== "open")
@@ -366,6 +366,69 @@ export async function assertImmersiveTransitionScenarios({
     fail("A85: a track change replayed the entry phase");
   if (afterSwitch.coverTransform !== "none")
     fail("A85: the cover is not settled after a track change");
+
+  // ---- appearance geometry: form changes realign, playback scale does not --
+  await evalJs(`window.__echoE2E__.invoke("seek", { position: 65 })`);
+  await sleep(150);
+  if (!(await waitForAlignedLyrics(evalJs, waitFor)))
+    fail("A85: the vinyl current line did not settle before the theme switch");
+  await sleep(100);
+  const beforeFormSwitch = await evalJs(
+    `document.querySelector('[data-testid="immersive"] .now-title')?.textContent ?? ''`,
+  );
+  await evalJs(`window.__echoE2E__.invoke("set_appearance_theme", { themeId: "echo-square" })`);
+  const squareOpened = await waitFor(`(() => {
+    const stage = document.querySelector('[data-testid="immersive"] .artwork-stage');
+    return stage?.getAttribute('data-artwork-kind') === 'square' ? true : null;
+  })()`);
+  if (!squareOpened) fail("A85: the open immersive surface did not adopt the square theme");
+  await sleep(OPEN_MS + 100);
+  if (!(await waitForAlignedLyrics(evalJs, waitFor)))
+    fail("A85: the current line did not realign after the vinyl → square switch");
+  const squareAlignment = await readLyricAlignment(evalJs);
+  checkLyricAlignment(squareAlignment, "open vinyl → square switch", fail);
+  const squareGeometry = await evalJs(`(() => {
+    const surface = document.querySelector('[data-testid="immersive"]');
+    const viewport = surface.querySelector('.lyrics');
+    const track = surface.querySelector('.lyrics-track');
+    return {
+      title: surface.querySelector('.now-title')?.textContent ?? '',
+      square: !!surface.querySelector('.square-cover'),
+      oldForm: !!surface.querySelector('.playing-cover, .vinyl-ring, .tonearm'),
+      scrollTop: viewport.scrollTop,
+      marginTop: viewport.style.marginTop,
+      edgeTop: track.style.getPropertyValue('--lyrics-edge-top'),
+      edgeBottom: track.style.getPropertyValue('--lyrics-edge-bottom'),
+    };
+  })()`);
+  if (squareGeometry.title !== beforeFormSwitch)
+    fail("A85: the theme switch changed the playing song");
+  if (!squareGeometry.square || squareGeometry.oldForm)
+    fail("A85: the square switch left old-form artwork behind");
+
+  await evalJs(`document.querySelector('[data-testid="playerbar"] [aria-label="暂停"]').click()`);
+  if (!(await waitFor(`!!document.querySelector('[data-testid="playerbar"] [aria-label="播放"]')`)))
+    fail("A85: the square player did not pause");
+  await sleep(300);
+  const pausedSquareGeometry = await evalJs(`(() => {
+    const surface = document.querySelector('[data-testid="immersive"]');
+    const viewport = surface.querySelector('.lyrics');
+    const track = surface.querySelector('.lyrics-track');
+    return {
+      scrollTop: viewport.scrollTop,
+      marginTop: viewport.style.marginTop,
+      edgeTop: track.style.getPropertyValue('--lyrics-edge-top'),
+      edgeBottom: track.style.getPropertyValue('--lyrics-edge-bottom'),
+      scale: getComputedStyle(surface.querySelector('.square-cover')).transform,
+    };
+  })()`);
+  for (const key of ["scrollTop", "marginTop", "edgeTop", "edgeBottom"]) {
+    if (pausedSquareGeometry[key] !== squareGeometry[key])
+      fail(`A85: square playback scale changed lyrics ${key}`);
+  }
+  await evalJs(`document.querySelector('[data-testid="playerbar"] [aria-label="播放"]').click()`);
+  if (!(await waitFor(`!!document.querySelector('[data-testid="playerbar"] [aria-label="暂停"]')`)))
+    fail("A85: the square player did not resume");
 
   // ---- exit: delayed unmount, inert surface, restored focus ----------------
   await evalJs(`document.querySelector('[data-testid="close-player-mode"]').click()`);
@@ -459,12 +522,20 @@ export async function assertImmersiveTransitionScenarios({
     fail(
       `A85: paused expand lost the seek position (current: "${pausedAlignment?.text ?? "none"}")`,
     );
+  const reopenedKind = await evalJs(
+    `document.querySelector('[data-testid="immersive"] .artwork-stage')?.getAttribute('data-artwork-kind')`,
+  );
+  if (reopenedKind !== "square")
+    fail("A85: reopening after the appearance switch reused the old vinyl form");
   await evalJs(`document.querySelector('[data-testid="close-player-mode"]').click()`);
   await waitFor(`!document.querySelector('[data-testid="immersive"]')`, EXIT_MS * 10);
   // Resume: the reduced-motion assertion below expects a playing record.
   await evalJs(`document.querySelector('[data-testid="playerbar"] [aria-label="播放"]')?.click()`);
   if (!(await waitFor(`!!document.querySelector('[data-testid="playerbar"] [aria-label="暂停"]')`)))
     fail("A85: the player did not resume after the paused-expand step");
+  await evalJs(`window.__echoE2E__.invoke("set_appearance_theme", { themeId: "echo-vinyl" })`);
+  if (!(await waitFor(`document.documentElement.dataset.artworkKind === 'vinyl'`)))
+    fail("A85: the closed player did not restore the vinyl theme");
 
   // ---- prefers-reduced-motion: immediate, no delayed unmount --------------
   await cdp.call("Emulation.setEmulatedMedia", {
@@ -562,7 +633,7 @@ export async function assertImmersiveTransitionScenarios({
       return {
         marker: surface.dataset.flip,
         overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
-        cover: !!surface.querySelector('.playing-cover'),
+        cover: !!surface.querySelector('.artwork-stage'),
         phase: surface.getAttribute('data-phase'),
       };
     })()`);

@@ -15,6 +15,7 @@ export function SyncedLyricsColumn(props: {
   readonly focusOpen: boolean;
   readonly autoScroll: boolean;
   readonly geometrySettled: boolean;
+  readonly geometrySignature: string;
   readonly onResume: () => void;
   readonly onToggleFocus: () => void;
 }) {

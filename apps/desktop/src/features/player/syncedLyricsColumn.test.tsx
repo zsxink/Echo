@@ -66,6 +66,7 @@ function renderColumn() {
       focusOpen={false}
       autoScroll={false}
       geometrySettled={true}
+      geometrySignature="test-geometry"
       onResume={() => {}}
       onToggleFocus={() => {}}
     />,
