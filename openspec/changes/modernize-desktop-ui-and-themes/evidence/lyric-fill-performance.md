@@ -1,6 +1,6 @@
 # 任务 7.4：长歌词与高频位置流浏览器性能证据
 
-> 最终浏览器运行：2027-01-01（本地 UTC+8）。结构化结果由标准 `pnpm --dir apps/desktop test:e2e` 中的真实 Chromium 场景生成，见 [`lyric-fill-performance.json`](./lyric-fill-performance.json)。
+> 最终浏览器运行：2027-01-01（本地 UTC+8）。结构化结果由标准场景通过 `ECHO_LYRIC_PERF_WRITE_EVIDENCE=1 pnpm --dir apps/desktop test:e2e` 显式写证据运行生成，见 [`lyric-fill-performance.json`](./lyric-fill-performance.json)。默认 `pnpm --dir apps/desktop test:e2e` 仍完整执行真实 Chromium 场景和全部断言，但默认运行不会改写跟踪 JSON；失败诊断只写忽略的 `target/tmp/lyric-fill-performance.failed.json`。
 
 ## 1. 环境与命令
 
@@ -8,7 +8,7 @@
 - 视口 1440×900、deviceScaleFactor=1。E2E 安装 MockBridge 后启动同一生产 `App`、生产 CSS 与 `LyricFillController`；React commit/fiber 探针、DOM 观察器和 seed 仅存在于 E2E。
 - `pnpm --dir apps/desktop build`：退出码 0，`tsc -b && vite build` 成功。
 - `pnpm --dir apps/desktop lint`：退出码 0。
-- `pnpm --dir apps/desktop test:e2e`：退出码 0；25 条 `ok:` 输出，A9/A85/A15、50k 曲库和全部视觉基线通过，新增 7.4 三条场景摘要通过。
+- `pnpm --dir apps/desktop test:e2e`：退出码 0；25 条 `ok:` 输出，A9/A85/A15、50k 曲库和全部视觉基线通过，新增 7.4 三条场景摘要通过。显式更新证据后又以默认命令完整复跑，退出码 0；运行前后 `git status --short` 与完整 `git diff` 一致，没有证据、文档或视觉基线漂移。
 - `pnpm verify:perf`：退出码 0，实际耗时 9m12s；原样运行 release、1k/10k、四类本地编辑各 100 样本、p95 `<50ms`，报告为 `passed:true`。命令与报告哈希见 [`release-edit-latency-run.json`](./release-edit-latency-run.json)，完整报告见 `artifacts/release-edit-latency.json`。
 - `node scripts/verify/checks/prototype-css-drift.mjs`：退出码 0，六个生成样式与原型一致。
 - `node scripts/verify/checks/task-12.4.mjs --static-only`：退出码 0，双主题、对比度、歌词层级、焦点与减少动画检查通过。
@@ -22,14 +22,14 @@
 - 打开沉浸并 seek 到中间行，等待几何稳定；先进入/退出专注验证 React 探针，再等待 240ms 行级过渡结束。
 - 测量窗口在暂停的权威锚点上，以每个 `requestAnimationFrame` 一次 `invoke("seek")` 发布 **240 个不同位置**，范围 480.3–483.75 秒，始终属于同一行。暂停锚点使每次 snapshot 同步经过真实 handler 和 `LyricFillController`，没有将连续调用合并为一次 DOM 写入。
 - publish handler 计时包住真实 `player://snapshot` emit 及同步 listener。MutationObserver 观察 `.lyrics` 全部子树；transition/animation 与 active `getAnimations()` 检查也以歌词子树为边界。封面 square/vinyl 的 transform/opacity/record-spin 不属于歌词位置帧判定；跨行 240ms 行级过渡单独作为正对照记录。
-- PerformanceObserver long task 观察区间为页面相对时间 **2864.100–6873.400ms**（约 4009.300ms）；rAF 样本包含 240 个真实帧间隔。
+- PerformanceObserver long task 观察区间为页面相对时间 **2871.700–6889.100ms**（约 4017.400ms）；rAF 样本包含 240 个真实帧间隔。
 
 ## 3. 真实性能数值
 
 | 指标                     | count |      p50 |      p95 |      p99 |      max |       mean |
 | ------------------------ | ----: | -------: | -------: | -------: | -------: | ---------: |
-| snapshot publish handler |   240 |  0.100ms |  0.300ms |  0.400ms |  0.400ms |    0.152ms |
-| rAF frame delta          |   240 | 16.700ms | 16.700ms | 16.800ms | 16.800ms |   16.666ms |
+| snapshot publish handler |   240 |  0.200ms |  0.300ms |  0.300ms |  0.500ms |    0.156ms |
+| rAF frame delta          |   240 | 16.700ms | 16.800ms | 16.800ms | 16.800ms |   16.666ms |
 | long tasks               |     0 |        — |        — |        — |      0ms | 0ms 总时长 |
 
 240 次发布全部改变当前行填色，得到 240 个不同 fill signature，实际执行 **506 次**当前 grapheme `--lyric-fill` 写入；MutationObserver 同步确认字符 style mutation，`transitionrun` 记录 506 次合法 `--lyric-fill` 过渡。写入去重仍生效，未对每个字符做无变化写入。

@@ -5,6 +5,7 @@ const LYRIC_EVIDENCE =
   "openspec/changes/modernize-desktop-ui-and-themes/evidence/lyric-fill-performance.json";
 const RELEASE_EVIDENCE =
   "openspec/changes/modernize-desktop-ui-and-themes/evidence/release-edit-latency-run.json";
+const LYRIC_DRIVER = "apps/desktop/e2e/lyric-fill-performance.mjs";
 
 function readJson(root, path, check) {
   try {
@@ -29,6 +30,10 @@ function finiteDistribution(distribution) {
 
 function checkLyricEvidence(root, document, evidence, check, includes) {
   check(evidence.schemaVersion === 1, "lyric evidence schemaVersion must be 1");
+  check(
+    evidence.evidenceWriteRequested === true,
+    "saved lyric evidence was not generated with the explicit write switch",
+  );
   check(
     evidence.passed === true,
     "browser lyric performance evidence did not pass",
@@ -264,7 +269,41 @@ function checkReleaseEvidence(root, document, run, check, includes) {
   );
 }
 
+function checkEvidenceWriteContract(root, document, check, includes) {
+  let driver = "";
+  try {
+    driver = readFileSync(join(root, LYRIC_DRIVER), "utf8");
+  } catch (error) {
+    check(false, `cannot read ${LYRIC_DRIVER}: ${error.message}`);
+    return;
+  }
+  check(
+    driver.includes('process.env.ECHO_LYRIC_PERF_WRITE_EVIDENCE === "1"'),
+    "tracked lyric evidence is not gated by the explicit environment switch",
+  );
+  const trackedWrites = [...driver.matchAll(/writeFileSync\(\s*EVIDENCE/g)];
+  check(
+    trackedWrites.length === 1 &&
+      /if \(writeEvidence\) \{[\s\S]*?writeFileSync\(\s*EVIDENCE/.test(driver),
+    "default E2E path can overwrite tracked lyric evidence",
+  );
+  check(
+    /catch \(error\) \{[\s\S]*?writeFileSync\(\s*FAILURE_EVIDENCE[\s\S]*?throw error;/.test(
+      driver,
+    ) &&
+      driver.includes('"target", "tmp", "lyric-fill-performance.failed.json"'),
+    "failed lyric evidence is not isolated to ignored target/tmp output",
+  );
+  includes(
+    document,
+    "ECHO_LYRIC_PERF_WRITE_EVIDENCE=1",
+    "explicit evidence update command",
+  );
+  includes(document, "默认运行不会改写", "default read-only evidence contract");
+}
+
 export function checkThemePerformanceEvidence(root, document, check, includes) {
+  checkEvidenceWriteContract(root, document, check, includes);
   const lyric = readJson(root, LYRIC_EVIDENCE, check);
   if (lyric) checkLyricEvidence(root, document, lyric, check, includes);
   const release = readJson(root, RELEASE_EVIDENCE, check);

@@ -10,6 +10,8 @@ const EVIDENCE = resolve(
   ROOT,
   "openspec/changes/modernize-desktop-ui-and-themes/evidence/lyric-fill-performance.json",
 );
+const FAILURE_EVIDENCE = resolve(ROOT, "target", "tmp", "lyric-fill-performance.failed.json");
+const writeEvidence = process.env.ECHO_LYRIC_PERF_WRITE_EVIDENCE === "1";
 
 function distribution(values) {
   const sorted = [...values].sort((a, b) => a - b);
@@ -233,11 +235,12 @@ export async function assertLyricFillPerformance({ cdp, goto, evalJs, waitFor, p
   try {
     assertions = assertEvidence(report, cleanup, fail);
   } catch (error) {
-    mkdirSync(dirname(EVIDENCE), { recursive: true });
+    mkdirSync(dirname(FAILURE_EVIDENCE), { recursive: true });
     writeFileSync(
-      EVIDENCE,
+      FAILURE_EVIDENCE,
       `${JSON.stringify({ schemaVersion: 1, generatedAt: new Date().toISOString(), passed: false, failure: error.message, ...report, measurement: compactMeasurement(report.measurement), scenarioCleanup: cleanup }, null, 2)}\n`,
     );
+    process.stderr.write(`7.4 diagnostic written to ignored ${FAILURE_EVIDENCE}\n`);
     throw error;
   }
   const browser = await cdp.call("Browser.getVersion");
@@ -245,6 +248,7 @@ export async function assertLyricFillPerformance({ cdp, goto, evalJs, waitFor, p
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
     command: "pnpm --dir apps/desktop test:e2e",
+    evidenceWriteRequested: writeEvidence,
     passed: true,
     sourceRevision: execFileSync("git", ["rev-parse", "HEAD"], {
       cwd: ROOT,
@@ -267,13 +271,17 @@ export async function assertLyricFillPerformance({ cdp, goto, evalJs, waitFor, p
     scenarioCleanup: cleanup,
     assertions,
   };
-  mkdirSync(dirname(EVIDENCE), { recursive: true });
-  writeFileSync(EVIDENCE, `${JSON.stringify(evidence, null, 2)}\n`);
+  if (writeEvidence) {
+    mkdirSync(dirname(EVIDENCE), { recursive: true });
+    writeFileSync(EVIDENCE, `${JSON.stringify(evidence, null, 2)}\n`);
+  }
   pass(
     `7.4: 240 rows/${report.currentLineText.graphemes} graphemes, 240 positions, publish p95 ${evidence.measurement.publishHandler.p95.toFixed(3)}ms, rAF p95 ${evidence.measurement.rafFrameDelta.p95.toFixed(3)}ms`,
   );
   pass(
     `7.4: validated React probe; position-control root commits=${report.react.rootCommits}, ordinary memo row performed-work renders=0`,
   );
-  pass("7.4: current-only fill writes, stable geometry/scroll, no forbidden lyric animation");
+  pass(
+    `7.4: current-only fill writes, stable geometry/scroll, no forbidden lyric animation; ${writeEvidence ? "tracked evidence updated" : "tracked evidence left unchanged"}`,
+  );
 }
