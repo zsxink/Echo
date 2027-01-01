@@ -1,5 +1,10 @@
 /** Deterministic library states shared by browser E2E scenarios. */
 import type { AppearanceSelection } from "../src/ipc/ipc-types.generated";
+import {
+  LYRIC_PERFORMANCE_MEASURE_INDEX,
+  LYRIC_PERFORMANCE_LINE_INTERVAL_S,
+  lyricPerformanceSong,
+} from "./mock-bridge-lyric-performance";
 
 /** Window-plugin actions the scenarios can assert against (issue #76). */
 export type WindowAction = "minimize" | "toggle_maximize" | "close";
@@ -117,6 +122,18 @@ export function applySeed(state: E2EState, seed: string) {
       applySeed(state, "medium");
       // A8/A13: a song is the now-playing item.
       state.nowPlaying = { songId: "song-3", position: 0, playing: true };
+      break;
+    }
+    case "lyric-performance": {
+      state.configured = true;
+      state.activeRoot = "/mock/lyric-performance";
+      const song = lyricPerformanceSong();
+      state.songs = [song];
+      state.nowPlaying = {
+        songId: song.id,
+        position: LYRIC_PERFORMANCE_MEASURE_INDEX * LYRIC_PERFORMANCE_LINE_INTERVAL_S + 0.25,
+        playing: false,
+      };
       break;
     }
     case "visual-default":

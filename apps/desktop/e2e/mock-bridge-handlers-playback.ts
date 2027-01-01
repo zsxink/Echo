@@ -10,6 +10,10 @@
 import type { E2EState } from "./mock-bridge-state";
 import type { Command, Handler } from "./mock-bridge-commands";
 import { emptyError } from "./mock-bridge-commands";
+import {
+  createLyricPerformanceLines,
+  LYRIC_PERFORMANCE_SONG_ID,
+} from "./mock-bridge-lyric-performance";
 
 /** Build the playback handler table for the mock backend. */
 export function buildPlaybackHandlers(state: E2EState): Partial<Record<Command, Handler>> {
@@ -104,10 +108,13 @@ export function buildPlaybackHandlers(state: E2EState): Partial<Record<Command, 
       // in focus mode. Twenty-four lines overflow every viewport so wheel,
       // keyboard and stacked-surface reader holds are genuinely reachable;
       // deterministic seek commands drive same-line and line/track boundaries.
-      const lines = Array.from({ length: 24 }, (_, i) => ({
-        seconds: i * 10,
-        text: `${s.title} 歌词第${i + 1}行`,
-      }));
+      const lines =
+        s.id === LYRIC_PERFORMANCE_SONG_ID
+          ? createLyricPerformanceLines()
+          : Array.from({ length: 24 }, (_, i) => ({
+              seconds: i * 10,
+              text: `${s.title} 歌词第${i + 1}行`,
+            }));
       return {
         source: "embedded",
         timed: true,

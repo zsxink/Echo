@@ -7,6 +7,79 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      (() => {
+        const previousHook = window.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+        const renderers = new Map();
+        let enabled = true;
+        let rootCommits = 0;
+        let lyricRowRenders = 0;
+        let ordinaryLyricRowRenders = 0;
+        let currentLyricRowRenders = 0;
+        let lastCommitLyricRowRenders = 0;
+        let disposed = false;
+        window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+          isDisabled: false,
+          supportsFiber: true,
+          inject(renderer) {
+            const id = renderers.size + 1;
+            renderers.set(id, renderer);
+            return id;
+          },
+          checkDCE() {},
+          onCommitFiberRoot(_rendererId, root) {
+            if (!enabled) return;
+            rootCommits += 1;
+            let commitRows = 0;
+            let commitOrdinary = 0;
+            let commitCurrent = 0;
+            const visit = (fiber) => {
+              const props = fiber.memoizedProps;
+              if (
+                fiber.tag === 14 &&
+                props?.line &&
+                typeof props.index === "number" &&
+                typeof props.current === "boolean" &&
+                (fiber.flags & 1) !== 0
+              ) {
+                commitRows += 1;
+                if (props.current) commitCurrent += 1;
+                else commitOrdinary += 1;
+              }
+              if (fiber.child) visit(fiber.child);
+              if (fiber.sibling) visit(fiber.sibling);
+            };
+            if (root?.current) visit(root.current);
+            lyricRowRenders += commitRows;
+            ordinaryLyricRowRenders += commitOrdinary;
+            currentLyricRowRenders += commitCurrent;
+            lastCommitLyricRowRenders = commitRows;
+          },
+          onCommitFiberUnmount() {},
+        };
+        window.__echoReactCommitProbe__ = {
+          snapshot: () => ({
+            injected: renderers.size > 0,
+            rendererCount: renderers.size,
+            rootCommits,
+            lyricRowRenders,
+            ordinaryLyricRowRenders,
+            currentLyricRowRenders,
+            lastCommitLyricRowRenders,
+          }),
+          dispose: () => {
+            if (!disposed) {
+              disposed = true;
+              enabled = false;
+              if (previousHook === undefined) delete window.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+              else window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = previousHook;
+              delete window.__echoReactCommitProbe__;
+            }
+            return { restored: disposed, rendererCount: renderers.size, rootCommits };
+          },
+        };
+      })();
+    </script>
     <script type="module" src="/e2e/e2e-entry.tsx"></script>
   </body>
 </html>

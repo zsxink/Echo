@@ -4,6 +4,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { checkThemePerformanceEvidence } from "./theme-performance-evidence.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const DOC_PATH = join(ROOT, "docs", "theme-customization.md");
@@ -800,7 +801,7 @@ for (const required of [
   "7.1 已交付",
   "7.2 已交付 `LyricFillController`",
   "7.3 已交付",
-  "7.4 的长歌词/高频位置流性能验收",
+  "7.4 已交付",
   "默认 `light`",
   "不属于主题编辑",
   "不等于启用此字段",
@@ -844,6 +845,12 @@ includes(
 check(
   !document.includes("6.4 的形态感知几何重测，以及 7.x"),
   "appearance-aware geometry remains listed as future work",
+);
+check(
+  !document.includes("仅 7.4") &&
+    !document.includes("7.4 仍需") &&
+    !document.includes("不宣称 7.4"),
+  "theme guide still lists delivered task 7.4 as pending",
 );
 check(
   !document.includes("当前生产尚无此控制器") &&
@@ -1041,6 +1048,7 @@ for (const block of document.matchAll(/```sh\n([\s\S]*?)```/g)) {
 check(commands.length > 0, "no executable sh commands found in the guide");
 for (const command of commands) validateCommand(command);
 notes.push(`${commands.length} executable commands`);
+checkThemePerformanceEvidence(ROOT, document, check, includes);
 
 if (failures.length) {
   process.stderr.write(`FAIL theme docs: ${failures.length} problem(s)\n`);

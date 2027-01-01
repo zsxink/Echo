@@ -1,0 +1,379 @@
+{
+  "passed": true,
+  "limit_ms": 50,
+  "samples_per_operation": 100,
+  "reports": [
+    {
+      "songs": 1000,
+      "result": {
+        "add_to_playlist": {
+          "background_projection": {
+            "max_ms": 22.053917,
+            "mean_ms": 18.630196650000006,
+            "min_ms": 14.693417,
+            "p50_ms": 18.427584,
+            "p95_ms": 21.136125,
+            "p99_ms": 21.941791,
+            "samples": 100
+          },
+          "directory_commit": {
+            "max_ms": 52.588,
+            "mean_ms": 26.38263918,
+            "min_ms": 20.1735,
+            "p50_ms": 26.254208000000002,
+            "p95_ms": 28.083875000000003,
+            "p99_ms": 38.592417,
+            "samples": 100
+          },
+          "foreground_projection": null,
+          "max_ms": 58.477291,
+          "mean_ms": 31.664080420000015,
+          "min_ms": 23.03125,
+          "p50_ms": 31.548624999999998,
+          "p95_ms": 33.827042,
+          "p99_ms": 43.990083,
+          "projection_after_ack": {
+            "max_ms": 531.991958,
+            "mean_ms": 528.3809354500002,
+            "min_ms": 518.37375,
+            "p50_ms": 528.392833,
+            "p95_ms": 531.0872089999999,
+            "p99_ms": 531.8895,
+            "samples": 100
+          },
+          "projection_mode": "background",
+          "samples": 100
+        },
+        "build": "release",
+        "create_playlist": {
+          "background_projection": {
+            "max_ms": 17.173791,
+            "mean_ms": 14.366833750000001,
+            "min_ms": 7.466834,
+            "p50_ms": 14.610833,
+            "p95_ms": 16.186708,
+            "p99_ms": 17.083292,
+            "samples": 100
+          },
+          "directory_commit": {
+            "max_ms": 48.601375000000004,
+            "mean_ms": 25.95122084,
+            "min_ms": 19.099375,
+            "p50_ms": 25.239458,
+            "p95_ms": 35.121208,
+            "p99_ms": 41.667166,
+            "samples": 100
+          },
+          "foreground_projection": null,
+          "max_ms": 53.208084,
+          "mean_ms": 30.534439229999993,
+          "min_ms": 21.325667,
+          "p50_ms": 30.000666,
+          "p95_ms": 40.724875,
+          "p99_ms": 46.434667,
+          "projection_after_ack": {
+            "max_ms": 527.131333,
+            "mean_ms": 522.8283471599998,
+            "min_ms": 514.5259159999999,
+            "p50_ms": 523.662875,
+            "p95_ms": 525.877167,
+            "p99_ms": 527.038542,
+            "samples": 100
+          },
+          "projection_mode": "background",
+          "samples": 100
+        },
+        "favorite": {
+          "background_projection": null,
+          "directory_commit": {
+            "max_ms": 36.883125,
+            "mean_ms": 19.362626700000003,
+            "min_ms": 15.879291,
+            "p50_ms": 19.062458,
+            "p95_ms": 20.990167,
+            "p99_ms": 29.627875000000003,
+            "samples": 100
+          },
+          "foreground_projection": {
+            "max_ms": 3.750375,
+            "mean_ms": 1.8273171199999996,
+            "min_ms": 1.397459,
+            "p50_ms": 1.723041,
+            "p95_ms": 2.558833,
+            "p99_ms": 3.7147080000000003,
+            "samples": 100
+          },
+          "max_ms": 40.482333000000004,
+          "mean_ms": 23.06814374999999,
+          "min_ms": 18.900833,
+          "p50_ms": 22.756417000000003,
+          "p95_ms": 26.398917,
+          "p99_ms": 33.208166999999996,
+          "projection_after_ack": null,
+          "projection_mode": "foreground",
+          "samples": 100
+        },
+        "history_operations": 64,
+        "import_small_audio_fixtures": [
+          {
+            "elapsed_ms": 243.80833399999997,
+            "extension": "mp3",
+            "size_bytes": 17267
+          },
+          {
+            "elapsed_ms": 205.700416,
+            "extension": "flac",
+            "size_bytes": 21197
+          },
+          {
+            "elapsed_ms": 204.421,
+            "extension": "m4a",
+            "size_bytes": 16000
+          },
+          {
+            "elapsed_ms": 204.65675,
+            "extension": "ogg",
+            "size_bytes": 7033
+          },
+          {
+            "elapsed_ms": 203.399584,
+            "extension": "opus",
+            "size_bytes": 15381
+          },
+          {
+            "elapsed_ms": 207.171458,
+            "extension": "wav",
+            "size_bytes": 88278
+          }
+        ],
+        "initial_operations": 1,
+        "remove_from_playlist": {
+          "background_projection": {
+            "max_ms": 23.272417,
+            "mean_ms": 18.122870429999995,
+            "min_ms": 7.972458,
+            "p50_ms": 18.159374999999997,
+            "p95_ms": 21.346,
+            "p99_ms": 22.607167,
+            "samples": 100
+          },
+          "directory_commit": {
+            "max_ms": 36.492958,
+            "mean_ms": 26.40399417,
+            "min_ms": 19.936292,
+            "p50_ms": 26.181958,
+            "p95_ms": 28.538958,
+            "p99_ms": 34.821999999999996,
+            "samples": 100
+          },
+          "foreground_projection": null,
+          "max_ms": 41.492958,
+          "mean_ms": 31.705898360000003,
+          "min_ms": 24.721625,
+          "p50_ms": 31.45825,
+          "p95_ms": 34.696042000000006,
+          "p99_ms": 40.515792000000005,
+          "projection_after_ack": {
+            "max_ms": 533.2289999999999,
+            "mean_ms": 527.9307903599998,
+            "min_ms": 514.612541,
+            "p50_ms": 528.110333,
+            "p95_ms": 531.3171249999999,
+            "p99_ms": 532.575917,
+            "samples": 100
+          },
+          "projection_mode": "background",
+          "samples": 100
+        },
+        "songs": 1000
+      },
+      "errors": []
+    },
+    {
+      "songs": 10000,
+      "result": {
+        "add_to_playlist": {
+          "background_projection": {
+            "max_ms": 59.733291,
+            "mean_ms": 54.416556209999996,
+            "min_ms": 38.458791,
+            "p50_ms": 54.739083,
+            "p95_ms": 58.202749999999995,
+            "p99_ms": 59.295916999999996,
+            "samples": 100
+          },
+          "directory_commit": {
+            "max_ms": 49.811708,
+            "mean_ms": 29.462604549999995,
+            "min_ms": 26.685584,
+            "p50_ms": 28.418166000000003,
+            "p95_ms": 33.407917000000005,
+            "p99_ms": 47.429249999999996,
+            "samples": 100
+          },
+          "foreground_projection": null,
+          "max_ms": 55.246249999999996,
+          "mean_ms": 35.81704618000001,
+          "min_ms": 32.165292,
+          "p50_ms": 34.818292,
+          "p95_ms": 39.94525,
+          "p99_ms": 52.730833,
+          "projection_after_ack": {
+            "max_ms": 569.45725,
+            "mean_ms": 564.11623825,
+            "min_ms": 548.1951670000001,
+            "p50_ms": 564.448667,
+            "p95_ms": 567.906583,
+            "p99_ms": 569.009875,
+            "samples": 100
+          },
+          "projection_mode": "background",
+          "samples": 100
+        },
+        "build": "release",
+        "create_playlist": {
+          "background_projection": {
+            "max_ms": 57.403917,
+            "mean_ms": 52.76404336,
+            "min_ms": 44.899665999999996,
+            "p50_ms": 52.7995,
+            "p95_ms": 55.369791,
+            "p99_ms": 56.937292,
+            "samples": 100
+          },
+          "directory_commit": {
+            "max_ms": 54.72775,
+            "mean_ms": 28.696347860000014,
+            "min_ms": 25.433042,
+            "p50_ms": 27.97175,
+            "p95_ms": 32.374458000000004,
+            "p99_ms": 38.388292,
+            "samples": 100
+          },
+          "foreground_projection": null,
+          "max_ms": 60.775083,
+          "mean_ms": 34.586015419999995,
+          "min_ms": 29.494,
+          "p50_ms": 33.787459,
+          "p95_ms": 38.717,
+          "p99_ms": 44.050334,
+          "projection_after_ack": {
+            "max_ms": 567.1122079999999,
+            "mean_ms": 562.4670429299997,
+            "min_ms": 554.590541,
+            "p50_ms": 562.4973749999999,
+            "p95_ms": 565.046166,
+            "p99_ms": 566.6297500000001,
+            "samples": 100
+          },
+          "projection_mode": "background",
+          "samples": 100
+        },
+        "favorite": {
+          "background_projection": null,
+          "directory_commit": {
+            "max_ms": 37.000208,
+            "mean_ms": 24.8591287,
+            "min_ms": 23.755458,
+            "p50_ms": 24.594708,
+            "p95_ms": 25.842,
+            "p99_ms": 27.724708,
+            "samples": 100
+          },
+          "foreground_projection": {
+            "max_ms": 12.299875,
+            "mean_ms": 7.9487154099999975,
+            "min_ms": 7.511833,
+            "p50_ms": 7.862582999999999,
+            "p95_ms": 8.034917,
+            "p99_ms": 11.954209,
+            "samples": 100
+          },
+          "max_ms": 48.84925,
+          "mean_ms": 36.47388133,
+          "min_ms": 35.053291,
+          "p50_ms": 36.058042,
+          "p95_ms": 38.043084,
+          "p99_ms": 41.952458,
+          "projection_after_ack": null,
+          "projection_mode": "foreground",
+          "samples": 100
+        },
+        "history_operations": 64,
+        "import_small_audio_fixtures": [
+          {
+            "elapsed_ms": 297.523583,
+            "extension": "mp3",
+            "size_bytes": 17267
+          },
+          {
+            "elapsed_ms": 282.224334,
+            "extension": "flac",
+            "size_bytes": 21197
+          },
+          {
+            "elapsed_ms": 279.843041,
+            "extension": "m4a",
+            "size_bytes": 16000
+          },
+          {
+            "elapsed_ms": 281.162458,
+            "extension": "ogg",
+            "size_bytes": 7033
+          },
+          {
+            "elapsed_ms": 282.142875,
+            "extension": "opus",
+            "size_bytes": 15381
+          },
+          {
+            "elapsed_ms": 297.792458,
+            "extension": "wav",
+            "size_bytes": 88278
+          }
+        ],
+        "initial_operations": 1,
+        "remove_from_playlist": {
+          "background_projection": {
+            "max_ms": 59.600375,
+            "mean_ms": 53.85147748000002,
+            "min_ms": 36.495791,
+            "p50_ms": 54.382167,
+            "p95_ms": 57.308541999999996,
+            "p99_ms": 58.833292,
+            "samples": 100
+          },
+          "directory_commit": {
+            "max_ms": 54.887375,
+            "mean_ms": 29.797256320000017,
+            "min_ms": 27.299792,
+            "p50_ms": 28.782708,
+            "p95_ms": 37.109166,
+            "p99_ms": 45.179708,
+            "samples": 100
+          },
+          "foreground_projection": null,
+          "max_ms": 61.562417,
+          "mean_ms": 36.10435917000001,
+          "min_ms": 32.882124999999995,
+          "p50_ms": 35.085084,
+          "p95_ms": 43.189417,
+          "p99_ms": 50.541334,
+          "projection_after_ack": {
+            "max_ms": 569.332958,
+            "mean_ms": 563.4330583400002,
+            "min_ms": 546.1347079999999,
+            "p50_ms": 564.059959,
+            "p95_ms": 567.005,
+            "p99_ms": 568.552083,
+            "samples": 100
+          },
+          "projection_mode": "background",
+          "samples": 100
+        },
+        "songs": 10000
+      },
+      "errors": []
+    }
+  ]
+}

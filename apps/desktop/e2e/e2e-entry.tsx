@@ -8,6 +8,7 @@
  * (`run-e2e.mjs`) loads THIS bundle in Chromium and walks the PRD acceptance
  * paths (A1–A10, A12–A14) through the exposed `__echoE2E__` mock.
  */
+import "./lyric-performance-page";
 import { installMockBridge } from "./mock-bridge";
 
 installMockBridge();

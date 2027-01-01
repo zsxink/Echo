@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "command": "pnpm verify:perf",
+  "startedAt": "2027-01-01T11:17:19.209Z",
+  "endedAt": "2027-01-01T11:26:31.390Z",
+  "durationMs": 552181,
+  "exitCode": 0,
+  "reportPath": "artifacts/release-edit-latency.json",
+  "reportPassed": true,
+  "reportSha256": "d3123faaacef2a483e46b7222f39a80fd519f12d7482a6ac7f17335f0be0eb91",
+  "limitMs": 50,
+  "samplesPerOperation": 100,
+  "environment": {
+    "platform": "darwin",
+    "osRelease": "27.3.0",
+    "architecture": "arm64",
+    "cpuModel": "Apple M5",
+    "logicalCpuCount": 10,
+    "totalMemoryBytes": 34359738368,
+    "node": "v24.21.0",
+    "browser": "Chrome/159.0.8154.113",
+    "headless": true,
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "deviceScaleFactor": 1
+    }
+  },
+  "baseline": {
+    "kind": "pre-existing-report",
+    "description": "任务 7.4 开始前工作区已有的 artifacts/release-edit-latency.json；不是任务 1.2 的迁移前 verify:perf 测量。",
+    "preMigrationBaselineMeasured": false,
+    "passed": false,
+    "sha256": "1208aa9b23d1208cc882bb23f424190c02260134ec2659cfa32f04815f964044"
+  },
+  "comparison": [
+    {
+      "songs": 1000,
+      "operation": "favorite",
+      "beforeP95Ms": 34.459292000000005,
+      "currentP95Ms": 26.398917,
+      "deltaMs": -8.060375000000004
+    },
+    {
+      "songs": 1000,
+      "operation": "create_playlist",
+      "beforeP95Ms": 37.930958000000004,
+      "currentP95Ms": 40.724875,
+      "deltaMs": 2.7939169999999933
+    },
+    {
+      "songs": 1000,
+      "operation": "add_to_playlist",
+      "beforeP95Ms": 80.209208,
+      "currentP95Ms": 33.827042,
+      "deltaMs": -46.382166000000005
+    },
+    {
+      "songs": 1000,
+      "operation": "remove_from_playlist",
+      "beforeP95Ms": 108.39762499999999,
+      "currentP95Ms": 34.696042000000006,
+      "deltaMs": -73.70158299999999
+    },
+    {
+      "songs": 10000,
+      "operation": "favorite",
+      "beforeP95Ms": 38.363333,
+      "currentP95Ms": 38.043084,
+      "deltaMs": -0.3202489999999969
+    },
+    {
+      "songs": 10000,
+      "operation": "create_playlist",
+      "beforeP95Ms": 148.57999999999998,
+      "currentP95Ms": 38.717,
+      "deltaMs": -109.86299999999999
+    },
+    {
+      "songs": 10000,
+      "operation": "add_to_playlist",
+      "beforeP95Ms": 143.002958,
+      "currentP95Ms": 39.94525,
+      "deltaMs": -103.057708
+    },
+    {
+      "songs": 10000,
+      "operation": "remove_from_playlist",
+      "beforeP95Ms": 108.653125,
+      "currentP95Ms": 43.189417,
+      "deltaMs": -65.463708
+    }
+  ],
+  "notes": [
+    "原样运行 release 模式；1k/10k 曲库；四类本地编辑各 100 样本；p95 门槛保持 50ms。",
+    "此门禁测量 Rust 本地编辑确认延迟，不是歌词浏览器帧性能。"
+  ]
+}

@@ -28,6 +28,7 @@ import { assertLibraryWindowing } from "./a106-library-windowing.mjs";
 import { assertOverlaysResponsive } from "./a34-overlays-responsive.mjs";
 import { assertDefaultUiVisualBaseline } from "./default-ui-visual-baseline.mjs";
 import { assertImmersiveBackgroundScenarios } from "./a15-immersive-background.mjs";
+import { assertLyricFillPerformance } from "./lyric-fill-performance.mjs";
 
 // This file lives at `apps/desktop/e2e/run-e2e.mjs`, so the app root is the
 // e2e directory's parent — one level up, not two. `vite.config.ts` builds to
@@ -784,6 +785,13 @@ async function main() {
     abort("3.5 default UI visual baseline", e);
   }
 
+  // ---------- Task 7.4: long-lyrics authoritative-position performance ----------
+  try {
+    await assertLyricFillPerformance({ cdp, goto, evalJs, waitFor, pass, fail });
+  } catch (e) {
+    abort("7.4 lyric fill performance", e);
+  }
+
   // Cleanup.
   //
   // `kill` only sends the signal: Chrome keeps flushing its profile for a
@@ -814,7 +822,7 @@ async function main() {
     process.stderr.write(`FAIL 13.1: ${failures} acceptance check(s) failed\n`);
   } else {
     process.stdout.write(
-      "ok 13.1: mock-bridge browser E2E covers PRD A1/A6/A7/A8/A9/A13/A14 non-platform acceptance and audio effects UI in real Chromium, plus A15 (app-only 沉浸式封面取色，无 PRD 条目), #76 Windows caption buttons (windows/web branches) and #133 cover-pick preview (CSP + decoded data: JPEG)\n",
+      "ok 13.1: mock-bridge browser E2E covers PRD A1/A6/A7/A8/A9/A13/A14 non-platform acceptance and audio effects UI in real Chromium, plus A15 (app-only 沉浸式封面取色，无 PRD 条目), #76 Windows caption buttons (windows/web branches), #133 cover-pick preview (CSP + decoded data: JPEG) and 7.4 long-lyrics performance\n",
     );
   }
 }
