@@ -36,7 +36,7 @@
 - [x] 5.2 实现外观模块的两张主题卡、键盘选中、即时预览和保存失败恢复，确保没有新建/编辑/复制/重命名/删除/导入/导出按钮；用 deferred bridge mock 验证连续切换以最新选择为准，运行 `pnpm --dir apps/desktop test -- src/features/settings/`。
 - [x] 5.3 在设置通用页实现独立素白/深邃背景偏好，默认素白、即时生效并持久化，明确其不属于主题编辑；运行 `pnpm --dir apps/desktop test -- src/features/settings/ src/features/player/ImmersivePlayer.test.tsx`，验证切换、重启恢复及与两套主题的笛卡尔组合。
 - [x] 5.4 完成跨主题状态色、焦点、随机播放中性样式和减少动画优先级，并更新 `docs/interface-terminology.md` 的主题选择术语；运行 `node scripts/verify/checks/task-12.4.mjs --static-only`、`pnpm --dir apps/desktop test -- src/app/accessibility.test.tsx src/features/player/PlayerBar.test.tsx`。
-- [ ] 5.5 编写 `docs/theme-customization.md`，包含架构、完整字段/token 对照、双主题默认值、背景偏好、歌词扫色/字号/ARIA、黑胶结构、增加内置主题步骤、对比度/性能/兼容约束、测试清单及后续编辑扩展建议，并链接 `docs/prototype/echo-modern-ui.md`；增加 `scripts/verify/checks/theme-docs.mjs` 并运行它，核对文档中的 ID、24px、82%/100%、命令和当前实现一致。
+- [x] 5.5 编写 `docs/theme-customization.md`，包含架构、完整字段/token 对照、双主题默认值、背景偏好、歌词扫色/字号/ARIA、黑胶结构、增加内置主题步骤、对比度/性能/兼容约束、测试清单及后续编辑扩展建议，并链接 `docs/prototype/echo-modern-ui.md`；增加 `scripts/verify/checks/theme-docs.mjs` 并运行它，核对文档中的 ID、24px、82%/100%、命令和当前实现一致。
 
 ## 6. 沉浸背景与封面形态
 
