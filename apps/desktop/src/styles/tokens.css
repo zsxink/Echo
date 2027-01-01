@@ -167,27 +167,41 @@
   --preview-art-mid: #e58b6b;
   --preview-art-end: #b8442e;
 
-  /* Lyrics: light distance hierarchy is the default */
+  /* Lyrics: theme declarations override these standalone prototype fallbacks. */
   --lyric-color: var(--player-on);
   --lyric-current-color: var(--player-on);
+  --lyric-accent-color: var(--player-accent-strong);
   --lyric-fill-color: var(--player-on);
   --lyric-mask-ink: #000000;
-  --lyric-edge-mask: linear-gradient(to bottom, transparent 0%, var(--lyric-mask-ink) 16%, var(--lyric-mask-ink) 82%, transparent 100%);
+  --lyric-edge-mask: var(--lyric-theme-edge-mask, linear-gradient(to bottom, transparent 0%, var(--lyric-mask-ink) 16%, var(--lyric-mask-ink) 82%, transparent 100%));
   --lyric-size: 18.5px;
   --lyric-leading: 1.45;
   --lyric-align: start;
   --lyric-weight: 500;
   --lyric-current-size: 24px;
   --lyric-current-weight: 750;
+  --lyric-compact-max-width: 1100px;
+  --lyric-compact-size: 17.5px;
+  --lyric-compact-current-size: 22.5px;
+  --lyric-focus-size: 20px;
+  --lyric-focus-current-size: 29px;
+  --lyric-mobile-current-size: 22.5px;
+  --lyric-fill-mode: "estimatedCharacters";
   --lyric-fill: 0%;
-  --lyric-alpha-1: 68%;
-  --lyric-alpha-2: 56%;
-  --lyric-alpha-3: 46%;
-  --lyric-alpha-4: 38%;
+  --lyric-hover-alpha: 100%;
+  --lyric-alpha-1: var(--lyric-theme-alpha-1, 68%);
+  --lyric-alpha-2: var(--lyric-theme-alpha-2, 56%);
+  --lyric-alpha-3: var(--lyric-theme-alpha-3, 46%);
+  --lyric-alpha-4: var(--lyric-theme-alpha-4, 38%);
   --lyric-alpha-near: var(--lyric-alpha-1);
   --lyric-alpha-mid: var(--lyric-alpha-2);
   --lyric-alpha-far: var(--lyric-alpha-3);
   --lyric-alpha-farthest: var(--lyric-alpha-4);
+  --lyric-style-transition: 240ms;
+  --lyric-fill-transition: 240ms;
+  --lyric-fill-easing: linear;
+  --lyric-reduced-motion: 0ms;
+  --lyric-scroll-behavior: auto;
 }
 
 body.player-mode-dark {
@@ -209,11 +223,11 @@ body.player-mode-dark {
   --favorite-fg: #ff8a80;
   --quality-sq-fg: #f2c14e;
   --quality-hq-fg: #9bc7ff;
-  --lyric-edge-mask: linear-gradient(to bottom, transparent 0%, var(--lyric-mask-ink) 14%, var(--lyric-mask-ink) 84%, transparent 100%);
-  --lyric-alpha-1: 58%;
-  --lyric-alpha-2: 46%;
-  --lyric-alpha-3: 36%;
-  --lyric-alpha-4: 28%;
+  --lyric-edge-mask: var(--lyric-theme-edge-mask, linear-gradient(to bottom, transparent 0%, var(--lyric-mask-ink) 14%, var(--lyric-mask-ink) 84%, transparent 100%));
+  --lyric-alpha-1: var(--lyric-theme-alpha-1, 58%);
+  --lyric-alpha-2: var(--lyric-theme-alpha-2, 46%);
+  --lyric-alpha-3: var(--lyric-theme-alpha-3, 36%);
+  --lyric-alpha-4: var(--lyric-theme-alpha-4, 28%);
   --lyric-alpha-near: var(--lyric-alpha-1);
   --lyric-alpha-mid: var(--lyric-alpha-2);
   --lyric-alpha-far: var(--lyric-alpha-3);
@@ -221,11 +235,11 @@ body.player-mode-dark {
 }
 
 body.player-mode-light {
-  --lyric-edge-mask: linear-gradient(to bottom, transparent 0%, var(--lyric-mask-ink) 16%, var(--lyric-mask-ink) 82%, transparent 100%);
-  --lyric-alpha-1: 68%;
-  --lyric-alpha-2: 56%;
-  --lyric-alpha-3: 46%;
-  --lyric-alpha-4: 38%;
+  --lyric-edge-mask: var(--lyric-theme-edge-mask, linear-gradient(to bottom, transparent 0%, var(--lyric-mask-ink) 16%, var(--lyric-mask-ink) 82%, transparent 100%));
+  --lyric-alpha-1: var(--lyric-theme-alpha-1, 68%);
+  --lyric-alpha-2: var(--lyric-theme-alpha-2, 56%);
+  --lyric-alpha-3: var(--lyric-theme-alpha-3, 46%);
+  --lyric-alpha-4: var(--lyric-theme-alpha-4, 38%);
   --lyric-alpha-near: var(--lyric-alpha-1);
   --lyric-alpha-mid: var(--lyric-alpha-2);
   --lyric-alpha-far: var(--lyric-alpha-3);
@@ -242,6 +256,13 @@ body.player-mode-open {
   --surface-warm: color-mix(in oklab, var(--player-accent) 18%, var(--player-background));
   --focus-ring: 0 0 0 3.5px var(--player-accent-strong);
   --playback-mode-fg: var(--player-on);
+  --lyric-color: var(--player-on);
+  --lyric-current-color: var(--player-on);
+  --lyric-accent-color: var(--player-accent-strong);
+  --lyric-fill-color: var(--player-on);
+}
+html[data-lyric-current-style="accent"] body.player-mode-open {
+  --lyric-fill-color: var(--lyric-accent-color);
 }
 
 * { box-sizing: border-box; }

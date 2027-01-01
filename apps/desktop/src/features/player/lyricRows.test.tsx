@@ -1,11 +1,7 @@
 /**
- * The lyric rows are memoized (design §2.2).
- *
- * A lyric row only knows its line, its index and whether it is the current
- * line. The rows are therefore counted through a mock that carries exactly
- * those props: the count says how many rows a render of the column actually
- * reaches. A position that advances inside the same line must reach none, and
- * a line change must reach exactly the two rows whose membership flipped.
+ * Timed rows receive a bounded visual distance as well as current membership.
+ * Render counts use the real memo comparator: same-line renders reach no row,
+ * and a line move reaches only rows whose membership or distance bucket changed.
  */
 
 import { render } from "@testing-library/react";
@@ -15,25 +11,28 @@ import { areLyricLinePropsEqual, type LyricLineProps } from "./lyricLineProps";
 import { LyricsColumn } from "./LyricsColumn";
 import type { SongLyrics } from "./useLyrics";
 
-/** How many lyric rows have rendered. */
 let rowRenders = 0;
+let renderedRows: number[] = [];
 
 vi.mock("./LyricLine", async () => {
   const { memo } = await import("react");
+  const { areLyricLinePropsEqual: comparator } = await import("./lyricLineProps");
   return {
     LyricLine: memo(function CountedLyricLine(props: LyricLineProps) {
       rowRenders += 1;
+      renderedRows.push(props.index);
       return (
         <button
           type="button"
           className={props.current ? "lyric-line is-current" : "lyric-line"}
           data-line-idx={props.index}
+          data-lyric-distance={props.distance}
           aria-current={props.current ? "true" : undefined}
         >
           {props.line.text}
         </button>
       );
-    }),
+    }, comparator),
   };
 });
 
@@ -68,6 +67,7 @@ function column(currentLineIdx: number) {
 
 beforeEach(() => {
   rowRenders = 0;
+  renderedRows = [];
 });
 
 describe("the lyric rows", () => {
@@ -78,14 +78,36 @@ describe("the lyric rows", () => {
 
     rerender(column(6));
     expect(rowRenders).toBe(afterMount);
+    expect(renderedRows).toHaveLength(afterMount);
   });
 
-  it("re-renders only the two rows whose membership changed", () => {
+  it("re-renders only rows whose membership or bounded distance changed", () => {
     const { rerender } = render(column(6));
     const afterMount = rowRenders;
+    renderedRows = [];
 
     rerender(column(7));
-    expect(rowRenders).toBe(afterMount + 2);
+    expect(renderedRows).toEqual([3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(rowRenders).toBe(afterMount + 8);
+  });
+
+  it("publishes symmetric distances and folds every 4+ row into one bucket", () => {
+    const { container } = render(column(6));
+    const rows = container.querySelectorAll<HTMLElement>(".lyric-line");
+    const distances = Array.from(rows, (row) => Number(row.dataset.lyricDistance));
+
+    expect(distances).toEqual(lyrics.lines.map((_, index) => Math.min(Math.abs(index - 6), 4)));
+    expect(rows[2]).toHaveAttribute("data-lyric-distance", "4");
+    expect(rows[10]).toHaveAttribute("data-lyric-distance", "4");
+    expect(new Set(distances)).toEqual(new Set([0, 1, 2, 3, 4]));
+  });
+
+  it("uses the farthest bucket for every row when there is no current line", () => {
+    const { container } = render(column(-1));
+    const rows = container.querySelectorAll(".lyric-line");
+    expect(rows).toHaveLength(lyrics.lines.length);
+    for (const row of rows) expect(row).toHaveAttribute("data-lyric-distance", "4");
+    expect(container.querySelector('[aria-current="true"]')).not.toBeInTheDocument();
   });
 
   it("marks exactly the current line", () => {
@@ -93,6 +115,7 @@ describe("the lyric rows", () => {
     const current = container.querySelectorAll('[aria-current="true"]');
     expect(current).toHaveLength(1);
     expect(current[0]).toHaveAttribute("data-line-idx", "6");
+    expect(current[0]).toHaveAttribute("data-lyric-distance", "0");
     expect(container.querySelector('[data-line-idx="6"]')).toHaveClass("is-current");
     expect(container.querySelector('[data-line-idx="5"]')).not.toHaveClass("is-current");
   });
@@ -104,23 +127,35 @@ describe("the lyric row comparator", () => {
   it("treats an unchanged row as equal", () => {
     expect(
       areLyricLinePropsEqual(
-        { line, index: 3, current: false },
-        { line, index: 3, current: false },
+        { line, index: 3, current: false, distance: 2 },
+        { line, index: 3, current: false, distance: 2 },
       ),
     ).toBe(true);
   });
 
   it("treats a row whose membership changed as different", () => {
     expect(
-      areLyricLinePropsEqual({ line, index: 3, current: false }, { line, index: 3, current: true }),
+      areLyricLinePropsEqual(
+        { line, index: 3, current: false, distance: 1 },
+        { line, index: 3, current: true, distance: 1 },
+      ),
+    ).toBe(false);
+  });
+
+  it("treats a row whose distance bucket changed as different", () => {
+    expect(
+      areLyricLinePropsEqual(
+        { line, index: 3, current: false, distance: 3 },
+        { line, index: 3, current: false, distance: 4 },
+      ),
     ).toBe(false);
   });
 
   it("treats a row whose content changed as different", () => {
     expect(
       areLyricLinePropsEqual(
-        { line, index: 3, current: false },
-        { line: { seconds: 10, text: "改过的行" }, index: 3, current: false },
+        { line, index: 3, current: false, distance: 2 },
+        { line: { seconds: 10, text: "改过的行" }, index: 3, current: false, distance: 2 },
       ),
     ).toBe(false);
   });

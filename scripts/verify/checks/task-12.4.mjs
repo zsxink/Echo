@@ -96,13 +96,15 @@ function token(name, style) {
     overrides?.[name] || (style ? playerScope[name] : null) || base[name];
   let guard = 0;
   while (value?.startsWith("var(") && guard < 12) {
-    const inner = /^var\(--([a-z0-9-]+)(?:\s*,[^)]+)?\)$/.exec(value);
+    const inner = /^var\(--([a-z0-9-]+)(?:\s*,\s*(.+))?\)$/.exec(value);
     if (!inner) break;
-    value =
+    const declared =
       overrides?.[inner[1]] ||
       (style ? playerScope[inner[1]] : null) ||
-      base[inner[1]] ||
-      value;
+      base[inner[1]];
+    if (declared && declared !== value) value = declared;
+    else if (inner[2]) value = inner[2].trim();
+    else break;
     guard += 1;
   }
   return value;
@@ -385,6 +387,7 @@ for (const style of ["light", "dark"]) {
   for (const [name, fg, bg, threshold] of [
     ["immersive body text", "player-on", "player-background", 4.5],
     ["current lyric", "lyric-current-color", "player-background", 4.5],
+    ["accent current lyric", "lyric-accent-color", "player-background", 4.5],
     ["lyric fill", "lyric-fill-color", "player-background", 4.5],
     ["immersive strong accent icon", "accent-strong", "player-background", 3],
     ["slider thumb icon", "accent", "player-background", 3],
@@ -442,23 +445,41 @@ if (
   fail("current lyric does not use its full foreground token");
 }
 if (
-  !/\.lyric-line:not\(\.is-current\):hover,\s*\.lyric-line:not\(\.is-current\):focus-visible\s*\{\s*color:\s*var\(--lyric-current-color\)/.test(
-    playerCss,
-  )
-) {
-  fail("non-current lyric hover/focus does not restore full foreground");
-}
-if (
-  !/\.lyric-line\.is-current \.lyric-char\s*\{[\s\S]*?var\(--lyric-fill\)[\s\S]*?240ms linear/.test(
-    playerCss,
-  )
+  !playerCss.includes(
+    ".lyric-line:not(.is-current):hover, .lyric-line:not(.is-current):focus-visible { color: color-mix(in oklab, var(--lyric-current-color) var(--lyric-hover-alpha), transparent); }",
+  ) ||
+  base["lyric-hover-alpha"] !== "100%"
 ) {
   fail(
-    "estimated character fill does not use --lyric-fill with a 240ms linear transition",
+    "non-current lyric hover/focus does not use declared 100% foreground recovery",
   );
 }
+if (
+  !/html\[data-lyric-fill="estimatedCharacters"\] \.lyric-line\.is-current \.lyric-char\s*\{[\s\S]*?var\(--lyric-fill\)[\s\S]*?transition:\s*--lyric-fill var\(--lyric-fill-transition\) var\(--lyric-fill-easing\)/.test(
+    playerCss,
+  ) ||
+  base["lyric-fill-transition"] !== "240ms" ||
+  base["lyric-fill-easing"] !== "linear"
+) {
+  fail(
+    "estimated character fill does not use --lyric-fill with the declared 240ms linear transition",
+  );
+}
+if (
+  base["lyric-style-transition"] !== "240ms" ||
+  base["lyric-reduced-motion"] !== "0ms" ||
+  !playerCss.includes("font-size var(--lyric-style-transition) var(--ease)") ||
+  !responsiveCss.includes(
+    "transition-duration: var(--lyric-reduced-motion) !important;",
+  ) ||
+  !liveHostCss.includes(
+    "transition-duration: var(--lyric-reduced-motion) !important;",
+  )
+) {
+  fail("lyric style motion does not use declared 240ms and reduced-motion 0ms");
+}
 pass(
-  "current lyrics, hover/focus and character fill use full semantic foregrounds",
+  "current lyrics, hover/focus, character fill and reduced motion use semantic declarations",
 );
 
 if (

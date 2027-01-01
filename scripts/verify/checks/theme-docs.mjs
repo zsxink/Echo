@@ -77,6 +77,11 @@ const artworkTint = read("apps/desktop/src/features/player/useArtworkTint.ts");
 const tokensCss = read("apps/desktop/src/styles/tokens.css");
 const playerCss = read("apps/desktop/src/styles/player.css");
 const liveHostCss = read("apps/desktop/src/styles/live-host.css");
+const lyricLine = read("apps/desktop/src/features/player/LyricLine.tsx");
+const lyricLineProps = read(
+  "apps/desktop/src/features/player/lyricLineProps.ts",
+);
+const lyricsColumn = read("apps/desktop/src/features/player/LyricsColumn.tsx");
 const immersiveArtwork = read(
   "apps/desktop/src/features/player/ImmersiveArtwork.tsx",
 );
@@ -404,6 +409,64 @@ if (vinyl && square) {
   includes(document, "`line`", "lyric fill line mode");
   includes(document, "`estimatedCharacters`", "estimated character fill mode");
   includes(document, "不是真实逐字/逐词时间戳", "estimated fill limitation");
+  includes(document, "7.1 已交付", "delivered lyric visual status");
+  includes(
+    appearance,
+    "root.dataset.lyricCurrentStyle = theme.lyrics.currentStyle",
+    "semantic current-style publication",
+  );
+  includes(
+    appearance,
+    "root.dataset.lyricFill = theme.lyrics.fill",
+    "semantic fill-mode publication",
+  );
+  includes(
+    lyricLine,
+    "data-lyric-distance={distance}",
+    "bounded lyric distance attribute",
+  );
+  includes(
+    lyricLine,
+    'bridge.fireAndForget("seek", { position: line.seconds })',
+    "whole-row seek contract",
+  );
+  includes(
+    lyricLineProps,
+    "left.distance === right.distance",
+    "distance-aware memo comparator",
+  );
+  includes(
+    lyricsColumn,
+    "Math.min(Math.abs(idx - currentLineIdx), 4)",
+    "symmetric clamped distance mapping",
+  );
+  check(
+    !`${lyricLine}\n${lyricsColumn}`.includes("LyricFillController") &&
+      !lyricLine.includes("lyric-char"),
+    "7.1 prematurely implements the 7.2 character controller or DOM",
+  );
+  for (const distance of [1, 2, 3, 4]) {
+    includes(
+      playerCss,
+      `.lyric-line[data-lyric-distance="${distance}"]`,
+      `distance ${distance} CSS mapping`,
+    );
+  }
+  check(
+    !/\.lyric-line\[data-lyric-distance="(?:[05-9]|\d{2,})"\]/.test(playerCss),
+    "lyric distance CSS is not limited to 1/2/3/4+",
+  );
+  for (const legacy of [
+    "font-weight: 650",
+    "line-height: 2.25",
+    "line-height: 2.4",
+    "font-size: clamp(var(--text-lg)",
+  ]) {
+    check(
+      !liveHostCss.includes(legacy),
+      `live host retains fixed lyric typography: ${legacy}`,
+    );
+  }
 
   const sharedValues = [
     ...Object.values(vinyl.workspace.colors),
@@ -581,6 +644,10 @@ for (const required of [
   "LyricFillController",
   "6.x",
   "7.x",
+  "7.1 已交付",
+  "7.2 的 `LyricFillController`",
+  "7.3 的专用专注按钮",
+  "7.4 的长歌词/高频位置流性能验收",
   "默认 `light`",
   "不属于主题编辑",
   "不等于启用此字段",

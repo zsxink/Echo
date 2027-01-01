@@ -108,8 +108,8 @@ describe("playback compositor styles", () => {
     const currentLyrics = live.match(
       /^body\.player-mode-open \.now-playing-popover \.lyrics \{[\s\S]*?^\}/m,
     )?.[0];
-    expect(currentLyrics).toContain("mask-image: none");
-    expect(currentLyrics).toContain("-webkit-mask-image: none");
+    expect(currentLyrics).toContain("mask-image: var(--lyric-edge-mask)");
+    expect(currentLyrics).toContain("-webkit-mask-image: var(--lyric-edge-mask)");
 
     const player = read("player.css");
     expect(player).toContain("body.player-mode-open .playerbar");

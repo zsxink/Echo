@@ -247,6 +247,7 @@ export function LyricsColumn(props: {
               line={line}
               index={idx}
               current={idx === currentLineIdx}
+              distance={currentLineIdx < 0 ? 4 : Math.min(Math.abs(idx - currentLineIdx), 4)}
             />
           ))}
         </div>

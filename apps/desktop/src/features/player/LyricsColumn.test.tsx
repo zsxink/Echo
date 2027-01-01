@@ -18,10 +18,11 @@
  *  - reduced motion settles immediately, so the first frame aligns.
  */
 
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { bridge } from "../../bridge";
 import { immersiveGeometrySignature } from "./immersiveGeometry";
 import { LyricsColumn } from "./LyricsColumn";
 import type { SongLyrics } from "./useLyrics";
@@ -105,6 +106,7 @@ interface ColumnProps {
   readonly focusOpen?: boolean;
   readonly autoScroll?: boolean;
   readonly geometrySignature?: string;
+  readonly onToggleFocus?: () => void;
 }
 
 function column(props: ColumnProps, geometrySettled: boolean) {
@@ -118,7 +120,7 @@ function column(props: ColumnProps, geometrySettled: boolean) {
         geometrySettled={geometrySettled}
         geometrySignature={props.geometrySignature ?? "test-geometry"}
         onResume={() => {}}
-        onToggleFocus={() => {}}
+        onToggleFocus={props.onToggleFocus ?? (() => {})}
       />
     </Surface>
   );
@@ -202,6 +204,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   HTMLElement.prototype.getBoundingClientRect = originalGetBoundingClientRect;
 });
@@ -496,5 +499,50 @@ describe("LyricsColumn — settled geometry (issue #168)", () => {
     flushFrame();
     expect(viewport.scrollTop).toBe(462);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("LyricsColumn — visual row contract", () => {
+  it("keeps a long line as wrappable whole-row text without character DOM", () => {
+    const text = "A very long lyric line with spaces and 中文内容 ".repeat(12).trim();
+    const lyrics: SongLyrics = {
+      source: "embedded",
+      timed: true,
+      plainText: "",
+      lines: [{ seconds: 4, text }],
+    };
+    render(column({ lyrics, currentLineIdx: 0, autoScroll: false }, false));
+
+    const row = document.querySelector<HTMLButtonElement>(".lyric-line");
+    expect(row).toHaveTextContent(text);
+    expect(row?.textContent).toBe(text);
+    expect(row).toHaveAttribute("data-lyric-distance", "0");
+    expect(row?.querySelector(".lyric-text, .lyric-char")).not.toBeInTheDocument();
+  });
+
+  it("publishes real symmetric distance attributes and only seeks when a row is clicked", () => {
+    const seek = vi.spyOn(bridge, "fireAndForget").mockImplementation(() => {});
+    const onToggleFocus = vi.fn();
+    render(
+      column({ lyrics: makeLyrics(), currentLineIdx: 6, autoScroll: false, onToggleFocus }, false),
+    );
+
+    for (const index of [5, 7]) {
+      expect(document.querySelector(`[data-line-idx="${index}"]`)).toHaveAttribute(
+        "data-lyric-distance",
+        "1",
+      );
+    }
+    for (const index of [2, 10, 23]) {
+      expect(document.querySelector(`[data-line-idx="${index}"]`)).toHaveAttribute(
+        "data-lyric-distance",
+        "4",
+      );
+    }
+
+    fireEvent.click(document.querySelector('[data-line-idx="7"]')!);
+    expect(seek).toHaveBeenCalledTimes(1);
+    expect(seek).toHaveBeenCalledWith("seek", { position: 70 });
+    expect(onToggleFocus).not.toHaveBeenCalled();
   });
 });

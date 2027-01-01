@@ -7,6 +7,7 @@ import {
   DEFAULT_THEME,
   type BuiltInThemeDefinition,
   type ImmersivePalette,
+  type LyricCurrentStyle,
 } from "../features/settings/themes";
 import {
   contrastRatio,
@@ -77,6 +78,8 @@ afterEach(() => {
   delete document.documentElement.dataset.colorScheme;
   delete document.documentElement.dataset.artworkKind;
   delete document.documentElement.dataset.immersiveBackgroundStyle;
+  delete document.documentElement.dataset.lyricCurrentStyle;
+  delete document.documentElement.dataset.lyricFill;
 });
 
 describe("HCT to RGB and WCAG checks", () => {
@@ -237,5 +240,103 @@ describe("shared preview and applied theme tokens", () => {
     const tokens = calculateThemeTokens(fixed, style as ThemePaletteVariant);
     expect(tokens["--player-background"]).toBe(color);
     expectSafePalette(paletteFromTokens(tokens));
+  });
+});
+
+describe("declarative lyric tokens", () => {
+  it.each([
+    ["bold", "18.5px", "17.5px", "20px", "18.5px"],
+    ["boldLarger", "24px", "22.5px", "29px", "22.5px"],
+    ["accent", "18.5px", "17.5px", "20px", "18.5px"],
+  ] as const)(
+    "maps %s to explicit normal, compact, focus and mobile current sizes",
+    (
+      currentStyle: LyricCurrentStyle,
+      currentSize,
+      compactCurrentSize,
+      focusCurrentSize,
+      mobileCurrentSize,
+    ) => {
+      const theme: BuiltInThemeDefinition = {
+        ...DEFAULT_THEME,
+        lyrics: { ...DEFAULT_THEME.lyrics, currentStyle },
+      };
+      const tokens = calculateThemeTokens(theme, "light");
+
+      expect(tokens["--lyric-current-size"]).toBe(currentSize);
+      expect(tokens["--lyric-compact-current-size"]).toBe(compactCurrentSize);
+      expect(tokens["--lyric-focus-current-size"]).toBe(focusCurrentSize);
+      expect(tokens["--lyric-mobile-current-size"]).toBe(mobileCurrentSize);
+      expect(tokens["--lyric-current-weight"]).toBe("750");
+    },
+  );
+
+  it.each(["light", "dark"] as const)(
+    "publishes the fixed %s hierarchy and all layout typography",
+    (style) => {
+      const tokens = calculateThemeTokens(DEFAULT_THEME, style);
+      const expectedAlpha = style === "light" ? [68, 56, 46, 38] : [58, 46, 36, 28];
+      const expectedStops = style === "light" ? [0, 16, 82, 100] : [0, 14, 84, 100];
+
+      expect(tokens["--lyric-size"]).toBe("18.5px");
+      expect(tokens["--lyric-leading"]).toBe("1.45");
+      expect(tokens["--lyric-align"]).toBe("start");
+      expect(tokens["--lyric-weight"]).toBe("500");
+      expect(tokens["--lyric-current-size"]).toBe("24px");
+      expect(tokens["--lyric-current-weight"]).toBe("750");
+      expect(tokens["--lyric-compact-max-width"]).toBe("1100px");
+      expect(tokens["--lyric-compact-size"]).toBe("17.5px");
+      expect(tokens["--lyric-compact-current-size"]).toBe("22.5px");
+      expect(tokens["--lyric-focus-size"]).toBe("20px");
+      expect(tokens["--lyric-focus-current-size"]).toBe("29px");
+      expect(tokens["--lyric-mobile-current-size"]).toBe("22.5px");
+      for (const [index, alpha] of expectedAlpha.entries()) {
+        expect(tokens[`--lyric-alpha-${index + 1}`]).toBe(`${alpha}%`);
+        expect(tokens[`--lyric-theme-alpha-${index + 1}`]).toBe(`${alpha}%`);
+      }
+      expect(tokens["--lyric-edge-mask"]).toBe(
+        `linear-gradient(to bottom, transparent ${expectedStops[0]}%, var(--lyric-mask-ink) ${expectedStops[1]}%, var(--lyric-mask-ink) ${expectedStops[2]}%, transparent ${expectedStops[3]}%)`,
+      );
+      expect(tokens["--lyric-theme-edge-mask"]).toBe(tokens["--lyric-edge-mask"]);
+    },
+  );
+
+  it("publishes 100% hover recovery and declared style/fill motion", () => {
+    const tokens = calculateThemeTokens(DEFAULT_THEME, "light");
+    expect(tokens["--lyric-hover-alpha"]).toBe("100%");
+    expect(tokens["--lyric-fill-mode"]).toBe('"estimatedCharacters"');
+    expect(tokens["--lyric-style-transition"]).toBe("240ms");
+    expect(tokens["--lyric-fill-transition"]).toBe("240ms");
+    expect(tokens["--lyric-fill-easing"]).toBe("linear");
+    expect(tokens["--lyric-reduced-motion"]).toBe("0ms");
+    expect(tokens["--lyric-scroll-behavior"]).toBe("auto");
+  });
+
+  it("keeps distanceFade=false and edgeFade=false in both background styles", () => {
+    const theme: BuiltInThemeDefinition = {
+      ...DEFAULT_THEME,
+      lyrics: { ...DEFAULT_THEME.lyrics, distanceFade: false, edgeFade: false },
+    };
+    for (const style of ["light", "dark"] as const) {
+      const tokens = calculateThemeTokens(theme, style);
+      for (const index of [1, 2, 3, 4]) {
+        expect(tokens[`--lyric-alpha-${index}`]).toBe("100%");
+        expect(tokens[`--lyric-theme-alpha-${index}`]).toBe("100%");
+      }
+      expect(tokens["--lyric-edge-mask"]).toBe("none");
+      expect(tokens["--lyric-theme-edge-mask"]).toBe("none");
+    }
+  });
+
+  it("publishes alignment and every fill mode without branching on theme identity", () => {
+    for (const fill of ["none", "line", "estimatedCharacters"] as const) {
+      const theme: BuiltInThemeDefinition = {
+        ...DEFAULT_THEME,
+        lyrics: { ...DEFAULT_THEME.lyrics, alignment: "center", fill },
+      };
+      const tokens = calculateThemeTokens(theme, "dark");
+      expect(tokens["--lyric-align"]).toBe("center");
+      expect(tokens["--lyric-fill-mode"]).toBe(`"${fill}"`);
+    }
   });
 });

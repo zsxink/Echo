@@ -6,12 +6,12 @@
 
 本文使用两个明确状态，阅读字段表时不能混用：
 
-- **当前实现**：5.x 已交付完整内置定义、稳定 ID 注册表、共享 `calculateThemeTokens`、HCT→RGB→WCAG 复核、两张选择卡、键盘选中、即时预览、失败回滚、首屏恢复、独立背景偏好、typed IPC、本机 v1 原始槽，以及跨主题状态色、焦点和减少动画规则。6.1 已交付同一封面的确定性 `light/dark` 双调色板，每套包含 `background/glow/glow2/tint/on` 和完整 accent 层级。6.2 已交付单一 `ImmersiveArtwork`：按 `kind` 消费声明，黑胶使用 56%/`inset: 22%` 中央封面、完整盘面细节与 `top: -21%` 金属唱臂；方形使用 24px 圆角、三档尺寸和四播放状态的 82%/100% `transform` 律动，并共享失败占位与交叉淡化。6.3 已交付唯一 Provider 到 `body` 的 player token 发布，沉浸表面、常驻播放栏和队列共享明暗类、双光晕、前景、状态与 accent/焦点配对；fixed solid 跳过封面像素读取，无封面/失败使用当前主题和背景偏好的安全回退，关闭退场后才清理 body 派生值。
-- **后续接入**：7.x 的声明式歌词视觉、`LyricFillController`、专用专注按钮和新滚动状态机仍属对应待办任务。原型和 `definitions.ts` 已声明目标结构，不代表这些生产能力已经交付。
+- **当前实现**：5.x 已交付完整内置定义、稳定 ID 注册表、共享 `calculateThemeTokens`、HCT→RGB→WCAG 复核、两张选择卡、键盘选中、即时预览、失败回滚、首屏恢复、独立背景偏好、typed IPC、本机 v1 原始槽，以及跨主题状态色、焦点和减少动画规则。6.1 已交付同一封面的确定性 `light/dark` 双调色板，每套包含 `background/glow/glow2/tint/on` 和完整 accent 层级。6.2 已交付单一 `ImmersiveArtwork`：按 `kind` 消费声明，黑胶使用 56%/`inset: 22%` 中央封面、完整盘面细节与 `top: -21%` 金属唱臂；方形使用 24px 圆角、三档尺寸和四播放状态的 82%/100% `transform` 律动，并共享失败占位与交叉淡化。6.3 已交付唯一 Provider 到 `body` 的 player token 发布，沉浸表面、常驻播放栏和队列共享明暗类、双光晕、前景、状态与 accent/焦点配对；fixed solid 跳过封面像素读取，无封面/失败使用当前主题和背景偏好的安全回退，关闭退场后才清理 body 派生值。7.1 已交付歌词字号、行高、对齐、三种当前行策略、有限距离档、边缘渐隐、悬停/焦点恢复和声明式运动 token，真实生产宿主不再用固定排版覆盖声明。
+- **后续接入**：7.2 的 `LyricFillController` 与 grapheme 分段、7.3 的专用专注按钮和新滚动状态机、7.4 的长歌词/高频位置流性能验收仍属对应待办任务。7.1 只发布 fill 模式及运动声明，没有启动逐帧订阅或拆逐字 DOM；原型和 `definitions.ts` 中的后续目标不代表这些生产能力已经交付。
 
 当前生产 `ImmersivePlayer` 通过 `ImmersiveArtwork` 消费 `useAppearance().theme.immersive.artwork`，组件只按判别字段 `kind` 选择黑胶或方形 DOM，不读取主题 ID/名称分支。封面 key 解析、metadata 到达前的等待、`onError` 失败占位、`previousArtwork` 交叉淡化与 `lastArtworkRef` 均由该组件统一拥有；切歌、播放暂停和形态切换不重建沉浸表面或播放队列。黑胶只旋转 `.vinyl-ring`，12 秒一圈且减少动画保留例外；方形不渲染唱臂、黑胶环或 spin animation，内层封面 220ms 缩放时外层 `.artwork-stage` 布局盒与中心点固定，减少动画立即到位。
 
-`artworkPalette.ts` 对同一组像素只做一次 Wu 量化与主/次色选择，再生成两套安全结果。`useArtworkTint` 直接消费 Provider 的 `immersiveBackgroundStyle` 与 `theme.immersive.background`，返回完整双调色板并发布当前偏好变体；偏好切换不重新请求或解码封面，fixed 不进入像素读取。6.4 已交付 `immersiveGeometrySignature`，把封面 kind/size 和完整歌词排版白名单同时接入偏移测量、当前行定位与 FLIP；形态变化会重建测量通道并清除旧 FLIP，播放态 scale、播放状态和纯颜色变化不触发重测。当前歌词行保留 memo 和稳定几何定位，但仍采用歌词区域切换专注、5 秒恢复跟随与“回到当前行”。新增主题时不得用原型截图或声明对象代替生产验收，也不得提前宣称后续 7.x 已完成。
+`artworkPalette.ts` 对同一组像素只做一次 Wu 量化与主/次色选择，再生成两套安全结果。`useArtworkTint` 直接消费 Provider 的 `immersiveBackgroundStyle` 与 `theme.immersive.background`，返回完整双调色板并发布当前偏好变体；偏好切换不重新请求或解码封面，fixed 不进入像素读取。6.4 已交付 `immersiveGeometrySignature`，把封面 kind/size 和完整歌词排版白名单同时接入偏移测量、当前行定位与 FLIP；形态变化会重建测量通道并清除旧 FLIP，播放态 scale、播放状态和纯颜色变化不触发重测。7.1 的歌词行以当前行 0、上下相邻行 1/2/3、其余行 4 发布 `data-lyric-distance`，memo comparator 同时比较当前成员关系与有限距离档；同一当前行内渲染不触达行组件，换行时已经处于 4+ 档的不相关行继续跳过渲染。稳定几何定位和点击 seek 保持不变，当前仍采用歌词区域切换专注、5 秒恢复跟随与“回到当前行”，这些行为由 7.3 后续调整。新增主题时不得用原型截图或声明对象代替生产验收，也不得提前宣称后续 7.x 已完成。
 
 主要事实来源：
 
@@ -63,6 +63,8 @@ AppearanceProvider（唯一选择状态）
 - `data-color-scheme`：来自 `workspace.scheme`。
 - `data-artwork-kind`：`vinyl` 或 `square`，供形态消费。
 - `data-immersive-background-style`：独立的 `light` 或 `dark` 偏好。
+- `data-lyric-current-style`：`bold`、`boldLarger` 或 `accent`，供当前行颜色策略消费。
+- `data-lyric-fill`：`none`、`line` 或 `estimatedCharacters`；7.1 只发布语义，7.2 控制器才消费进度。
 - 根节点 inline 语义 token：由共享计算器生成，预览卡也调用同一计算器。
 
 ### 2.2 选择到本机原始槽
@@ -205,35 +207,37 @@ fixed solid 把声明色送入共享 WCAG 计算并发布完整安全 player tok
 
 ### 3.6 歌词排版、距离、边缘、扫色与运动
 
-| 字段                                                       | 类型 / 允许值                         | token 或消费组件                                                                      |
-| ---------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------- |
-| `lyrics.fontSizePx`                                        | number，px                            | token `--lyric-size`，普通桌面非当前行                                                |
-| `lyrics.lineHeight`                                        | number，无单位倍数                    | token `--lyric-leading`                                                               |
-| `lyrics.alignment`                                         | `LyricAlignment = start \| center`    | token `--lyric-align`，后续声明式行对齐                                               |
-| `lyrics.currentStyle`                                      | `bold \| boldLarger \| accent`        | 当前行策略：加粗、加粗放大或强调色；当前内置为 `boldLarger`，其他值接入前须补映射测试 |
-| `lyrics.fontWeight`                                        | number                                | token `--lyric-weight`，非当前行字重                                                  |
-| `lyrics.currentFontSizePx`                                 | number，px                            | token `--lyric-current-size`                                                          |
-| `lyrics.currentFontWeight`                                 | number                                | token `--lyric-current-weight`                                                        |
-| `lyrics.compact.maxWidthPx`                                | number，px                            | ≤1100px 响应式断点声明；当前原型媒体查询消费者                                        |
-| `lyrics.compact.fontSizePx`                                | number，px                            | 紧凑布局非当前行；当前原型 CSS 固定值，后续声明映射                                   |
-| `lyrics.compact.currentFontSizePx`                         | number，px                            | 紧凑布局当前行；当前原型 CSS 固定值                                                   |
-| `lyrics.focus.fontSizePx`                                  | number，px                            | 专注布局非当前行；当前原型 CSS 固定值                                                 |
-| `lyrics.focus.currentFontSizePx`                           | number，px                            | 专注布局当前行；当前原型 CSS 固定值                                                   |
-| `lyrics.distanceFade`                                      | boolean                               | false 时四档 `--lyric-alpha-*` 均为 100%，true 时使用明暗数组                         |
-| `lyrics.distanceOpacityPercent.light`                      | 四元 number 数组                      | 素白 1/2/3/4+ 行，输出 `--lyric-alpha-1..4`                                           |
-| `lyrics.distanceOpacityPercent.dark`                       | 四元 number 数组                      | 深邃 1/2/3/4+ 行，输出 `--lyric-alpha-1..4`                                           |
-| `lyrics.hoverOpacityPercent`                               | number，百分比                        | 悬停/焦点恢复目标，当前 100%；原型以完整 `--lyric-current-color` 实现                 |
-| `lyrics.edgeFade`                                          | boolean                               | true 输出渐变 `--lyric-edge-mask`，false 输出 `none`                                  |
-| `lyrics.edgeMaskStopsPercent.light`                        | 四元 number 数组                      | 素白边缘 mask 的透明/实体/实体/透明四个位置                                           |
-| `lyrics.edgeMaskStopsPercent.dark`                         | 四元 number 数组                      | 深邃边缘 mask 四个位置                                                                |
-| `lyrics.fill`                                              | `none \| line \| estimatedCharacters` | 后续 `LyricFillController` 模式；当前双主题仅声明 `estimatedCharacters`               |
-| `lyrics.motion.styleTransitionMs`                          | number，ms                            | 字号、字重和颜色行级过渡，当前原型 240ms 固定值                                       |
-| `lyrics.motion.fillTransitionMs`                           | number，ms                            | `--lyric-fill` 过渡，当前原型 240ms 固定值                                            |
-| `lyrics.motion.fillEasing`                                 | 仅 `linear`                           | 扫色线性衔接                                                                          |
-| `lyrics.motion.reducedMotion.transitionMs`                 | number，ms                            | 减少动画下行级过渡时长，当前 0                                                        |
-| `lyrics.motion.reducedMotion.preserveFillProgress`         | boolean                               | 减少动画仍保留权威进度对应的即时填色                                                  |
-| `lyrics.motion.reducedMotion.preserveCurrentLineAlignment` | boolean                               | 减少动画仍保留当前行定位                                                              |
-| `lyrics.motion.reducedMotion.smoothScroll`                 | boolean                               | 当前 false，禁止平滑滚动                                                              |
+| 字段                                                       | 类型 / 允许值                         | token 或消费组件                                                                                                                                                                                |
+| ---------------------------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lyrics.fontSizePx`                                        | number，px                            | token `--lyric-size`，普通桌面非当前行                                                                                                                                                          |
+| `lyrics.lineHeight`                                        | number，无单位倍数                    | token `--lyric-leading`                                                                                                                                                                         |
+| `lyrics.alignment`                                         | `LyricAlignment = start \| center`    | token `--lyric-align`；生产 `.lyric-line` 的 `text-align` 已消费                                                                                                                                |
+| `lyrics.currentStyle`                                      | `bold \| boldLarger \| accent`        | `bold` 保持各布局基础字号并用当前字重/完整前景；`boldLarger` 使用声明放大字号、当前字重和完整前景；`accent` 保持基础字号、当前字重并改用 player accent。`data-lyric-current-style` 发布颜色策略 |
+| `lyrics.fontWeight`                                        | number                                | token `--lyric-weight`，非当前行字重                                                                                                                                                            |
+| `lyrics.currentFontSizePx`                                 | number，px                            | `boldLarger` 时映射为 token `--lyric-current-size`；其他策略使用 `--lyric-size`                                                                                                                 |
+| `lyrics.currentFontWeight`                                 | number                                | token `--lyric-current-weight`                                                                                                                                                                  |
+| `lyrics.compact.maxWidthPx`                                | number，px                            | token `--lyric-compact-max-width`；≤1100px 原型媒体查询保持同一固定断点镜像                                                                                                                     |
+| `lyrics.compact.fontSizePx`                                | number，px                            | token `--lyric-compact-size`；紧凑布局非当前行                                                                                                                                                  |
+| `lyrics.compact.currentFontSizePx`                         | number，px                            | `boldLarger` 的 `--lyric-compact-current-size`；窄屏还派生 `--lyric-mobile-current-size`                                                                                                        |
+| `lyrics.focus.fontSizePx`                                  | number，px                            | token `--lyric-focus-size`；专注布局非当前行                                                                                                                                                    |
+| `lyrics.focus.currentFontSizePx`                           | number，px                            | `boldLarger` 时映射为 token `--lyric-focus-current-size`                                                                                                                                        |
+| `lyrics.distanceFade`                                      | boolean                               | false 时四档 `--lyric-alpha-*` 均为 100%，true 时使用明暗数组                                                                                                                                   |
+| `lyrics.distanceOpacityPercent.light`                      | 四元 number 数组                      | 素白 1/2/3/4+ 行，输出 `--lyric-alpha-1..4`                                                                                                                                                     |
+| `lyrics.distanceOpacityPercent.dark`                       | 四元 number 数组                      | 深邃 1/2/3/4+ 行，输出 `--lyric-alpha-1..4`                                                                                                                                                     |
+| `lyrics.hoverOpacityPercent`                               | number，百分比                        | token `--lyric-hover-alpha`；`:hover` 与 `:focus-visible` 以它混合完整前景，当前 100%                                                                                                           |
+| `lyrics.edgeFade`                                          | boolean                               | true 输出渐变 `--lyric-edge-mask`，false 输出 `none`                                                                                                                                            |
+| `lyrics.edgeMaskStopsPercent.light`                        | 四元 number 数组                      | 素白边缘 mask 的透明/实体/实体/透明四个位置                                                                                                                                                     |
+| `lyrics.edgeMaskStopsPercent.dark`                         | 四元 number 数组                      | 深邃边缘 mask 四个位置                                                                                                                                                                          |
+| `lyrics.fill`                                              | `none \| line \| estimatedCharacters` | token `--lyric-fill-mode` 与 `data-lyric-fill` 已发布；7.2 `LyricFillController` 才启动对应进度写入                                                                                             |
+| `lyrics.motion.styleTransitionMs`                          | number，ms                            | token `--lyric-style-transition`，字号、字重和颜色行级过渡，当前 240ms                                                                                                                          |
+| `lyrics.motion.fillTransitionMs`                           | number，ms                            | token `--lyric-fill-transition`，`--lyric-fill` 过渡，当前 240ms                                                                                                                                |
+| `lyrics.motion.fillEasing`                                 | 仅 `linear`                           | token `--lyric-fill-easing`，扫色线性衔接                                                                                                                                                       |
+| `lyrics.motion.reducedMotion.transitionMs`                 | number，ms                            | token `--lyric-reduced-motion`，减少动画下行级过渡时长，当前 0ms                                                                                                                                |
+| `lyrics.motion.reducedMotion.preserveFillProgress`         | boolean                               | 7.2 控制器须保留权威进度对应的即时填色；7.1 不启动填色                                                                                                                                          |
+| `lyrics.motion.reducedMotion.preserveCurrentLineAlignment` | boolean                               | 减少动画仍保留当前行定位，现有几何路径继续消费                                                                                                                                                  |
+| `lyrics.motion.reducedMotion.smoothScroll`                 | boolean                               | token `--lyric-scroll-behavior`；当前 false 映射 `auto`，系统减少动画仍强制 `auto`                                                                                                              |
+
+`--lyric-theme-alpha-1`、`--lyric-theme-alpha-2`、`--lyric-theme-alpha-3`、`--lyric-theme-alpha-4` 与 `--lyric-theme-edge-mask` 是当前主题计算结果的发布别名。原型 `body.player-mode-light/dark` 用它们覆盖独立演示的默认明暗值；因此生产 `distanceFade=false` 会得到四档 100%，`edgeFade=false` 会得到 `none`，不会被静态原型规则重新打开。最终行规则仍只消费 `--lyric-alpha-1..4` 和 `--lyric-edge-mask`。
 
 ## 4. 双主题真实默认值
 
@@ -360,9 +364,9 @@ fixed solid 把声明色送入共享 WCAG 计算并发布完整安全 player tok
 | 宽度 ≤1100px | 17.5px / 500 | 22.5px / 750 |
 | 歌词专注     | 20px / 500   | 29px / 750   |
 
-非当前行按与当前行的对称距离淡化：深邃 1/2/3/4+ 行为 58%/46%/36%/28%，素白为 68%/56%/46%/38%。悬停或 `:focus-visible` 恢复 100% 前景。边缘 mask 素白为 `[0,16,82,100]%`，深邃为 `[0,14,84,100]%`；系统强制颜色模式应移除 mask 和文字背景裁剪，恢复系统文字颜色。
+非当前行按与当前行的对称距离淡化：深邃 1/2/3/4+ 行为 58%/46%/36%/28%，素白为 68%/56%/46%/38%。7.1 的真实按钮发布 `data-lyric-distance="0"`（当前行）或 `1/2/3/4`，4 同时表示全部 4+ 行，因此 CSS 永远只有四个非当前距离选择器。换行只重渲当前成员关系或距离档变化的行；远处保持 4 档的行不会因距离数值继续增加而重渲。悬停或 `:focus-visible` 通过 `--lyric-hover-alpha: 100%` 恢复 100% 前景。边缘 mask 素白为 `[0,16,82,100]%`，深邃为 `[0,14,84,100]%`；系统强制颜色模式应移除 mask 和文字背景裁剪，恢复系统文字颜色。
 
-字号、字重、颜色及扫色过渡为 240ms；几何测量须等样式稳定。减少动画取消过渡和平滑滚动，但保留即时填色进度与当前行定位。
+`lyrics.alignment` 已控制 `text-align: var(--lyric-align)`，长行使用 `white-space: normal`、`overflow-wrap: anywhere`、`min-width: 0` 和 `max-width: 100%`，容器隐藏横向溢出而保留纵向滚动。字号、字重、颜色及扫色过渡分别消费 `--lyric-style-transition` 和 `--lyric-fill-transition`，默认均为 240ms；几何测量须等样式稳定。减少动画用 `--lyric-reduced-motion: 0ms` 取消行级过渡并禁止平滑滚动，但保留当前行定位；即时填色进度由 7.2 保留。7.1 的长行仍是完整按钮文本，没有逐字容器。
 
 ### 7.3 ARIA 与后续专注/滚动
 
@@ -382,7 +386,7 @@ fixed solid 把声明色送入共享 WCAG 计算并发布完整安全 player tok
 4. 沉浸 palette 在 `background/glow/glow2` 上生成 `--player-tint`、`--player-on`，并派生 `--player-accent`、`--player-accent-hover`、`--player-accent-strong`、`--player-accent-strong-hover`、`--player-on-accent`。
 5. 声明前景或强调色不安全时修复；无法修复的表面、前景和 accent 逐层回退到安全组合。无封面和固定纯色也走同一安全检查。
 
-距离渐隐由计算器分别输出 `--lyric-alpha-1`、`--lyric-alpha-2`、`--lyric-alpha-3`、`--lyric-alpha-4`，对应 1/2/3/4+ 行；`--lyric-edge-mask` 则由 `edgeFade` 和四档边缘位置生成。
+距离渐隐由计算器分别输出 `--lyric-alpha-1`、`--lyric-alpha-2`、`--lyric-alpha-3`、`--lyric-alpha-4`，对应 1/2/3/4+ 行；`--lyric-edge-mask` 则由 `edgeFade` 和四档边缘位置生成。同名 `--lyric-theme-*` 发布别名穿透原型明暗回退层，保证 false 分支在生产容器同样生效。紧凑、专注、窄屏和当前行字号由计算器按 `currentStyle` 映射，真实宿主不再声明固定歌词字号、字重、行高或颜色。
 
 `--surface-warm`、次级表面和若干静态产品 token 来自产品化原型的 `tokens.css`，不是从 `workspace.colors.accent` 动态派生。修改这些静态值必须走原型生成链。
 
@@ -489,12 +493,16 @@ pnpm --dir apps/desktop format:check
 ### 11.3 接入沉浸封面或歌词后
 
 ```sh
+pnpm --dir apps/desktop test -- src/features/player/LyricsColumn.test.tsx src/features/player/lyricRows.test.tsx
+pnpm --dir apps/desktop test -- src/styles/themeTokens.test.ts src/features/settings/appearance/appearance.test.ts src/features/player/lyricVisualStyles.test.ts
 pnpm --dir apps/desktop test -- src/features/player/
 pnpm --dir apps/desktop test -- src/features/player/ImmersivePlayer.test.tsx src/features/player/LyricsColumn.test.tsx src/features/player/lyricRows.test.tsx src/features/player/syncedLyricsColumn.test.tsx src/features/player/useLyricsStartOffset.test.tsx src/features/player/useImmersiveCoverFlip.test.tsx src/app/accessibility.test.tsx src/features/player/PlayerBar.test.tsx
 pnpm --dir apps/desktop test:e2e
 pnpm verify:perf
 pnpm exec openspec validate modernize-desktop-ui-and-themes --strict
 ```
+
+7.1 的前两条命令覆盖当前行上下对称距离与 4+ 合并、真实 memo comparator 的相关行重渲、长行完整文本与换行 CSS 契约、hover/focus-visible 100% 恢复、点击行只发送 `bridge.fireAndForget("seek", { position: line.seconds })`、三种 currentStyle 映射、light/dark 四档、compact/focus/mobile token、渐隐 false 分支以及 240ms/减少动画 0ms。`lyricVisualStyles.test.ts` 只读取生成样式和生产宿主的 CSS 契约；它不宣称 7.2 控制器、7.3 新交互或 7.4 浏览器性能已经完成。
 
 - [ ] 两主题 × 两背景 × 普通/专注 × 宽屏/≤1100px/≤760px/480px 均完成生产验收。
 - [ ] 播放/暂停/停止/未播放尺度、无唱臂/旋转、无封面、切歌、seek、纯文本和无歌词正确。

@@ -21,6 +21,8 @@ afterEach(() => {
   delete document.documentElement.dataset.colorScheme;
   delete document.documentElement.dataset.artworkKind;
   delete document.documentElement.dataset.immersiveBackgroundStyle;
+  delete document.documentElement.dataset.lyricCurrentStyle;
+  delete document.documentElement.dataset.lyricFill;
 });
 
 describe("appearance restoration", () => {
@@ -76,6 +78,8 @@ describe("appearance restoration", () => {
     expect(root.dataset.colorScheme).toBe("light");
     expect(root.dataset.artworkKind).toBe("square");
     expect(root.dataset.immersiveBackgroundStyle).toBe("dark");
+    expect(root.dataset.lyricCurrentStyle).toBe("boldLarger");
+    expect(root.dataset.lyricFill).toBe("estimatedCharacters");
     expect(root.style.getPropertyValue("--workspace-background")).toBe("#ffffff");
     expect(root.style.getPropertyValue("--artwork-corner-radius")).toBe("24px");
     expect(root.style.getPropertyValue("--player-background")).toBe(
@@ -122,4 +126,42 @@ describe("appearance restoration", () => {
     expect(localStorage.getItem("echo-theme")).toBe("cobalt");
     expect(localStorage.getItem("echo-unrelated-test-key")).toBe("preserved");
   });
+});
+
+describe("lyric appearance semantics", () => {
+  it.each(["bold", "boldLarger", "accent"] as const)(
+    "publishes currentStyle=%s as a semantic data attribute",
+    (currentStyle) => {
+      const restored = resolveAppearance({
+        selectedThemeId: "echo-vinyl",
+        immersiveBackgroundStyle: "light",
+      });
+      applyAppearanceToDocument({
+        ...restored,
+        theme: {
+          ...restored.theme,
+          lyrics: { ...restored.theme.lyrics, currentStyle },
+        },
+      });
+      expect(document.documentElement.dataset.lyricCurrentStyle).toBe(currentStyle);
+    },
+  );
+
+  it.each(["none", "line", "estimatedCharacters"] as const)(
+    "publishes fill=%s without starting a fill controller",
+    (fill) => {
+      const restored = resolveAppearance({
+        selectedThemeId: "echo-square",
+        immersiveBackgroundStyle: "dark",
+      });
+      applyAppearanceToDocument({
+        ...restored,
+        theme: { ...restored.theme, lyrics: { ...restored.theme.lyrics, fill } },
+      });
+      expect(document.documentElement.dataset.lyricFill).toBe(fill);
+      expect(document.documentElement.style.getPropertyValue("--lyric-fill-mode")).toBe(
+        `"${fill}"`,
+      );
+    },
+  );
 });

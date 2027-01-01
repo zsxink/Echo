@@ -329,6 +329,10 @@ export function calculateThemeTokens(
     ? lyrics.distanceOpacityPercent[backgroundStyle]
     : ([100, 100, 100, 100] as const);
   const edgeStops = lyrics.edgeMaskStopsPercent[backgroundStyle];
+  const edgeMask = lyrics.edgeFade
+    ? `linear-gradient(to bottom, transparent ${edgeStops[0]}%, var(--lyric-mask-ink) ${edgeStops[1]}%, var(--lyric-mask-ink) ${edgeStops[2]}%, transparent ${edgeStops[3]}%)`
+    : "none";
+  const largerCurrent = lyrics.currentStyle === "boldLarger";
   return {
     "--workspace-background": backgroundCss(workspace.background),
     "--surface": workspace.colors.surface,
@@ -371,14 +375,36 @@ export function calculateThemeTokens(
     "--lyric-leading": String(lyrics.lineHeight),
     "--lyric-align": lyrics.alignment,
     "--lyric-weight": String(lyrics.fontWeight),
-    "--lyric-current-size": `${lyrics.currentFontSizePx}px`,
+    "--lyric-current-size": `${largerCurrent ? lyrics.currentFontSizePx : lyrics.fontSizePx}px`,
     "--lyric-current-weight": String(lyrics.currentFontWeight),
+    "--lyric-compact-max-width": `${lyrics.compact.maxWidthPx}px`,
+    "--lyric-compact-size": `${lyrics.compact.fontSizePx}px`,
+    "--lyric-compact-current-size": `${
+      largerCurrent ? lyrics.compact.currentFontSizePx : lyrics.compact.fontSizePx
+    }px`,
+    "--lyric-focus-size": `${lyrics.focus.fontSizePx}px`,
+    "--lyric-focus-current-size": `${
+      largerCurrent ? lyrics.focus.currentFontSizePx : lyrics.focus.fontSizePx
+    }px`,
+    "--lyric-mobile-current-size": `${
+      largerCurrent ? lyrics.compact.currentFontSizePx : lyrics.fontSizePx
+    }px`,
     "--lyric-alpha-1": `${distanceOpacity[0]}%`,
     "--lyric-alpha-2": `${distanceOpacity[1]}%`,
     "--lyric-alpha-3": `${distanceOpacity[2]}%`,
     "--lyric-alpha-4": `${distanceOpacity[3]}%`,
-    "--lyric-edge-mask": lyrics.edgeFade
-      ? `linear-gradient(to bottom, transparent ${edgeStops[0]}%, var(--lyric-mask-ink) ${edgeStops[1]}%, var(--lyric-mask-ink) ${edgeStops[2]}%, transparent ${edgeStops[3]}%)`
-      : "none",
+    "--lyric-theme-alpha-1": `${distanceOpacity[0]}%`,
+    "--lyric-theme-alpha-2": `${distanceOpacity[1]}%`,
+    "--lyric-theme-alpha-3": `${distanceOpacity[2]}%`,
+    "--lyric-theme-alpha-4": `${distanceOpacity[3]}%`,
+    "--lyric-hover-alpha": `${lyrics.hoverOpacityPercent}%`,
+    "--lyric-edge-mask": edgeMask,
+    "--lyric-theme-edge-mask": edgeMask,
+    "--lyric-fill-mode": `"${lyrics.fill}"`,
+    "--lyric-style-transition": `${lyrics.motion.styleTransitionMs}ms`,
+    "--lyric-fill-transition": `${lyrics.motion.fillTransitionMs}ms`,
+    "--lyric-fill-easing": lyrics.motion.fillEasing,
+    "--lyric-reduced-motion": `${lyrics.motion.reducedMotion.transitionMs}ms`,
+    "--lyric-scroll-behavior": lyrics.motion.reducedMotion.smoothScroll ? "smooth" : "auto",
   };
 }

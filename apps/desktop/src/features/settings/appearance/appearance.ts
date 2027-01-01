@@ -103,6 +103,8 @@ export function applyAppearanceToDocument(
   root.dataset.colorScheme = theme.workspace.scheme;
   root.dataset.artworkKind = theme.immersive.artwork.kind;
   root.dataset.immersiveBackgroundStyle = selection.immersiveBackgroundStyle;
+  root.dataset.lyricCurrentStyle = theme.lyrics.currentStyle;
+  root.dataset.lyricFill = theme.lyrics.fill;
   for (const [property, value] of Object.entries(
     calculateThemeTokens(theme, selection.immersiveBackgroundStyle),
   )) {
