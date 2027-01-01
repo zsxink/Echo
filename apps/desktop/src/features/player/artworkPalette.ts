@@ -1,4 +1,6 @@
-import { Hct, QuantizerWu, argbFromRgb, hexFromArgb } from "@material/material-color-utilities";
+import { Hct, QuantizerWu, argbFromRgb } from "@material/material-color-utilities";
+
+import { calculateArtworkPalette } from "../../styles/themeTokens.ts";
 
 // The `.ts` extension is explicit on purpose: this module is also loaded
 // directly by `scripts/diagnostics/artwork-palette-report.mjs` through Node's
@@ -95,19 +97,14 @@ export function paletteFromPixels(bytes: Uint8ClampedArray): ArtworkPalette | nu
         Math.min(Math.abs(c.color.hue - primary.hue), 360 - Math.abs(c.color.hue - primary.hue)) >
           25,
     )?.color ?? primary;
-  const tone = (color: Hct, lightness: number, cap: number) =>
-    hexFromArgb(Hct.from(color.hue, neutral ? 0 : Math.min(color.chroma, cap), lightness).toInt());
-  // 素白, not 深色: the immersion surface is a light paper that carries the
-  // cover's hue, because a dark surface derived from a dark-ish cover lands on
-  // near-black for most artwork and the tint stops being readable as colour at
-  // all. Lightness stays high and chroma is loosened so the hue is actually
-  // visible; `on` supplies the dark ink for it. Every pair here keeps WCAG AAA
-  // (>7:1) contrast, which the unit suite and the browser suite both assert.
+  // The shared calculator adjusts HCT candidates, converts them to concrete
+  // sRGB, and checks the resulting foreground and accent pairs with WCAG.
+  const palette = calculateArtworkPalette(primary, secondary, "light", neutral);
   return {
-    tint: tone(primary, 65, 40),
-    background: tone(primary, 92, 16),
-    glow: tone(secondary, 84, 24),
-    on: tone(primary, 24, 12),
+    tint: palette.tint,
+    background: palette.background,
+    glow: palette.glow,
+    on: palette.on,
   };
 }
 

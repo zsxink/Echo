@@ -1,0 +1,208 @@
+import { Hct, argbFromRgb } from "@material/material-color-utilities";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { applyAppearanceToDocument, resolveAppearance } from "../features/settings/appearance";
+import {
+  BUILT_IN_THEME_LIST,
+  DEFAULT_THEME,
+  type BuiltInThemeDefinition,
+  type ImmersivePalette,
+} from "../features/settings/themes";
+import {
+  contrastRatio,
+  hctToRgb,
+  hexFromRgb,
+  minimumContrast,
+  relativeLuminance,
+  rgbFromCssColor,
+} from "./colorContrast";
+import {
+  calculateArtworkPalette,
+  calculateThemeTokens,
+  ensureSafeImmersivePalette,
+  WCAG_LARGE_TEXT_CONTRAST,
+  WCAG_TEXT_CONTRAST,
+  type CalculatedImmersivePalette,
+  type ThemePaletteVariant,
+} from "./themeTokens";
+
+function expectSafePalette(palette: CalculatedImmersivePalette): void {
+  const surfaces = [palette.background, palette.glow, palette.glow2];
+  expect(minimumContrast(palette.on, surfaces)).toBeGreaterThanOrEqual(WCAG_TEXT_CONTRAST);
+  const accents = [
+    palette.accents.accent,
+    palette.accents.accentHover,
+    palette.accents.accentStrong,
+    palette.accents.accentStrongHover,
+  ];
+  for (const accent of accents) {
+    expect(minimumContrast(accent, surfaces)).toBeGreaterThanOrEqual(WCAG_LARGE_TEXT_CONTRAST);
+    expect(contrastRatio(accent, palette.accents.onAccent)).toBeGreaterThanOrEqual(
+      WCAG_TEXT_CONTRAST,
+    );
+  }
+}
+
+function source(rgb: readonly [number, number, number]): Hct {
+  return Hct.fromInt(argbFromRgb(...rgb));
+}
+
+function withBackground(
+  theme: BuiltInThemeDefinition,
+  background: BuiltInThemeDefinition["immersive"]["background"],
+): BuiltInThemeDefinition {
+  return { ...theme, immersive: { ...theme.immersive, background } };
+}
+
+afterEach(() => {
+  document.documentElement.removeAttribute("style");
+  delete document.documentElement.dataset.echoTheme;
+  delete document.documentElement.dataset.colorScheme;
+  delete document.documentElement.dataset.artworkKind;
+  delete document.documentElement.dataset.immersiveBackgroundStyle;
+});
+
+describe("HCT to RGB and WCAG checks", () => {
+  it("measures standard relative luminance and contrast", () => {
+    expect(relativeLuminance([0, 0, 0])).toBe(0);
+    expect(relativeLuminance([255, 255, 255])).toBe(1);
+    expect(contrastRatio("#000000", "#ffffff")).toBe(21);
+    expect(contrastRatio("#777777", "#ffffff")).toBeCloseTo(4.478, 3);
+  });
+
+  it("uses the concrete sRGB produced by HCT rather than its requested tone", () => {
+    const rgb = hctToRgb({ hue: 25, chroma: 120 }, 52);
+    expect(
+      rgb.every((channel) => Number.isInteger(channel) && channel >= 0 && channel <= 255),
+    ).toBe(true);
+    expect(rgbFromCssColor(hexFromRgb(rgb))).toEqual(rgb);
+    expect(contrastRatio(hexFromRgb(rgb), "#ffffff")).toBeCloseTo(
+      contrastRatio(rgb, [255, 255, 255] as const),
+    );
+  });
+
+  it("reads the existing OKLCH workspace accent before checking it", () => {
+    const rgb = rgbFromCssColor(DEFAULT_THEME.workspace.colors.accent);
+    expect(rgb).not.toBeNull();
+    expect(rgb?.every((channel) => channel >= 0 && channel <= 255)).toBe(true);
+  });
+});
+
+describe("artwork token calculation", () => {
+  it.each([
+    ["highlight", [250, 250, 246] as const],
+    ["deep", [4, 7, 18] as const],
+    ["low saturation", [124, 126, 125] as const],
+    ["black", [0, 0, 0] as const],
+    ["white", [255, 255, 255] as const],
+    ["saturated yellow", [255, 238, 0] as const],
+    ["saturated blue", [0, 48, 255] as const],
+  ])("derives readable foreground and accent levels for %s artwork", (_name, rgb) => {
+    for (const variant of ["light", "dark"] as const) {
+      const palette = calculateArtworkPalette(source(rgb), source(rgb), variant);
+      expectSafePalette(palette);
+      expect(calculateArtworkPalette(source(rgb), source(rgb), variant)).toEqual(palette);
+    }
+  });
+
+  it.each(["light", "dark"] as const)(
+    "repairs unsafe declared fallback colors in %s mode",
+    (variant) => {
+      const unsafeColor = variant === "light" ? "#ffffff" : "#000000";
+      const unsafe: ImmersivePalette = {
+        background: unsafeColor,
+        glow: unsafeColor,
+        glow2: unsafeColor,
+        tint: unsafeColor,
+        on: unsafeColor,
+      };
+      expectSafePalette(ensureSafeImmersivePalette(unsafe, variant));
+    },
+  );
+
+  it("uses concrete safe surfaces when declared fallback colors cannot be parsed", () => {
+    const palette = ensureSafeImmersivePalette(
+      {
+        background: "var(--unknown)",
+        glow: "transparent",
+        glow2: "linear-gradient(#fff, #000)",
+        tint: "currentColor",
+        on: "inherit",
+      },
+      "light",
+    );
+    expect(palette.background).toBe("#f7f4f2");
+    expectSafePalette(palette);
+  });
+});
+
+describe("shared preview and applied theme tokens", () => {
+  it.each(
+    BUILT_IN_THEME_LIST.flatMap((theme) =>
+      (["light", "dark"] as const).map((style) => [theme.id, theme, style] as const),
+    ),
+  )("applies exactly the calculated preview tokens for %s and %s", (_id, theme, style) => {
+    const preview = calculateThemeTokens(theme, style);
+    applyAppearanceToDocument(
+      resolveAppearance({ selectedThemeId: theme.id, immersiveBackgroundStyle: style }),
+    );
+
+    for (const [property, value] of Object.entries(preview)) {
+      expect(document.documentElement.style.getPropertyValue(property), property).toBe(value);
+    }
+  });
+
+  it("checks every workspace accent level with its paired foreground", () => {
+    const tokens = calculateThemeTokens(DEFAULT_THEME, "light");
+    const surfaces = [
+      DEFAULT_THEME.workspace.colors.background,
+      DEFAULT_THEME.workspace.colors.surface,
+      DEFAULT_THEME.workspace.colors.sidebar,
+    ];
+    for (const property of [
+      "--accent",
+      "--accent-hover",
+      "--accent-strong",
+      "--accent-strong-hover",
+    ]) {
+      expect(minimumContrast(tokens[property], surfaces)).toBeGreaterThanOrEqual(
+        WCAG_LARGE_TEXT_CONTRAST,
+      );
+      expect(contrastRatio(tokens[property], tokens["--on-accent"])).toBeGreaterThanOrEqual(
+        WCAG_TEXT_CONTRAST,
+      );
+    }
+  });
+
+  it("supports an artworkDark declaration without enabling it in either built-in theme", () => {
+    for (const theme of BUILT_IN_THEME_LIST) {
+      expect(theme.immersive.background.mode).toBe("artworkLight");
+    }
+    const declaredDark = withBackground(DEFAULT_THEME, {
+      ...DEFAULT_THEME.immersive.background,
+      mode: "artworkDark",
+    });
+    const tokens = calculateThemeTokens(declaredDark, "dark");
+    const palette = ensureSafeImmersivePalette(
+      declaredDark.immersive.background.fallbackPalettes.dark,
+      "dark",
+    );
+    expect(tokens["--player-background"]).toBe(palette.background);
+    expect(tokens["--player-on"]).toBe(palette.on);
+    expectSafePalette(palette);
+  });
+
+  it.each([
+    ["#000000", "light"],
+    ["#ffffff", "dark"],
+  ] as const)("checks fixed background %s with the same fallback path", (color, style) => {
+    const fixed = withBackground(DEFAULT_THEME, {
+      ...DEFAULT_THEME.immersive.background,
+      mode: "fixed",
+      fixed: { kind: "solid", color },
+    });
+    const tokens = calculateThemeTokens(fixed, style as ThemePaletteVariant);
+    expect(tokens["--player-background"]).toBe(color);
+    expect(contrastRatio(tokens["--player-on"], color)).toBeGreaterThanOrEqual(WCAG_TEXT_CONTRAST);
+  });
+});

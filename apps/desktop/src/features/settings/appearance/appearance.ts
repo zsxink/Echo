@@ -4,12 +4,12 @@ import type {
   AppearanceSelection,
   ImmersiveBackgroundStyle,
 } from "../../../ipc/ipc-types.generated";
+import { calculateThemeTokens } from "../../../styles/themeTokens";
 import {
   DEFAULT_THEME,
   isBuiltInThemeId,
   resolveBuiltInTheme,
   type BuiltInThemeDefinition,
-  type ThemeBackground,
 } from "../themes";
 
 export const DEFAULT_IMMERSIVE_BACKGROUND_STYLE: ImmersiveBackgroundStyle = "light";
@@ -93,66 +93,6 @@ export async function restoreAppearance(): Promise<ResolvedAppearance> {
   }
 }
 
-function backgroundCss(background: ThemeBackground): string {
-  return background.kind === "solid" ? background.color : background.css;
-}
-
-function semanticProperties(
-  theme: BuiltInThemeDefinition,
-  backgroundStyle: ImmersiveBackgroundStyle,
-): Readonly<Record<string, string>> {
-  const { workspace, immersive, lyrics } = theme;
-  const palette = immersive.background.fallbackPalettes[backgroundStyle];
-  const distanceOpacity = lyrics.distanceFade
-    ? lyrics.distanceOpacityPercent[backgroundStyle]
-    : ([100, 100, 100, 100] as const);
-  const edgeStops = lyrics.edgeMaskStopsPercent[backgroundStyle];
-  const properties: Record<string, string> = {
-    "--workspace-background": backgroundCss(workspace.background),
-    "--surface": workspace.colors.surface,
-    "--surface-raised": workspace.colors.background,
-    "--panel-bg": workspace.colors.sidebar,
-    "--sidebar-base": workspace.colors.sidebar,
-    "--sidebar-bg": `color-mix(in oklab, ${workspace.colors.accent} ${workspace.material.sidebarAccentMixPercent}%, ${workspace.colors.sidebar})`,
-    "--fg": workspace.colors.foreground,
-    "--muted": workspace.colors.muted,
-    "--accent": workspace.colors.accent,
-    "--border": workspace.colors.border,
-    "--menu-material": workspace.material.overlays.menu,
-    "--panel-material": workspace.material.overlays.panel,
-    "--scrim": workspace.material.overlays.scrim,
-    "--toast-material": workspace.material.overlays.toast,
-    "--toast-on": workspace.material.overlays.toastForeground,
-    "--shadow-menu": workspace.material.shadows.menu,
-    "--shadow-modal": workspace.material.shadows.modal,
-    "--shadow-control": workspace.material.shadows.control,
-    "--player-background": palette.background,
-    "--player-glow": palette.glow,
-    "--player-glow-2": palette.glow2,
-    "--player-tint": palette.tint,
-    "--player-on": palette.on,
-    "--artwork-kind": `"${immersive.artwork.kind}"`,
-    "--artwork-corner-radius": `${immersive.artwork.cornerRadiusPx}px`,
-    "--motion-base": `${immersive.transition.enterDurationMs}ms`,
-    "--motion-exit": `${immersive.transition.exitDurationMs}ms`,
-    "--ease": immersive.transition.easing,
-    "--lyric-size": `${lyrics.fontSizePx}px`,
-    "--lyric-leading": String(lyrics.lineHeight),
-    "--lyric-align": lyrics.alignment,
-    "--lyric-weight": String(lyrics.fontWeight),
-    "--lyric-current-size": `${lyrics.currentFontSizePx}px`,
-    "--lyric-current-weight": String(lyrics.currentFontWeight),
-    "--lyric-alpha-1": `${distanceOpacity[0]}%`,
-    "--lyric-alpha-2": `${distanceOpacity[1]}%`,
-    "--lyric-alpha-3": `${distanceOpacity[2]}%`,
-    "--lyric-alpha-4": `${distanceOpacity[3]}%`,
-    "--lyric-edge-mask": lyrics.edgeFade
-      ? `linear-gradient(to bottom, transparent ${edgeStops[0]}%, var(--lyric-mask-ink) ${edgeStops[1]}%, var(--lyric-mask-ink) ${edgeStops[2]}%, transparent ${edgeStops[3]}%)`
-      : "none",
-  };
-  return properties;
-}
-
 export function applyAppearanceToDocument(
   appearance: ResolvedAppearance,
   documentTarget: Document = document,
@@ -164,7 +104,7 @@ export function applyAppearanceToDocument(
   root.dataset.artworkKind = theme.immersive.artwork.kind;
   root.dataset.immersiveBackgroundStyle = selection.immersiveBackgroundStyle;
   for (const [property, value] of Object.entries(
-    semanticProperties(theme, selection.immersiveBackgroundStyle),
+    calculateThemeTokens(theme, selection.immersiveBackgroundStyle),
   )) {
     root.style.setProperty(property, value);
   }
