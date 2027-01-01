@@ -482,7 +482,7 @@ export async function assertImmersiveTransitionScenarios({
   checkLyricAlignment(reducedAlignment, "reduced-motion expand", fail);
 
   const spin = await evalJs(`(() => {
-    const ring = document.querySelector('[data-testid="immersive"] .playing-cover.is-playing .ring');
+    const ring = document.querySelector('[data-testid="immersive"] .playing-cover.is-playing .vinyl-ring');
     if (!ring) return null;
     const cs = getComputedStyle(ring);
     return { name: cs.animationName, duration: cs.animationDuration };

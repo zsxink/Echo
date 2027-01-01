@@ -33,8 +33,9 @@ function measurable(rect: FlipRect | null | undefined): rect is FlipRect {
 
 /**
  * FLIP geometry from the 常驻播放栏's `.mini-cover` (source) to the immersive
- * `.playing-cover` (target). Pure, so the centre/scale/degenerate arithmetic is
- * unit-testable without a layout engine.
+ * `.artwork-stage` (target). Pure, so the centre/scale/degenerate arithmetic is
+ * unit-testable without a layout engine. The legacy `.playing-cover` selector
+ * remains a fallback for isolated measurement harnesses.
  *
  * `transform-origin: center` (live-host.css) means the scale is around the target's
  * own centre, so the translation is simply the centre-to-centre delta.
@@ -96,7 +97,9 @@ export function useImmersiveCoverFlip(
       return;
     }
 
-    const cover = shell.querySelector<HTMLElement>(".playing-cover");
+    const cover =
+      shell.querySelector<HTMLElement>(".artwork-stage") ??
+      shell.querySelector<HTMLElement>(".playing-cover");
     if (!cover) {
       reset("none");
       return;

@@ -1157,7 +1157,10 @@ body.player-mode-open .square-cover.is-playing,
 body.player-mode-open .artwork-stage[data-artwork-kind="square"][data-playing="true"] .square-cover { transform: scale(1); }
 
 /* Stage wrapper */
-.artwork-stage { width: 100%; max-width: 410px; aspect-ratio: 1; position: relative; margin-inline: auto; overflow: visible; }
+.artwork-stage { width: 100%; max-width: var(--artwork-stage-size, 410px); aspect-ratio: 1; position: relative; margin-inline: auto; overflow: visible; }
+.artwork-stage[data-artwork-size="small"] { --artwork-stage-size: 320px; }
+.artwork-stage[data-artwork-size="medium"] { --artwork-stage-size: 410px; }
+.artwork-stage[data-artwork-size="large"] { --artwork-stage-size: 480px; }
 .vinyl-ambient {
   position: absolute; inset: -11%; border-radius: 50%; pointer-events: none; z-index: -1;
   background: radial-gradient(circle, color-mix(in oklab, var(--player-tint) 18%, transparent) 0%, transparent 68%);

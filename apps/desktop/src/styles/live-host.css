@@ -1,7 +1,6 @@
-/* Compatibility for the production immersive host while it still renders
- * `.now-playing-popover`, `.ring` and `data-phase` instead of the new prototype
- * structure. Keep these rules scoped to the live host; the generated cascade
- * remains the visual source for the migrated `.immersive` structure.
+/* Compatibility for the production immersive host's `.now-playing-popover` and
+ * `data-phase` state machine. Generated prototype CSS owns artwork materials;
+ * this layer only owns the live grid, focus, responsive and FLIP integration.
  */
 
 .now-playing-popover {
@@ -38,9 +37,9 @@
 .now-playing-popover[hidden] {
   display: none;
 }
-.now-playing-popover .playing-cover {
+.now-playing-popover .artwork-stage {
   grid-area: record;
-  width: min(100%, 424px, 50vh);
+  width: min(100%, var(--artwork-stage-size, 410px), 50vh);
   margin-left: auto;
   justify-self: end;
   align-self: center;
@@ -50,49 +49,6 @@
     transform var(--motion-base) var(--ease-standard),
     opacity var(--motion-base) var(--ease-standard),
     visibility 0s linear 0s;
-}
-.now-playing-popover .playing-cover .ring {
-  position: absolute;
-  z-index: 2;
-  inset: 15.5%;
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-  border: 5px solid #0a0b0c;
-  border-radius: 50%;
-  background: color-mix(in oklab, var(--player-tint, var(--accent)), var(--player-background) 58%);
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.1),
-    inset 0 0 26px rgba(0, 0, 0, 0.16);
-}
-.now-playing-popover .playing-cover .ring::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    112deg,
-    transparent 0 36%,
-    rgba(114, 77, 68, 0.47) 36.5% 38.5%,
-    transparent 39% 56%,
-    rgba(255, 255, 255, 0.48) 56.5% 59%,
-    transparent 59.5%
-  );
-  transform: rotate(-12deg) scale(1.2);
-}
-.now-playing-popover .playing-cover .ring::after {
-  display: none;
-}
-.now-playing-popover .playing-cover.is-playing .ring {
-  animation: record-spin 12s linear infinite;
-}
-.now-playing-popover .playing-cover .ring-art {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-  object-fit: cover;
-  border-radius: 50%;
 }
 .now-playing-info {
   grid-area: lyrics;
@@ -259,19 +215,19 @@
   transform: none;
   transition: none;
 }
-.now-playing-popover[data-phase="opening"] .playing-cover {
+.now-playing-popover[data-phase="opening"] .artwork-stage {
   transform: translate(var(--flip-x, 0px), var(--flip-y, 0px)) scale(var(--flip-scale, 1));
   transition: none;
 }
-.now-playing-popover[data-phase="open"] .playing-cover {
+.now-playing-popover[data-phase="open"] .artwork-stage {
   transform: none;
 }
-.now-playing-popover[data-phase="closing"] .playing-cover {
+.now-playing-popover[data-phase="closing"] .artwork-stage {
   transform: translate(var(--flip-exit-x, 0px), var(--flip-exit-y, 0px))
     scale(var(--flip-exit-scale, 1));
   transition: transform var(--motion-exit) var(--ease-standard);
 }
-.now-playing-popover[data-measuring] .playing-cover {
+.now-playing-popover[data-measuring] .artwork-stage {
   transform: none;
   transition: none;
 }
@@ -290,7 +246,7 @@ body.player-mode-open.lyrics-focus-open .now-playing-popover {
   gap: 0;
   padding: 72px var(--space-5) 152px;
 }
-body.player-mode-open.lyrics-focus-open .now-playing-popover .playing-cover,
+body.player-mode-open.lyrics-focus-open .now-playing-popover .artwork-stage,
 body.player-mode-open.lyrics-focus-open .now-playing-info {
   position: absolute;
   opacity: 0;
@@ -355,9 +311,9 @@ body.player-mode-open.lyrics-focus-open .lyric-line {
     transform: none !important;
     pointer-events: auto;
   }
-  .now-playing-popover .playing-cover {
+  .now-playing-popover .artwork-stage {
     order: 1;
-    width: min(40vw, 300px);
+    width: min(40vw, var(--artwork-stage-size, 410px), 300px);
     max-width: 300px;
     margin: 0 auto;
     flex: none;
@@ -415,9 +371,9 @@ body.player-mode-open.lyrics-focus-open .lyric-line {
     font-size: var(--text-xs);
     overflow-wrap: anywhere;
   }
-  body.player-mode-open .now-playing-popover .playing-cover {
+  body.player-mode-open .now-playing-popover .artwork-stage {
     order: 1;
-    width: min(56vw, 210px);
+    width: min(56vw, var(--artwork-stage-size, 410px), 210px);
     max-width: 210px;
     margin: 0 auto;
     flex: none;
@@ -502,7 +458,7 @@ body.player-mode-open.lyrics-focus-open .lyric-line {
 
 @media (prefers-reduced-motion: reduce) {
   .now-playing-popover,
-  .now-playing-popover .playing-cover,
+  .now-playing-popover .artwork-stage,
   .now-playing-popover .now-playing-info,
   .now-playing-popover .lyrics.is-refocusing {
     transition: none !important;
@@ -510,12 +466,9 @@ body.player-mode-open.lyrics-focus-open .lyric-line {
   }
   .now-playing-popover[data-phase="opening"],
   .now-playing-popover[data-phase="closing"],
-  .now-playing-popover[data-phase="opening"] .playing-cover,
-  .now-playing-popover[data-phase="closing"] .playing-cover {
+  .now-playing-popover[data-phase="opening"] .artwork-stage,
+  .now-playing-popover[data-phase="closing"] .artwork-stage {
     opacity: 1;
     transform: none;
-  }
-  .now-playing-popover .playing-cover.is-playing .ring {
-    animation: record-spin 12s linear infinite !important;
   }
 }

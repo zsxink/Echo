@@ -76,6 +76,10 @@ const artworkPalette = read(
 const artworkTint = read("apps/desktop/src/features/player/useArtworkTint.ts");
 const tokensCss = read("apps/desktop/src/styles/tokens.css");
 const playerCss = read("apps/desktop/src/styles/player.css");
+const liveHostCss = read("apps/desktop/src/styles/live-host.css");
+const immersiveArtwork = read(
+  "apps/desktop/src/features/player/ImmersiveArtwork.tsx",
+);
 const prototype = read("docs/prototype/echo-desktop-player.html");
 const rustAppearance = read(
   "crates/echo-desktop/src/platform/local_state/appearance.rs",
@@ -228,6 +232,34 @@ if (vinyl && square) {
     "square scale transition must use transform",
   );
   includes(document, "220ms `transform`", "transform-only square transition");
+  includes(
+    immersiveArtwork,
+    "definition.playbackScale[currentPlaybackState]",
+    "square playback-state scale consumption",
+  );
+  includes(
+    immersiveArtwork,
+    "definition.scaleTransition.durationMs",
+    "square transition duration consumption",
+  );
+  includes(
+    immersiveArtwork,
+    "definition.scaleTransition.reducedMotionDurationMs",
+    "square reduced-motion duration consumption",
+  );
+  includes(
+    immersiveArtwork,
+    "definition.cornerRadiusPx",
+    "square corner radius consumption",
+  );
+  for (const size of ["small", "medium", "large"]) {
+    includes(immersiveArtwork, `${size}:`, `artwork ${size} size mapping`);
+    includes(
+      playerCss,
+      `.artwork-stage[data-artwork-size="${size}"]`,
+      `artwork ${size} generated style`,
+    );
+  }
 
   const geometry = vinylArtwork.vinyl.geometry;
   includes(
@@ -280,6 +312,29 @@ if (vinyl && square) {
       `vinyl detail ${field} docs`,
     );
   }
+  includes(
+    immersiveArtwork,
+    "useAppearance().theme.immersive.artwork",
+    "artwork declaration consumer",
+  );
+  for (const marker of [
+    "definition.vinyl.geometry.ringInsetPercent",
+    "definition.vinyl.geometry.tonearmTopPercent",
+    "definition.vinyl.rotation.durationMs",
+    "tonearm-counterweight",
+    "tonearm-pivot-center",
+    "tonearm-hub",
+    "tonearm-cartridge",
+    "tonearm-stylus",
+  ]) {
+    includes(immersiveArtwork, marker, `vinyl component structure ${marker}`);
+  }
+  check(
+    !/inset:\s*15\.5%|\.now-playing-popover[^{]*\.ring\b|\.arm-path\b/.test(
+      liveHostCss,
+    ),
+    "live host retains a legacy simplified vinyl implementation",
+  );
 
   const lyrics = vinyl.lyrics;
   includes(
@@ -521,6 +576,17 @@ for (const required of [
   );
 }
 includes(document, "./prototype/echo-modern-ui.md", "modern prototype link");
+includes(
+  document,
+  "6.2 已交付",
+  "current ImmersiveArtwork implementation status",
+);
+check(
+  !document.includes("6.2 的 `ImmersiveArtwork`，") &&
+    !document.includes("生产沉浸封面的 82% ↔ 100% 律动属于 6.2") &&
+    !document.includes("后续 `ImmersiveArtwork` 统一渲染"),
+  "theme guide still describes ImmersiveArtwork as future work",
+);
 includes(
   document,
   "docs/prototype/echo-modern-ui.md",

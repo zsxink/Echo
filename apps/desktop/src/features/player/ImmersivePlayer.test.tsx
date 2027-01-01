@@ -15,13 +15,28 @@
  *        the 收起 button exit focus without closing the player.
  */
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render as renderWithTestingLibrary,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { invalidateCovers } from "../../app/coverArt";
 import { playerStore, type UiPlayerSnapshot } from "../../player/playerStore";
 import { ImmersivePlayer } from "./ImmersivePlayer";
 import { CollectionNavigationProvider } from "../library";
-import { AppearanceProvider, resolveAppearance, resolveBuiltInTheme } from "../settings";
+import {
+  AppearanceContext,
+  AppearanceProvider,
+  resolveAppearance,
+  resolveBuiltInTheme,
+} from "../settings";
+import type { AppearanceContextValue } from "../settings";
+import type { ArtworkSize, BuiltInThemeDefinition } from "../settings";
 import { calculateThemeTokens } from "../../styles/themeTokens";
 
 vi.mock("../../bridge", async (importOriginal) => {
@@ -59,6 +74,37 @@ import { bridge } from "../../bridge";
 import { clearArtworkTint, useArtworkTint } from "./useArtworkTint";
 
 const call = vi.mocked(bridge.call);
+
+function render(ui: ReactElement) {
+  return renderWithTestingLibrary(ui, {
+    wrapper: ({ children }: { readonly children: ReactNode }) => (
+      <AppearanceProvider>{children}</AppearanceProvider>
+    ),
+  });
+}
+
+function ThemedPlayer({ theme }: { readonly theme: BuiltInThemeDefinition }) {
+  const value: AppearanceContextValue = {
+    selection: {
+      selectedThemeId: theme.id,
+      immersiveBackgroundStyle: "light",
+    },
+    theme,
+    selectedThemeId: theme.id,
+    immersiveBackgroundStyle: "light",
+    selectTheme: async () => true,
+    setImmersiveBackgroundStyle: async () => true,
+  };
+  return (
+    <AppearanceContext.Provider value={value}>
+      <ImmersivePlayer />
+    </AppearanceContext.Provider>
+  );
+}
+
+function renderTheme(theme: BuiltInThemeDefinition) {
+  return renderWithTestingLibrary(<ThemedPlayer theme={theme} />);
+}
 
 function makeSnapshot(overrides: Partial<UiPlayerSnapshot> = {}): UiPlayerSnapshot {
   return {
@@ -114,6 +160,9 @@ function mockService(
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
   document.documentElement.removeAttribute("style");
   delete document.documentElement.dataset.echoTheme;
   delete document.documentElement.dataset.colorScheme;
@@ -945,6 +994,318 @@ describe("ImmersivePlayer transitions (issue #85)", () => {
   });
 });
 
+describe("ImmersiveArtwork (task 6.2)", () => {
+  beforeEach(() => {
+    playerStore.setImmersiveOpen(false);
+    playerStore.setFocusOpen(false);
+    document.body.classList.remove(
+      "player-mode-open",
+      "lyrics-focus-open",
+      "player-mode-entering",
+      "player-mode-closing",
+    );
+  });
+
+  function publishArtworkSong(state: UiPlayerSnapshot["state"] = "playing") {
+    playerStore.setImmersiveOpen(true);
+    playerStore.publish(
+      makeSnapshot({
+        state,
+        currentQueueEntryId: "e1",
+        currentSongId: "s1",
+        queueLen: 3,
+        queueRevision: 7,
+      }),
+    );
+  }
+
+  it.each(["echo-vinyl", "echo-square"] as const)(
+    "renders the declared artwork form for %s through the real player",
+    async (themeId) => {
+      mockService({ title: "Declared shape", hasCover: false });
+      publishArtworkSong();
+      const theme = resolveBuiltInTheme(themeId);
+      renderTheme(theme);
+      const stage = await screen.findByTestId("now-playing-cover");
+      expect(stage).toHaveAttribute("data-artwork-kind", theme.immersive.artwork.kind);
+      expect(stage).toHaveAttribute("data-artwork-size", "medium");
+      if (theme.immersive.artwork.kind === "vinyl") {
+        expect(stage.querySelector(".playing-cover")).not.toBeNull();
+        expect(screen.getByTestId("tonearm")).toBeInTheDocument();
+        expect(stage.querySelector(".square-cover")).toBeNull();
+      } else {
+        expect(screen.getByTestId("square-cover")).toBeInTheDocument();
+        expect(stage.querySelector(".playing-cover, .vinyl-ring, .tonearm")).toBeNull();
+      }
+    },
+  );
+
+  it("renders the complete vinyl geometry, materials and metallic tonearm", async () => {
+    mockService({ hasCover: false });
+    publishArtworkSong("paused");
+    renderTheme(resolveBuiltInTheme("echo-vinyl"));
+    const stage = await screen.findByTestId("now-playing-cover");
+    const disc = stage.querySelector<HTMLElement>(".playing-cover")!;
+    const ring = screen.getByTestId("vinyl-ring");
+    const tonearm = screen.getByTestId("tonearm");
+
+    expect(ring).toHaveAttribute("data-cover-diameter-percent", "56");
+    expect(ring.style.inset).toBe("22%");
+    expect(100 - 2 * Number.parseFloat(ring.style.inset)).toBe(56);
+    expect(ring.style.animationDuration).toBe("12000ms");
+    expect(tonearm.style.top).toBe("-21%");
+    expect(disc).not.toHaveClass("is-playing");
+    for (const attribute of [
+      "data-concentric-grooves",
+      "data-track-separators",
+      "data-rim",
+      "data-sector-reflection",
+    ]) {
+      expect(disc).toHaveAttribute(attribute, "true");
+    }
+    expect(tonearm.querySelector(".tonearm-pivot-center")).toHaveAttribute("r", "26");
+    expect(tonearm.querySelector(".tonearm-hub")).toHaveAttribute("r", "16");
+    expect(tonearm.querySelector(".tonearm-counterweight")).not.toBeNull();
+    expect(tonearm.querySelector(".tonearm-cartridge")).not.toBeNull();
+    expect(tonearm.querySelector(".tonearm-stylus")).not.toBeNull();
+    expect(tonearm.querySelector(".tonearm-arm-highlight")).toHaveAttribute(
+      "stroke-opacity",
+      "0.58",
+    );
+    expect(tonearm.querySelectorAll('path[stroke="url(#tonearm-metal)"]')).toHaveLength(2);
+    expect(stage.querySelector(".vinyl-spindle")).not.toBeNull();
+
+    act(() => publishArtworkSong("playing"));
+    expect(disc).toHaveClass("is-playing");
+    expect(ring.style.animationDuration).toBe("12000ms");
+  });
+
+  it.each([
+    ["playing", "playing", "scale(1)"],
+    ["paused", "paused", "scale(0.82)"],
+    ["stopped", "stopped", "scale(0.82)"],
+    ["loading", "idle", "scale(0.82)"],
+  ] as const)(
+    "uses the declared square scale for %s → %s",
+    async (snapshotState, playbackState, scale) => {
+      mockService({ hasCover: false });
+      publishArtworkSong(snapshotState);
+      renderTheme(resolveBuiltInTheme("echo-square"));
+      const cover = await screen.findByTestId("square-cover");
+      const stage = screen.getByTestId("now-playing-cover");
+      expect(stage).toHaveAttribute("data-playback-state", playbackState);
+      expect(cover.style.transform).toBe(scale);
+      expect(cover.style.borderRadius).toBe("24px");
+      expect(cover.style.transition).toBe("transform 220ms cubic-bezier(0.2, 0, 0, 1)");
+      expect(cover.style.animationName).toBe("");
+      expect(stage.querySelector(".tonearm, .vinyl-ring, .playing-cover")).toBeNull();
+    },
+  );
+
+  it.each([
+    ["small", "320px"],
+    ["medium", "410px"],
+    ["large", "480px"],
+  ] as const)("gives square %s artwork a deterministic stage size", async (size, expected) => {
+    mockService({ hasCover: false });
+    publishArtworkSong("paused");
+    const base = resolveBuiltInTheme("echo-square");
+    const theme: BuiltInThemeDefinition = {
+      ...base,
+      immersive: {
+        ...base.immersive,
+        artwork: { ...base.immersive.artwork, size: size as ArtworkSize },
+      },
+    };
+    renderTheme(theme);
+    const stage = await screen.findByTestId("now-playing-cover");
+    expect(stage).toHaveAttribute("data-artwork-size", size);
+    expect(stage.style.getPropertyValue("--artwork-stage-size")).toBe(expected);
+  });
+
+  it.each(["echo-vinyl", "echo-square"] as const)(
+    "shows a no-cover placeholder and handles image onError for %s",
+    async (themeId) => {
+      mockService({ hasCover: false });
+      publishArtworkSong("paused");
+      const { unmount } = renderTheme(resolveBuiltInTheme(themeId));
+      const fallback = await screen.findByTestId("artwork-fallback");
+      expect(fallback).toHaveClass(
+        themeId === "echo-vinyl" ? "vinyl-ring-fallback" : "square-cover-fallback",
+      );
+      unmount();
+      invalidateCovers();
+
+      mockService({ hasCover: true, coverKeys: { s1: "broken-cover" } });
+      publishArtworkSong("paused");
+      renderTheme(resolveBuiltInTheme(themeId));
+      const image = await waitFor(() => {
+        const found = screen.getByTestId("now-playing-cover").querySelector("img.ring-art");
+        if (!found) throw new Error("artwork not rendered");
+        return found;
+      });
+      fireEvent.error(image);
+      expect(await screen.findByTestId("artwork-fallback")).toBeInTheDocument();
+      expect(vi.mocked(useArtworkTint)).toHaveBeenLastCalledWith("broken-cover", null, false);
+      await waitFor(() =>
+        expect(screen.getByTestId("now-playing-cover").querySelector("img.ring-art")).toBeNull(),
+      );
+    },
+  );
+
+  it("crossfades square artwork without remounting the surface or changing the queue", async () => {
+    call.mockReset();
+    call.mockImplementation((async (cmd: string, ...rest: unknown[]) => {
+      const songId = (rest[0] as Record<string, unknown>)?.songId;
+      if (cmd === "song_detail") {
+        return { songId, title: songId === "s1" ? "Square one" : "Square two", hasCover: true };
+      }
+      if (cmd === "get_lyrics") {
+        return { source: null, timed: false, lines: [], plainText: "", parseError: null };
+      }
+      if (cmd === "song_cover_keys") return { s1: "square-cv1", s2: "square-cv2" };
+      return undefined;
+    }) as never);
+    publishArtworkSong("paused");
+    const { rerender } = renderTheme(resolveBuiltInTheme("echo-square"));
+    const surface = await screen.findByTestId("immersive");
+    const stage = screen.getByTestId("now-playing-cover");
+    await waitFor(() =>
+      expect(stage.querySelector('img[src="cover://square-cv1?s=detail"]')).not.toBeNull(),
+    );
+    const before = playerStore.getSnapshot();
+    call.mockClear();
+
+    act(() => {
+      playerStore.publish(
+        makeSnapshot({
+          state: "paused",
+          currentQueueEntryId: "e2",
+          currentSongId: "s2",
+          queueLen: 3,
+          queueRevision: 7,
+        }),
+      );
+      rerender(<ThemedPlayer theme={resolveBuiltInTheme("echo-square")} />);
+    });
+    expect(await screen.findByText("Square two")).toBeInTheDocument();
+    expect(screen.getByTestId("immersive")).toBe(surface);
+    expect(screen.getByTestId("now-playing-cover")).toBe(stage);
+    await waitFor(() => expect(stage.querySelectorAll(".ring-art")).toHaveLength(2));
+    expect(stage.querySelector(".ring-art.is-crossfading-in")).not.toBeNull();
+    expect(stage.querySelector(".ring-art.is-crossfading-out")).not.toBeNull();
+    await waitFor(() => expect(stage.querySelectorAll(".ring-art")).toHaveLength(1));
+    expect(stage.querySelector('img[src="cover://square-cv2?s=detail"]')).not.toBeNull();
+    expect(playerStore.getSnapshot()).toEqual({
+      ...before,
+      currentQueueEntryId: "e2",
+      currentSongId: "s2",
+    });
+    expect(call).not.toHaveBeenCalledWith("player_control", expect.anything());
+    expect(call).not.toHaveBeenCalledWith("queue_command", expect.anything());
+  });
+
+  it("keeps song identity, queue and surface stable across form and playback changes", async () => {
+    mockService({ title: "Stable identity", hasCover: false });
+    publishArtworkSong("playing");
+    const { rerender } = renderTheme(resolveBuiltInTheme("echo-vinyl"));
+    const surface = await screen.findByTestId("immersive");
+    const stage = screen.getByTestId("now-playing-cover");
+    const before = playerStore.getSnapshot();
+    call.mockClear();
+
+    rerender(<ThemedPlayer theme={resolveBuiltInTheme("echo-square")} />);
+    expect(screen.getByTestId("immersive")).toBe(surface);
+    expect(screen.getByTestId("now-playing-cover")).toBe(stage);
+    expect(screen.getByTestId("square-cover")).toBeInTheDocument();
+    expect(stage.querySelector(".tonearm, .vinyl-ring")).toBeNull();
+    act(() => publishArtworkSong("paused"));
+    expect(screen.getByTestId("immersive")).toBe(surface);
+    expect(screen.getByTestId("square-cover").style.transform).toBe("scale(0.82)");
+    expect(playerStore.getSnapshot()).toEqual({ ...before, state: "paused" });
+    expect(call).not.toHaveBeenCalledWith("player_control", expect.anything());
+    expect(call).not.toHaveBeenCalledWith("queue_command", expect.anything());
+    expect(call.mock.calls.filter(([cmd]) => cmd === "song_detail")).toHaveLength(0);
+  });
+
+  it("changes only the inner square transform while outer geometry and lyrics stay fixed", async () => {
+    mockService(
+      { title: "Fixed geometry", hasCover: false },
+      { source: "embedded", timed: true, lines: [{ seconds: 0, text: "Stable lyric" }] },
+    );
+    const rect = (left: number, top: number, width: number, height: number) =>
+      ({
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.classList.contains("artwork-stage")) return rect(100, 120, 410, 410);
+      if (this.classList.contains("lyrics")) return rect(600, 200, 500, 400);
+      if (this.classList.contains("now-playing-popover")) return rect(0, 0, 1280, 800);
+      return rect(0, 0, 100, 40);
+    });
+    publishArtworkSong("playing");
+    renderTheme(resolveBuiltInTheme("echo-square"));
+    const stage = await screen.findByTestId("now-playing-cover");
+    const lyrics = await screen.findByTestId("lyrics");
+    const stageBefore = stage.getBoundingClientRect();
+    const lyricsBefore = lyrics.getBoundingClientRect();
+    const geometry = (value: DOMRect) => [value.left, value.top, value.width, value.height];
+    expect(stage.style.transform).toBe("");
+    expect(stage.style.width).toBe("");
+    expect(stage.style.height).toBe("");
+
+    act(() => publishArtworkSong("paused"));
+    expect(screen.getByTestId("square-cover").style.transform).toBe("scale(0.82)");
+    expect(geometry(stage.getBoundingClientRect())).toEqual(geometry(stageBefore));
+    expect(geometry(lyrics.getBoundingClientRect())).toEqual(geometry(lyricsBefore));
+    expect(stage.style.transform).toBe("");
+    expect(stage.style.width).toBe("");
+    expect(stage.style.height).toBe("");
+    expect(lyrics.style.transform).toBe("");
+  });
+
+  it("reaches square scale immediately under reduced motion while vinyl keeps its spin declaration", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("prefers-reduced-motion"),
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }));
+    mockService({ hasCover: false });
+    publishArtworkSong("paused");
+    const { unmount } = renderTheme(resolveBuiltInTheme("echo-square"));
+    const square = await screen.findByTestId("square-cover");
+    expect(square.style.transition).toBe("transform 0ms cubic-bezier(0.2, 0, 0, 1)");
+    expect(square.style.transform).toBe("scale(0.82)");
+    act(() => publishArtworkSong("playing"));
+    expect(square.style.transition).toBe("transform 0ms cubic-bezier(0.2, 0, 0, 1)");
+    expect(square.style.transform).toBe("scale(1)");
+    unmount();
+
+    publishArtworkSong("playing");
+    renderTheme(resolveBuiltInTheme("echo-vinyl"));
+    const ring = await screen.findByTestId("vinyl-ring");
+    expect(ring.style.animationDuration).toBe("12000ms");
+    expect(screen.getByTestId("now-playing-cover").querySelector(".playing-cover")).toHaveClass(
+      "is-playing",
+    );
+  });
+});
+
 describe("ImmersivePlayer appearance host (task 5.3)", () => {
   beforeEach(() => {
     playerStore.setImmersiveOpen(false);
@@ -971,16 +1332,18 @@ describe("ImmersivePlayer appearance host (task 5.3)", () => {
     const theme = resolveBuiltInTheme(themeId);
     const expected = calculateThemeTokens(theme, style);
 
-    render(
-      <AppearanceProvider
-        initialAppearance={resolveAppearance({
-          selectedThemeId: themeId,
-          immersiveBackgroundStyle: style,
-        })}
-      >
-        <ImmersivePlayer />
-      </AppearanceProvider>,
-    );
+    renderWithTestingLibrary(<ImmersivePlayer />, {
+      wrapper: ({ children }: { readonly children: ReactNode }) => (
+        <AppearanceProvider
+          initialAppearance={resolveAppearance({
+            selectedThemeId: themeId,
+            immersiveBackgroundStyle: style,
+          })}
+        >
+          {children}
+        </AppearanceProvider>
+      ),
+    });
 
     expect(await screen.findByTestId("immersive")).toHaveAttribute("role", "dialog");
     expect(document.documentElement.dataset.echoTheme).toBe(themeId);

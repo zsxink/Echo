@@ -1,10 +1,10 @@
 /**
  * 沉浸式播放器 (tasks 11.3–11.6) — the prototype's `.now-playing-popover`.
  *
- * The one decisive visual act of the product (brand §7): a large spinning vinyl
- * record with a tonearm that drops while playing, the current song's metadata,
- * and the lyrics column — all on the cover-derived immersion surface, with
- * the 常驻播放栏 turning to glass beneath it (`body.player-mode-open`).
+ * The one decisive visual act of the product (brand §7): the theme's large
+ * vinyl or square artwork, the current song's metadata, and the lyrics column —
+ * all on the cover-derived immersion surface, with the 常驻播放栏 turning to
+ * glass beneath it (`body.player-mode-open`).
  *
  * Behaviour is unchanged from the light-weight first implementation:
  *  - reads the authoritative `PlayerSnapshot` for playback state, `song_detail`
@@ -34,36 +34,23 @@
  * (CODE_STANDARDS §6).
  */
 
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type MutableRefObject,
-  type RefObject,
-} from "react";
+import { useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
-import { assetUrl } from "../../bridge";
-import { useCoverKeys } from "../../app/coverArt";
 import { OverlayTier, useFocusTrap, useOverlay } from "../../app/overlays";
 import { Icon } from "../../app/Icon";
 import { usePlayerSnapshot, usePlayerUi, playerStore } from "../../player/playerStore";
 import { formatDuration } from "../library";
 import { useSongDetail } from "./useSongDetail";
 import { useOptionalCollectionNavigation } from "../library";
-import { clearArtworkTint, useArtworkTint } from "./useArtworkTint";
+import { clearArtworkTint } from "./useArtworkTint";
 import { useLyrics } from "./useLyrics";
 import { useLyricsFollow } from "./useLyricsFollow";
 import { useLyricsStartOffset } from "./useLyricsStartOffset";
 import { SyncedLyricsColumn } from "./SyncedLyricsColumn";
-import {
-  IMMERSIVE_EXIT_MS,
-  prefersReducedMotion,
-  useImmersiveTransition,
-  type ImmersivePhase,
-} from "./useImmersiveTransition";
+import { useImmersiveTransition, type ImmersivePhase } from "./useImmersiveTransition";
 import { useImmersiveCoverFlip } from "./useImmersiveCoverFlip";
+import { ImmersiveArtwork } from "./ImmersiveArtwork";
 
 // Component
 
@@ -239,55 +226,6 @@ function ImmersiveBody(props: {
     detail?.title ?? snapshot.currentTitle ?? (snapshot.currentSongId ? "当前歌曲" : "未命名");
   const artist = detail?.artist ?? snapshot.currentArtist ?? null;
   const album = detail?.album ?? snapshot.currentAlbum ?? null;
-  // 内置封面 (内置优先): the artwork embedded in the file becomes the
-  // record's label. A song with no embedded artwork keeps the drawn label, so
-  // `hasCover` alone is not enough — the key has to resolve too.
-  const songId = snapshot.currentSongId;
-  const coverKeys = useCoverKeys(songId ? [songId] : []);
-  const [failedCoverId, setFailedCoverId] = useState<string | null>(null);
-  const coverKey = songId ? (coverKeys.get(songId) ?? null) : (snapshot.currentCoverKey ?? null);
-  const artwork: string | null =
-    coverKey && failedCoverId !== (songId ?? coverKey) ? assetUrl(coverKey, "detail") : null;
-  useArtworkTint(coverKey, artwork, !!coverKey && failedCoverId !== (songId ?? coverKey));
-
-  // 切歌连续性: keep the previous label for one short crossfade instead of
-  // blinking through the drawn placeholder. A reduced-motion switch drops it
-  // immediately — the spec's exception list has no crossfade. The old image is
-  // only remembered within this surface, so no stale cover can outlive the
-  // queue entry it belongs to.
-  const [previousArtwork, setPreviousArtwork] = useState<string | null>(null);
-  const lastArtworkRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!artwork) {
-      // A track change passes through "no artwork yet" while the new keys are
-      // in flight. Hold the last label for the same short window instead of
-      // blinking through the drawn placeholder; a song that really has no cover
-      // lands on the placeholder when that window closes.
-      if (lastArtworkRef.current && !prefersReducedMotion()) {
-        setPreviousArtwork(lastArtworkRef.current);
-        const timer = window.setTimeout(() => {
-          setPreviousArtwork(null);
-          lastArtworkRef.current = null;
-        }, IMMERSIVE_EXIT_MS);
-        return () => window.clearTimeout(timer);
-      }
-      setPreviousArtwork(null);
-      lastArtworkRef.current = null;
-      return;
-    }
-    const before = lastArtworkRef.current;
-    lastArtworkRef.current = artwork;
-    if (prefersReducedMotion() || !before || before === artwork) {
-      setPreviousArtwork(null);
-      return;
-    }
-    // 切歌 crossfade: the outgoing label stays painted underneath while the
-    // incoming one fades in over `--motion-exit`. Only opacity animates.
-    setPreviousArtwork(before);
-    const timer = window.setTimeout(() => setPreviousArtwork(null), IMMERSIVE_EXIT_MS);
-    return () => window.clearTimeout(timer);
-  }, [artwork]);
-
   const duration = snapshot.duration ?? detail?.durationS ?? 0;
 
   // Everything that changes the *rendered height* of the metadata block: the
@@ -343,55 +281,11 @@ function ImmersiveBody(props: {
         <p className="now-playing-empty">未在播放</p>
       ) : (
         <>
-          <div
-            className={[
-              "playing-cover",
-              snapshot.state === "playing" ? "is-playing" : "",
-              artwork ? "" : "vinyl-nocover",
-            ]
-              .filter(Boolean)
-              .join(" ")}
-            id="now-playing-cover"
-            data-testid="now-playing-cover"
-            aria-hidden="true"
-          >
-            <span className="tonearm">
-              <svg viewBox="0 0 620 260" role="presentation">
-                <path className="arm-path" d="M95 62L316 181C329 188 338 188 350 188H414" />
-                <circle className="arm-pivot-halo" cx="95" cy="62" r="27" />
-                <circle className="arm-pivot" cx="95" cy="62" r="17" />
-                <circle className="arm-hub" cx="95" cy="62" r="5" />
-                <g transform="translate(410 188)">
-                  <rect className="cartridge" x="0" y="-14" width="86" height="28" rx="6" />
-                  <rect className="cartridge-front" x="81" y="-19" width="34" height="38" rx="7" />
-                  <path className="cartridge-detail" d="M90 -6H106M90 6H106" />
-                </g>
-              </svg>
-            </span>
-            <span className="ring">
-              {previousArtwork ? (
-                <img
-                  loading="lazy"
-                  decoding="async"
-                  className="ring-art is-crossfading-out"
-                  src={previousArtwork}
-                  alt=""
-                  aria-hidden="true"
-                />
-              ) : null}
-              {artwork ? (
-                <img
-                  loading="lazy"
-                  decoding="async"
-                  key={artwork}
-                  className={`ring-art${previousArtwork ? " is-crossfading-in" : ""}`}
-                  src={artwork}
-                  alt=""
-                  onError={() => setFailedCoverId(songId ?? coverKey)}
-                />
-              ) : null}
-            </span>
-          </div>
+          <ImmersiveArtwork
+            songId={snapshot.currentSongId}
+            currentCoverKey={snapshot.currentCoverKey}
+            state={snapshot.state}
+          />
 
           <div className="now-playing-info" data-testid="now-playing-info">
             <h3 className="now-title" id="now-title" data-testid="immersive-song">

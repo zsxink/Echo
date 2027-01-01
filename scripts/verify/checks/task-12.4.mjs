@@ -42,6 +42,10 @@ const prototype = readFileSync(
   resolve(ROOT, "docs", "prototype", "echo-desktop-player.html"),
   "utf8",
 );
+const immersiveArtwork = readFileSync(
+  resolve(APP, "src", "features", "player", "ImmersiveArtwork.tsx"),
+  "utf8",
+);
 const staticOnly = process.argv.includes("--static-only");
 
 function fail(message) {
@@ -214,6 +218,57 @@ if (
 }
 pass(
   "prototype declares exactly echo-vinyl and echo-square with shared semantic workspace tokens",
+);
+if (!immersiveArtwork.includes("useAppearance().theme.immersive.artwork")) {
+  fail(
+    "ImmersiveArtwork does not consume the declared appearance artwork definition",
+  );
+}
+if (!/definition\.kind === "vinyl"/.test(immersiveArtwork)) {
+  fail("ImmersiveArtwork does not branch on the artwork kind discriminator");
+}
+if (/echo-vinyl|echo-square/.test(immersiveArtwork)) {
+  fail("ImmersiveArtwork must not branch on a built-in theme ID");
+}
+for (const marker of [
+  "tonearm-counterweight",
+  "tonearm-pivot-center",
+  "tonearm-hub",
+  "tonearm-cartridge",
+  "tonearm-stylus",
+  'stroke="url(#tonearm-metal)"',
+  "definition.vinyl.geometry.ringInsetPercent",
+  "definition.vinyl.geometry.tonearmTopPercent",
+  "definition.vinyl.rotation.durationMs",
+  "definition.playbackScale[currentPlaybackState]",
+  "definition.scaleTransition.reducedMotionDurationMs",
+]) {
+  if (!immersiveArtwork.includes(marker)) {
+    fail(
+      `ImmersiveArtwork is missing required structure/declaration consumption: ${marker}`,
+    );
+  }
+}
+for (const size of ["small", "medium", "large"]) {
+  if (
+    !new RegExp(
+      `\\.artwork-stage\\[data-artwork-size="${size}"\\]\\s*\\{\\s*--artwork-stage-size:\\s*\\d+px;\\s*\\}`,
+    ).test(playerCss)
+  ) {
+    fail(`artwork size ${size} has no deterministic generated stage style`);
+  }
+}
+if (
+  /inset:\s*15\.5%|\.now-playing-popover[^{]*\.ring\b|\.arm-path\b/.test(
+    liveHostCss,
+  )
+) {
+  fail(
+    "legacy simplified vinyl ring/tonearm compatibility remains in the live host",
+  );
+}
+pass(
+  "ImmersiveArtwork consumes kind/geometry/motion declarations, renders the full metal tonearm and has three stage sizes",
 );
 
 const TEXT_PAIRS = [
@@ -548,23 +603,16 @@ if (
     "production immersive host transitions are not disabled by reduced motion",
   );
 }
-if (
-  !/\.now-playing-popover \.playing-cover\.is-playing \.ring\s*\{\s*animation:\s*record-spin 12s linear infinite !important;\s*\}/.test(
-    liveMotion,
-  )
-) {
-  fail("production vinyl host lost its playing-only 12-second spin exception");
-}
 const spinExceptions =
   `${responsiveCss}\n${liveHostCss}`.match(
     /animation:\s*record-spin 12s linear infinite !important/g,
   ) ?? [];
-if (spinExceptions.length !== 2)
+if (spinExceptions.length !== 1)
   fail(
-    `expected exactly two playing vinyl spin exceptions, found ${spinExceptions.length}`,
+    `expected exactly one modern playing vinyl spin exception, found ${spinExceptions.length}`,
   );
 pass(
-  "reduced motion wins over theme transitions; only the two playing vinyl hosts keep 12-second spin and square scale is immediate",
+  "reduced motion wins over theme transitions; the playing vinyl ring keeps its 12-second spin and square scale is immediate",
 );
 
 // --- 4. Dynamic accessibility suites run outside --static-only.

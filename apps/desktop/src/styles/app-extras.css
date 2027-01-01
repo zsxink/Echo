@@ -304,12 +304,16 @@
   font-size: var(--text-xs);
 }
 
-/* Live cover crossfade: opacity only, with no layout animation. */
-.playing-cover .ring-art.is-crossfading-out {
+/* Live cover crossfade shared by vinyl and square: opacity only, with no layout animation. */
+.artwork-stage .ring-art {
+  position: absolute;
+  inset: 0;
+}
+.artwork-stage .ring-art.is-crossfading-out {
   opacity: 1;
   z-index: 0;
 }
-.playing-cover .ring-art.is-crossfading-in {
+.artwork-stage .ring-art.is-crossfading-in {
   z-index: 1;
   animation: ring-art-in var(--motion-exit) var(--ease-standard);
 }
@@ -657,7 +661,7 @@ body.player-mode-open .dock-panel {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .playing-cover .ring-art.is-crossfading-in {
+  .artwork-stage .ring-art.is-crossfading-in {
     animation: none;
   }
 }

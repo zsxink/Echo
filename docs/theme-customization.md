@@ -6,10 +6,12 @@
 
 本文使用两个明确状态，阅读字段表时不能混用：
 
-- **当前实现**：5.x 已交付完整内置定义、稳定 ID 注册表、共享 `calculateThemeTokens`、HCT→RGB→WCAG 复核、两张选择卡、键盘选中、即时预览、失败回滚、首屏恢复、独立背景偏好、typed IPC、本机 v1 原始槽，以及跨主题状态色、焦点和减少动画规则。6.1 已交付同一封面的确定性 `light/dark` 双调色板，每套包含 `background/glow/glow2/tint/on` 和完整 accent 层级。
-- **后续接入**：6.2 的 `ImmersiveArtwork`，6.3 的背景风格选择、固定背景跳过像素读取与沉浸/播放栏/队列表面接线，6.4 的形态感知几何重测，以及 7.x 的声明式歌词视觉、`LyricFillController`、专用专注按钮和新滚动状态机仍属对应任务。原型和 `definitions.ts` 已声明目标结构，不代表这些生产能力已经交付。
+- **当前实现**：5.x 已交付完整内置定义、稳定 ID 注册表、共享 `calculateThemeTokens`、HCT→RGB→WCAG 复核、两张选择卡、键盘选中、即时预览、失败回滚、首屏恢复、独立背景偏好、typed IPC、本机 v1 原始槽，以及跨主题状态色、焦点和减少动画规则。6.1 已交付同一封面的确定性 `light/dark` 双调色板，每套包含 `background/glow/glow2/tint/on` 和完整 accent 层级。6.2 已交付单一 `ImmersiveArtwork`：按 `kind` 消费声明，黑胶使用 56%/`inset: 22%` 中央封面、完整盘面细节与 `top: -21%` 金属唱臂；方形使用 24px 圆角、三档尺寸和四播放状态的 82%/100% `transform` 律动，并共享失败占位与交叉淡化。
+- **后续接入**：6.3 的背景风格选择、固定背景跳过像素读取与沉浸/播放栏/队列表面接线，6.4 的形态感知几何重测，以及 7.x 的声明式歌词视觉、`LyricFillController`、专用专注按钮和新滚动状态机仍属对应待办任务。原型和 `definitions.ts` 已声明目标结构，不代表这些生产能力已经交付。
 
-当前生产 `ImmersivePlayer` 仍渲染既有黑胶宿主；`artworkPalette.ts` 对同一组像素只做一次 Wu 量化与主/次色选择，再生成两套安全结果，`useArtworkTint` 返回完整双调色板并暂时选择 `light` 发布现有 token。背景风格选择和 `fixed` 跳过像素读取由 6.3 完成。当前歌词行保留 memo 和稳定几何定位，但仍采用歌词区域切换专注、5 秒恢复跟随与“回到当前行”。新增主题时不得用原型截图或声明对象代替生产验收，也不得提前宣称后续 6.x/7.x 已完成。
+当前生产 `ImmersivePlayer` 通过 `ImmersiveArtwork` 消费 `useAppearance().theme.immersive.artwork`，组件只按判别字段 `kind` 选择黑胶或方形 DOM，不读取主题 ID/名称分支。封面 key 解析、metadata 到达前的等待、`onError` 失败占位、`previousArtwork` 交叉淡化与 `lastArtworkRef` 均由该组件统一拥有；切歌、播放暂停和形态切换不重建沉浸表面或播放队列。黑胶只旋转 `.vinyl-ring`，12 秒一圈且减少动画保留例外；方形不渲染唱臂、黑胶环或 spin animation，内层封面 220ms 缩放时外层 `.artwork-stage` 布局盒与中心点固定，减少动画立即到位。
+
+`artworkPalette.ts` 对同一组像素只做一次 Wu 量化与主/次色选择，再生成两套安全结果，`useArtworkTint` 返回完整双调色板并暂时选择 `light` 发布现有 token。背景风格选择和 `fixed` 跳过像素读取由 6.3 完成；形态/尺寸/排版签名接入几何 Hook 由 6.4 完成。当前歌词行保留 memo 和稳定几何定位，但仍采用歌词区域切换专注、5 秒恢复跟随与“回到当前行”。新增主题时不得用原型截图或声明对象代替生产验收，也不得提前宣称后续 6.x/7.x 已完成。
 
 主要事实来源：
 
@@ -139,23 +141,23 @@ Rust 命令边界只接受注册过的主题 ID 和 `light | dark`。非法 v1 �
 
 `ArtworkPlaybackState = playing | paused | stopped | idle`；`ArtworkKind = vinyl | square`；`ArtworkSize = small | medium | large`。
 
-| 字段                                                        | 类型 / 允许值                          | token 或消费组件                                                                          |
-| ----------------------------------------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `immersive.artwork.kind`                                    | `vinyl \| square`                      | `data-artwork-kind`、token `--artwork-kind`、选择卡预览；后续 `ImmersiveArtwork` 形态分支 |
-| `immersive.artwork.size`                                    | `small \| medium \| large`             | 声明/后续 `ImmersiveArtwork` 尺寸档位及 6.4 几何重测；当前不输出尺寸 token                |
-| `immersive.artwork.cornerRadiusPx`                          | number，px                             | token `--artwork-corner-radius`；选择卡对方形直接读取，生产方形由 6.2 接入                |
-| `immersive.artwork.playbackScale`                           | `Record<ArtworkPlaybackState, number>` | 播放状态尺度表；选择卡读取 playing/paused，完整四状态由 6.2 消费                          |
-| `immersive.artwork.playbackScale.playing`                   | number，1 表示 100%                    | 实际播放尺度                                                                              |
-| `immersive.artwork.playbackScale.paused`                    | number                                 | 暂停尺度                                                                                  |
-| `immersive.artwork.playbackScale.stopped`                   | number                                 | 停止尺度                                                                                  |
-| `immersive.artwork.playbackScale.idle`                      | number                                 | 未播放尺度                                                                                |
-| `immersive.artwork.scaleTransition.property`                | 仅 `transform`                         | 律动只能变换合成属性，不改变布局盒                                                        |
-| `immersive.artwork.scaleTransition.durationMs`              | number，ms                             | 方形律动时长；当前原型使用 `--motion-base`，声明驱动由 6.2 完成                           |
-| `immersive.artwork.scaleTransition.easing`                  | CSS easing 字符串                      | 律动缓动                                                                                  |
-| `immersive.artwork.scaleTransition.reducedMotionDurationMs` | number，ms                             | 减少动画时长，当前为 0，须立即到目标尺度                                                  |
-| `immersive.artwork.vinyl`                                   | 仅 `kind = vinyl` 存在                 | 黑胶专有结构；方形定义不得携带此字段                                                      |
+| 字段                                                        | 类型 / 允许值                          | token 或消费组件                                                                                    |
+| ----------------------------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `immersive.artwork.kind`                                    | `vinyl \| square`                      | `ImmersiveArtwork` 按判别字段渲染真实形态；`data-artwork-kind`、token `--artwork-kind` 与选择卡预览 |
+| `immersive.artwork.size`                                    | `small \| medium \| large`             | `ImmersiveArtwork` 的 `--artwork-stage-size` 与生成 CSS 三档尺寸；6.4 几何重测仍待接入              |
+| `immersive.artwork.cornerRadiusPx`                          | number，px                             | token `--artwork-corner-radius`；选择卡与生产方形直接读取                                           |
+| `immersive.artwork.playbackScale`                           | `Record<ArtworkPlaybackState, number>` | `ImmersiveArtwork` 按实际播放状态查表；选择卡读取 playing/paused                                    |
+| `immersive.artwork.playbackScale.playing`                   | number，1 表示 100%                    | 实际播放尺度                                                                                        |
+| `immersive.artwork.playbackScale.paused`                    | number                                 | 暂停尺度                                                                                            |
+| `immersive.artwork.playbackScale.stopped`                   | number                                 | 停止尺度                                                                                            |
+| `immersive.artwork.playbackScale.idle`                      | number                                 | 未播放/加载尺度                                                                                     |
+| `immersive.artwork.scaleTransition.property`                | 仅 `transform`                         | 生产方形律动只变换合成属性，不改变布局盒                                                            |
+| `immersive.artwork.scaleTransition.durationMs`              | number，ms                             | 生产方形律动时长，当前 220ms                                                                        |
+| `immersive.artwork.scaleTransition.easing`                  | CSS easing 字符串                      | 生产方形律动缓动                                                                                    |
+| `immersive.artwork.scaleTransition.reducedMotionDurationMs` | number，ms                             | 减少动画时长，当前为 0，生产方形立即到目标尺度                                                      |
+| `immersive.artwork.vinyl`                                   | 仅 `kind = vinyl` 存在                 | `ImmersiveArtwork` 的黑胶几何、细节和旋转声明；方形定义不得携带此字段                               |
 
-方形当前默认 24px 圆角；播放为 100%，暂停、停止和未播放均为 82%，过渡为 220ms `transform`。选择卡已经能预览这两个尺度，生产沉浸封面的 82% ↔ 100% 律动属于 6.2 后续接入。
+方形当前默认 24px 圆角；播放为 100%，暂停、停止和未播放均为 82%，过渡为 220ms `transform`。选择卡与生产沉浸封面都消费这些声明；生产覆盖 `playing/paused/stopped/idle` 四种状态，系统减少动画时使用 0ms 立即到位。
 
 ### 3.4 黑胶专有字段
 
@@ -173,7 +175,7 @@ Rust 命令边界只接受注册过的主题 ID 和 `light | dark`。非法 v1 �
 | `immersive.artwork.vinyl.rotation.playbackOnly`         | boolean        | 仅实际播放旋转，暂停/停止不动                                             |
 | `immersive.artwork.vinyl.rotation.reducedMotion`        | 仅 `preserve`  | 黑胶旋转是明确例外，减少动画仍保留；其他非必要动效仍减少                  |
 
-这些值已同时存在于声明、产品化原型和既有黑胶 CSS。6.2 的 `ImmersiveArtwork` 抽取后应统一消费声明，不能新增一套按 `id` 分支的黑胶样式。
+这些值同时存在于声明、产品化原型、生成 CSS 和生产 `ImmersiveArtwork`。几何与旋转时长由组件直接读取声明，中央封面比例继续满足 `coverDiameterPercent = 100 - 2 × ringInsetPercent`；组件没有按 `id` 分支的黑胶样式。
 
 ### 3.5 沉浸过渡
 
@@ -302,7 +304,7 @@ Rust 命令边界只接受注册过的主题 ID 和 `light | dark`。非法 v1 �
 
 ### 6.1 方形律动
 
-目标生产结构由后续 `ImmersiveArtwork` 统一渲染完整封面、失败占位、尺寸档位和交叉淡化。`playing = 1`，`paused/stopped/idle = 0.82`，只动画 `transform`，220ms 后到达目标；外层布局盒、中心点、歌词位置和间距不变，减少动画立即到位。方形不得渲染唱臂或旋转唱片。当前选择卡已提供播放/暂停预览，沉浸生产接入属于 6.2。
+生产 `ImmersiveArtwork` 统一渲染完整封面、失败占位、small/medium/large 尺寸档位和交叉淡化。`playing = 1`，`paused/stopped/idle = 0.82`，只动画 `transform`，220ms 后到达目标；外层布局盒、中心点、歌词位置和间距不变，减少动画立即到位。方形 DOM 不渲染唱臂、黑胶环或 spin animation。选择卡提供播放/暂停预览，真实 `ImmersivePlayer` 测试覆盖四种播放状态和外层几何稳定性。
 
 ### 6.2 黑胶结构
 
@@ -314,6 +316,8 @@ Rust 命令边界只接受注册过的主题 ID 和 `light | dark`。非法 v1 �
 - **盘缘**：外框、内阴影和柔和环境投影，在素白/深邃下都可辨识。
 - **扇形反光**：`::before` 的 `conic-gradient` 扇区与局部径向高光。
 - **金属唱臂**：SVG 包含臂杆、转轴/轴毂、配重和唱头，固定点 `top: -21%`，指针事件不拦截封面操作。
+
+生产 `ImmersiveArtwork` 已按上述层次渲染 `.playing-cover`、`.vinyl-ring`、`.vinyl-spindle` 和完整 SVG 唱臂；唱臂保留 `tonearm-pivot-center`/`tonearm-hub`、`tonearm-counterweight`、`tonearm-cartridge` 与 `tonearm-stylus`，不再使用旧宿主 15.5% 封面环或简化唱臂。两种形态共用 `previousArtwork` 交叉淡化和失败占位。
 
 播放时封面环以 12 秒一圈线性旋转，暂停/停止保持静止。`prefers-reduced-motion` 下黑胶旋转是保留例外，但页面过渡、方形缩放、平滑滚动和其他非必要动效仍须减少。
 

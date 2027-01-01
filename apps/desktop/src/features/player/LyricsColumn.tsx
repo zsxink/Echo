@@ -109,7 +109,10 @@ export function LyricsColumn(props: {
       const current = track.querySelector<HTMLElement>(`[data-line-idx="${currentLineIdx}"]`);
       if (!current || !viewport.clientHeight) return;
       const bounds = viewport.getBoundingClientRect();
-      const cover = shell.querySelector<HTMLElement>(".playing-cover")?.getBoundingClientRect();
+      const cover = (
+        shell.querySelector<HTMLElement>(".artwork-stage") ??
+        shell.querySelector<HTMLElement>(".playing-cover")
+      )?.getBoundingClientRect();
       const targetY =
         !focusOpen && isWideLayout() && cover?.height
           ? cover.top + cover.height / 2
@@ -160,7 +163,12 @@ export function LyricsColumn(props: {
     // idempotent, so the ordinary path only pays one cheap re-read.
     const onTransitionEnd = (event: TransitionEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target === shell || target?.classList.contains("playing-cover")) schedule();
+      if (
+        target === shell ||
+        target?.classList.contains("artwork-stage") ||
+        target?.classList.contains("playing-cover")
+      )
+        schedule();
     };
     shell.addEventListener("transitionend", onTransitionEnd);
     window.addEventListener("resize", schedule);

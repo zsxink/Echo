@@ -143,7 +143,7 @@ describe("Narrow-screen sidebar (task 12.3)", () => {
     );
     expect(liveHost).toMatch(/body\.player-mode-open \.now-playing-info \{[\s\S]*?order: 0;/);
     expect(liveHost).toMatch(
-      /body\.player-mode-open \.now-playing-popover \.playing-cover \{[\s\S]*?order: 1;/,
+      /body\.player-mode-open \.now-playing-popover \.artwork-stage \{[\s\S]*?order: 1;/,
     );
     expect(liveHost).toMatch(
       /body\.player-mode-open \.now-playing-popover \.lyrics \{[\s\S]*?order: 2;[\s\S]*?height: 176px;/,
